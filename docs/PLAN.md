@@ -1,6 +1,6 @@
 # Koodaberra - project plan
 
-Codename: **Koodaberra** (repository: `cynthology-wsa`). Sister project of Cynthology (the NAS OS), which is
+Internal codename: **Koodaberra** - a joke name for us only; never used in the product, UI, releases or marketing. The public product name is still to be chosen. Repository: `cynthology-wsa`. Sister project of Cynthology (the NAS OS), which is
 maintained separately; we may borrow code from it (same author, GPL-3.0) but never change it from here.
 
 ## Why
