@@ -1,0 +1,93 @@
+# Koodaberra - project plan
+
+Codename: **Koodaberra** (repository: `cynthology-wsa`). Sister project of Cynthology (the NAS OS), which is
+maintained separately; we may borrow code from it (same author, GPL-3.0) but never change it from here.
+
+## Why
+
+Used Barracuda Web Security Gateway appliances (310, 410, 610, ...) sell cheaply on eBay and elsewhere because
+the vendor will not re-activate them for a second owner. The hardware itself is good: Intel network ports, a
+**fail-open (bypass) network pair** that connects WAN to LAN directly if the box hangs or loses power, a proper
+1U chassis. Koodaberra puts a modern, open-source web filter on that hardware, and on any ordinary x86 machine
+with 2+ Intel ports.
+
+## Ground rules (legal and practical)
+
+- **Clean-room.** None of the vendor's software, firmware images, drivers, category databases, configs, logos or
+  trademarks. We wipe the disk and install our own OS. We do not dump, study or redistribute their software.
+- We use the vendor's name only to say which hardware we run on ("runs on Barracuda 410 hardware"), never in our
+  product name, UI or artwork.
+- Our own code, our own names, our own artwork; only open-source components; category data from openly licensed
+  lists.
+- Works without the special hardware too: fail-open is a bonus, not a requirement.
+
+## What it does (target for 1.0)
+
+1. **Sits in-line as a transparent bridge.** WAN port to the router/firewall, LAN port to the switch. No IP
+   changes on the network; nothing to configure on client devices for basic filtering. A separate management
+   port (or VLAN) for the web UI.
+2. **Fails open.** If the filter software stops, the box hangs, or power is lost, the bypass hardware connects WAN
+   and LAN directly so the network keeps working. Software-level fail-open too: if the filter daemon dies, the
+   bridge forwards unfiltered (configurable: fail-open vs fail-closed).
+3. **Filters by category and by list**, without breaking HTTPS:
+   - DNS answers (block / safe-search rewrite) - catches most things, cheap.
+   - TLS SNI and HTTP Host inspection on the bridge - catches clients that bypass our DNS.
+   - Blocks known DNS-over-HTTPS / DNS-over-TLS resolvers and (optionally) QUIC, so browsers fall back to things
+     we can see.
+   - Optional, opt-in **HTTPS inspection** (full URL paths, file types, malware scan) for networks that can
+     install our CA certificate on their devices (schools, businesses with managed devices). Off by default.
+4. **Policies per group**: by subnet / IP / VLAN first, then by user (captive portal, LDAP / Active Directory,
+   Google Workspace / Entra ID sign-in). Schedules (e.g. games allowed after 15:00).
+5. **Safe search / restricted mode** enforcement for Google, Bing, YouTube, DuckDuckGo.
+6. **Block page** that explains why, with an optional "request access" button to the admin.
+7. **Reports**: who visited what, top blocked categories, per-user history, search-term reports, alerts
+   (e.g. self-harm related searches - important for schools). Retention limits and privacy controls.
+8. **Malware / phishing** protection from open threat feeds (URLhaus, PhishTank-style feeds, etc.).
+9. **Modern admin web UI**, signed updates that can be rolled back, config backup/restore, HA-friendly.
+
+## Architecture (first draft - to be confirmed by the hardware surveys)
+
+```
+            WAN port ─┐                         ┌─ LAN port
+   (router/firewall)  │   bypass relay / NIC    │  (switch, clients)
+                      └──────[ br0 bridge ]─────┘
+                                  │
+             nftables (bridge family) ── NFQUEUE ──► kfilter daemon
+                 │                                   (SNI / Host / DoH / QUIC decisions,
+                 │                                    per-client policy, logging)
+                 └── DNS (udp/tcp 53) redirected ──► local resolver (Unbound + policy plugin/RPZ)
+                                                    safe-search rewrites, category blocks
+             watchdog / bypass control ◄── health monitor (pets watchdog only while filtering works)
+             mgmt port ──► web UI + API (Python FastAPI, like Cynthology) ── SQLite config, log store
+```
+
+- **OS:** Debian 13 (trixie) minimal, same base as Cynthology, so install/update/signing tooling can be reused.
+- **Data path:** Linux bridge + nftables. The fast path stays in the kernel; only the first packets of a
+  connection (TLS ClientHello, HTTP request line) go to user space via NFQUEUE, then the verdict is cached
+  per connection (conntrack mark). Language for the data-path daemon: Go or Rust (to decide), for speed and
+  safety.
+- **Control plane / UI:** Python + FastAPI backend and a web frontend, borrowing patterns from Cynthology.
+- **Category data:** start with openly licensed lists (e.g. UT1 / Université Toulouse blacklists, CC BY-SA;
+  Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
+  Later: our own classifier for unknown domains.
+
+## Phases
+
+0. **Hardware survey (now).** Run `tools/survey.sh` on every unit you have (each model). Find: NIC chipsets,
+   which ports are the bypass pair, how bypass is controlled (bypass NIC driver, watchdog-held relay, GPIO,
+   SMBus/I²C), CPU/RAM/disk, serial console, BIOS quirks. Record results in `docs/HARDWARE.md`.
+1. **Boot and bridge.** Debian 13 on the box, br0 across WAN+LAN, mgmt port up, fail-open working:
+   kill the software -> traffic still flows; pull the power -> traffic still flows.
+2. **DNS filtering + block page** with category lists, per-subnet policy, safe search.
+3. **SNI/Host filtering on the bridge**, DoH/DoT/QUIC control, connection logging.
+4. **Admin web UI + reports.**
+5. **Users** (captive portal, LDAP/AD, SSO), schedules, alerts.
+6. **Installer image + signed updates**, docs, release 1.0.
+7. Later: opt-in HTTPS inspection, malware scanning, HA pair, cloud/central management of many boxes.
+
+## Open questions
+
+- Which models do we have, and how many of each? (Survey every model at least once.)
+- Public product name (Koodaberra is the codename)?
+- Data-path language: Go or Rust?
+- Main audience first: schools, small business, or home/family? (Affects reports, user identity, defaults.)
