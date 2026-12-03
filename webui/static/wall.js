@@ -180,7 +180,21 @@ function tick() {
     '</b><span>' + esc(d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })) + '</span>';
 }
 
+// Big screens (a 4K TV): scale the whole page so it looks like the 1920x1080 layout, just sharper.
+// ?zoom in the link (#zoom=1.5) overrides it.
+function fitScreen() {
+  const want = parseFloat(hashParam('zoom'));
+  const z = want > 0.4 && want < 5 ? want : Math.max(1, Math.min(window.innerWidth / 1920, window.innerHeight / 1080));
+  const root = document.documentElement;
+  root.style.zoom = z === 1 ? '' : String(z);
+  const fixed = z !== 1 && window.innerWidth > 1100;
+  document.body.style.height = fixed ? (window.innerHeight / z) + 'px' : '';
+  document.body.style.minHeight = fixed ? '0' : '';
+}
+
 function setup() {
+  fitScreen();
+  window.addEventListener('resize', fitScreen);
   drawIcons(document);
   const themeBtn = document.getElementById('theme');
   function themeIcon() {
@@ -198,7 +212,7 @@ function setup() {
     if (document.fullscreenElement) document.exitFullscreen();
     else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
   });
-  window.addEventListener('hashchange', load);
+  window.addEventListener('hashchange', function () { fitScreen(); load(); });
   tick();
   setInterval(tick, 1000);
   load();

@@ -50,7 +50,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - Wall screen (webui/wsaweb/wall.py, static/wall.*): https://BOX:8443/wall, a read-only NOC/kiosk view of what
   needs attention (security/adult/VPN blocks grouped per device+site, new devices, services down, fail-open,
   stale lists) plus 24 h stats. Off by default; admin picks Off / link with key (#key=..., sent as X-Wall-Key) /
-  open. Alerts marked handled in the web UI (settings + handled marks: /var/lib/wsa/web/wall.json).
+  open; scales itself up on 4K TVs (#zoom=N overrides). Alerts marked handled in the web UI (settings + handled marks: /var/lib/wsa/web/wall.json).
   Dashboard shows a "needs attention" strip. Shared JS helpers: static/common.js.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
