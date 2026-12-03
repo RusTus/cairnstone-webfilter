@@ -1,0 +1,18 @@
+# Fail-open guard - default config (no hardware enabled; right for VMs and plain PCs).
+# On the appliance, the relay and watchdog sections are enabled by the admin (opt-in) - see
+# guard.example.toml and docs/HARDWARE.md.
+
+interval_ms = 1000
+healthy_to_inline = 3
+unhealthy_to_bypass = 2
+
+[relay]
+kind = "none"
+
+[watchdog]
+kind = "none"
+
+# Phase 1: healthy = the bridge exists and is up. The filter's own heartbeat is added in phase 2.
+[[check]]
+kind = "interface_up"
+name = "br0"

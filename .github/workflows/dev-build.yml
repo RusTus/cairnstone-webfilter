@@ -1,0 +1,31 @@
+name: Dev build
+# Builds the guard on every push to main and publishes it as the rolling "dev" pre-release that get.sh
+# downloads. Not signed - signed releases come with the release-signing key.
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        working-directory: guard
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          cp guard/target/release/wsa-guard wsa-guard-x86_64
+          sha256sum wsa-guard-x86_64 > wsa-guard-x86_64.sha256
+          echo "$GITHUB_SHA" > wsa-guard-x86_64.commit
+      - name: Publish to the dev pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
+            --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
+          gh release upload dev wsa-guard-x86_64 wsa-guard-x86_64.sha256 wsa-guard-x86_64.commit --clobber

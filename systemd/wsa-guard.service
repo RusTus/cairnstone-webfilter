@@ -1,0 +1,13 @@
+[Unit]
+Description=Fail-open guard (decides inline or bypass from the filter's health)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/sbin/wsa-guard --config /etc/wsa/guard.toml
+Restart=always
+RestartSec=2
+RuntimeDirectory=wsa
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

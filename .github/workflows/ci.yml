@@ -12,7 +12,9 @@ jobs:
         run: |
           set -e
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
-          shellcheck -S warning $(git ls-files '*.sh')
+          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge
+      - name: Port detection test
+        run: bash tests/test_ports.sh
   guard:
     runs-on: ubuntu-24.04
     defaults:

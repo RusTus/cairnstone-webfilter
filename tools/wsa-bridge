@@ -1,0 +1,144 @@
+#!/bin/bash
+# wsa-bridge - put the WAN and LAN ports into the transparent filtering bridge (br0).
+#
+#   wsa-bridge status
+#   wsa-bridge apply [WAN LAN]   defaults to the ports suggested at install (/etc/wsa/ports.suggested)
+#   wsa-bridge confirm           keep the bridge (otherwise it is removed again after 2 minutes)
+#   wsa-bridge remove
+#
+# The bridge has no IP address: it is invisible on the network. It is built with systemd-networkd, which only
+# manages the two bridge ports; the management port stays as Debian set it up.
+set -euo pipefail
+
+# shellcheck source=tools/wsa-common.sh
+. "${WSA_LIB:-/usr/local/lib/wsa/common.sh}"
+
+NETDIR="${WSA_NETDIR:-/etc/systemd/network}"
+STATE=/etc/wsa/bridge
+REVERT_SECS=120
+die() { echo "Error: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run as root (sudo wsa-bridge $*)"; }
+
+suggested() { sed -n "s/^$1=//p" /etc/wsa/ports.suggested 2>/dev/null; }
+
+# Refuse anything that could cut off the admin: the management port, a port with an IP address, or a port
+# Debian's own network config (ifupdown) manages.
+check_port() {
+  local p=$1 mgmt
+  mgmt=$(wsa_mgmt_iface)
+  [ -e "$WSA_SYSFS/$p" ] || die "no network port named $p"
+  [ "$p" != "$mgmt" ] || die "$p is the management port (it carries the default route) - pick another"
+  if ip -o addr show dev "$p" scope global 2>/dev/null | grep -q inet; then
+    die "$p has an IP address - is it in use? Remove its address (or its entry in /etc/network/interfaces) first"
+  fi
+  if grep -REqs "^[[:space:]]*(auto|allow-hotplug|iface)[[:space:]]+$p([[:space:]]|$)" \
+      /etc/network/interfaces /etc/network/interfaces.d; then
+    die "$p is configured in /etc/network/interfaces - remove that entry first"
+  fi
+}
+
+write_units() {
+  local wan=$1 lan=$2
+  install -d "$NETDIR"
+  cat > "$NETDIR/50-wsa-br0.netdev" <<EOF
+# managed by wsa-bridge
+[NetDev]
+Name=br0
+Kind=bridge
+
+[Bridge]
+STP=no
+EOF
+  cat > "$NETDIR/50-wsa-br0.network" <<EOF
+# managed by wsa-bridge - the bridge itself has no address (transparent)
+[Match]
+Name=br0
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+ConfigureWithoutCarrier=yes
+EOF
+  cat > "$NETDIR/50-wsa-ports.network" <<EOF
+# managed by wsa-bridge - WAN=$wan LAN=$lan
+[Match]
+Name=$wan $lan
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Bridge=br0
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+EOF
+}
+
+cmd_status() {
+  echo "Ports:"
+  wsa_print_ports
+  echo
+  if [ -d "$WSA_SYSFS/br0/bridge" ]; then
+    local members=() m
+    for m in "$WSA_SYSFS"/br0/brif/*; do [ -e "$m" ] && members+=("${m##*/}"); done
+    echo "Bridge br0: $(cat "$WSA_SYSFS/br0/operstate"), members: ${members[*]:-none}"
+  else
+    echo "Bridge br0: not set up"
+  fi
+  if systemctl is-active -q wsa-bridge-revert.timer 2>/dev/null; then
+    echo "WAITING FOR CONFIRMATION - run 'sudo wsa-bridge confirm' or it is removed again"
+  fi
+  [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
+  return 0
+}
+
+cmd_apply() {
+  need_root apply
+  local wan=${1:-$(suggested wan)} lan=${2:-$(suggested lan)}
+  [ -n "$wan" ] && [ -n "$lan" ] || die "which ports? usage: wsa-bridge apply WAN LAN"
+  [ "$wan" != "$lan" ] || die "WAN and LAN must be different ports"
+  check_port "$wan"
+  check_port "$lan"
+  write_units "$wan" "$lan"
+  systemctl enable -q systemd-networkd
+  systemctl restart systemd-networkd
+  networkctl reload 2>/dev/null || true
+  printf 'wan=%s\nlan=%s\nconfirmed=no\n' "$wan" "$lan" > "$STATE"
+  systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
+  systemd-run -q --unit=wsa-bridge-revert --on-active="$REVERT_SECS" \
+    /usr/local/sbin/wsa-bridge remove --reverted
+  echo "Bridge br0 = $wan (WAN) + $lan (LAN)."
+  echo "Check that the network still works, then run:  sudo wsa-bridge confirm"
+  echo "Without confirmation it is removed again in $REVERT_SECS seconds."
+}
+
+cmd_confirm() {
+  need_root confirm
+  [ -e "$STATE" ] || die "no bridge to confirm - run 'wsa-bridge apply' first"
+  systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
+  sed -i 's/^confirmed=.*/confirmed=yes/' "$STATE"
+  echo "Bridge kept."
+}
+
+cmd_remove() {
+  need_root remove
+  rm -f "$NETDIR"/50-wsa-br0.netdev "$NETDIR"/50-wsa-br0.network "$NETDIR"/50-wsa-ports.network
+  networkctl reload 2>/dev/null || true
+  ip link del br0 2>/dev/null || true
+  rm -f "$STATE"
+  if [ "${1:-}" = --reverted ]; then
+    echo "wsa-bridge: not confirmed in time - bridge removed" | systemd-cat -t wsa-bridge -p warning 2>/dev/null || true
+  fi
+  echo "Bridge removed."
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  apply) shift; cmd_apply "$@" ;;
+  confirm) cmd_confirm ;;
+  remove) shift; cmd_remove "$@" ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
