@@ -45,3 +45,19 @@ changes and Forged transmits = Accept**. Without that, ESXi drops the client's f
 
 Hardware bypass relays and the hardware watchdog. In a VM the fail-open guard runs with `relay = none`;
 software bypass and health checks still work. Hardware fail-open is tested later on the real box.
+
+## A test round for the new features
+
+After installing (or updating: run the get.sh command again), from a browser on the management network:
+
+1. Sign in as an administrator: the **Getting started** checklist opens. Block threats there and pick a mode.
+2. **Sign-in** page: turn on two-step sign-in with a phone app, sign out, sign in again with a code.
+3. On the filter VM, add a help desk account (`sudo adduser desk` and `sudo adduser desk wsa-viewer`); sign in as
+   it in another browser: pages show, "Read only" in the top bar, saving anything is refused.
+4. On the client VM, open a blocked site: the block page offers **Ask for access**. Send a request; it shows on
+   **Requests** (and the wall screen). Allow it: the site opens on the client within a minute or two.
+5. **Alerts** page: set up email (a real mailbox), Send a test; turn on the summary report and press
+   **Send one now**. Optional: a syslog server on another VM (for example `rsyslog` listening on UDP 514).
+6. **Backup** page: download a backup with a passphrase, change something, restore it.
+7. Update by running the get.sh command again: settings stay, the Backup page lists the previous version.
+8. **Admin log**: everything above is listed, with sign-ins.

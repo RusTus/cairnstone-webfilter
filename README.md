@@ -8,8 +8,11 @@ Not affiliated with or endorsed by Barracuda Networks. Contains none of their so
 their product names are used only to identify compatible hardware.
 
 **Status: in development.** Filtering, the web UI, reports, Active Directory users, multi-site sync, intrusion
-detection and the assistant are written and tested in CI; not yet run on the real hardware.
+detection, the assistant, alerts and summary reports, syslog/SIEM export, access requests, backups with safe
+updates, two-step sign-in and help desk accounts are written and tested in CI (including a full install in a
+Debian 13 container); not yet run on the real hardware.
 
+- [Administrator's guide](docs/ADMIN-GUIDE.md) - installing, setting up and running the box
 - [Vision](docs/VISION.md) - how it should work on today's web: the big ideas
 - [Identity model](docs/IDENTITY.md) - authenticated people vs unauthenticated devices
 - [Web UI design](docs/DESIGN.md) - look and colours (Dark / Light / Auto)

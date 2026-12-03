@@ -64,10 +64,13 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 
 ## Next
 
-1. Owner tries the web UI on the VM.
+1. Owner tests on the VM (docs/VM-TESTING.md), then on the bare-metal 410: the Getting started checklist, a
+   help desk account, two-step sign-in, an access request from the block page, alerts and the summary report to a
+   real mailbox, a backup download/restore and an update (run get.sh again).
 2. Owner turns on intrusion detection on the real box and checks memory and alerts.
    Owner tries the Assistant with the organisation's API key.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
+4. Owner decides the public name and the licence.
 
 Back burner (owner to revisit):
 - Assistant with a local model server: an open-source model on a separate machine at the site (Ollama or
@@ -181,3 +184,69 @@ wsa-web.service runs that venv's python. Without the library (no network at inst
 works. Tests: tests/test_assistant.sh (real SDK in a venv against webui/tests/fake_model_api.py over HTTPS with its
 certificate checked; also checks that no local address, user or device name is sent when hiding is on).
 Not yet tried against the real API (needs the owner's key).
+
+## Installer test (CI)
+
+tests/test_install.sh boots a privileged Debian 13 container with systemd (host cgroups, udev for networkd), copies
+the source, runs install.sh, then tests/install_checks.sh: two network namespaces (an upstream DNS server and a
+client) joined through `wsa-bridge apply wan1 lan1`, sign-in over HTTPS with the box's own certificate (PAM, a sudo
+account and a wsa-viewer help desk account), a site blocked through the API, the DNS rewrite, fail-open when wsa-dns
+stops, the activity log, the block page and an access request. Then install.sh again (update keeps settings), then a
+broken update that must roll back by itself. Filtering checks need the nft queue module, so they run in CI only.
+
+## Backup, restore, updates (tools/wsa-backup)
+
+Settings tarball with manifest.json; optional openssl AES-256-CBC/PBKDF2 encryption. Restore keeps the box's own
+block address and leaves out bridge, guard, Sites membership and sessions (and totp.json). Daily backups
+(wsa-backup.timer) in /var/lib/wsa/backups (14 kept). install.sh takes a snapshot of programs and settings first
+(/var/lib/wsa/rollback, 3 kept), restarts everything, checks the services and port 8443, and rolls back by itself
+if they fail. Backup page: download, restore, kept backups, go back to a version (via systemd-run, since it
+restarts the web UI too). Tests: tests/test_backup.py, webui/tests/test_backup_api.py.
+
+## Alerts, summary report, syslog/SIEM (Alerts page)
+
+- webui/wsaweb/alerts.py: every minute, wall alerts at the chosen level that were not there before go out by email
+  (STARTTLS/TLS, certificate checked; no sign-in over plain SMTP) and/or webhook (HTTPS; Slack, Discord or JSON).
+  First turn-on takes current alerts as the baseline. At most 12 messages an hour; box problems also get "resolved".
+  Settings /etc/wsa/alerts.json (0600).
+- webui/wsaweb/summary.py: a daily or weekly plain-text digest (history.report for the period and the one before,
+  top categories/sites/devices, failed sign-ins from the admin log, pending requests, services down) through the
+  alerts mail server. Turning it on starts with the next one; a failed send is retried for an hour.
+  /etc/wsa/summary.json.
+- webui/wsaweb/siem.py: tails dns.jsonl, flows.jsonl (blocked only or all), eve.json (alerts only) and admin.jsonl,
+  sends one syslog message per event: RFC 5424 (facility local0, JSON body) or CEF; UDP, TCP or TLS (newline framed;
+  certificate checked, optionally only against a pasted CA). Starts at the end of the files; read positions in
+  STATE_DIR/siem-pos.json. /etc/wsa/siem.json.
+- Tests: tests/test_alerts.sh runs a stand-in SMTP/webhook server and syslog receivers (UDP, TCP, TLS).
+
+## Access requests (block page)
+
+blockpage.py offers a form on block pages (not for security categories): signed per client+site, 5 an hour per
+device, one per site. Requests go to a spool (/var/lib/wsa-requests, the block page's StateDirectory); the web UI
+(webui/wsaweb/requests.py) collects them into STATE_DIR/requests.json. Allow puts the site on a group's Always allow
+list (policy.allow_site); decline records it. Pending requests show on the wall and go out as alerts.
+
+## Admin hardening
+
+- Roles (auth.py): administrators (root, sudo, wsa-admin) and help desk (wsa-viewer; the installer creates both
+  groups). Help desk sessions get 403 on every change (current_user) and on secret-holding reads (admin_user:
+  wall settings, sign-in reporting script/token, admin log, accounts, kept backup files).
+- Two-step sign-in (totp.py, standard library): RFC 6238, a code works once, 8 hashed recovery codes; state in
+  STATE_DIR/totp.json. Login answers {need_code} after a right password. The QR code is drawn by static/qr.js (own
+  encoder, byte mode, level M, versions 1-15); webui/tests/test_qr.py reads every test code back with zxing-cpp in CI.
+- Admin log viewer (adminlog.py, Admin log page): newest 8 MB of admin.jsonl(.1), filters by account, action, text.
+  Sign-ins (ok or failed, with the address) are logged too.
+
+## Getting started checklist
+
+webui/wsaweb/setup.py: GET /api/setup reads each step's state live (bridge, security lists blocked for the first
+group, mode, alerts, the user's two-step sign-in, a backup downloaded); PUT marks it finished (STATE_DIR/setup.json).
+Administrators land on it at sign-in until it is finished; Status page links back to it.
+
+## Memory
+
+status.memory() reads /proc/meminfo (WSA_MEMINFO in tests). Turning on a large list (adult, threats) is refused
+with 409 unless twice its memory plus 100 MB is free (the UI offers to go ahead anyway). Under 10% / 250 MB free is
+a serious box alert, under 5% / 100 MB critical.
+
+Admin guide for the owner and customers: docs/ADMIN-GUIDE.md.

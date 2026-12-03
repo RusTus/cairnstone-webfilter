@@ -1,0 +1,164 @@
+# Administrator's guide
+
+How to install, set up and run the web filter day to day. Every page in the web interface also has (i) icons
+that explain its settings in plain words.
+
+## 1. What it is
+
+A box that sits between your router and the rest of the network, as a transparent bridge. Every device's traffic
+passes through it; the filter looks at the names of the sites devices ask for (DNS) and at the site name in
+secure connections (TLS and QUIC), blocks what the policy says, and logs what happened. Nothing has to be set up
+on the devices.
+
+If the filter or the box fails, traffic carries on unfiltered (fail-open): on supported hardware a bypass relay
+connects the two ports directly; on other machines the filter steps aside in software. The wall screen and alerts
+say so when it happens.
+
+## 2. Installing
+
+You need an x86-64 machine with at least two network ports (three is best: one for managing the box, two for the
+bridge), 4 GB of memory or more, and a fresh minimal Debian 13 (trixie) install with SSH.
+
+1. Install Debian 13 minimal. Give the management port an address you can reach.
+2. As root (or with sudo), run:
+
+   ```bash
+   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash
+   ```
+
+   The installer never touches the network port you are connected through. Running it again later updates the box
+   (see section 9).
+3. Choose the bridge ports. `ip -br link` lists the ports; the WAN port goes to the router, the LAN port to the
+   network's switch:
+
+   ```bash
+   sudo wsa-bridge apply WAN_PORT LAN_PORT
+   ```
+
+   Check that devices still reach the internet, then make it permanent within 2 minutes (otherwise it undoes
+   itself, so a mistake cannot cut you off):
+
+   ```bash
+   sudo wsa-bridge confirm
+   ```
+
+4. Open `https://BOX-ADDRESS:8443/` and sign in (section 3). The browser warns about the certificate until you
+   give the box a real one (Status page, "Certificate").
+
+Hardware checks (the bypass relay, the watchdog) are never run by the installer: they are separate, opt-in steps
+(docs/HARDWARE.md).
+
+## 3. Who can sign in
+
+The web interface uses the box's own system accounts, with their normal passwords.
+
+| Role | Who | Can do |
+|---|---|---|
+| Administrator | `root`, members of `sudo` or `wsa-admin` | everything |
+| Help desk (read only) | members of `wsa-viewer` | look at every page except secrets; change nothing except their own two-step sign-in |
+
+To add an account, on the box:
+
+```bash
+sudo adduser NAME
+```
+
+```bash
+sudo adduser NAME wsa-viewer
+```
+
+(or `wsa-admin` for an administrator). The **Sign-in** page lists who can sign in.
+
+**Two-step sign-in.** On the Sign-in page each person can turn on a code from an authenticator app on their phone,
+on top of the password. Scan the QR code, type the code the app shows, and keep the 8 recovery codes somewhere safe:
+each works once if the phone is lost. An administrator can reset it for someone (Sign-in page, Reset).
+Recommended for every administrator.
+
+After 5 wrong sign-ins from one address, that address waits 15 minutes.
+
+## 4. Getting started
+
+The first time an administrator signs in, the **Getting started** checklist opens. It checks, live from the box:
+
+1. the network bridge is up and confirmed;
+2. threats are blocked (malware, phishing, crypto mining are recommended; content categories as your rules require);
+3. how strict to start: **Audit only** (nothing is blocked, you see what would be), **Warn** (people see a
+   warning and can carry on) or **Block**. A common start is Audit only for a week, then Block;
+4. alerts are set up;
+5. your two-step sign-in;
+6. a downloaded copy of the settings.
+
+Press **Finish** when done (you can finish early). It can be opened again from the bottom of the Status page.
+
+## 5. The policy
+
+**Policy** page. One or more groups; each device belongs to the first group whose addresses (or Active Directory
+groups, with the domain controller script: Users page) match it. Per group: categories to block, Always allow and
+Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
+the top (Audit only / Warn / Block) applies to the whole box.
+
+Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
+security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
+
+## 6. Watching
+
+- **Dashboard**: today at a glance, and what needs attention.
+- **Activity**: every lookup and connection, searchable.
+- **Reports**: long-term history (365 days by default), export to CSV.
+- **Devices**: every device seen, with names it learned or you gave.
+- **Users**: who is signed in where (with the domain controller script).
+- **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory).
+- **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
+- **Admin log**: who changed what, and every sign-in (administrators only).
+
+## 7. Access requests
+
+When a site is blocked, the block page offers a short form: the person says why they need it (not offered for
+security categories). Requests appear on the **Requests** page (with a count in the menu), on the wall screen and in
+alerts. **Allow** adds the site to the Always allow list of the person's group (or another you choose); **Decline**
+just records it. The form can be turned off on the Requests page.
+
+## 8. Alerts, reports and logs elsewhere
+
+All on the **Alerts** page.
+
+- **Email and webhook alerts**: new wall-screen alerts at the chosen level, by email (STARTTLS or TLS; the server's
+  certificate is always checked) and/or to a chat through a webhook (Slack, Mattermost, Discord, or JSON). At most 12
+  messages an hour. Box problems (a service stopped, filtering off, low memory) also say when they are fixed.
+- **Summary report by email**: a daily or weekly digest (lookups, blocks, top categories, sites and devices, failed
+  sign-ins, waiting requests, anything not running). Uses the same mail server. **Preview** shows it now.
+- **Syslog / SIEM**: each event as it happens (blocked or all lookups and connections, intrusion alerts, the admin
+  log), as syslog with JSON or as CEF, over UDP, TCP or TLS.
+
+## 9. Backups, updates and going back
+
+**Backup** page.
+
+- The box makes a backup of its settings every day and keeps the last 14.
+- **Download** a copy to keep somewhere else; give a passphrase so it is encrypted (it holds the certificate key and
+  other secrets).
+- **Restore** from a downloaded file or a kept backup. The box first backs up its current settings. Things that
+  belong to this box (bridge ports, the bypass hardware, Sites membership, its block address) are not restored, so
+  a backup can be moved to a new box. Two-step sign-in is not in backups: set it up again on a new box.
+- **Updates**: run the install command again. Before updating, the box keeps a copy of its programs and settings.
+  If the updated services do not start, it goes back to that copy by itself. You can also go back to a kept
+  version on the Backup page, or on the box:
+
+  ```bash
+  sudo wsa-backup rollback
+  ```
+
+## 10. When something is wrong
+
+| What you see | What to do |
+|---|---|
+| "Filtering is OFF" on the wall | The filter stepped aside. Status page shows which service; it normally recovers by itself. `sudo wsa-bridge status` on the box. |
+| A service "is not running" | Status page; on the box `systemctl status wsa-dns` (or the service named) and `journalctl -u wsa-dns`. |
+| Low on memory | Turn off a large category list (Status page) or intrusion detection, or add memory. |
+| Category lists out of date | The box cannot reach the list sources: check its DNS and internet access. |
+| Forgot the password | Change it on the box: `sudo passwd NAME`. |
+| Lost the two-step phone | Use a recovery code, or ask another administrator to reset it (Sign-in page). |
+| No traffic in reports | Check the bridge ports and cables; `sudo wsa-bridge status`. |
+
+Files on the box: settings in `/etc/wsa/`, logs in `/var/log/wsa/` (`dns.jsonl`, `flows.jsonl`, `admin.jsonl`),
+web interface data in `/var/lib/wsa/web/`, backups in `/var/lib/wsa/backups/`.
