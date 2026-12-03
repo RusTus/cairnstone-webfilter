@@ -1,0 +1,24 @@
+# DNS filter config. After editing:  sudo systemctl reload wsa-dns
+# (The web UI will manage this file later.)
+
+# Blocked names point here: the block page on this box (set by the installer to the management address).
+block_ipv4 = "@BLOCK_IPV4@"
+
+# Category lists (one domain per line; hosts and adblock formats also work). Missing files are skipped.
+[[list]]
+category = "malware"
+path = "/var/lib/wsa/lists/malware.txt"
+
+[[list]]
+category = "phishing"
+path = "/var/lib/wsa/lists/phishing.txt"
+
+# Groups: a device gets the group whose subnet matches it most specifically.
+[[group]]
+name = "Everyone"
+subnets = ["0.0.0.0/0", "::/0"]
+block_categories = ["malware", "phishing"]
+allow = []
+deny = []
+safe_search = false
+strip_ech = true

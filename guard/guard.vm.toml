@@ -12,7 +12,12 @@ kind = "none"
 [watchdog]
 kind = "none"
 
-# Phase 1: healthy = the bridge exists and is up. The filter's own heartbeat is added in phase 2.
+# Healthy = the bridge exists and is up, and the DNS filter is processing (fresh heartbeat).
 [[check]]
 kind = "interface_up"
 name = "br0"
+
+[[check]]
+kind = "heartbeat"
+path = "/run/wsa/filter.heartbeat"
+max_age_secs = 10

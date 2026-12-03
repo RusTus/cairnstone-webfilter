@@ -1,5 +1,5 @@
 name: Dev build
-# Builds the guard on every push to main and publishes it as the rolling "dev" pre-release that get.sh
+# Builds the programs (guard, DNS filter) on every push to main and publishes it as the rolling "dev" pre-release that get.sh
 # downloads. Not signed - signed releases come with the release-signing key.
 on:
   push:
@@ -15,17 +15,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        working-directory: guard
-        run: cargo build --release --locked
+        run: |
+          (cd guard && cargo build --release --locked)
+          (cd dnsfilter && cargo build --release --locked)
       - name: Package
         run: |
-          cp guard/target/release/wsa-guard wsa-guard-x86_64
-          sha256sum wsa-guard-x86_64 > wsa-guard-x86_64.sha256
-          echo "$GITHUB_SHA" > wsa-guard-x86_64.commit
+          for b in guard/target/release/wsa-guard dnsfilter/target/release/wsa-dns; do
+            n=$(basename "$b")-x86_64
+            cp "$b" "$n"
+            sha256sum "$n" > "$n.sha256"
+            echo "$GITHUB_SHA" > "$n.commit"
+          done
       - name: Publish to the dev pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
-          gh release upload dev wsa-guard-x86_64 wsa-guard-x86_64.sha256 wsa-guard-x86_64.commit --clobber
+          gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit --clobber

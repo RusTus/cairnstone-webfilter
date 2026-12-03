@@ -22,14 +22,22 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 
 ## Done
 
-- guard/: the fail-open guard (Rust, 15 tests, in CI). Health checks -> inline/bypass state machine ->
-  parallel-port relay + Linux watchdog backends. Starts, stops and fails in bypass. `relay = none` on VMs.
-- docs/VM-TESTING.md: VMware setup (filter VM with mgmt/WAN/LAN adapters + a client VM on segment wsa-lan).
+- guard/: the fail-open guard (Rust, in CI). Health checks -> inline/bypass state machine -> parallel-port
+  relay + Linux watchdog backends. Starts, stops and fails in bypass. `relay = none` on VMs.
+- Installer: `get.sh` (downloads the source + dev-build binaries, checksums) -> `install.sh`. Never touches the
+  SSH session's network. `wsa-bridge apply|confirm|remove|status` builds br0 with a 2-minute auto-revert.
+- dnsfilter/ (wsa-dns, Rust): NFQUEUE on DNS answers crossing br0; categories, per-subnet groups,
+  allow/deny, SafeSearch, ECH stripping, CNAME-chain blocking, JSONL activity log, `why` socket, heartbeat
+  (checked by the guard). Fail-open via nft `queue ... bypass`. Netns end-to-end test (tests/e2e_dns.sh, in CI).
+- blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
+- tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
+- docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
+- docs/PLAN.md "Certificates": Let's Encrypt (DNS-01) for the box's name; own or company (AD CS) CA for
+  HTTPS inspection, off by default.
 
 ## Next
 
-1. Owner is testing in a VMware VM first; hardware fail-open is lower priority until moving to the real box.
-2. Build the installer skeleton (`get.sh`, `install.sh`): checks Debian 13 / root / x86-64, installs
-   packages, detects interfaces and suggests mgmt/WAN/LAN, never touches the SSH session's network.
-3. Bridge setup (WAN+LAN -> br0) applied from the web UI / CLI with automatic revert if the admin loses access.
-4. Then DNS filtering + block page (phase 2).
+1. Owner tests `get.sh` on the VMware VM, then `wsa-bridge apply`; fix what breaks.
+2. Phase 3: TLS SNI / QUIC SNI flow attribution, DoH/DoT bypass blocking.
+3. Web UI (FastAPI, docs/DESIGN.md look): dashboard, activity, policy, lists.
+4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

@@ -1,0 +1,12 @@
+/var/log/wsa/*.jsonl {
+	daily
+	rotate 30
+	maxsize 200M
+	compress
+	delaycompress
+	missingok
+	notifempty
+	postrotate
+		systemctl reload wsa-dns.service >/dev/null 2>&1 || true
+	endscript
+}

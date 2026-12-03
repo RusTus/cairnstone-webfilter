@@ -1,0 +1,56 @@
+#!/bin/bash
+# Download the category lists named in /etc/wsa/lists.conf into /var/lib/wsa/lists, then tell the DNS filter
+# to reload. A download that fails or looks wrong (too small) keeps the previous copy.
+#   wsa-lists update     download all lists (run daily by wsa-lists.timer)
+#   wsa-lists status     show the lists on disk
+set -euo pipefail
+CONF="${WSA_LISTS_CONF:-/etc/wsa/lists.conf}"
+DIR="${WSA_LISTS_DIR:-/var/lib/wsa/lists}"
+MIN_LINES="${WSA_LISTS_MIN:-100}"
+die() { echo "Error: $*" >&2; exit 1; }
+
+update() {
+  [ -r "$CONF" ] || die "no $CONF"
+  install -d -m 755 "$DIR"
+  local cat url tmp n changed=0 failed=0
+  while read -r cat url _; do
+    case "$cat" in ''|'#'*) continue ;; esac
+    [[ "$cat" =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "skip: bad category name '$cat'" >&2; continue; }
+    case "$url" in https://*) ;; *) echo "skip $cat: only https:// sources" >&2; failed=1; continue ;; esac
+    tmp=$(mktemp "$DIR/.$cat.XXXXXX")
+    if curl -fsSL --retry 3 --max-time 300 --max-filesize 500000000 -o "$tmp" "$url"; then
+      n=$(grep -cv '^[[:space:]]*\(#\|!\|$\)' "$tmp" || true)
+      if [ "$n" -ge "$MIN_LINES" ]; then
+        chmod 644 "$tmp"
+        mv -f "$tmp" "$DIR/$cat.txt"
+        echo "$cat: $n entries"
+        changed=1
+        continue
+      fi
+      echo "$cat: only $n entries from $url - keeping the previous copy" >&2
+    else
+      echo "$cat: download failed ($url) - keeping the previous copy" >&2
+    fi
+    rm -f "$tmp"
+    failed=1
+  done < "$CONF"
+  if [ $changed = 1 ] && systemctl is-active -q wsa-dns.service 2>/dev/null; then
+    systemctl reload wsa-dns.service
+  fi
+  return $failed
+}
+
+status() {
+  local f
+  for f in "$DIR"/*.txt; do
+    [ -e "$f" ] || { echo "no lists yet - run: wsa-lists update"; return; }
+    printf '%-20s %9s entries  %s\n' "$(basename "$f" .txt)" \
+      "$(grep -cv '^[[:space:]]*\(#\|!\|$\)' "$f" || true)" "$(date -r "$f" '+%Y-%m-%d %H:%M')"
+  done
+}
+
+case "${1:-}" in
+  update) update ;;
+  status) status ;;
+  *) echo "usage: wsa-lists update|status" >&2; exit 2 ;;
+esac

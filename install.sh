@@ -8,16 +8,29 @@ set -euo pipefail
 SRC="${WSA_SRC:-$(cd "$(dirname "$0")" && pwd)}"
 die() { echo "Error: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
-[ -f "$SRC/wsa-guard" ] || die "wsa-guard binary missing in $SRC"
+for b in wsa-guard wsa-dns; do [ -f "$SRC/$b" ] || die "$b binary missing in $SRC"; done
 
 echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl
+apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
+  python3 openssl logrotate
 
 echo "==> Installing files"
-install -d -m 755 /etc/wsa /usr/local/lib/wsa
+install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa
 install -m 755 "$SRC/wsa-guard" /usr/local/sbin/wsa-guard
+install -m 755 "$SRC/wsa-dns" /usr/local/sbin/wsa-dns
+install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
+install -m 644 "$SRC/blockpage/blockpage.py" /usr/local/lib/wsa/blockpage.py
+install -m 644 "$SRC/systemd/wsa-dns.service" /etc/systemd/system/wsa-dns.service
+install -m 644 "$SRC/systemd/wsa-blockpage.service" /etc/systemd/system/wsa-blockpage.service
+install -m 644 "$SRC/systemd/etc/modules-load-wsa.conf" /etc/modules-load.d/wsa.conf
+install -m 644 "$SRC/systemd/etc/sysctl-wsa.conf" /etc/sysctl.d/90-wsa.conf
+install -m 644 "$SRC/systemd/etc/logrotate-wsa" /etc/logrotate.d/wsa
+install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
+install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
+install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.timer
+[ -e /etc/wsa/lists.conf ] || install -m 644 "$SRC/systemd/etc/lists.conf" /etc/wsa/lists.conf
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 644 "$SRC/tools/wsa-common.sh" /usr/local/lib/wsa/common.sh
 install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.service
@@ -33,13 +46,37 @@ echo "==> Detecting network ports"
 . /usr/local/lib/wsa/common.sh
 wsa_suggest_ports > /etc/wsa/ports.suggested
 wsa_print_ports
-
-echo "==> Starting the guard"
-systemctl daemon-reload
-systemctl enable --now wsa-guard.service >/dev/null 2>&1
-systemctl restart wsa-guard.service
-
 mgmt_ip=$(ip -4 -o addr show dev "$(wsa_mgmt_iface)" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+
+echo "==> DNS filter and block page"
+modprobe br_netfilter
+sysctl -q -p /etc/sysctl.d/90-wsa.conf
+if [ ! -e /etc/wsa/filter.toml ]; then
+  [ -n "$mgmt_ip" ] || die "no management IPv4 address found (needed for the block page)"
+  sed "s/@BLOCK_IPV4@/$mgmt_ip/" "$SRC/dnsfilter/filter.default.toml" > /etc/wsa/filter.toml
+  chmod 644 /etc/wsa/filter.toml
+fi
+check_out=$(/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml check 2>&1) \
+  || die "/etc/wsa/filter.toml is not valid: $check_out"
+echo "==> Downloading category lists"
+/usr/local/sbin/wsa-lists update || echo "Warning: some lists did not download; the daily update will retry."
+if [ ! -e /etc/wsa/blockpage.pem ]; then
+  # Self-signed certificate for the block page over HTTPS (browsers warn; a trusted certificate comes later)
+  ( umask 077
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Web filter" \
+      -addext "subjectAltName=IP:${mgmt_ip:-127.0.0.1}" -keyout /etc/wsa/blockpage.key \
+      -out /etc/wsa/blockpage.crt 2>/dev/null
+    cat /etc/wsa/blockpage.key /etc/wsa/blockpage.crt > /etc/wsa/blockpage.pem
+    rm -f /etc/wsa/blockpage.key )
+fi
+
+echo "==> Starting services"
+systemctl daemon-reload
+systemctl enable --now wsa-lists.timer >/dev/null 2>&1
+for u in wsa-dns wsa-blockpage wsa-guard; do
+  systemctl enable "$u.service" >/dev/null 2>&1
+  systemctl restart "$u.service" || die "$u failed to start - see: journalctl -u $u"
+done
 cat <<EOF
 
 Installed.
@@ -48,4 +85,6 @@ Installed.
       sudo wsa-bridge apply
   Status:
       sudo wsa-bridge status
+  DNS filter: /etc/wsa/filter.toml (activity log: /var/log/wsa/dns.jsonl)
+  Block page: http://${mgmt_ip:-this-box}/
 EOF

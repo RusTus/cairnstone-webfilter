@@ -28,6 +28,7 @@ LABELS = {
     "gambling": "Gambling",
     "malware": "Malware",
     "phishing": "Phishing",
+    "threats": "Security threat",
     "dating": "Dating",
     "games": "Games",
     "social_networks": "Social networks",

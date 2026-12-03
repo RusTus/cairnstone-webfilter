@@ -1,0 +1,8 @@
+[Unit]
+Description=Download the DNS filter's category lists
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsa-lists update

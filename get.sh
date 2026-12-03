@@ -34,12 +34,14 @@ echo "==> Downloading $REPO ($BRANCH)"
 curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" \
   | tar xz -C "$tmp" --strip-components=1 || die "download failed"
 
-echo "==> Downloading the guard (development build)"
+echo "==> Downloading the programs (development build)"
 base="https://github.com/$REPO/releases/download/dev"
-curl -fsSL --retry 3 -o "$tmp/wsa-guard" "$base/wsa-guard-x86_64" || die "guard download failed"
-curl -fsSL --retry 3 -o "$tmp/wsa-guard.sha256" "$base/wsa-guard-x86_64.sha256" || die "checksum download failed"
-( cd "$tmp" && echo "$(cut -d' ' -f1 wsa-guard.sha256)  wsa-guard" | sha256sum -c --quiet ) \
-  || die "guard download is corrupt (checksum mismatch)"
+for b in wsa-guard wsa-dns; do
+  curl -fsSL --retry 3 -o "$tmp/$b" "$base/$b-x86_64" || die "$b download failed"
+  curl -fsSL --retry 3 -o "$tmp/$b.sha256" "$base/$b-x86_64.sha256" || die "$b checksum download failed"
+  ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) \
+    || die "$b download is corrupt (checksum mismatch)"
+done
 
 echo "Note: this is a development build - not signed."
 WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" bash "$tmp/install.sh"

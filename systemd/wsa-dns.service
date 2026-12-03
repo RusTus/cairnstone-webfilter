@@ -1,0 +1,18 @@
+[Unit]
+Description=DNS filter (rewrites DNS answers crossing the bridge)
+After=network.target
+
+[Service]
+# The firewall rule stays loaded when the filter stops: it has "bypass", so answers then pass unchanged.
+ExecStartPre=/usr/sbin/nft -f /usr/local/lib/wsa/wsa-dns.nft
+ExecStart=/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+RuntimeDirectory=wsa
+RuntimeDirectoryPreserve=yes
+LogsDirectory=wsa
+StateDirectory=wsa
+
+[Install]
+WantedBy=multi-user.target

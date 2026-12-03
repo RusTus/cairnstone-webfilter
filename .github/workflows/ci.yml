@@ -12,9 +12,11 @@ jobs:
         run: |
           set -e
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
-          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge
+          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge tools/wsa-lists
       - name: Port detection test
         run: bash tests/test_ports.sh
+      - name: Block page compiles
+        run: python3 -m py_compile blockpage/blockpage.py
   guard:
     runs-on: ubuntu-24.04
     defaults:
@@ -25,3 +27,20 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+  dnsfilter:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: dnsfilter
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release --locked
+      - name: End-to-end test (network namespaces)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q dnsmasq-base dnsutils nftables
+          sudo modprobe br_netfilter
+          sudo bash ../tests/e2e_dns.sh target/release/wsa-dns
