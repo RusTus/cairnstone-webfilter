@@ -39,6 +39,8 @@ hdr=$(curl -s --noproxy '*' -D - -o /dev/null "$u/")
 case "$hdr" in *"content-security-policy"*) check "security headers" yes yes ;; *) check "security headers" no yes ;; esac
 echo "--- policy"
 python3 webui/tests/test_policy.py "$u" "$tmp/filter.toml" || fail=1
+echo "--- devices"
+python3 webui/tests/test_devices.py "$u" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

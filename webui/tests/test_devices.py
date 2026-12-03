@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Devices API test against a running dev server with sample logs (see tests/test_webui.sh). Usage: test_devices.py URL"""
+import http.cookiejar
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from wsaweb.activity import Event  # noqa: E402
+from wsaweb.devices import site_of, timeline  # noqa: E402
+
+base = sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                     urllib.request.ProxyHandler({}))
+fails = 0
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with opener.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+# pure functions
+check("site_of", [site_of(h) for h in ("www.bbc.co.uk", "a.b.example.com", "example.com", "en.wikipedia.org")]
+      == ["bbc.co.uk", "example.com", "example.com", "wikipedia.org"])
+ev = lambda t, site, kind="dns", action="pass", **kw: Event(t, kind, "192.0.2.9", site, action, kw.get("cat"),  # noqa: E731
+                                                            "Everyone", None, None, kw.get("up", 0), kw.get("down", 0),
+                                                            kw.get("secs", 0))
+tl = timeline([ev(1000, "www.example.com"), ev(1010, "cdn.example.com"), ev(1300, "www.example.com", "end", "end",
+               down=5000, secs=290), ev(1020, "casino.example", action="block", cat="gambling"),
+               ev(5000, "www.example.com")])
+check("timeline joins a site's hosts into one visit and splits after a gap",
+      [(v["site"], v["lookups"], v["bytes"]) for v in tl]
+      == [("example.com", 1, 0), ("casino.example", 1, 0), ("example.com", 2, 5000)], tl)
+tl2 = timeline([ev(1000, "en.wikipedia.org"), ev(1700, "en.wikipedia.org"),
+                ev(2800, "en.wikipedia.org", "end", "end", down=10, secs=1800)])
+check("a long connection joins the visits it spans", len(tl2) == 1 and tl2[0]["start"] == 1000, tl2)
+check("timeline marks blocked visits", tl[1]["blocked"] == 1 and tl[1]["category"] == "gambling")
+
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, devs = call("GET", "/api/devices?hours=24")
+check("device list", st == 200 and len(devs) >= 5 and all("lookups" in d for d in devs), (st, devs[:1]))
+ip = devs[0]["ip"]
+st, r = call("PUT", f"/api/devices/{ip}", {"name": "  Front   desk PC "})
+check("name a device", st == 200 and r["name"] == "Front desk PC", r)
+st, names = call("GET", "/api/devices/names")
+check("names list", names.get(ip) == "Front desk PC", names)
+st, r = call("PUT", "/api/devices/not-an-ip", {"name": "x"})
+check("bad address refused", st == 422, (st, r))
+st, d = call("GET", f"/api/devices/{ip}?hours=24")
+check("device detail", st == 200 and d["name"] == "Front desk PC" and d["lookups"] > 0 and d["timeline"]
+      and len(d["hours"]) in (24, 25), (st, {k: d.get(k) for k in ("name", "lookups")}))
+st, d7 = call("GET", f"/api/devices/{ip}?hours=168")
+check("7-day view in 6-hour steps", d7["bucket_secs"] == 6 * 3600, d7.get("bucket_secs"))
+st, r = call("PUT", f"/api/devices/{ip}", {"name": ""})
+check("remove a name", st == 200 and ip not in call("GET", "/api/devices/names")[1])
+sys.exit(1 if fails else 0)

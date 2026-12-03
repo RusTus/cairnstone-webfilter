@@ -1,4 +1,4 @@
-// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, policy, status.
+// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, devices, device, policy, status.
 'use strict';
 
 // ---- icons (Lucide style, ISC licence: 24x24, 2px strokes) ----
@@ -23,6 +23,8 @@ const ICONS = {
   ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
+  back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
 };
 function icon(name) {
@@ -75,6 +77,13 @@ const ACTIONS = {
 function actionBadge(a) {
   const x = ACTIONS[a] || [a, 'b-plain'];
   return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>';
+}
+
+let NAMES = {};  // device address -> name given by an admin
+function devLabel(ip) { return NAMES[ip] || ip; }
+async function loadNames() { try { NAMES = await api('/api/devices/names'); } catch (e) { /* keep old */ } }
+function devLink(ip) {
+  return '<a href="#/device?ip=' + encodeURIComponent(ip) + '" title="' + esc(ip) + '">' + esc(devLabel(ip)) + '</a>';
 }
 
 async function api(path, opts) {
@@ -140,6 +149,7 @@ async function enter() {
   document.getElementById('user-name').textContent = me.user;
   document.getElementById('login').hidden = true;
   document.getElementById('app').hidden = false;
+  await loadNames();
   route();
 }
 
@@ -153,10 +163,11 @@ function route() {
   leaveCheck = null;
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
-  const pages = { dashboard: dashboard, activity: activity, policy: policyPage, status: statusPage };
+  const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
+    policy: policyPage, status: statusPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
-    a.classList.toggle('active', a.dataset.page === (pages[page] ? page : 'dashboard'));
+    a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
   });
   fn(document.getElementById('main'));
 }
@@ -183,7 +194,7 @@ function bars(items, fmt, nameFmt, link) {
 function sizeBars(root) { root.querySelectorAll('.fill[data-w]').forEach(function (el) { el.style.width = el.dataset.w + '%'; }); }
 function linkDevices(root) {
   root.querySelectorAll('[data-device]').forEach(function (b) {
-    b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(b.dataset.device); });
+    b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
   });
   root.querySelectorAll('[data-site]').forEach(function (b) {
     b.addEventListener('click', function () { location.hash = '#/activity?site=' + encodeURIComponent(b.dataset.site); });
@@ -196,8 +207,9 @@ async function dashboard(main) {
     try { s = await api('/api/activity/summary?hours=24'); } catch (e) { return; }
     const recent = s.recent_blocks.length ? '<div class="table-wrap"><table class="fixed"><thead><tr><th class="w-time">Time</th><th class="w-dev">Device</th>' +
       '<th>Site</th></tr></thead><tbody>' + s.recent_blocks.map(function (e) {
-        return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) + '">' +
-          esc(e.client) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '<div class="sub">' + esc(catName(e.category)) + '</div></td></tr>';
+        return '<tr><td>' + esc(when(e.t)) + '</td><td class="site"><button class="link-btn" data-device="' + esc(e.client) +
+          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) +
+          '">' + esc(e.site) + '<div class="sub">' + esc(catName(e.category)) + '</div></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No blocks in the last 24 hours.</p>';
     main.innerHTML = '<div class="page-head"><h1>Dashboard</h1><span class="muted">Last 24 hours</span></div>' +
       '<div class="grid stats">' +
@@ -209,8 +221,8 @@ async function dashboard(main) {
       card('purple', 'tag', 'Blocked by category', bars(s.blocked_categories, num, catName)) +
       card('teal', 'shieldx', 'Most blocked sites', bars(s.blocked_sites, num, null, 'site')) +
       card('blue', 'data', 'Most data by site', bars(s.data_sites, bytes, null, 'site')) +
-      card('green', 'monitor', 'Most data by device', bars(s.data_devices, bytes, null, 'device')) +
-      card('amber', 'activity', 'Busiest devices (lookups)', bars(s.busiest_devices, num, null, 'device')) +
+      card('green', 'monitor', 'Most data by device', bars(s.data_devices, bytes, devLabel, 'device')) +
+      card('amber', 'activity', 'Busiest devices (lookups)', bars(s.busiest_devices, num, devLabel, 'device')) +
       card('red', 'clock', 'Recent blocks', '<div class="card-body flush">' + recent + '</div>') +
       '</div>';
     sizeBars(main);
@@ -225,7 +237,7 @@ async function activity(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = '<div class="page-head"><h1>Activity</h1><span class="muted" id="act-count"></span></div>' +
     '<section class="card accent-blue"><form class="filters" id="act-filters">' +
-    '<input type="search" name="client" placeholder="Device (address)" value="' + esc(q.get('client') || '') + '">' +
+    '<input type="search" name="client" placeholder="Device address" value="' + esc(q.get('client') || '') + '">' +
     '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
     '<select name="action"><option value="">Any result</option><option value="block">Blocked</option>' +
     '<option value="pass">Allowed (lookups)</option><option value="allow">Allowed (connections)</option>' +
@@ -248,8 +260,8 @@ async function activity(main) {
         const what = e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
-        return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) + '">' +
-          esc(e.client) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '</td><td>' +
+        return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
+          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td></tr>';
       }).join('') + '</tbody></table>';
@@ -261,6 +273,150 @@ async function activity(main) {
   form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   await load();
   timer = setInterval(load, 15000);
+}
+
+// ---- devices ----
+function editName(ip, after) {
+  const name = prompt('Name for ' + ip + ' (leave empty to remove the name):', NAMES[ip] || '');
+  if (name === null) return;
+  api('/api/devices/' + encodeURIComponent(ip), { method: 'PUT', body: { name: name } })
+    .then(function () { return loadNames(); }).then(after)
+    .catch(function (e) { alert(e.message); });
+}
+function ago(t) {
+  if (!t) return 'Not seen';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return 'Just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return Math.round(s / 86400) + ' d ago';
+}
+
+async function devicesPage(main) {
+  async function draw() {
+    let list;
+    try { list = await api('/api/devices?hours=168'); } catch (e) { return; }
+    const rows = list.map(function (d) {
+      return '<tr><td>' + (d.name ? devLink(d.ip) : '<a class="unnamed" href="#/device?ip=' + encodeURIComponent(d.ip) +
+        '">Unnamed</a>') +
+        '</td><td class="mono">' + esc(d.ip) + '</td><td>' + esc(d.group || '') + '</td><td>' + esc(ago(d.last)) +
+        '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' + esc(num(d.sites)) + '</td><td class="num">' +
+        (d.blocks ? '<span class="badge b-bad">' + esc(num(d.blocks)) + '</span>' : '0') + '</td><td class="num">' +
+        esc(bytes(d.bytes)) + '</td><td class="num"><button class="icon-btn small" data-name="' + esc(d.ip) +
+        '" title="Name this device">' + icon('pencil') + '</button></td></tr>';
+    }).join('');
+    main.innerHTML = '<div class="page-head"><h1>Devices</h1><span class="muted">Seen in the last 7 days</span></div>' +
+      '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table><thead><tr><th>Name</th>' +
+      '<th>Address</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th><th class="num">Sites</th>' +
+      '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="empty">No devices seen yet.</p>') + '</section>';
+    main.querySelectorAll('[data-name]').forEach(function (b) {
+      b.addEventListener('click', function () { editName(b.dataset.name, draw); });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Devices</h1></div><p class="muted">Loading…</p>';
+  await draw();
+  timer = setInterval(draw, 30000);
+}
+
+function hourChart(d) {
+  const max = Math.max.apply(null, d.hours.map(function (b) { return b.lookups; })) || 1;
+  const step = d.bucket_secs;
+  const fmt = function (t) {
+    const x = new Date(t * 1000);
+    return step >= 86400 ? x.toLocaleDateString([], { month: 'short', day: 'numeric' })
+      : step >= 3600 * 6 ? x.toLocaleDateString([], { weekday: 'short' }) + ' ' + x.toLocaleTimeString([], { hour: 'numeric' })
+      : x.toLocaleTimeString([], { hour: 'numeric' });
+  };
+  const every = Math.max(1, Math.round(d.hours.length / 8));
+  const bars = d.hours.map(function (b, i) {
+    const allowed = b.lookups - b.blocks;
+    const tip = fmt(b.t) + ': ' + num(b.lookups) + ' lookups' + (b.blocks ? ', ' + num(b.blocks) + ' blocked' : '');
+    return '<div class="hbar" title="' + esc(tip) + '"><div class="hstack" data-h="' + (100 * b.lookups / max).toFixed(1) + '">' +
+      (allowed > 0 ? '<div class="seg-ok" data-f="' + allowed + '"></div>' : '') +
+      (b.blocks ? '<div class="seg-bad" data-f="' + b.blocks + '"></div>' : '') + '</div>' +
+      '<span class="hlabel">' + (i % every === 0 ? esc(fmt(b.t)) : '') + '</span></div>';
+  }).join('');
+  return '<div class="card-body"><div class="legend"><span><i class="key ok"></i>Allowed lookups</span>' +
+    '<span><i class="key bad"></i>Blocked</span></div><div class="hchart">' + bars + '</div></div>';
+}
+function sizeChart(root) {
+  root.querySelectorAll('.hstack[data-h]').forEach(function (el) {
+    el.style.height = el.dataset.h + '%';
+    el.querySelectorAll('[data-f]').forEach(function (s) { s.style.flexGrow = s.dataset.f; });
+  });
+}
+
+function timelineHtml(all, shown) {
+  if (!all.length) return '<p class="empty">No activity in this time range.</p>';
+  const visits = all.slice(0, shown);
+  let day = '', out = '<ol class="timeline">';
+  const t2 = function (t) { return new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+  visits.forEach(function (v) {
+    const dd = new Date(v.start * 1000).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    if (dd !== day) { day = dd; out += '<li class="tl-day">' + esc(dd) + '</li>'; }
+    const len = v.end - v.start;
+    const span = len >= 60 ? t2(v.start) + ' – ' + t2(v.end) : t2(v.start);
+    const others = v.hosts.filter(function (h) { return h !== v.site; });
+    const bits = [];
+    if (len >= 60) bits.push(duration(len));
+    if (v.bytes) bits.push(bytes(v.bytes));
+    if (v.lookups) bits.push(num(v.lookups) + (v.lookups === 1 ? ' lookup' : ' lookups'));
+    out += '<li class="tl-item' + (v.blocked ? ' blocked' : '') + '"><span class="tl-time">' + esc(span) + '</span>' +
+      '<span class="tl-dot"></span><div class="tl-body"><div class="tl-site"><a href="#/activity?site=' +
+      encodeURIComponent(v.site) + '">' + esc(v.site) + '</a>' +
+      (v.blocked ? ' <span class="badge b-bad">Blocked' + (v.category ? ' · ' + esc(catName(v.category)) : '') + '</span>' : '') +
+      (v.actions.indexOf('safesearch') >= 0 ? ' <span class="badge b-info">SafeSearch</span>' : '') +
+      '</div>' + (others.length ? '<div class="tl-hosts">' + esc(others.join(', ')) + '</div>' : '') +
+      '<div class="tl-meta">' + esc(bits.join(' · ')) + '</div></div></li>';
+  });
+  return out + '</ol>' + (all.length > shown ? '<button type="button" class="btn btn-quiet" id="more">Show more (' +
+    num(all.length - shown) + ' earlier)</button>' : '');
+}
+
+async function devicePage(main) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const ip = q.get('ip') || '';
+  let hours = Number(q.get('hours')) || 24, shown = 60;
+  async function draw() {
+    let d;
+    try { d = await api('/api/devices/' + encodeURIComponent(ip) + '?hours=' + hours); } catch (e) {
+      main.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return;
+    }
+    const range = '<div class="seg text" id="range">' + [[24, '24 hours'], [168, '7 days'], [720, '30 days']].map(function (r) {
+      return '<button type="button" data-h="' + r[0] + '"' + (r[0] === hours ? ' class="on"' : '') + '>' + r[1] + '</button>';
+    }).join('') + '</div>';
+    main.innerHTML = '<a class="back" href="#/devices">' + icon('back') + 'Devices</a>' +
+      '<div class="page-head"><div class="dev-title"><h1>' + esc(d.name || d.ip) + '</h1>' +
+      '<button class="icon-btn" id="rename" title="Name this device">' + icon('pencil') + '</button>' +
+      '<span class="muted">' + (d.name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
+      'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
+      '<div class="grid stats">' +
+      statCard('blue', 'globe', num(d.lookups), 'Lookups') +
+      statCard('teal', 'list', num(d.sites), 'Sites') +
+      statCard('amber', 'data', bytes(d.bytes_up + d.bytes_down), 'Data (HTTPS)') +
+      statCard('red', 'shieldx', num(d.blocks), 'Blocked') + '</div>' +
+      '<div class="grid one">' + card('blue', 'activity', d.bucket_secs >= 86400 ? 'Activity by day' :
+        d.bucket_secs > 3600 ? 'Activity by 6 hours' : 'Activity by hour', hourChart(d)) + '</div>' +
+      '<div class="grid two">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
+      card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div>' +
+      card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
+        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''));
+    sizeBars(main); sizeChart(main);
+    main.querySelectorAll('[data-site]').forEach(function (b) {
+      b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
+        '&site=' + encodeURIComponent(b.dataset.site); });
+    });
+    main.querySelectorAll('#range button').forEach(function (b) {
+      b.addEventListener('click', function () { hours = Number(b.dataset.h); shown = 60; draw(); });
+    });
+    const more = document.getElementById('more');
+    if (more) more.addEventListener('click', function () { shown += 100; draw(); });
+    document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
+  }
+  main.innerHTML = '<p class="muted">Loading…</p>';
+  await draw();
+  timer = setInterval(draw, 30000);
 }
 
 // ---- policy ----
