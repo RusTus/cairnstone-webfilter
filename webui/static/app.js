@@ -109,7 +109,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -851,6 +851,171 @@ async function idsPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>';
   await draw();
   timer = setInterval(draw, 20000);
+}
+
+// ---- assistant: questions in plain language, answered from this box's own lookups ----
+const ASSIST = { turns: [], pending: null, models: null };
+function assistFormat(t) {
+  // plain text from the model: paragraphs, "- " lists, **bold**; everything escaped first
+  const inline = function (x) { return esc(x).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>'); };
+  return String(t || '').split(/\n{2,}/).map(function (para) {
+    const lines = para.split('\n');
+    if (lines.every(function (l) { return /^\s*([-*•]|\d+[.)])\s+/.test(l); })) {
+      const ol = /^\s*\d/.test(lines[0]);
+      return (ol ? '<ol>' : '<ul>') + lines.map(function (l) {
+        return '<li>' + inline(l.replace(/^\s*([-*•]|\d+[.)])\s+/, '')) + '</li>';
+      }).join('') + (ol ? '</ol>' : '</ul>');
+    }
+    return '<p>' + lines.map(inline).join('<br>') + '</p>';
+  }).join('');
+}
+function assistSteps(steps) {
+  if (!steps || !steps.length) return '';
+  return '<details class="as-steps"' + '><summary>' + icon('search') + 'Looked up ' + esc(steps.length) +
+    (steps.length === 1 ? ' thing' : ' things') + '</summary><ol>' + steps.map(function (st) {
+      const args = Object.keys(st.input || {}).filter(function (k) { return st.input[k] !== '' && st.input[k] !== 0; })
+        .map(function (k) { return k + ' ' + st.input[k]; }).join(', ');
+      const what = '<b>' + esc(st.label) + '</b>' + (args ? ' <span class="muted">(' + esc(args) + ')</span>' : '');
+      return '<li>' + (st.link ? '<a href="' + esc(st.link) + '">' + what + '</a>' : what) +
+        (st.rows != null ? ' <span class="muted small">· ' + esc(num(st.rows)) + ' rows</span>' : '') +
+        (st.error ? ' <span class="err-text small">· ' + esc(st.error) + '</span>' : '') + '</li>';
+    }).join('') + '</ol></details>';
+}
+function assistTurn(t) {
+  const j = t.job || {};
+  const running = j.status === 'running';
+  const body = running ? '<div class="as-working"><span class="spinner"></span>' + (j.steps && j.steps.length
+    ? 'Looking up: ' + esc(j.steps[j.steps.length - 1].label) + '…' : 'Thinking…') + '</div>'
+    : (j.answer ? '<div class="as-answer">' + assistFormat(j.answer) + '</div>' : '') +
+      (j.error ? '<p class="form-error">' + esc(j.error) + '</p>' : '');
+  const foot = running ? '' : '<div class="as-foot muted small">' + (j.hidden ? icon('lock') + 'Names and addresses hidden · ' : '') +
+    esc(num((j.usage || {}).input || 0)) + ' in / ' + esc(num((j.usage || {}).output || 0)) + ' out tokens' + '</div>';
+  return '<div class="as-turn"><div class="as-q">' + icon('user') + '<span>' + esc(t.q) + '</span></div><div class="as-a">' +
+    body + assistSteps(j.steps) + foot + '</div></div>';
+}
+async function assistantPage(main) {
+  let s;
+  const EXAMPLES = ['Which devices used the most data today, and on what?', 'What was blocked in the last hour, and on which devices?',
+    'Has anything unusual happened on the network this week?'];
+  async function load() {
+    try { s = await api('/api/assistant'); } catch (e) { return; }
+    draw();
+  }
+  function settingsCard() {
+    const models = ASSIST.models;
+    const opts = (models || (s.model ? [{ id: s.model, name: s.model }] : [])).map(function (m) {
+      return '<option value="' + esc(m.id) + '"' + (m.id === s.model ? ' selected' : '') + '>' + esc(m.name) +
+        (m.name !== m.id ? ' (' + esc(m.id) + ')' : '') + '</option>';
+    }).join('');
+    return card('blue', 'sliders', 'Settings', '<div class="card-body form-grid">' +
+      (s.installed ? '' : '<p class="form-error">The client library is not installed on this box. Run the installer again ' +
+        '(it needs to reach the Python package index once).</p>') +
+      '<label>API key<input type="password" id="as-key" autocomplete="off" spellcheck="false" placeholder="' +
+      esc(s.has_key ? 'Saved key ' + s.key_hint + ' (type to replace)' : 'Paste the organisation\'s API key') + '"></label>' +
+      '<p class="hint">An API key from the Anthropic Console, paid per use. It is not the same as a chat subscription. ' +
+      'It stays on this box.</p>' +
+      '<label>Model<div class="link-row"><select id="as-model">' + (opts || '<option value="">Load the list first</option>') +
+      '</select><button type="button" class="btn ghost" id="as-load">' + icon('refresh') + 'Load models</button></div></label>' +
+      '<p class="hint">The models this key may use, as the API lists them.</p>' +
+      '<label>Effort<select id="as-effort">' + [['', 'Model default'], ['low', 'Low (fastest, cheapest)'],
+        ['medium', 'Medium'], ['high', 'High (most careful)']].map(function (x) {
+        return '<option value="' + x[0] + '"' + (s.effort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="switch-row"><span><b>Hide names and addresses</b><small class="muted">User names, device names and local ' +
+      'addresses are replaced with placeholders before anything is sent, and put back in the answer here.</small></span>' +
+      '<input type="checkbox" class="switch" id="as-mask"' + (s.mask ? ' checked' : '') + '></label>' +
+      '<div class="btn-row"><button type="button" class="btn" id="as-save">' + icon('check') + (s.enabled ? 'Save' : 'Save and turn on') +
+      '</button>' + (s.enabled ? '<button type="button" class="btn ghost" id="as-off">Turn off</button>' : '') +
+      (s.has_key ? '<button type="button" class="btn ghost" id="as-forget">Remove the key</button>' : '') + '</div>' +
+      '<p class="form-error" id="as-err" hidden></p></div>', null, 'assistant');
+  }
+  function draw() {
+    const root = document.getElementById('as-root');
+    if (!root) return;
+    const about = '<p>Ask about your network in plain language. The answer comes from lookups on this box (activity, ' +
+      'devices, reports, users, policy, intrusion alerts), and each lookup is listed with a link to the same view here.</p>' +
+      '<p class="muted">Only the results of those lookups are sent to the model, never the logs themselves. The assistant ' +
+      'can only read: it cannot change anything.</p>';
+    if (!s.enabled) {
+      root.innerHTML = '<div class="grid two">' + card('purple', 'message', 'Assistant', '<div class="card-body">' + about +
+        '<p class="muted">Off. To turn it on, add the organisation\'s API key and choose a model.</p></div>') + settingsCard() + '</div>';
+    } else {
+      const turns = ASSIST.turns.map(assistTurn).join('');
+      const busy = ASSIST.pending != null;
+      root.innerHTML = '<div class="grid as-grid">' + card('purple', 'message', 'Ask', '<div class="card-body">' +
+        (turns ? '<div class="as-thread">' + turns + '</div>' : '<div class="as-empty">' + about + '<div class="as-examples">' +
+          EXAMPLES.map(function (q) { return '<button type="button" class="chip" data-ex="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') +
+          '</div></div>') +
+        '<form id="as-form" class="as-form"><textarea id="as-q" rows="2" maxlength="2000" placeholder="Ask about devices, sites, users, ' +
+        'blocks…"' + (busy ? ' disabled' : '') + '></textarea><div class="btn-row"><button type="submit" class="btn" id="as-ask"' +
+        (busy ? ' disabled' : '') + '>' + icon('send') + 'Ask</button>' + (ASSIST.turns.length && !busy ? '<button type="button" ' +
+        'class="btn ghost" id="as-new">New conversation</button>' : '') + '</div></form></div>',
+        s.model ? '<span class="muted small mono">' + esc(s.model) + '</span>' : '') + '<div class="stack">' + settingsCard() + '</div></div>';
+      const th = root.querySelector('.as-thread');
+      if (th) th.lastElementChild.scrollIntoView({ block: 'nearest' });
+    }
+    wire();
+  }
+  function err(m) { const e = document.getElementById('as-err'); if (e) { e.textContent = m; e.hidden = !m; } }
+  function form() {
+    return { key: document.getElementById('as-key').value.trim(), model: document.getElementById('as-model').value,
+      effort: document.getElementById('as-effort').value, mask: document.getElementById('as-mask').checked };
+  }
+  async function save(enabled, extra) {
+    try { s = await api('/api/assistant', { method: 'PUT', body: Object.assign(form(), { enabled: enabled }, extra || {}) }); draw(); }
+    catch (e) { err(e.message); }
+  }
+  async function ask(q) {
+    q = q.trim();
+    if (!q || ASSIST.pending) return;
+    const history = ASSIST.turns.filter(function (t) { return t.job && t.job.status === 'done' && t.job.answer; }).slice(-6)
+      .map(function (t) { return { q: t.q, a: t.job.answer }; });
+    const turn = { q: q, job: { status: 'running', steps: [] } };
+    ASSIST.turns.push(turn);
+    try {
+      turn.job = await api('/api/assistant/ask', { method: 'POST', body: { question: q, history: history } });
+      ASSIST.pending = turn;
+    } catch (e) { turn.job = { status: 'error', error: e.message, steps: [] }; }
+    draw();
+    poll();
+  }
+  function poll() {
+    stopTimer();
+    if (!ASSIST.pending) return;
+    timer = setInterval(async function () {
+      const t = ASSIST.pending;
+      if (!t) { stopTimer(); return; }
+      try { t.job = await api('/api/assistant/jobs/' + encodeURIComponent(t.job.id)); }
+      catch (e) { t.job = Object.assign({}, t.job, { status: 'error', error: e.message }); }
+      if (t.job.status !== 'running') { ASSIST.pending = null; stopTimer(); }
+      if (document.getElementById('as-root')) draw();
+    }, 1000);
+  }
+  function wire() {
+    const on = function (id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+    on('as-load', 'click', async function () {
+      err('');
+      const b = document.getElementById('as-load');
+      b.disabled = true;
+      try { ASSIST.models = (await api('/api/assistant/models', { method: 'POST', body: { key: document.getElementById('as-key').value.trim() } })).models; }
+      catch (e) { err(e.message); b.disabled = false; return; }
+      const keep = form();
+      draw();
+      document.getElementById('as-key').value = keep.key;
+    });
+    on('as-save', 'click', function () { save(true); });
+    on('as-off', 'click', function () { save(false); });
+    on('as-forget', 'click', function () { if (confirm('Remove the saved API key? The assistant turns off.')) save(false, { forget_key: true }); });
+    on('as-new', 'click', function () { ASSIST.turns = []; draw(); });
+    on('as-form', 'submit', function (ev) { ev.preventDefault(); ask(document.getElementById('as-q').value); });
+    on('as-q', 'keydown', function (ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); ask(ev.target.value); }
+    });
+    document.querySelectorAll('[data-ex]').forEach(function (b) { b.addEventListener('click', function () { ask(b.dataset.ex); }); });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Assistant' + helpTip('assistant') + '</h1></div><div id="as-root"><p class="muted">Loading…</p></div>';
+  await load();
+  poll();
 }
 
 // ---- sites: one policy on several boxes ----

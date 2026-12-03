@@ -465,3 +465,31 @@ td.nowrap { white-space: nowrap; }
 .ids-table th:nth-child(4) { width: 20%; }
 .ids-table td { overflow-wrap: anywhere; }
 .ids-table td:not(.nowrap) { white-space: normal; }
+
+/* assistant */
+.as-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1100px) { .as-grid { grid-template-columns: 1fr; } }
+.as-thread { display: grid; gap: 18px; margin-bottom: 16px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+.as-turn { display: grid; gap: 8px; }
+.as-q { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+.as-q svg { width: 16px; height: 16px; margin-top: 2px; color: var(--muted); flex: none; }
+.as-a { border-left: 3px solid color-mix(in srgb, var(--purple) 55%, transparent); padding: 2px 0 2px 14px; }
+.as-answer p { margin: 0 0 8px; line-height: 1.55; }
+.as-answer ul, .as-answer ol { margin: 0 0 8px; padding-left: 20px; line-height: 1.55; }
+.as-steps { margin-top: 6px; font-size: 13px; }
+.as-steps summary { cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.as-steps summary svg { width: 13px; height: 13px; }
+.as-steps ol { margin: 6px 0 0; padding-left: 20px; line-height: 1.6; }
+.as-foot { margin-top: 6px; display: flex; align-items: center; gap: 4px; }
+.as-foot svg { width: 12px; height: 12px; }
+.as-working { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.as-empty p { margin: 0 0 10px; }
+.as-examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
+.as-form textarea { width: 100%; resize: vertical; min-height: 56px; font-family: inherit; font-size: 14px; box-sizing: border-box; }
+.form-grid label.switch-row { display: flex; color: var(--ink); }
+.form-grid label.switch-row b { font-weight: 600; }
+.as-form .btn-row { margin-top: 8px; }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--purple);
+  animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

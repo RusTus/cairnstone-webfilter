@@ -121,6 +121,22 @@ const HELP = {
       'and patterns, not page contents.',
     ],
   },
+  assistant: {
+    title: 'Assistant',
+    short: 'Questions about the network in plain language',
+    body: [
+      'Ask a question the way you would ask a colleague: which devices used the most data, what a device did last night, ' +
+      'why a site is blocked for someone. A hosted model works out which lookups it needs (activity, devices, reports, ' +
+      'signed-in users, policy, intrusion alerts, box status), this box runs them, and the model writes the answer from ' +
+      'the results. Every lookup is listed under the answer with a link to the same view, so you can check it.',
+      'What leaves the box: your question and the results of those lookups, sent over HTTPS to the vendor\'s API with your ' +
+      'organisation\'s own API key. The logs themselves are never sent. With Hide names and addresses on (the default), ' +
+      'user names, device names and local addresses are replaced with placeholders first, and put back in the answer ' +
+      'here. Site names and public addresses are sent as they are. It can only read: it cannot change the policy or ' +
+      'anything else. Each question is written to the admin log with the lookups it used.',
+      'It costs per use, billed by the API to the key\'s account; each answer shows the tokens it used. Off by default.',
+    ],
+  },
   sites: {
     title: 'Sites: one policy on several boxes',
     short: 'Boxes at different sites share one policy, box to box',

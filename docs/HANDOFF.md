@@ -66,6 +66,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 
 1. Owner tries the web UI on the VM.
 2. Owner turns on intrusion detection on the real box and checks memory and alerts.
+   Owner tries the Assistant with the organisation's API key.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
 ## Users from domain controllers
@@ -150,3 +151,25 @@ page has an "Intrusion alerts" wall level. Wall also shows "Intrusion detection"
 Cost: about 540 MB RAM and 30 s to load ~53,600 ET Open rules. Tests: tests/test_ids_config.sh (real Suricata
 reads a pcap with our settings, a test rule fires, the UI reads it; in CI), webui/tests/test_ids.py.
 Not yet tried on a real box with live traffic.
+
+## Assistant (questions in plain language)
+
+webui/wsaweb/assistant.py, Assistant page. Off by default, admin-only, read-only. The organisation's own API key
+(vendor API key, not a chat subscription) in /etc/wsa/assistant.json (0600, never sent back to the browser; the
+page shows the last 4 characters). The model is chosen from the API's model list for that key (no model name in
+code). Effort setting (default medium). Messages API with a loop on the box (not a hosted agent: the plan says only
+the rows a question needs leave the box, and a hosted session would keep history at the vendor): the model gets 9
+read-only lookups (activity summary/search, devices, device, reports, signed-in users, policy, intrusion alerts,
+box status), which call the same functions as the pages; at most 12 lookups and 100 rows per lookup per question.
+Each lookup is listed under the answer with a link to the same page. "Hide names and addresses" (default on): user
+names, device names and local (private) addresses become user-1 / device-1 / addr-1 before sending and are put back
+in the answer and in the lookups the model asks for; site names and public addresses go as they are. Server-side
+refusal fallback is asked for, and dropped for models that reject it. Every question goes to the admin log with its
+lookups and tokens. Note: site names in the logs are attacker-controlled text; the assistant cannot change anything,
+so the worst a crafted name can do is mislead an answer.
+Client library: the vendor's official Python SDK, pinned in webui/requirements-assistant.txt, installed by install.sh
+into /usr/local/lib/wsa/venv (made with --system-site-packages, so Debian's FastAPI etc. are still used);
+wsa-web.service runs that venv's python. Without the library (no network at install) the page says so and the rest
+works. Tests: tests/test_assistant.sh (real SDK in a venv against webui/tests/fake_model_api.py over HTTPS with its
+certificate checked; also checks that no local address, user or device name is sent when hiding is on).
+Not yet tried against the real API (needs the owner's key).

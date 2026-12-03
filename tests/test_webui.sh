@@ -25,7 +25,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_WEB_RESTART="touch $tmp/restarted" \
   WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_RULES="$tmp/suricata.rules" \
   WSA_SYSTEMCTL="$PWD/webui/tests/fake_systemctl.py" FAKE_SYSTEMCTL_STATE="$tmp/systemctl.json" \
-  FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge"
+  FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge" WSA_ASSISTANT_CONF="$tmp/assistant.json"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -46,6 +46,11 @@ check "me" "$(c "$u/api/auth/me")" 200
 check "summary" "$(c "$u/api/activity/summary?hours=24")" 200
 check "events" "$(c "$u/api/activity/events?site=google")" 200
 check "status" "$(c "$u/api/status")" 200
+inst=$(curl -s --noproxy '*' -b "$tmp/jar" "$u/api/assistant" | python3 -c 'import json,sys; print(json.load(sys.stdin)["installed"])')
+check "assistant: says when its library is missing" "$inst" "$(python3 -c 'import importlib.util as u; print(u.find_spec("anthropic") is not None)')"
+check "assistant: cannot be turned on without it" "$(c -X PUT -H 'X-WSA: 1' -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"key":"sk-test-good-key-0123456789","model":"m"}' "$u/api/assistant")" \
+  "$(python3 -c 'import importlib.util as u; print(200 if u.find_spec("anthropic") else 409)')"
 n=$(curl -s --noproxy '*' -b "$tmp/jar" "$u/api/activity/summary?hours=24" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["lookups"] > 0)')
 check "summary counts sample lookups" "$n" True

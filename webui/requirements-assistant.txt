@@ -1,0 +1,3 @@
+# The assistant (webui/wsaweb/assistant.py): the model vendor's official client library, installed by install.sh into
+# the web UI's own Python environment (/usr/local/lib/wsa/venv). Pinned; tests use the same file.
+anthropic==2.16.0

@@ -25,13 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the same packages the box uses
-        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn curl
+        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-venv curl openssl
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
       - name: API smoke test
         run: bash tests/test_webui.sh
       - name: Sites sync (three boxes)
         run: bash tests/test_sync.sh
+      - name: Assistant (client library in a venv, stand-in API)
+        run: bash tests/test_assistant.sh
       - name: Intrusion detection settings with the real Suricata
         run: apt-get install -y -q suricata && bash tests/test_ids_config.sh
   guard:

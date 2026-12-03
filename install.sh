@@ -14,7 +14,7 @@ echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
-  python3 openssl logrotate python3-fastapi python3-uvicorn \
+  python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 
 echo "==> Installing files"
@@ -31,6 +31,12 @@ install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
+# The web UI runs in its own Python environment that still uses Debian's packages; it adds only the assistant's
+# client library (pinned in webui/requirements-assistant.txt). Without it everything works except the assistant.
+[ -x /usr/local/lib/wsa/venv/bin/python3 ] || python3 -m venv --system-site-packages /usr/local/lib/wsa/venv
+/usr/local/lib/wsa/venv/bin/pip install -q --no-cache-dir --disable-pip-version-check \
+  -r "$SRC/webui/requirements-assistant.txt" \
+  || echo "Warning: could not install the assistant's client library (the assistant stays off; the rest works)." >&2
 install -m 644 "$SRC/sense/wsasense.py" /usr/local/lib/wsa/wsasense.py
 install -m 644 "$SRC/systemd/wsa-sense.service" /etc/systemd/system/wsa-sense.service
 install -m 644 "$SRC/sense/wsaidentify.py" /usr/local/lib/wsa/wsaidentify.py

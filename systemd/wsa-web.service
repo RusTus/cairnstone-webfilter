@@ -4,8 +4,9 @@ After=network.target wsa-dns.service
 
 [Service]
 # Runs as root: it signs administrators in through PAM and reads service state.
+# Python: the web UI's own environment (install.sh), Debian's packages plus the assistant's client library.
 WorkingDirectory=/usr/local/lib/wsa/web
-ExecStart=/usr/bin/python3 -I -m uvicorn wsaweb.main:app --app-dir /usr/local/lib/wsa/web \
+ExecStart=/usr/local/lib/wsa/venv/bin/python3 -I -m uvicorn wsaweb.main:app --app-dir /usr/local/lib/wsa/web \
   --host 0.0.0.0 --port 8443 --ssl-certfile /etc/wsa/web.pem --no-server-header \
   --no-access-log
 EnvironmentFile=-/etc/wsa/web.env
