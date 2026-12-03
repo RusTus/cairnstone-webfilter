@@ -392,4 +392,15 @@ whole-word matching; admin watch words in /etc/wsa/searches.json, 0600; /api/sea
 (levels search_*; the words are removed from the feed for viewers who are not signed in; email alerts keep them),
 history.py table searches (Reports: top and worrying), devices.py (device page card, timeline labels).
 Tests: webui/tests/test_searches.py, test_history.py, inspect.rs search_terms.
+
+Apps: dnsfilter/apps.json (our own list from public docs; kinds, names, detect, ports, ranges, protected, breaks) and
+apps.rs (greetings from public specs: BitTorrent BEP 3/5/15/29, SSH RFC 4253, RDP TPKT/X.224, OpenVPN, WireGuard,
+TeamViewer first bytes, Minecraft handshake). Group rules in block_categories: "app:<id>" (names + greeting) and
+"app:<id>:ports" (rough, opt-in). Protected apps: decide() returns Allow for their names before categories unless the
+group lists the app; flows check ProtectedIps (published ranges + DNS answers for their names, kept 1 h) before any
+app rule. Queue: wsa-dns.nft also queues the first packets of other TCP (not 80/443/853, < 5) and UDP (not 53/123/443,
+< 3); flows.rs udp()/greeting check on the first payload; logs carry "app" and "how" (name/greeting/port). Warn mode:
+program connections are blocked (no page). Local protect/unprotect: /etc/wsa/apps.json (apps_local).
+webui: apps.py (/api/apps, /preview from history.apps_seen, PUT /protected), Policy page Apps card + preview panel.
+Tests: apps.rs and flows.rs unit tests, tests/e2e_dns.sh (BitTorrent greeting on port 2222 reset), webui/tests/test_apps.py.
 Next: ask the owner.

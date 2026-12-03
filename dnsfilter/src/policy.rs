@@ -54,6 +54,11 @@ pub struct Config {
     /// HTTPS inspection settings (JSON, written by the web interface; see inspect.rs).
     #[serde(default = "d_inspect")]
     pub inspect_file: PathBuf,
+    /// The app list (apps.rs) and the admin's changes to which apps are protected (web UI).
+    #[serde(default = "d_apps")]
+    pub apps_file: PathBuf,
+    #[serde(default = "d_apps_local")]
+    pub apps_local: PathBuf,
     /// The bridge port facing the users. Only connections started from this side are checked.
     /// Default: the `lan=` port in /etc/wsa/bridge (written by wsa-bridge).
     pub lan_port: Option<String>,
@@ -180,6 +185,12 @@ fn d_proxy() -> PathBuf {
 fn d_inspect() -> PathBuf {
     crate::inspect::CONF.into()
 }
+fn d_apps() -> PathBuf {
+    PathBuf::from("/usr/local/lib/wsa/apps.json")
+}
+fn d_apps_local() -> PathBuf {
+    PathBuf::from("/etc/wsa/apps.json")
+}
 fn d_true() -> bool {
     true
 }
@@ -216,6 +227,10 @@ pub struct Policy {
     pub passes: Passes,
     /// Address -> group name (from AD groups); wins over subnets. Kept across reloads.
     pub assign: Assign,
+    /// Apps by site name, greeting and port (apps.rs).
+    pub apps: crate::apps::Apps,
+    /// Addresses protected apps' names resolved to. Kept across reloads.
+    pub protected_ips: crate::apps::ProtectedIps,
 }
 
 #[derive(Clone, Default)]
@@ -424,6 +439,16 @@ impl Config {
             .collect();
         let mut doh = DomainLists::default();
         DOH_SERVERS.iter().for_each(|d| doh.add_domain("doh", d));
+        let apps = match crate::apps::Apps::load(&self.apps_file, &self.apps_local) {
+            Ok(a) => {
+                warn(format!("apps: {} known", a.count));
+                a
+            }
+            Err(e) => {
+                warn(format!("apps: not loaded ({e}); app rules are off"));
+                crate::apps::Apps::default()
+            }
+        };
         Policy {
             groups,
             lists,
@@ -436,6 +461,8 @@ impl Config {
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
             assign: Assign::default(),
+            apps,
+            protected_ips: crate::apps::ProtectedIps::default(),
         }
     }
 }
@@ -554,6 +581,22 @@ impl Policy {
                 verdict = Some(("block", "doh".into()));
             }
         }
+        if verdict.is_none()
+            && let Some((entry, app)) = self.apps.by_name_entry(&name)
+        {
+            let key = format!("app:{app}");
+            let blocked = g.block.contains(&key);
+            let protected = self.apps.is_protected(app);
+            steps.push(
+                json!({"step": "app", "entry": entry, "app": app, "protected": protected,
+                "result": if blocked || protected { "stop" } else { "pass" }}),
+            );
+            if blocked {
+                verdict = Some(("block", key));
+            } else if protected {
+                verdict = Some(("allow", String::new()));
+            }
+        }
         if verdict.is_none() {
             let hit = self.lists.lookup_entry(&name);
             let blocked = hit.as_ref().is_some_and(|e| g.block.contains(e.1));
@@ -624,6 +667,16 @@ impl Policy {
             return Verdict::Block {
                 category: "doh".into(),
             };
+        }
+        // apps: a blocked app's names; a protected app's names are never caught by a category list
+        if let Some(app) = self.apps.by_name(name) {
+            let key = format!("app:{app}");
+            if group.block.contains(&key) {
+                return Verdict::Block { category: key };
+            }
+            if self.apps.is_protected(app) {
+                return Verdict::Allow;
+            }
         }
         match self.lists.lookup(name) {
             Some(cat) if group.block.contains(cat) => Verdict::Block {

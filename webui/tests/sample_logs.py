@@ -60,6 +60,18 @@ def main() -> None:
         flows.append({"t": now - 300 - i * 1700, "client": c, "server": "203.0.113.5", "port": 443, "proto": "https",
                       "sni": site, "path": "/search", "group": "Everyone", "action": "allow", "category": None,
                       "search": q, "engine": site.split(".")[-2]})
+    # apps: BitTorrent recognised by its greeting (and one connection by port only), Teams by site name
+    for i in range(12):
+        c = "192.0.2.30" if i % 3 else "192.0.2.44"
+        flows.append({"t": now - 600 - i * 900, "client": c, "server": "198.51.100.77", "port": 6881 + i % 4,
+                      "proto": "tcp", "group": "Everyone", "action": "allow", "category": None,
+                      "app": "bittorrent", "how": "greeting"})
+    flows.append({"t": now - 700, "client": "192.0.2.51", "server": "198.51.100.78", "port": 6889, "proto": "udp",
+                  "group": "Everyone", "action": "allow", "category": None, "app": "bittorrent", "how": "port"})
+    for i in range(5):
+        flows.append({"t": now - 800 - i * 600, "client": "192.0.2.30", "server": "52.112.0.10", "port": 443,
+                      "proto": "tls", "sni": "teams.microsoft.com", "alpn": ["h2"], "ech": False, "group": "Everyone",
+                      "action": "allow", "category": None, "app": "teams", "how": "name"})
     for name, rows in (("dns.jsonl", dns), ("flows.jsonl", flows)):
         rows.sort(key=lambda r: r["t"])
         with open(os.path.join(out, name), "w") as f:

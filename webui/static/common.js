@@ -49,6 +49,7 @@ const ICONS = {
   archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+  apps: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
 };
 function icon(name) {
@@ -106,7 +107,15 @@ const CATEGORY_NAMES = {
   filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat',
   quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin', banking: 'Banking',
 };
-function catName(c) { return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other'); }
+// app names (Policy, Apps), filled once signed in: "app:steam" -> "Steam (app)"
+let APP_NAMES = {};
+function catName(c) {
+  if (c && String(c).indexOf('app:') === 0) {
+    const rest = String(c).slice(4), ports = /:ports$/.test(rest), id = ports ? rest.slice(0, -6) : rest;
+    return (APP_NAMES[id] || id) + (ports ? ' (by port)' : ' (app)');
+  }
+  return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other');
+}
 function ago(t) {
   if (!t) return 'Not seen';
   const s = Math.max(0, Date.now() / 1000 - t);

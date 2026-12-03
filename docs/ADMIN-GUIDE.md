@@ -108,6 +108,30 @@ Per group: categories to block, Always allow and
 Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
 the top (Audit only / Warn / Block) applies to the whole box.
 
+**Apps** (the card under the others): programs and services the filter recognises, about 40 of them, grouped by
+kind (file sharing, remote access, VPNs, games, messaging, video and social, work). Ticking one for a group stops:
+
+- its **websites**, by site name (in DNS and in the HTTPS/QUIC handshake), and
+- the **connections the program makes itself**, recognised by how it starts talking (its protocol greeting):
+  BitTorrent, SSH, Remote Desktop, OpenVPN, WireGuard, TeamViewer, Minecraft. Not by port, so another program on the
+  same port keeps working, and an app moved to an unusual port is still caught.
+
+Each app says how it is recognised and what else may stop working when it is blocked. **What would this break?**
+(also opened when you tick an app) shows what the filter saw from that group in the last 7 days: connections, which
+devices, how they were recognised, and which protected apps the same devices use. **Undo** puts it back.
+
+**Also by port (rough)** is off unless you turn it on for an app. It catches the app when nothing else does, but
+also any other program on those ports; the panel shows a red warning and what the port alone matched this week.
+
+**Protected apps** (Teams, Zoom, Webex, Microsoft 365, Google Workspace, Slack, system updates) are checked first:
+no other app rule, port match or category stops them (their published address ranges and the addresses their names
+resolve to). A group can still block a protected app by ticking it, after a confirmation. Change which apps are
+protected with the switch in the panel (admins; /etc/wsa/apps.json).
+
+Modes: in **Audit** app connections show as "Would block" in Activity. In **Warn** an app's websites show the
+warning page; a program's own connections have no page to show, so they are blocked. Try new app blocks in Audit
+first.
+
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 

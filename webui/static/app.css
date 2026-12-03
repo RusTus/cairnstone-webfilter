@@ -279,6 +279,28 @@ td .sub { color: var(--muted); font-size: 12px; }
 .tile-box svg.i { width: 13px; height: 13px; stroke-width: 3; vertical-align: 0; }
 .tile-text { display: grid; gap: 1px; min-width: 0; }
 .tile-text small { font-size: 12px; line-height: 1.35; }
+/* Policy page, Apps */
+.apps-grid { margin-top: 18px; }
+.app-intro { margin: 0 0 14px; }
+.app-tiles { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.app-tile { flex-direction: column; gap: 6px; cursor: default; }
+.app-tile.on { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--card)); }
+.app-tile.on .tile-box { background: var(--amber); border-color: var(--amber); }
+.app-main { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; color: var(--text); }
+.app-extra { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding-left: 28px; font-size: 12.5px; }
+.app-extra input { position: static; opacity: 1; width: auto; height: auto; }
+.app-extra .check-row.muted { color: var(--muted) !important; }
+.app-how { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 2px; }
+.app-how span { padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.app-how s { opacity: .7; }
+.prot-badge { font-size: 11px; margin-left: 4px; vertical-align: 1px; }
+.prot-badge svg.i { width: 11px; height: 11px; }
+.pv-top { list-style: none; margin: 8px 0 0; padding: 0; }
+.pv-top li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+.why-panel .notice { display: flex; gap: 8px; align-items: flex-start; }
+.why-panel .notice svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.why-panel .notice.pv-ports { border-color: var(--red); background: color-mix(in srgb, var(--red) var(--tint), var(--card)); }
+#apppv .switch-row { margin-top: 14px; border-top: 1px solid var(--line); }
 .switches { display: grid; gap: 2px; padding-top: 6px; padding-bottom: 6px; }
 .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0;
   cursor: pointer; }
@@ -606,7 +628,7 @@ a.btn.ghost:hover { color: var(--link); }
 .warn-text svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 
 /* "Why?" panel: every step the filter takes */
-#why, #watch { position: fixed; inset: 0; z-index: 50; }
+#why, #watch, #apppv { position: fixed; inset: 0; z-index: 50; }
 #why[hidden] { display: none; }
 .why-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
 .why-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;

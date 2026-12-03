@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS searches (
 CREATE INDEX IF NOT EXISTS searches_t ON searches (t);
 CREATE INDEX IF NOT EXISTS searches_client ON searches (client, t);
 CREATE INDEX IF NOT EXISTS searches_user ON searches (user, t);
+CREATE TABLE IF NOT EXISTS apps_seen (
+  hour INTEGER NOT NULL, client TEXT NOT NULL, grp TEXT NOT NULL DEFAULT '', app TEXT NOT NULL, how TEXT NOT NULL,
+  conns INTEGER NOT NULL DEFAULT 0, blocks INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (hour, client, grp, app, how)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS apps_seen_app ON apps_seen (app, hour);
 """
 
 
@@ -117,7 +123,12 @@ class Ingest:
         binds = users.bindings()
         rows: dict[tuple, list] = {}
         found = []
+        seen: dict[tuple, list] = {}
         for e in events:
+            if e.app and e.kind in ("dns", "conn"):
+                a = seen.setdefault((e.t - e.t % 3600, e.client, e.group or "", e.app, e.how or "name"), [0, 0])
+                a[0] += 1
+                a[1] += e.action in BLOCKED
             if e.search:
                 found.append((e.t, e.client, _user_then(binds.get(e.client), e.t), e.site, e.search,
                               searches.concern(e.search) or ""))
@@ -147,6 +158,10 @@ class Ingest:
                 "bytes = bytes + excluded.bytes",
                 [(*k, *v) for k, v in rows.items()])
             db.executemany("INSERT INTO searches (t, client, user, site, term, concern) VALUES (?,?,?,?,?,?)", found)
+            db.executemany(
+                "INSERT INTO apps_seen (hour, client, grp, app, how, conns, blocks) VALUES (?,?,?,?,?,?,?) "
+                "ON CONFLICT (hour, client, grp, app, how) DO UPDATE SET conns = conns + excluded.conns, "
+                "blocks = blocks + excluded.blocks", [(*k, *v) for k, v in seen.items()])
             for t in self.tails:
                 if t.inode not in (None, -1):
                     db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", ("pos:" + t.kind, f"{t.inode}:{t.pos}"))
@@ -154,6 +169,7 @@ class Ingest:
             if int(_meta(db, "pruned", "0")) < now - 86400:
                 db.execute("DELETE FROM hourly WHERE hour < ?", (now - keep_days(db) * 86400,))
                 db.execute("DELETE FROM searches WHERE t < ?", (now - keep_days(db) * 86400,))
+                db.execute("DELETE FROM apps_seen WHERE hour < ?", (now - keep_days(db) * 86400,))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('pruned', ?)", (str(now),))
         return len(events)
 

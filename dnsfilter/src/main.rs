@@ -8,6 +8,7 @@
 //!   handshake is checked against the same policy; blocked connections are dropped and the client gets a
 //!   TCP reset. Every connection is logged. Together: the raw material of the activity timeline.
 
+mod apps;
 mod conntrack;
 mod divert;
 mod dnsrw;
@@ -361,6 +362,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                     if let Ok(mut w) = policy.write() {
                         p.passes = w.passes.clone(); // Continue choices survive a reload
                         p.assign = w.assign.clone();
+                        p.protected_ips = w.protected_ips.clone();
                         *w = p;
                     }
                     lan = lan_ifindex(&c);
@@ -452,6 +454,13 @@ fn handle(
     let p = policy.read().ok()?;
     let s = safe.read().ok()?;
     let out = dnsrw::process(udp.payload, udp.dst, &p, &s)?;
+    let app = p.apps.by_name(&out.qname);
+    // addresses of protected apps (Teams, Zoom...): never stopped by another app's greeting or port rule
+    if let Some(a) = app.filter(|a| p.apps.is_protected(a)) {
+        for ip in out.answers.iter().filter_map(|x| x.parse::<IpAddr>().ok()) {
+            p.protected_ips.add(ip, a);
+        }
+    }
     if let Some(log) = log {
         let (action, category) = match &out.action {
             Action::Pass => ("pass", None),
@@ -466,7 +475,7 @@ fn handle(
         let line = serde_json::json!({
             "t": now_secs(), "client": udp.dst.to_string(), "server": udp.src.to_string(),
             "group": out.group, "name": out.qname, "type": out.qtype,
-            "action": action, "category": category, "answers": out.answers,
+            "action": action, "category": category, "answers": out.answers, "app": app,
         });
         let _ = writeln!(log, "{line}");
     }
@@ -520,7 +529,11 @@ fn handle_flow(
         let (d, e) = flows.tcp(&seg, &p, now);
         (d, e, Some(seg))
     } else if let Some(udp) = packet::parse(pkt) {
-        let (d, e) = flows.quic(&udp, &p, now);
+        let (d, e) = if udp.dst_port == 443 {
+            flows.quic(&udp, &p, now)
+        } else {
+            flows.udp(&udp, &p, now)
+        };
         (d, e, None)
     } else {
         return false;
@@ -529,7 +542,7 @@ fn handle_flow(
         let line = serde_json::json!({
             "t": now_secs(), "client": e.client.to_string(), "server": e.server.to_string(),
             "port": e.port, "proto": e.proto, "sni": e.sni, "alpn": e.alpn, "ech": e.ech,
-            "group": e.group, "action": e.action, "category": e.category,
+            "group": e.group, "action": e.action, "category": e.category, "app": e.app, "how": e.how,
         });
         let _ = writeln!(log, "{line}");
     }

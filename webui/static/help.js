@@ -645,6 +645,24 @@ const HELP = {
       'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
     ],
   },
+  apps: {
+    title: 'Apps',
+    short: 'Programs and services this group cannot use',
+    body: [
+      'Blocking an app stops its websites (by site name, in DNS and in the HTTPS handshake) and the connections the ' +
+      'program makes itself, recognised by the first bytes it sends (its protocol greeting): BitTorrent, SSH, remote ' +
+      'desktop, OpenVPN, WireGuard and others. Not by port, so other programs on the same port keep working.',
+      'Also by port (rough): for apps that hide their greeting, you can add a match by port. It catches the app when ' +
+      'nothing else does, but also any other program using those ports. Turn it on only after checking ' +
+      '"What would this break?".',
+      'Protected apps (Teams, Zoom, Microsoft 365, Google Workspace, updates...) are checked first: no other app rule, ' +
+      'port match or category stops them. You can protect more apps from "What would this break?".',
+      'Modes: in Audit, app connections show as "Would block". In Warn, the app\'s websites show the warning page; a ' +
+      'program\'s own connections have no page to show, so they are blocked. In Block, both are stopped.',
+      '"What would this break?" shows what the filter saw from this group in the last 7 days: how many connections and ' +
+      'devices, how they were recognised, and which protected apps those devices also use.',
+    ],
+  },
   enforce: {
     title: 'Mode: audit, warn or block',
     short: 'The main switch for the whole policy',

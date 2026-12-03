@@ -82,6 +82,7 @@ install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
 install -m 755 "$SRC/tools/wsa-system" /usr/local/sbin/wsa-system
 install -m 644 "$SRC/tools/hardware-platforms.json" /usr/local/lib/wsa/hardware-platforms.json
+install -m 644 "$SRC/dnsfilter/apps.json" /usr/local/lib/wsa/apps.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback

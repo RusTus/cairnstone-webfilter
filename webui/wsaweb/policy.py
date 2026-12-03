@@ -298,6 +298,8 @@ def save_policy(body: Save, user: str = Depends(current_user)):
             raise HTTPException(409, "The settings were changed somewhere else meanwhile. Reload the page and try again.")
         cats = {c["category"] for c in _categories(cfg)}
         cats |= {c for g in cfg.get("group", []) for c in g.get("block_categories", [])}
+        from . import apps
+        cats |= apps.rule_keys()
         groups = [_clean(g, cats) for g in body.groups]
         names = [g["name"].lower() for g in groups]
         if len(set(names)) != len(names):

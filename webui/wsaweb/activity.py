@@ -39,6 +39,8 @@ class Event:
     bytes_down: int = 0
     secs: int = 0
     search: str | None = None  # what was searched for (inspected HTTPS, search engines' result pages)
+    app: str | None = None  # the app recognised (apps.json id)
+    how: str | None = None  # how: "name" (site name), "greeting" (protocol), "port" (rough)
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
@@ -48,8 +50,10 @@ def parse_line(kind: str, line: str) -> Event | None:
     try:
         d = json.loads(line)
         if kind == "dns":
+            app = d.get("app")
             return Event(int(d["t"]), "dns", d["client"], d["name"], d["action"], d.get("category"),
-                         d.get("group"), d.get("server"), d.get("type"))
+                         d.get("group"), d.get("server"), d.get("type"),
+                         app=app if isinstance(app, str) else None, how="name" if isinstance(app, str) else None)
         site = d.get("sni") or d.get("server") or "?"
         if d.get("action") == "end":
             return Event(int(d["t"]), "end", d["client"], site, "end", None, d.get("group"),
@@ -58,7 +62,9 @@ def parse_line(kind: str, line: str) -> Event | None:
         q = d.get("search")
         return Event(int(d["t"]), "conn", d["client"], site, d["action"], d.get("category"),
                      d.get("group"), d.get("server"), d.get("proto"),
-                     search=q[:200] if isinstance(q, str) and q.strip() else None)
+                     search=q[:200] if isinstance(q, str) and q.strip() else None,
+                     app=d.get("app") if isinstance(d.get("app"), str) else None,
+                     how=d.get("how") if isinstance(d.get("how"), str) else None)
     except (ValueError, KeyError, TypeError):
         return None
 

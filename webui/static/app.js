@@ -16,6 +16,10 @@ let NAMES = {}, AUTO = {};  // device address -> name given by an admin / name t
 function devLabel(ip) { return NAMES[ip] || AUTO[ip] || ip; }
 async function loadNames() {
   try { const r = await api('/api/devices/names'); NAMES = r.names; AUTO = r.auto; } catch (e) { /* keep old */ }
+  try {
+    const a = await api('/api/apps');
+    APP_NAMES = {}; a.apps.forEach(function (x) { APP_NAMES[x.id] = x.name; });
+  } catch (e) { /* keep old */ }
 }
 function devLink(ip) {
   return '<a href="#/device?ip=' + encodeURIComponent(ip) + '" title="' + esc(ip) + '">' + esc(devLabel(ip)) + '</a>';
@@ -990,6 +994,13 @@ function whyHtml(d, then) {
           ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.')
           : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.'));
       }
+    } else if (st.step === 'app') {
+      const nm = esc(APP_NAMES[st.app] || st.app);
+      out.push(st.result === 'stop'
+        ? (st.protected && !/^app:/.test(d.category || '')
+          ? whyStep('ok', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + ', a protected app: category lists do not block it.')
+          : whyStep('stop', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + '. ' + grp + ' blocks this app: blocked.'))
+        : whyStep('pass', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + '; ' + grp + ' does not block it.'));
     } else if (st.step === 'warn') {
       out.push(whyStep(st.hard ? 'stop' : 'info', 'Warn mode', st.hard ? 'Security categories are always blocked, also in warn mode.'
         : st.continued ? 'They chose Continue on the warning page, so it is let through for a while.'
@@ -1356,6 +1367,8 @@ async function policyPage(main) {
     devs.forEach(function (d) { if (d.user) SEEN_USERS[d.ip] = d.user; });
     devs.forEach(function (d) { const n = [d.name, d.auto_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
   } catch (e) { SEEN = []; }
+  let A = null;
+  try { A = await api('/api/apps'); } catch (e) { /* the policy page works without it */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
   function isByWho(x) { return (x.ad_groups || []).length > 0 || (x.device_names || []).length > 0; }
@@ -1406,6 +1419,41 @@ async function policyPage(main) {
       esc(CAT_HELP[c.category] || '') + '</small><small class="muted">' +
       (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded - turn it on under Status, Category lists') +
       '</small></span></label>';
+  }
+  function appTile(a, g) {
+    const on = g.block_categories.indexOf('app:' + a.id) >= 0, pon = g.block_categories.indexOf('app:' + a.id + ':ports') >= 0;
+    const how = [];
+    if (a.names.length) how.push('Site names');
+    if (a.detect.length) how.push('Protocol greeting');
+    if (a.ports.length) how.push(pon ? 'Port (rough)' : '<s>Port</s>');
+    return '<div class="app-tile tile' + (on ? ' on' : '') + (a.protected ? ' prot' : '') + '"><label class="app-main">' +
+      '<input type="checkbox" data-app="' + esc(a.id) + '"' + (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') +
+      '</span><span class="tile-text"><b>' + esc(a.name) + (a.protected ? ' <span class="badge b-info prot-badge" title="Protected: ' +
+      'checked first, never stopped by another app\'s rule">' + icon('shield') + 'Protected</span>' : '') + '</b>' +
+      '<small class="app-how">' + how.map(function (h) { return '<span>' + h + '</span>'; }).join('') + '</small>' +
+      (a.breaks ? '<small class="muted">Breaks: ' + esc(a.breaks) + '</small>' : '') + '</span></label>' +
+      '<div class="app-extra">' + (a.ports.length ? '<label class="check-row' + (on ? '' : ' muted') + '"><input type="checkbox" data-app-ports="' +
+        esc(a.id) + '"' + (pon ? ' checked' : '') + (on ? '' : ' disabled') + '> Also by port (rough)</label>' : '') +
+      '<button type="button" class="link-btn" data-app-why="' + esc(a.id) + '">What would this break?</button></div></div>';
+  }
+  function appsBody(g) {
+    if (!A || !A.apps.length) return '<div class="card-body"><p class="muted">The app list is not installed.</p></div>';
+    const kinds = Object.keys(A.kinds);
+    const mode = p.mode === 'audit' ? '<b>Audit mode:</b> nothing is stopped; app connections show as "Would block" in Activity.' :
+      p.mode === 'warn' ? '<b>Warn mode:</b> an app\'s websites show the warning page. A program\'s own connections (BitTorrent, ' +
+        'a game, a VPN) have no page to show, so they are blocked.' : '<b>Block mode:</b> the app\'s websites show the block page ' +
+        'and its own connections are cut.';
+    return '<div class="card-body"><p class="hint app-intro">Blocking an app stops its websites and the connections the program makes itself, ' +
+      'recognised by how it starts talking (its protocol greeting), not by port. ' + mode + ' Protected apps are checked first: ' +
+      'blocking another app never stops them. Try a new block in Audit mode first, and use "What would this break?" before saving.</p>' +
+      kinds.map(function (k) {
+        const list = A.apps.filter(function (a) { return a.kind === k; });
+        return list.length ? '<h3 class="sub-head">' + esc(A.kinds[k]) + '</h3><div class="tiles app-tiles">' +
+          list.map(function (a) { return appTile(a, g); }).join('') + '</div>' : '';
+      }).join('') + '</div>';
+  }
+  function appsOn(g) {
+    return g.block_categories.filter(function (c) { return /^app:[^:]+$/.test(c); }).length;
   }
   function draw() {
     const g = groups[sel];
@@ -1469,7 +1517,8 @@ async function policyPage(main) {
       '<div class="stack">' + card('blue', 'shield', 'Protection', sw, null, 'protection') +
       card('teal', 'users', 'Applies to', who, null, 'groups') + '</div>' +
       '<div class="stack">' + card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
-      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div></div>';
+      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div></div>' +
+      '<div class="grid one apps-grid">' + card('amber', 'apps', 'Apps', appsBody(g), esc(appsOn(g)) + ' blocked', 'apps') + '</div>';
     wire();
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
@@ -1518,6 +1567,35 @@ async function policyPage(main) {
         if (cb.checked) g.block_categories.push(c);
         cb.closest('.tile').classList.toggle('on', cb.checked);
         changed();
+      });
+    });
+    function setRule(key, on) {
+      g.block_categories = g.block_categories.filter(function (x) { return x !== key; });
+      if (on) g.block_categories.push(key);
+    }
+    main.querySelectorAll('[data-app]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        const a = A.apps.find(function (x) { return x.id === cb.dataset.app; });
+        if (cb.checked && a.protected && !confirm(a.name + ' is a protected app: other app rules never stop it. Block it for "' +
+            g.name + '" anyway?\n\nBreaks: ' + (a.breaks || 'nothing else we know of.'))) { cb.checked = false; return; }
+        setRule('app:' + a.id, cb.checked);
+        if (!cb.checked) setRule('app:' + a.id + ':ports', false);
+        changed(); draw();
+        if (cb.checked) appPreview(a, false, function () { setRule('app:' + a.id, false); draw(); });
+      });
+    });
+    main.querySelectorAll('[data-app-ports]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        const a = A.apps.find(function (x) { return x.id === cb.dataset.appPorts; });
+        setRule('app:' + a.id + ':ports', cb.checked);
+        changed(); draw();
+        if (cb.checked) appPreview(a, true, function () { setRule('app:' + a.id + ':ports', false); draw(); });
+      });
+    });
+    main.querySelectorAll('[data-app-why]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const a = A.apps.find(function (x) { return x.id === b.dataset.appWhy; });
+        appPreview(a, g.block_categories.indexOf('app:' + a.id + ':ports') >= 0, null);
       });
     });
     main.querySelectorAll('[data-sw]').forEach(function (cb) {
@@ -1569,6 +1647,66 @@ async function policyPage(main) {
     const m = document.getElementById('save-msg');
     m.textContent = msg; m.className = 'save-msg ' + (ok ? 'ok' : 'bad');
     if (!ok) document.getElementById('save').disabled = false;
+  }
+  // "What would this break?": what the filter saw from this group in the last week, before the admin saves
+  async function appPreview(a, ports, undo) {
+    const g = groups[sel];
+    const bg = document.createElement('div');
+    bg.id = 'apppv';
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="' + esc(a.name) + '"><div class="card-head">' +
+      icon('apps') + '<h2>' + (undo ? 'Blocking ' : '') + esc(a.name) + (ports && undo ? ' by port' : '') + '</h2></div>' +
+      '<div class="card-body" id="pv-body"><p class="muted">Looking at the last 7 days…</p></div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    let r = null, err = '';
+    try {
+      r = await api('/api/apps/preview?app=' + encodeURIComponent(a.id) + '&group=' + encodeURIComponent(g.name) +
+        '&ports=' + (ports ? 'true' : 'false') + '&days=7');
+    } catch (e) { err = e.message; }
+    const how = r ? Object.keys(r.by_how).map(function (k) { return esc(num(r.by_how[k])) + ' by ' + esc((r.how[k] || k).toLowerCase()); }) : [];
+    const body = bg.querySelector('#pv-body');
+    body.innerHTML = (err ? '<p class="form-error">' + esc(err) + '</p>' :
+      '<h3 class="sub-head">Seen in "' + esc(g.name) + '", last 7 days</h3>' +
+      (r.connections ? '<p><b>' + esc(num(r.connections)) + '</b> ' + (r.connections === 1 ? 'connection' : 'connections') + ' from <b>' + esc(num(r.devices)) + '</b> ' +
+        (r.devices === 1 ? 'device' : 'devices') + ' (' + how.join(', ') + ').</p>' +
+        '<ul class="pv-top">' + r.top.map(function (t) {
+          return '<li><span>' + esc(t.name || t.client) + (t.name ? ' <span class="muted mono">' + esc(t.client) + '</span>' : '') +
+            '</span><span class="num">' + esc(num(t.connections)) + '</span></li>';
+        }).join('') + '</ul>'
+        : '<p>None seen. Blocking it now changes nothing that happened this week.</p>') +
+      (ports ? '<div class="notice pv-ports">' + icon('alert') + '<span><b>Port match is rough.</b> Any program using ' +
+        esc(a.ports.join(', ')) + ' is stopped, even one that is not ' + esc(a.name) + '. ' +
+        (r.port_only.connections ? 'This week the port alone matched ' + esc(num(r.port_only.connections)) +
+          (r.port_only.connections === 1 ? ' connection from ' : ' connections from ') + esc(num(r.port_only.devices)) +
+          (r.port_only.devices === 1 ? ' device' : ' devices') + ' that ' + (r.port_only.connections === 1 ? 'was' : 'were') +
+          ' not recognised any other way.' : 'This week the port alone matched nothing else.') +
+        ' Protected apps are still never stopped.</span></div>' : '') +
+      (a.breaks ? '<div class="notice">' + icon('info') + '<span><b>What else may stop working:</b> ' + esc(a.breaks) + '</span></div>' : '') +
+      (r.protected_also.length ? '<p class="hint">These devices also use ' + r.protected_also.map(function (x) {
+        return esc(x.name) + ' (' + esc(num(x.devices)) + ')';
+      }).join(', ') + '. Those keep working: protected apps are checked first.</p>' : '') +
+      (p.mode === 'warn' ? '<p class="hint">Warn mode: its websites show the warning page; the program\'s own connections are blocked.</p>' :
+        p.mode === 'audit' ? '<p class="hint">Audit mode: nothing is stopped yet; it shows as "Would block" in Activity.</p>' : '')) +
+    '<label class="switch-row"><span><b>Protected app</b><small class="muted">Checked first: no other app rule, port match or ' +
+      'category stops it. A group can still block it by name.</small></span><input type="checkbox" class="switch" id="pv-prot"' +
+      (a.protected ? ' checked' : '') + (ME.role === 'admin' ? '' : ' disabled') + '></label>' +
+    '<p class="form-error" id="pv-err" hidden></p><div class="btn-row">' +
+      (undo ? '<button type="button" class="btn" id="pv-keep">' + icon('check') + 'Keep it' + (ports ? '' : ' blocked') +
+        '</button><button type="button" class="btn ghost" id="pv-undo">' + icon('undo') + 'Undo</button>' :
+        '<button type="button" class="btn ghost" id="pv-keep">Close</button>') + '</div>';
+    body.querySelector('#pv-keep').addEventListener('click', close);
+    if (undo) body.querySelector('#pv-undo').addEventListener('click', function () { undo(); close(); });
+    body.querySelector('#pv-prot').addEventListener('change', async function (ev) {
+      const want = A.apps.filter(function (x) { return x.id === a.id ? ev.target.checked : x.protected; }).map(function (x) { return x.id; });
+      try {
+        const res = await api('/api/apps/protected', { method: 'PUT', body: { protect: want } });
+        A.apps = res.apps; a.protected = ev.target.checked; draw();
+      } catch (e) {
+        ev.target.checked = !ev.target.checked;
+        const er = body.querySelector('#pv-err'); er.textContent = e.message; er.hidden = false;
+      }
+    });
   }
   draw();
 }

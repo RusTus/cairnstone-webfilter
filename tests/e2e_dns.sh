@@ -14,6 +14,7 @@ cleanup() {
   [ -n "${DNS_PID:-}" ] && kill "$DNS_PID" 2>/dev/null || true
   [ -n "${MASQ_PID:-}" ] && kill "$MASQ_PID" 2>/dev/null || true
   [ -n "${TLS_PID:-}" ] && kill "$TLS_PID" 2>/dev/null || true
+  [ -n "${ECHO_PID:-}" ] && kill "$ECHO_PID" 2>/dev/null || true
   for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
   rm -rf "$T"
 }
@@ -53,6 +54,10 @@ else
   ipt -A FORWARD -i br0 -p tcp -m multiport --dports 443,853 $(first 9) -j NFQUEUE --queue-num 1 --queue-bypass
   # shellcheck disable=SC2046
   ipt -A FORWARD -i br0 -p udp --dport 443 $(first 3) -j NFQUEUE --queue-num 1 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p tcp -m multiport ! --dports 80,443,853 $(first 4) -j NFQUEUE --queue-num 1 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p udp -m multiport ! --dports 53,123,443 $(first 2) -j NFQUEUE --queue-num 1 --queue-bypass
   echo "rules: iptables (nftables queue not available here)"
 fi
 
@@ -75,6 +80,17 @@ srv = http.server.ThreadingHTTPServer(('10.9.0.1', 443), http.server.SimpleHTTPR
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain('$T/cert.pem', '$T/key.pem')
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False); srv.serve_forever()" </dev/null >/dev/null 2>&1 &
 TLS_PID=$!
+# ...and echoes back whatever is sent to two other ports (6881: BitTorrent's usual one, 2222: anything else)
+ip netns exec wsa-r python3 -c "
+import socketserver, threading
+class E(socketserver.BaseRequestHandler):
+    def handle(self):
+        d = self.request.recv(4096)
+        if d: self.request.sendall(d)
+socketserver.ThreadingTCPServer.allow_reuse_address = True
+for p in (6881, 2222):
+    threading.Thread(target=socketserver.ThreadingTCPServer(('10.9.0.1', p), E).serve_forever).start()" </dev/null >/dev/null 2>&1 &
+ECHO_PID=$!
 
 cat > "$T/gambling.txt" <<EOF
 # test list
@@ -88,13 +104,15 @@ socket = "$T/dns.sock"
 heartbeat_file = "$T/heartbeat"
 flow_log_file = "$T/flows.jsonl"
 lan_port = "lan"
+apps_file = "$(readlink -f "$(dirname "$0")/../dnsfilter/apps.json")"
+apps_local = "$T/apps-local.json"
 [[list]]
 category = "gambling"
 path = "$T/gambling.txt"
 [[group]]
 name = "Everyone"
 subnets = ["0.0.0.0/0"]
-block_categories = ["gambling"]
+block_categories = ["gambling", "app:bittorrent"]
 allow = ["school-lesson.example"]
 EOF
 
@@ -108,6 +126,17 @@ quic() {
   ip netns exec wsa-c python3 -c "import socket;s=socket.socket(2,2);[s.sendto(b'quic',('10.9.0.1',443)) for _ in range(3)]"
   wait "$rp" 2>/dev/null || true; cat "$T/quic"
 }
+# send bytes over TCP and say what came back: "reply", "reset" or "nothing"
+talk() {
+  ip netns exec wsa-c python3 -c "
+import socket, sys
+s = socket.create_connection(('10.9.0.1', $1), timeout=3)
+try:
+    s.sendall(bytes.fromhex('$2')); print('reply' if s.recv(99) else 'reset')
+except ConnectionResetError: print('reset')
+except socket.timeout: print('nothing')" 2>/dev/null || echo "reset"
+}
+BT_HELLO="13$(printf 'BitTorrent protocol' | od -An -tx1 | tr -d ' \n')0000000000000000"
 ask() { ip netns exec wsa-c dig +short +time=2 +tries=2 @10.9.0.1 "$1" A | tail -1; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
@@ -140,6 +169,11 @@ check "blocked HTTPS fails at once (TCP reset, no timeout)" "$([ $(( $(date +%s)
 check "HTTPS to an allow-listed name works" "$(https school-lesson.example)" "200"
 check "DNS-over-HTTPS server is blocked" "$(https dns.google)" "000"
 check "QUIC is blocked" "$(quic)" ""
+check "other TCP passes (not an app)" "$(talk 2222 '68656c6c6f')" "reply"
+check "BitTorrent greeting on a non-standard port is stopped" "$(talk 2222 "$BT_HELLO")" "reset"
+check "app block is logged with how it was recognised" \
+  "$(grep '"app":"bittorrent"' "$T/flows.jsonl" | grep -o '"how":"greeting"' | head -1)" '"how":"greeting"'
+check "port alone is not used unless turned on" "$(talk 6881 '68656c6c6f')" "reply"
 check "connections are logged" \
   "$(grep '"sni":"fine.example"' "$T/flows.jsonl" | grep -o '"action":"allow"' | head -1)" '"action":"allow"'
 check "blocked connection is logged with category" \

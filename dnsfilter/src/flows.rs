@@ -5,6 +5,7 @@
 //! resolver, cached answer, its own DNS-over-HTTPS) is still filtered. QUIC is blocked per group so browsers
 //! fall back to TCP, where the name is visible. DNS-over-TLS (port 853) is blocked with `block_doh`.
 
+use crate::apps::Proto;
 use crate::packet::{TcpSegment, UdpPacket};
 use crate::policy::{Policy, Quic, Verdict};
 use crate::tls::{self, Hello};
@@ -44,6 +45,9 @@ pub struct FlowEvent {
     pub group: String,
     pub action: &'static str,
     pub category: Option<String>,
+    /// The app recognised (apps.rs), and how: "name", "greeting" or "port".
+    pub app: Option<String>,
+    pub how: Option<&'static str>,
 }
 
 /// A QUIC connection whose ClientHello is still being put together.
@@ -65,6 +69,7 @@ pub struct Flows {
     pending: HashMap<Key, Pending>,
     done: HashMap<Key, Instant>,
     quic_pending: HashMap<Key, QuicPending>,
+    udp_done: HashMap<Key, (Decision, Instant)>,
     recent: HashMap<(IpAddr, String, &'static str, &'static str), Instant>,
     last_gc: Option<Instant>,
     /// Allowed connections to report usage for when they end (see conntrack.rs).
@@ -94,6 +99,54 @@ impl Flows {
         (d, self.quiet_repeats(ev, now))
     }
 
+    /// A client-to-server UDP packet to any other port: an app's greeting, or a rough match by port.
+    pub fn udp(
+        &mut self,
+        pkt: &UdpPacket,
+        policy: &Policy,
+        now: Instant,
+    ) -> (Decision, Option<FlowEvent>) {
+        let (d, ev) = self.udp_check(pkt, policy, now);
+        (d, self.quiet_repeats(ev, now))
+    }
+
+    fn udp_check(
+        &mut self,
+        pkt: &UdpPacket,
+        policy: &Policy,
+        now: Instant,
+    ) -> (Decision, Option<FlowEvent>) {
+        self.gc(now);
+        let key = (pkt.src, pkt.src_port, pkt.dst, pkt.dst_port);
+        if let Some((d, _)) = self.udp_done.get(&key) {
+            return (d.clone(), None);
+        }
+        let Some(group) = policy.group_for(pkt.src) else {
+            return (Decision::Accept, None);
+        };
+        let hit = match policy.apps.by_greeting(Proto::Udp, pkt.payload) {
+            Some(app) => Some(app_decision(policy, group, app, "greeting", pkt.dst)),
+            None => app_by_port(Proto::Udp, pkt.dst_port, pkt.dst, group, policy),
+        };
+        let (d, ev) = match hit {
+            Some((d, note)) => (
+                d,
+                Some(app_event(
+                    pkt.src,
+                    pkt.dst,
+                    pkt.dst_port,
+                    "udp",
+                    group,
+                    note,
+                )),
+            ),
+            None => (Decision::Accept, None),
+        };
+        // remember the decision for the rest of this connection's first packets
+        self.udp_done.insert(key, (d.clone(), now));
+        (d, ev)
+    }
+
     fn quiet_repeats(&mut self, ev: Option<FlowEvent>, now: Instant) -> Option<FlowEvent> {
         let ev = ev?;
         let site = ev.sni.clone().unwrap_or_else(|| ev.server.to_string());
@@ -115,7 +168,12 @@ impl Flows {
     ) -> (Decision, Option<FlowEvent>) {
         self.gc(now);
         let key = (seg.src, seg.src_port, seg.dst, seg.dst_port);
-        if seg.syn || seg.payload.is_empty() || self.done.contains_key(&key) {
+        let other = seg.dst_port != 443 && seg.dst_port != 853;
+        // (a first packet to another port: an app's port match is decided there)
+        if (seg.syn && !other)
+            || (!seg.syn && seg.payload.is_empty())
+            || self.done.contains_key(&key)
+        {
             return (Decision::Accept, None);
         }
         // the block page itself: let it through (the DNS log already records why the client is here)
@@ -132,6 +190,14 @@ impl Flows {
             server: seg.dst,
             port: seg.dst_port,
             proto: if seg.dst_port == 853 { "dot" } else { "tls" },
+            app: sni
+                .as_deref()
+                .and_then(|n| policy.apps.by_name(n))
+                .map(str::to_string),
+            how: sni
+                .as_deref()
+                .and_then(|n| policy.apps.by_name(n))
+                .map(|_| "name"),
             sni,
             alpn,
             ech,
@@ -139,6 +205,18 @@ impl Flows {
             action,
             category,
         };
+        let other_port = seg.dst_port != 443 && seg.dst_port != 853;
+        // a rough app match by port, decided at the first packet (only where the admin turned it on)
+        if seg.syn && other_port {
+            if let Some((d, note)) = app_by_port(Proto::Tcp, seg.dst_port, seg.dst, group, policy)
+                && note.action != "allow"
+            {
+                self.done.insert(key, now);
+                let ev = app_event(seg.src, seg.dst, seg.dst_port, "tcp", group, note);
+                return (d, Some(ev));
+            }
+            return (Decision::Accept, None);
+        }
         if seg.dst_port == 853 && group.block_doh {
             self.done.insert(key, now);
             if policy.audit {
@@ -177,9 +255,25 @@ impl Flows {
         match hello {
             Hello::Incomplete => (Decision::Accept, None),
             Hello::NotTls => {
+                let first = std::mem::take(&mut p.buf);
                 self.pending.remove(&key);
                 self.done.insert(key, now);
-                (Decision::Accept, None)
+                // not TLS: a program's own protocol?
+                let hit = match policy.apps.by_greeting(Proto::Tcp, &first) {
+                    Some(app) => Some(app_decision(policy, group, app, "greeting", seg.dst)),
+                    // (a port match the group turned on was decided at the first packet: this is for the log)
+                    None if other_port => {
+                        app_by_port(Proto::Tcp, seg.dst_port, seg.dst, group, policy)
+                    }
+                    None => None,
+                };
+                match hit {
+                    Some((d, note)) => {
+                        let ev = app_event(seg.src, seg.dst, seg.dst_port, "tcp", group, note);
+                        (d, Some(ev))
+                    }
+                    None => (Decision::Accept, None),
+                }
             }
             Hello::Complete(h) => {
                 self.pending.remove(&key);
@@ -260,6 +354,8 @@ impl Flows {
             group: group.name.clone(),
             action: "block",
             category: Some("quic".into()),
+            app: None,
+            how: None,
         });
         (Decision::Block { reset: false }, ev)
     }
@@ -311,6 +407,16 @@ impl Flows {
             group: group.name.clone(),
             action,
             category,
+            app: h
+                .sni
+                .as_deref()
+                .and_then(|n| policy.apps.by_name(n))
+                .map(str::to_string),
+            how: h
+                .sni
+                .as_deref()
+                .and_then(|n| policy.apps.by_name(n))
+                .map(|_| "name"),
         };
         let verdict = match &h.sni {
             Some(name) => policy.decide_for(group, pkt.src, name),
@@ -363,6 +469,8 @@ impl Flows {
         self.pending
             .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.done.retain(|_, t| now.duration_since(*t) < DONE_TTL);
+        self.udp_done
+            .retain(|_, (_, t)| now.duration_since(*t) < DONE_TTL);
         self.quic_pending
             .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.recent
@@ -376,6 +484,89 @@ impl Flows {
     #[cfg(test)]
     fn tracked(&self) -> (usize, usize) {
         (self.pending.len(), self.done.len())
+    }
+}
+
+/// What an app rule decided, for the log.
+pub struct AppNote {
+    action: &'static str,
+    category: Option<String>,
+    app: String,
+    how: &'static str,
+}
+
+/// A program recognised by its greeting or its port: blocked when the group blocks the app (greeting) or
+/// turned on its port match (port), unless the server belongs to a protected app.
+fn app_decision(
+    policy: &Policy,
+    group: &crate::policy::Group,
+    app: &str,
+    how: &'static str,
+    server: IpAddr,
+) -> (Decision, AppNote) {
+    let rule = if how == "port" {
+        format!("app:{app}:ports")
+    } else {
+        format!("app:{app}")
+    };
+    let protected = policy
+        .apps
+        .protected_ip(server, &policy.protected_ips)
+        .is_some_and(|p| p != app);
+    let note = |action, category| AppNote {
+        action,
+        category,
+        app: app.to_string(),
+        how,
+    };
+    if protected || !group.block.contains(&rule) {
+        return (Decision::Accept, note("allow", None));
+    }
+    if policy.audit {
+        return (Decision::Accept, note("audit", Some(rule)));
+    }
+    // warn mode too: a program's own protocol cannot show a warning page
+    (Decision::Block { reset: true }, note("block", Some(rule)))
+}
+
+/// The first app listed for this port whose port match the group turned on; otherwise the first app listed
+/// (logged, for the "what would this break" preview).
+fn app_by_port(
+    proto: Proto,
+    port: u16,
+    server: IpAddr,
+    group: &crate::policy::Group,
+    policy: &Policy,
+) -> Option<(Decision, AppNote)> {
+    let mut listed = policy.apps.by_port(proto, port).peekable();
+    let first = *listed.peek()?;
+    let chosen = listed
+        .find(|a| group.block.contains(&format!("app:{a}:ports")))
+        .unwrap_or(first);
+    Some(app_decision(policy, group, chosen, "port", server))
+}
+
+fn app_event(
+    client: IpAddr,
+    server: IpAddr,
+    port: u16,
+    proto: &'static str,
+    group: &crate::policy::Group,
+    n: AppNote,
+) -> FlowEvent {
+    FlowEvent {
+        client,
+        server,
+        port,
+        proto,
+        sni: None,
+        alpn: vec![],
+        ech: false,
+        group: group.name.clone(),
+        action: n.action,
+        category: n.category,
+        app: Some(n.app),
+        how: Some(n.how),
     }
 }
 
@@ -658,5 +849,152 @@ mod tests {
         assert_eq!(f.tracked(), (1, 0));
         f.gc(t + Duration::from_secs(60));
         assert_eq!(f.tracked(), (0, 0));
+    }
+
+    fn app_policy(blocks: &[&str]) -> Policy {
+        let mut p = policy();
+        p.apps = crate::apps::Apps::from_json(
+            r#"{"apps": [
+            {"id": "bittorrent", "detect": ["bittorrent"], "ports": ["tcp:6881-6889"]},
+            {"id": "wireguard", "detect": ["wireguard"], "ports": ["udp:51820"]},
+            {"id": "steam", "names": ["steampowered.com"]},
+            {"id": "teams", "names": ["teams.microsoft.com"], "ranges": ["192.0.2.0/28"], "protected": true}]}"#,
+        );
+        for g in &mut p.groups {
+            g.block.extend(blocks.iter().map(|b| b.to_string()));
+        }
+        p
+    }
+
+    fn syn(client: [u8; 4], server: [u8; 4], port: u16) -> Vec<u8> {
+        let mut b = v4_tcp(client, server, 40001, port, 1, &[]);
+        b[33] = 0x02;
+        b
+    }
+
+    #[test]
+    fn apps_by_greeting() {
+        let bt = b"\x13BitTorrent protocol\0\0\0\0\0\0\0\0";
+        let server = [198, 51, 100, 4];
+        // not blocked: logged with the app, for reports and the preview
+        let p = app_policy(&[]);
+        let mut f = Flows::default();
+        let b = v4_tcp([10, 0, 0, 5], server, 40000, 7000, 1, bt);
+        let (d, ev) = f.tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        let ev = ev.unwrap();
+        assert_eq!(d, Decision::Accept);
+        assert_eq!(
+            (ev.action, ev.app.as_deref(), ev.how, ev.proto),
+            ("allow", Some("bittorrent"), Some("greeting"), "tcp")
+        );
+        // blocked: any port
+        let p = app_policy(&["app:bittorrent"]);
+        let mut f = Flows::default();
+        let (d, ev) = f.tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!(d, Decision::Block { reset: true });
+        assert_eq!(ev.unwrap().category.as_deref(), Some("app:bittorrent"));
+        // audit only: logged as would-block, let through
+        let mut p = app_policy(&["app:bittorrent"]);
+        p.audit = true;
+        let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!((d, ev.unwrap().action), (Decision::Accept, "audit"));
+        // ordinary traffic on another port is not an app
+        let http = v4_tcp(
+            [10, 0, 0, 5],
+            server,
+            40002,
+            8080,
+            1,
+            b"GET / HTTP/1.1\r\n\r\n",
+        );
+        let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&http).unwrap(), &p, Instant::now());
+        assert_eq!((d, ev), (Decision::Accept, None));
+    }
+
+    #[test]
+    fn apps_by_port_only_when_turned_on_and_never_protected_apps() {
+        let server = [198, 51, 100, 4];
+        let s = syn([10, 0, 0, 5], server, 6881);
+        // blocking the app alone does not block its ports
+        let p = app_policy(&["app:bittorrent"]);
+        assert_eq!(
+            Flows::default().tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now()),
+            (Decision::Accept, None)
+        );
+        let p = app_policy(&["app:bittorrent:ports"]);
+        let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now());
+        let ev = ev.unwrap();
+        assert_eq!(d, Decision::Block { reset: true });
+        assert_eq!(
+            (ev.how, ev.category.as_deref()),
+            (Some("port"), Some("app:bittorrent:ports"))
+        );
+        // a Teams address (published range) on the same port: through
+        let s = syn([10, 0, 0, 5], [192, 0, 2, 3], 6881);
+        assert_eq!(
+            Flows::default()
+                .tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now())
+                .0,
+            Decision::Accept
+        );
+        // a Teams address from a DNS answer: through too
+        p.protected_ips
+            .add("198.51.100.4".parse().unwrap(), "teams");
+        let s = syn([10, 0, 0, 5], server, 6881);
+        assert_eq!(
+            Flows::default()
+                .tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now())
+                .0,
+            Decision::Accept
+        );
+    }
+
+    #[test]
+    fn apps_over_udp() {
+        let p = app_policy(&["app:wireguard"]);
+        let mut f = Flows::default();
+        let t = Instant::now();
+        let mut wg = vec![1u8, 0, 0, 0];
+        wg.resize(148, 9);
+        let q = packet::tests::v4_udp([10, 0, 0, 5], [198, 51, 100, 9], 50000, 40000, &wg);
+        let (d, ev) = f.udp(&packet::parse(&q).unwrap(), &p, t);
+        assert_eq!(
+            (d.clone(), ev.unwrap().app.as_deref()),
+            (Decision::Block { reset: true }, Some("wireguard"))
+        );
+        // the rest of the connection's first packets: same decision, logged once
+        let q2 = packet::tests::v4_udp(
+            [10, 0, 0, 5],
+            [198, 51, 100, 9],
+            50000,
+            40000,
+            &[4, 0, 0, 0, 1, 2],
+        );
+        assert_eq!(f.udp(&packet::parse(&q2).unwrap(), &p, t), (d, None));
+        // something else
+        let q3 = packet::tests::v4_udp([10, 0, 0, 5], [198, 51, 100, 9], 50001, 123, &[0x23; 48]);
+        assert_eq!(
+            f.udp(&packet::parse(&q3).unwrap(), &p, t),
+            (Decision::Accept, None)
+        );
+    }
+
+    #[test]
+    fn apps_by_name() {
+        let mut p = app_policy(&["app:steam"]);
+        p.lists.add_domain("gambling", "teams.microsoft.com"); // a list that wrongly catches a protected app
+        let g = p.group_for("10.0.0.5".parse().unwrap()).unwrap();
+        assert_eq!(
+            p.decide(g, "store.steampowered.com"),
+            Verdict::Block {
+                category: "app:steam".into()
+            }
+        );
+        assert_eq!(p.decide(g, "teams.microsoft.com"), Verdict::Allow);
+        let e = p.explain("10.0.0.5".parse().unwrap(), "store.steampowered.com");
+        assert_eq!(
+            (e["verdict"].as_str(), e["category"].as_str()),
+            (Some("block"), Some("app:steam"))
+        );
     }
 }
