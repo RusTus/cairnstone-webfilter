@@ -1,0 +1,113 @@
+#!/bin/bash
+# Runs inside the test box of tests/test_install.sh, after install.sh. Simulated network (network namespaces):
+#
+#   client (10.9.0.5) ── lan1 ─[ br0 on the box ]─ wan1 ── upstream (10.9.0.1: DNS server)
+#
+# Usage: install_checks.sh first|again
+set -uo pipefail
+STAGE=${1:?first|again}
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+dig_c() { ip netns exec client dig +short +time=2 +tries=2 @10.9.0.1 "$1" A | tail -1; }
+block_ip=$(sed -n 's/^block_ipv4 *= *"\(.*\)"/\1/p' /etc/wsa/filter.toml | head -1)
+
+for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify; do
+  check "$u is running" "systemctl is-active -q $u"
+done
+check "wsa-lists.timer is on" "systemctl is-enabled -q wsa-lists.timer"
+check "intrusion detection installed but off (Debian's own suricata.service masked)" \
+  "[ \"\$(systemctl is-enabled suricata.service 2>&1)\" = masked ] && ! systemctl is-active -q wsa-ids"
+check "hardware not probed or enabled (VM guard config)" "! grep -Eq '^ *enabled *= *true' /etc/wsa/guard.toml"
+check "the block address is the management address" "[ -n '$block_ip' ] && ip -4 -o addr | grep -q ' $block_ip/'"
+
+if [ "$STAGE" = first ]; then
+  ip netns add upstream
+  ip netns add client
+  ip link add wan1 type veth peer name r0 netns upstream
+  ip link add lan1 type veth peer name c0 netns client
+  ip -n upstream addr add 10.9.0.1/24 dev r0
+  ip -n client addr add 10.9.0.5/24 dev c0
+  for n in upstream client; do ip -n "$n" link set lo up; done
+  ip -n upstream link set r0 up
+  ip -n client link set c0 up
+  ip netns exec upstream dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=10.9.0.1 \
+    --address=/allowed.example/10.9.0.80 --address=/blocked.example/10.9.0.81 --pid-file=/run/test-dnsmasq.pid
+  check "the ports are not bridged yet (install never touches the network)" "[ ! -d /sys/class/net/br0 ]"
+  # (the two virtual ports share no network, so the loop check has nothing to find; it needs real hardware)
+  WSA_SKIP_LOOPCHECK=1 wsa-bridge apply wan1 lan1 >/tmp/apply.out 2>&1
+  check "wsa-bridge apply" "grep -q 'wsa-bridge confirm' /tmp/apply.out"
+  for _ in $(seq 1 20); do [ -d /sys/class/net/br0/brif/lan1 ] && [ -d /sys/class/net/br0/brif/wan1 ] && break; sleep 0.5; done
+  check "wan1 and lan1 are in br0" "[ -d /sys/class/net/br0/brif/lan1 ] && [ -d /sys/class/net/br0/brif/wan1 ]"
+  check "it waits for confirmation" "wsa-bridge status | grep -q 'WAITING FOR CONFIRMATION'"
+  wsa-bridge confirm >/dev/null
+  check "confirmed" "! wsa-bridge status | grep -q WAITING && grep -q confirmed=yes /etc/wsa/bridge"
+  for _ in $(seq 1 30); do [ "$(dig_c allowed.example)" = 10.9.0.80 ] && break; sleep 1; done
+fi
+
+check "a client reaches the upstream DNS through the bridge" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]"
+
+# the web interface: a sudo-group account signs in and blocks a site for everyone
+if [ "$STAGE" = first ]; then
+  id tester >/dev/null 2>&1 || useradd -m -G sudo tester
+  pw=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
+  echo "tester:$pw" | chpasswd
+  echo "$pw" > /root/tester.pw
+fi
+web=$(python3 - "$block_ip" "$(cat /root/tester.pw)" "$STAGE" <<'EOF'
+import http.cookiejar, json, ssl, sys, urllib.request
+ip, pw, stage = sys.argv[1:]
+# the box's own self-signed certificate is the only one trusted here (verification stays on)
+ctx = ssl.create_default_context(cafile="/etc/wsa/web.pem")
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
+                                 urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                 urllib.request.ProxyHandler({}))
+base = f"https://{ip}:8443"
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with op.open(req, timeout=20) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+out = []
+with op.open(base + "/", timeout=20) as r:
+    out.append("page" if r.status == 200 and b"<html" in r.read().lower() else "nopage")
+out.append("badpw-refused" if call("POST", "/api/auth/login", {"username": "tester", "password": "wrong"})[0] in (401, 403) else "badpw-accepted")
+st, _ = call("POST", "/api/auth/login", {"username": "tester", "password": pw})
+out.append("login" if st == 200 else f"login-{st}")
+st, p = call("GET", "/api/policy")
+if stage == "first" and st == 200:
+    g = p["groups"][0]
+    g["deny"] = sorted(set(g["deny"]) | {"blocked.example"})
+    st, _ = call("PUT", "/api/policy", {"version": p["version"], "groups": p["groups"]})
+    out.append("saved" if st == 200 else f"save-{st}")
+elif st == 200:
+    out.append("kept" if "blocked.example" in p["groups"][0]["deny"] else "lost")
+print(" ".join(out))
+EOF
+)
+check "web interface: page served over HTTPS with the box's certificate" "[[ ' $web ' == *' page '* ]]"
+check "web interface: a wrong password is refused" "[[ ' $web ' == *' badpw-refused '* ]]"
+check "web interface: a sudo-group account signs in (PAM)" "[[ ' $web ' == *' login '* ]]"
+if [ "$STAGE" = first ]; then
+  check "web interface: a blocked site is saved" "[[ ' $web ' == *' saved '* ]]"
+else
+  check "the update kept the settings" "[[ ' $web ' == *' kept '* ]]"
+fi
+
+for _ in $(seq 1 20); do [ "$(dig_c blocked.example)" = "$block_ip" ] && break; sleep 0.5; done
+check "the blocked site is answered with the block page's address" "[ \"\$(dig_c blocked.example)\" = '$block_ip' ]"
+check "other sites are untouched" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]"
+check "the lookup is in the activity log" "grep -q blocked.example /var/log/wsa/dns.jsonl"
+check "block page answers" "curl -s -o /dev/null -w '%{http_code}' http://$block_ip/ | grep -q 200"
+
+# fail-open: with the filter stopped, traffic passes unfiltered (never cut off)
+systemctl stop wsa-dns
+check "filter stopped: traffic still passes, unfiltered (fail-open)" "[ \"\$(dig_c blocked.example)\" = 10.9.0.81 ]"
+systemctl start wsa-dns
+for _ in $(seq 1 20); do [ "$(dig_c blocked.example)" = "$block_ip" ] && break; sleep 0.5; done
+check "filter started again: blocking again" "[ \"\$(dig_c blocked.example)\" = '$block_ip' ]"
+
+echo "$STAGE: $fails failed"
+[ "$fails" = 0 ]

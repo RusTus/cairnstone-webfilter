@@ -13,12 +13,13 @@ for b in wsa-guard wsa-dns; do [ -f "$SRC/$b" ] || die "$b binary missing in $SR
 echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
+apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod \
   python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 
 echo "==> Installing files"
-install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa
+install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa /etc/sysctl.d /etc/modules-load.d \
+  /etc/logrotate.d
 install -m 755 "$SRC/wsa-guard" /usr/local/sbin/wsa-guard
 install -m 755 "$SRC/wsa-dns" /usr/local/sbin/wsa-dns
 install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
