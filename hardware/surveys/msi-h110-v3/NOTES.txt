@@ -1,4 +1,4 @@
-Barracuda Web Security Gateway hardware, "version 3" (owner's unit, running this project's Debian 13 install).
+Barracuda Web Security Gateway hardware, 410, "version 3" (310 units have the same hardware inside; owner's unit, running this project's Debian 13 install).
 Survey run 2026-12-03 on the installed system (not a live USB). Serial numbers, MAC addresses and UUIDs blanked.
 
 - Board: MSI H110M ECO (MS-7994) v1.0, BIOS AMI 2.B2 (2016-10-11), "Desktop" chassis type.
@@ -13,6 +13,5 @@ Survey run 2026-12-03 on the installed system (not a live USB). Serial numbers, 
 - Serial ports: ttyS0 0x3f8, ttyS1 0x2f8.
 
 Still to fill in by hand:
-- Model number on the label (310 / 410 / 610 ...):
 - Port labels, left to right, and which interface each is:
 - With power OFF, do WAN and LAN pass traffic to each other (laptop each side, ping)? yes/no:

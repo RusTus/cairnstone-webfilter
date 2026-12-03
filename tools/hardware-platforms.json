@@ -6,12 +6,12 @@
    "name": "MSI H110 board platform (6th/7th-gen Intel, DDR4)",
    "short": "MSI H110 platform",
    "appliance": true,
-   "seen_in": ["410", "460"],
+   "seen_in": ["310", "410", "460"],
    "match": {"board_name": "MS-7994|H110M ECO"},
    "ports": {"chip": "Intel I210", "pci": ["8086:1533"], "count": 2},
    "bypass": "relay board on the parallel port (pin mapping still to confirm on a real unit)",
    "revisions": [
-    {"name": "Version 3 (model number on the label still to confirm)", "fingerprints": ["hw-c3335a61a1"],
+    {"name": "410, version 3 (310 units have the same hardware)", "fingerprints": ["hw-c3335a61a1"],
      "survey": "hardware/surveys/msi-h110-v3"}
    ]
   }
