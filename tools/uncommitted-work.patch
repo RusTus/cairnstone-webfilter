@@ -1,0 +1,1419 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 29fe075..f06de75 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -13,3 +13,13 @@ jobs:
+           set -e
+           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
+           shellcheck -S warning $(git ls-files '*.sh')
++  guard:
++    runs-on: ubuntu-24.04
++    defaults:
++      run:
++        working-directory: guard
++    steps:
++      - uses: actions/checkout@v4
++      - run: cargo fmt --check
++      - run: cargo clippy --all-targets -- -D warnings
++      - run: cargo test
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..2f7896d
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++target/
+diff --git a/README.md b/README.md
+index ae3e219..6b60890 100644
+--- a/README.md
++++ b/README.md
+@@ -11,6 +11,7 @@ their product names are used only to identify compatible hardware.
+ 
+ - [Vision](docs/VISION.md) - how it should work on today's web: the big ideas
+ - [Identity model](docs/IDENTITY.md) - authenticated people vs unauthenticated devices
++- [Testing in a VMware VM](docs/VM-TESTING.md)
+ - [Project plan](docs/PLAN.md) - goals, clean-room rules, architecture, phases
+ - [Hardware](docs/HARDWARE.md) - supported models and how to survey a unit
+ - [`tools/survey.sh`](tools/survey.sh) - read-only hardware survey to run from a Debian live USB
+diff --git a/docs/HANDOFF.md b/docs/HANDOFF.md
+new file mode 100644
+index 0000000..9e4e8f1
+--- /dev/null
++++ b/docs/HANDOFF.md
+@@ -0,0 +1,35 @@
++# Handoff - where the project stands
++
++Read CLAUDE.md first (owner's rules), then docs/VISION.md, docs/IDENTITY.md, docs/PLAN.md, docs/HARDWARE.md.
++
++## Decisions made
++
++- Business audience first; the centrepiece is auditing (activity intelligence, VISION.md section 0).
++- Identity: authenticated people (directory / local users) vs unauthenticated devices (IDENTITY.md).
++- Debian 13 minimal + one-command installer (`get.sh` -> `install.sh`), like Cynthology.
++- Rust for the data path and the fail-open guard; Python/FastAPI for the web UI, Cynthology style, dark theme.
++- Transparent bridge first; gateway/router mode later.
++- Commit and push straight to `main` and tag releases (owner's instruction). `.claude/settings.json`
++  pre-approves git.
++
++## Hardware (docs/HARDWARE.md)
++
++All the vendor's appliances of this generation share one platform: MSI H110M ECO-S01 board, two Intel I210-AT
++single-port NIC cards (igb) for WAN/LAN, onboard port for management, and a relay bypass board driven from the
++motherboard's parallel port header (JLPT1). Non-latching relays, so power loss should fail open. Pin mapping
++and whether the relay board has its own watchdog: still to test (commands in HARDWARE.md). Enterprise models
++(Supermicro + RAID) are a later target.
++
++## Done
++
++- guard/: the fail-open guard (Rust, 15 tests, in CI). Health checks -> inline/bypass state machine ->
++  parallel-port relay + Linux watchdog backends. Starts, stops and fails in bypass. `relay = none` on VMs.
++- docs/VM-TESTING.md: VMware setup (filter VM with mgmt/WAN/LAN adapters + a client VM on segment wsa-lan).
++
++## Next
++
++1. Owner is testing in a VMware VM first; hardware fail-open is lower priority until moving to the real box.
++2. Build the installer skeleton (`get.sh`, `install.sh`): checks Debian 13 / root / x86-64, installs
++   packages, detects interfaces and suggests mgmt/WAN/LAN, never touches the SSH session's network.
++3. Bridge setup (WAN+LAN -> br0) applied from the web UI / CLI with automatic revert if the admin loses access.
++4. Then DNS filtering + block page (phase 2).
+diff --git a/docs/VM-TESTING.md b/docs/VM-TESTING.md
+new file mode 100644
+index 0000000..d002cfd
+--- /dev/null
++++ b/docs/VM-TESTING.md
+@@ -0,0 +1,37 @@
++# Testing in a VMware VM
++
++The filter sits between a router (WAN side) and the clients (LAN side). In VMware that is three network
++adapters on the filter VM, plus one small client VM behind it.
++
++```
++  your network ── [mgmt]  filter VM  [WAN] ── VMware NAT (acts as the router, gives internet)
++                                     [LAN] ── LAN segment "wsa-lan" ── client VM
++```
++
++## VMware Workstation
++
++1. **Create the filter VM:** Debian 13 netinst ISO, guest OS "Debian 12.x 64-bit" (or newest Debian listed),
++   2 CPUs, 4 GB RAM, 20 GB disk. Install Debian minimal: **only "SSH server" and "standard system
++   utilities"**.
++2. **Network adapters** (VM Settings > Add > Network Adapter, until there are three):
++   - Adapter 1 - **Bridged**: management (SSH and web UI from your PC).
++   - Adapter 2 - **NAT**: the WAN side. VMware's NAT network plays the router and gives internet access.
++   - Adapter 3 - **LAN Segment** > LAN Segments... > Add **`wsa-lan`**: the LAN side.
++3. **Client VM:** any small OS (Debian live, Windows, Ubuntu desktop) with one adapter on LAN Segment
++   **`wsa-lan`**. Once the bridge is on, it gets its address from VMware's NAT DHCP *through* the filter -
++   that proves the bridge works.
++
++Adapter order matters: Debian names them in this order (e.g. `ens33`, `ens36`, `ens37`). The installer shows
++each interface with its MAC address; compare with VM Settings > Network Adapter > Advanced to be sure.
++
++## VMware ESXi / vSphere
++
++Same three networks as port groups (management, a WAN port group with a route to the internet, an isolated
++`wsa-lan` port group). On the **WAN and LAN port groups**, set Security: **Promiscuous mode, MAC address
++changes and Forged transmits = Accept**. Without that, ESXi drops the client's frames that the filter bridges
++(they carry the client's MAC, not the filter VM's).
++
++## Not testable in a VM
++
++Hardware bypass relays and the hardware watchdog. In a VM the fail-open guard runs with `relay = none`;
++software bypass and health checks still work. Hardware fail-open is tested later on the real box.
+diff --git a/guard/Cargo.lock b/guard/Cargo.lock
+new file mode 100644
+index 0000000..b7d75a0
+--- /dev/null
++++ b/guard/Cargo.lock
+@@ -0,0 +1,279 @@
++# This file is automatically @generated by Cargo.
++# It is not intended for manual editing.
++version = 4
++
++[[package]]
++name = "bitflags"
++version = "2.13.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
++
++[[package]]
++name = "cfg-if"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
++
++[[package]]
++name = "equivalent"
++version = "1.0.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
++
++[[package]]
++name = "errno"
++version = "0.3.15"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
++dependencies = [
++ "libc",
++ "windows-sys",
++]
++
++[[package]]
++name = "fastrand"
++version = "2.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
++
++[[package]]
++name = "getrandom"
++version = "0.4.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
++dependencies = [
++ "cfg-if",
++ "libc",
++ "r-efi",
++]
++
++[[package]]
++name = "hashbrown"
++version = "0.17.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
++
++[[package]]
++name = "indexmap"
++version = "2.14.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
++dependencies = [
++ "equivalent",
++ "hashbrown",
++]
++
++[[package]]
++name = "libc"
++version = "0.2.191"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
++
++[[package]]
++name = "linux-raw-sys"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
++
++[[package]]
++name = "once_cell"
++version = "1.21.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++
++[[package]]
++name = "proc-macro2"
++version = "1.0.107"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
++dependencies = [
++ "unicode-ident",
++]
++
++[[package]]
++name = "quote"
++version = "1.0.47"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
++dependencies = [
++ "proc-macro2",
++]
++
++[[package]]
++name = "r-efi"
++version = "6.0.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
++
++[[package]]
++name = "rustix"
++version = "1.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
++dependencies = [
++ "bitflags",
++ "errno",
++ "libc",
++ "linux-raw-sys",
++ "windows-sys",
++]
++
++[[package]]
++name = "serde"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
++dependencies = [
++ "serde_core",
++ "serde_derive",
++]
++
++[[package]]
++name = "serde_core"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
++dependencies = [
++ "serde_derive",
++]
++
++[[package]]
++name = "serde_derive"
++version = "1.0.229"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn",
++]
++
++[[package]]
++name = "serde_spanned"
++version = "1.1.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
++dependencies = [
++ "serde_core",
++]
++
++[[package]]
++name = "signal-hook"
++version = "0.4.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "49f7447afd772ca79ad17ae0a3972a6b0df0cb4b80990fd82707593e9e012a74"
++dependencies = [
++ "libc",
++ "signal-hook-registry",
++]
++
++[[package]]
++name = "signal-hook-registry"
++version = "1.4.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
++dependencies = [
++ "errno",
++ "libc",
++]
++
++[[package]]
++name = "syn"
++version = "3.0.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
++[[package]]
++name = "tempfile"
++version = "3.27.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
++dependencies = [
++ "fastrand",
++ "getrandom",
++ "once_cell",
++ "rustix",
++ "windows-sys",
++]
++
++[[package]]
++name = "toml"
++version = "1.2.3+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
++dependencies = [
++ "indexmap",
++ "serde_core",
++ "serde_spanned",
++ "toml_datetime",
++ "toml_parser",
++ "toml_writer",
++ "winnow",
++]
++
++[[package]]
++name = "toml_datetime"
++version = "1.1.3+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
++dependencies = [
++ "serde_core",
++]
++
++[[package]]
++name = "toml_parser"
++version = "1.1.7+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
++dependencies = [
++ "winnow",
++]
++
++[[package]]
++name = "toml_writer"
++version = "1.2.0+spec-1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
++
++[[package]]
++name = "unicode-ident"
++version = "1.0.27"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
++
++[[package]]
++name = "windows-link"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
++
++[[package]]
++name = "windows-sys"
++version = "0.61.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
++dependencies = [
++ "windows-link",
++]
++
++[[package]]
++name = "winnow"
++version = "1.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
++
++[[package]]
++name = "wsa-guard"
++version = "0.1.0"
++dependencies = [
++ "libc",
++ "serde",
++ "signal-hook",
++ "tempfile",
++ "toml",
++]
+diff --git a/guard/Cargo.toml b/guard/Cargo.toml
+new file mode 100644
+index 0000000..085c92f
+--- /dev/null
++++ b/guard/Cargo.toml
+@@ -0,0 +1,13 @@
++[package]
++name = "wsa-guard"
++version = "0.1.0"
++edition = "2024"
++
++[dependencies]
++libc = "0.2.191"
++serde = { version = "1.0.229", features = ["derive"] }
++signal-hook = "0.4.6"
++toml = "1.2.3"
++
++[dev-dependencies]
++tempfile = "3.27.0"
+diff --git a/guard/guard.example.toml b/guard/guard.example.toml
+new file mode 100644
+index 0000000..00feb09
+--- /dev/null
++++ b/guard/guard.example.toml
+@@ -0,0 +1,37 @@
++# Fail-open guard - example config (copy to /etc/wsa/guard.toml).
++#
++# The guard checks the filter's health every interval. Healthy for `healthy_to_inline` checks in a row:
++# the relays put the box inline. Unhealthy for `unhealthy_to_bypass` checks in a row: back to bypass.
++# It starts, stops and fails in bypass.
++
++interval_ms = 1000
++healthy_to_inline = 3
++unhealthy_to_bypass = 2
++force_bypass_file = "/run/wsa/force-bypass"   # create this file to force bypass (maintenance)
++state_file = "/run/wsa/guard.state"
++
++# Bypass relays. "none" (plain PC) or "parallel" (relay board on the parallel port).
++# The bytes are measured on the real hardware - see docs/HARDWARE.md.
++[relay]
++kind = "none"
++# kind = "parallel"
++# device = "/dev/parport0"
++# inline_byte = 0xFF
++# bypass_byte = 0x00
++
++# Hardware watchdog: resets a hung box, which drops the relays to bypass during the reset.
++[watchdog]
++kind = "none"
++# kind = "linux"
++# device = "/dev/watchdog"
++# timeout_secs = 30
++
++# All checks must pass for the filter to count as healthy.
++[[check]]
++kind = "interface_up"
++name = "br0"
++
++[[check]]
++kind = "heartbeat"
++path = "/run/wsa/filter.heartbeat"
++max_age_secs = 10
+diff --git a/guard/src/config.rs b/guard/src/config.rs
+new file mode 100644
+index 0000000..21f75fb
+--- /dev/null
++++ b/guard/src/config.rs
+@@ -0,0 +1,218 @@
++//! Config file (TOML), by default /etc/wsa/guard.toml. See guard.example.toml.
++
++use crate::health::Check;
++use serde::Deserialize;
++use std::path::PathBuf;
++use std::time::Duration;
++
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct Config {
++    #[serde(default = "d_interval")]
++    pub interval_ms: u64,
++    #[serde(default = "d_healthy")]
++    pub healthy_to_inline: u32,
++    #[serde(default = "d_unhealthy")]
++    pub unhealthy_to_bypass: u32,
++    /// If this file exists, stay in bypass (maintenance).
++    #[serde(default = "d_force")]
++    pub force_bypass_file: PathBuf,
++    /// Current mode and last reason, for the web UI.
++    #[serde(default = "d_state")]
++    pub state_file: PathBuf,
++    #[serde(default)]
++    pub relay: Relay,
++    #[serde(default)]
++    pub watchdog: WatchdogCfg,
++    #[serde(default, rename = "check")]
++    pub checks: Vec<CheckCfg>,
++}
++
++#[derive(Debug, Deserialize, Default)]
++#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
++pub enum Relay {
++    #[default]
++    None,
++    Parallel {
++        #[serde(default = "d_parport")]
++        device: PathBuf,
++        inline_byte: u8,
++        bypass_byte: u8,
++    },
++}
++
++#[derive(Debug, Deserialize, Default)]
++#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
++pub enum WatchdogCfg {
++    #[default]
++    None,
++    Linux {
++        #[serde(default = "d_wdt")]
++        device: PathBuf,
++        #[serde(default = "d_wdt_timeout")]
++        timeout_secs: i32,
++    },
++}
++
++#[derive(Debug, Deserialize)]
++#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
++pub enum CheckCfg {
++    InterfaceUp {
++        name: String,
++    },
++    Heartbeat {
++        path: PathBuf,
++        max_age_secs: u64,
++    },
++    Command {
++        argv: Vec<String>,
++        #[serde(default = "d_cmd_timeout")]
++        timeout_secs: u64,
++    },
++}
++
++fn d_interval() -> u64 {
++    1000
++}
++fn d_healthy() -> u32 {
++    3
++}
++fn d_unhealthy() -> u32 {
++    2
++}
++fn d_force() -> PathBuf {
++    "/run/wsa/force-bypass".into()
++}
++fn d_state() -> PathBuf {
++    "/run/wsa/guard.state".into()
++}
++fn d_parport() -> PathBuf {
++    "/dev/parport0".into()
++}
++fn d_wdt() -> PathBuf {
++    "/dev/watchdog".into()
++}
++fn d_wdt_timeout() -> i32 {
++    30
++}
++fn d_cmd_timeout() -> u64 {
++    5
++}
++
++impl Config {
++    pub fn parse(text: &str) -> Result<Self, String> {
++        let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
++        if c.healthy_to_inline == 0 || c.unhealthy_to_bypass == 0 {
++            return Err("healthy_to_inline and unhealthy_to_bypass must be at least 1".into());
++        }
++        if c.interval_ms < 100 {
++            return Err("interval_ms must be at least 100".into());
++        }
++        if let WatchdogCfg::Linux { timeout_secs, .. } = c.watchdog {
++            // the loop must pet several times per timeout, even with slow health checks
++            if (timeout_secs as u64) * 1000 < c.interval_ms * 5 {
++                return Err("watchdog timeout_secs must be at least 5 x interval_ms".into());
++            }
++        }
++        if let Relay::Parallel {
++            inline_byte,
++            bypass_byte,
++            ..
++        } = c.relay
++            && inline_byte == bypass_byte
++        {
++            return Err("relay inline_byte and bypass_byte must differ".into());
++        }
++        if c.checks.is_empty() && !matches!(c.relay, Relay::None) {
++            return Err(
++                "at least one [[check]] is needed before relays may put the box inline".into(),
++            );
++        }
++        Ok(c)
++    }
++
++    pub fn health_checks(&self) -> Vec<Check> {
++        self.checks
++            .iter()
++            .map(|c| match c {
++                CheckCfg::InterfaceUp { name } => Check::InterfaceUp { name: name.clone() },
++                CheckCfg::Heartbeat { path, max_age_secs } => Check::Heartbeat {
++                    path: path.clone(),
++                    max_age: Duration::from_secs(*max_age_secs),
++                },
++                CheckCfg::Command { argv, timeout_secs } => Check::Command {
++                    argv: argv.clone(),
++                    timeout: Duration::from_secs(*timeout_secs),
++                },
++            })
++            .collect()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn empty_config_is_safe_defaults() {
++        let c = Config::parse("").unwrap();
++        assert!(matches!(c.relay, Relay::None));
++        assert!(matches!(c.watchdog, WatchdogCfg::None));
++        assert_eq!(c.healthy_to_inline, 3);
++    }
++
++    #[test]
++    fn example_config_parses() {
++        let c = Config::parse(include_str!("../guard.example.toml")).unwrap();
++        assert_eq!(c.health_checks().len(), 2);
++    }
++
++    #[test]
++    fn full_config() {
++        let c = Config::parse(
++            r#"
++            interval_ms = 500
++            [relay]
++            kind = "parallel"
++            inline_byte = 0xFF
++            bypass_byte = 0x00
++            [watchdog]
++            kind = "linux"
++            timeout_secs = 20
++            [[check]]
++            kind = "interface_up"
++            name = "br0"
++            [[check]]
++            kind = "command"
++            argv = ["nft", "list", "table", "bridge", "filter"]
++            "#,
++        )
++        .unwrap();
++        assert!(matches!(
++            c.relay,
++            Relay::Parallel {
++                inline_byte: 0xFF,
++                bypass_byte: 0,
++                ..
++            }
++        ));
++        assert_eq!(c.health_checks().len(), 2);
++    }
++
++    #[test]
++    fn rejects_unsafe_settings() {
++        assert!(Config::parse("healthy_to_inline = 0").is_err());
++        assert!(Config::parse("interval_ms = 10").is_err());
++        assert!(Config::parse("[watchdog]\nkind = \"linux\"\ntimeout_secs = 2").is_err());
++        assert!(
++            Config::parse("[relay]\nkind = \"parallel\"\ninline_byte = 1\nbypass_byte = 1")
++                .is_err()
++        );
++        // relays but no health check: would go inline on nothing
++        assert!(
++            Config::parse("[relay]\nkind = \"parallel\"\ninline_byte = 1\nbypass_byte = 0")
++                .is_err()
++        );
++        assert!(Config::parse("typo_option = 1").is_err());
++    }
++}
+diff --git a/guard/src/controller.rs b/guard/src/controller.rs
+new file mode 100644
+index 0000000..ce023e6
+--- /dev/null
++++ b/guard/src/controller.rs
+@@ -0,0 +1,152 @@
++//! The decision logic: when should traffic go through the filter (inline) and when should the relays drop
++//! to bypass? Pure and hardware-free, so it can be tested exhaustively.
++//!
++//! Rules:
++//! - Start in bypass. The network works before the filter is proven healthy.
++//! - Go inline only after `healthy_to_inline` consecutive healthy checks (no flapping on a lucky check).
++//! - Go to bypass after `unhealthy_to_bypass` consecutive failed checks.
++//! - A forced-bypass request (maintenance) always wins.
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Mode {
++    /// Traffic passes through the box and is filtered.
++    Inline,
++    /// Relays connect WAN and LAN directly; the box is out of the path.
++    Bypass,
++}
++
++#[derive(Debug, Clone, Copy)]
++pub struct Thresholds {
++    pub healthy_to_inline: u32,
++    pub unhealthy_to_bypass: u32,
++}
++
++#[derive(Debug)]
++pub struct Controller {
++    t: Thresholds,
++    mode: Mode,
++    healthy_streak: u32,
++    unhealthy_streak: u32,
++}
++
++impl Controller {
++    pub fn new(t: Thresholds) -> Self {
++        assert!(t.healthy_to_inline >= 1 && t.unhealthy_to_bypass >= 1);
++        Self {
++            t,
++            mode: Mode::Bypass,
++            healthy_streak: 0,
++            unhealthy_streak: 0,
++        }
++    }
++
++    pub fn mode(&self) -> Mode {
++        self.mode
++    }
++
++    /// Feed one health check result. Returns the new mode if it changed.
++    pub fn tick(&mut self, healthy: bool, force_bypass: bool) -> Option<Mode> {
++        if healthy {
++            self.healthy_streak = self.healthy_streak.saturating_add(1);
++            self.unhealthy_streak = 0;
++        } else {
++            self.unhealthy_streak = self.unhealthy_streak.saturating_add(1);
++            self.healthy_streak = 0;
++        }
++        let want = if force_bypass {
++            Mode::Bypass
++        } else {
++            match self.mode {
++                Mode::Bypass if self.healthy_streak >= self.t.healthy_to_inline => Mode::Inline,
++                Mode::Inline if self.unhealthy_streak >= self.t.unhealthy_to_bypass => Mode::Bypass,
++                m => m,
++            }
++        };
++        if want != self.mode {
++            self.mode = want;
++            Some(want)
++        } else {
++            None
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn c() -> Controller {
++        Controller::new(Thresholds {
++            healthy_to_inline: 3,
++            unhealthy_to_bypass: 2,
++        })
++    }
++
++    #[test]
++    fn starts_in_bypass() {
++        assert_eq!(c().mode(), Mode::Bypass);
++    }
++
++    #[test]
++    fn goes_inline_only_after_enough_healthy_checks() {
++        let mut c = c();
++        assert_eq!(c.tick(true, false), None);
++        assert_eq!(c.tick(true, false), None);
++        assert_eq!(c.tick(true, false), Some(Mode::Inline));
++        assert_eq!(c.tick(true, false), None);
++    }
++
++    #[test]
++    fn a_failure_resets_the_healthy_streak() {
++        let mut c = c();
++        c.tick(true, false);
++        c.tick(true, false);
++        c.tick(false, false);
++        c.tick(true, false);
++        c.tick(true, false);
++        assert_eq!(c.mode(), Mode::Bypass);
++        assert_eq!(c.tick(true, false), Some(Mode::Inline));
++    }
++
++    #[test]
++    fn one_failed_check_does_not_bypass() {
++        let mut c = c();
++        for _ in 0..3 {
++            c.tick(true, false);
++        }
++        assert_eq!(c.tick(false, false), None);
++        assert_eq!(c.tick(true, false), None);
++        assert_eq!(c.mode(), Mode::Inline);
++    }
++
++    #[test]
++    fn consecutive_failures_bypass() {
++        let mut c = c();
++        for _ in 0..3 {
++            c.tick(true, false);
++        }
++        c.tick(false, false);
++        assert_eq!(c.tick(false, false), Some(Mode::Bypass));
++    }
++
++    #[test]
++    fn force_bypass_wins_immediately_and_recovery_needs_a_fresh_streak() {
++        let mut c = c();
++        for _ in 0..3 {
++            c.tick(true, false);
++        }
++        assert_eq!(c.tick(true, true), Some(Mode::Bypass));
++        assert_eq!(c.tick(true, true), None);
++        // force lifted: the healthy streak kept counting, so it returns at once - but only because the
++        // checks really were healthy the whole time
++        assert_eq!(c.tick(true, false), Some(Mode::Inline));
++    }
++
++    #[test]
++    fn force_lifted_while_unhealthy_stays_in_bypass() {
++        let mut c = c();
++        c.tick(false, true);
++        assert_eq!(c.tick(false, false), None);
++        assert_eq!(c.mode(), Mode::Bypass);
++    }
++}
+diff --git a/guard/src/hardware.rs b/guard/src/hardware.rs
+new file mode 100644
+index 0000000..2c35d2e
+--- /dev/null
++++ b/guard/src/hardware.rs
+@@ -0,0 +1,135 @@
++//! Hardware backends: the bypass relays and the hardware watchdog.
++//!
++//! Nothing here is touched unless the config names it: the default config uses no relay and no watchdog,
++//! so installing or updating never probes hardware on its own.
++
++use crate::controller::Mode;
++use std::fs::{File, OpenOptions};
++use std::io::{self, Write};
++use std::os::fd::AsRawFd;
++use std::path::Path;
++
++/// Something that can put the network ports inline or in bypass.
++pub trait Bypass {
++    fn set(&mut self, mode: Mode) -> io::Result<()>;
++}
++
++/// Plain PC without bypass hardware: only software decisions (logged), nothing to switch.
++pub struct NoRelay;
++
++impl Bypass for NoRelay {
++    fn set(&mut self, _mode: Mode) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++// Linux ppdev ioctls (linux/ppdev.h): _IO('p', 0x8b), _IO('p', 0x8c), _IOW('p', 0x86, unsigned char)
++const PPCLAIM: u64 = 0x708b;
++const PPRELEASE: u64 = 0x708c;
++const PPWDATA: u64 = 0x4001_7086;
++
++/// Relay board driven by the parallel port's eight data pins, through the kernel's ppdev driver
++/// (`/dev/parport0`). Which byte means "inline" and which means "bypass" comes from the config,
++/// measured on the real hardware.
++pub struct ParallelRelay {
++    file: File,
++    inline_byte: u8,
++    bypass_byte: u8,
++}
++
++impl ParallelRelay {
++    pub fn open(device: &Path, inline_byte: u8, bypass_byte: u8) -> io::Result<Self> {
++        let file = OpenOptions::new().read(true).write(true).open(device)?;
++        // SAFETY: plain ioctl on an fd we own; PPCLAIM takes no argument.
++        if unsafe { libc::ioctl(file.as_raw_fd(), PPCLAIM as _) } != 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(Self {
++            file,
++            inline_byte,
++            bypass_byte,
++        })
++    }
++}
++
++impl Bypass for ParallelRelay {
++    fn set(&mut self, mode: Mode) -> io::Result<()> {
++        let byte: u8 = match mode {
++            Mode::Inline => self.inline_byte,
++            Mode::Bypass => self.bypass_byte,
++        };
++        // SAFETY: PPWDATA reads one unsigned char from the pointer we pass; `byte` outlives the call.
++        if unsafe { libc::ioctl(self.file.as_raw_fd(), PPWDATA as _, &byte as *const u8) } != 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(())
++    }
++}
++
++impl Drop for ParallelRelay {
++    fn drop(&mut self) {
++        // SAFETY: releasing the port we claimed in open().
++        unsafe { libc::ioctl(self.file.as_raw_fd(), PPRELEASE as _) };
++    }
++}
++
++// linux/watchdog.h: _IOWR('W', 6, int)
++const WDIOC_SETTIMEOUT: u64 = 0xC004_5706;
++
++/// The hardware watchdog (`/dev/watchdog`). If it is not petted in time, the hardware resets the box -
++/// during the reset the parallel port drops its pins and the relays fall back to bypass.
++pub trait Watchdog {
++    fn pet(&mut self) -> io::Result<()>;
++    /// Planned stop (service stopped by the admin): disarm so the box is not reset.
++    fn disarm(&mut self) -> io::Result<()>;
++}
++
++pub struct NoWatchdog;
++
++impl Watchdog for NoWatchdog {
++    fn pet(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++    fn disarm(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++pub struct LinuxWatchdog {
++    file: Option<File>,
++}
++
++impl LinuxWatchdog {
++    pub fn open(device: &Path, timeout_secs: i32) -> io::Result<Self> {
++        let file = OpenOptions::new().write(true).open(device)?;
++        let mut t: libc::c_int = timeout_secs;
++        // SAFETY: WDIOC_SETTIMEOUT reads and writes back one int through the pointer.
++        if unsafe {
++            libc::ioctl(
++                file.as_raw_fd(),
++                WDIOC_SETTIMEOUT as _,
++                &mut t as *mut libc::c_int,
++            )
++        } != 0
++        {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(Self { file: Some(file) })
++    }
++}
++
++impl Watchdog for LinuxWatchdog {
++    fn pet(&mut self) -> io::Result<()> {
++        match self.file.as_mut() {
++            Some(f) => f.write_all(b"\0"),
++            None => Ok(()),
++        }
++    }
++    fn disarm(&mut self) -> io::Result<()> {
++        // "Magic close": writing 'V' before closing tells the driver this stop is intentional.
++        if let Some(mut f) = self.file.take() {
++            f.write_all(b"V")?;
++        }
++        Ok(())
++    }
++}
+diff --git a/guard/src/health.rs b/guard/src/health.rs
+new file mode 100644
+index 0000000..0bb9819
+--- /dev/null
++++ b/guard/src/health.rs
+@@ -0,0 +1,196 @@
++//! Health checks. The filter counts as healthy only if every configured check passes.
++//!
++//! Note on link state: in bypass the relays disconnect the network cards from the ports, so their links go
++//! down. Link state can therefore never be a condition for going inline - it would never come back.
++
++use std::fs;
++use std::path::{Path, PathBuf};
++use std::process::{Command, Stdio};
++use std::time::{Duration, SystemTime};
++
++#[derive(Debug, Clone)]
++pub enum Check {
++    /// A network interface (the bridge) exists and is administratively up.
++    InterfaceUp { name: String },
++    /// A file the filter rewrites regularly (its heartbeat) is younger than `max_age`.
++    Heartbeat { path: PathBuf, max_age: Duration },
++    /// A command exits with status 0 within `timeout`.
++    Command {
++        argv: Vec<String>,
++        timeout: Duration,
++    },
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub struct Failure(pub String);
++
++pub fn run_all(checks: &[Check], sys_class_net: &Path) -> Result<(), Failure> {
++    for c in checks {
++        run(c, sys_class_net)?;
++    }
++    Ok(())
++}
++
++fn run(c: &Check, sys_class_net: &Path) -> Result<(), Failure> {
++    match c {
++        Check::InterfaceUp { name } => {
++            let flags = fs::read_to_string(sys_class_net.join(name).join("flags"))
++                .map_err(|_| Failure(format!("interface {name} not found")))?;
++            let flags = u32::from_str_radix(flags.trim().trim_start_matches("0x"), 16)
++                .map_err(|_| Failure(format!("interface {name}: unreadable flags")))?;
++            if flags & 0x1 == 0 {
++                return Err(Failure(format!("interface {name} is down")));
++            }
++            Ok(())
++        }
++        Check::Heartbeat { path, max_age } => {
++            let modified = fs::metadata(path)
++                .and_then(|m| m.modified())
++                .map_err(|_| Failure(format!("no heartbeat at {}", path.display())))?;
++            let age = SystemTime::now()
++                .duration_since(modified)
++                .unwrap_or_default();
++            if age > *max_age {
++                return Err(Failure(format!(
++                    "heartbeat {} is {}s old",
++                    path.display(),
++                    age.as_secs()
++                )));
++            }
++            Ok(())
++        }
++        Check::Command { argv, timeout } => {
++            let (prog, args) = argv
++                .split_first()
++                .ok_or_else(|| Failure("empty command".into()))?;
++            let mut child = Command::new(prog)
++                .args(args)
++                .stdin(Stdio::null())
++                .stdout(Stdio::null())
++                .stderr(Stdio::null())
++                .spawn()
++                .map_err(|e| Failure(format!("{prog}: {e}")))?;
++            let deadline = std::time::Instant::now() + *timeout;
++            loop {
++                match child.try_wait() {
++                    Ok(Some(s)) if s.success() => return Ok(()),
++                    Ok(Some(s)) => return Err(Failure(format!("{prog} exited with {s}"))),
++                    Ok(None) if std::time::Instant::now() >= deadline => {
++                        let _ = child.kill();
++                        let _ = child.wait();
++                        return Err(Failure(format!("{prog} timed out")));
++                    }
++                    Ok(None) => std::thread::sleep(Duration::from_millis(20)),
++                    Err(e) => return Err(Failure(format!("{prog}: {e}"))),
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn iface(dir: &Path, name: &str, flags: &str) {
++        fs::create_dir_all(dir.join(name)).unwrap();
++        fs::write(dir.join(name).join("flags"), flags).unwrap();
++    }
++
++    #[test]
++    fn interface_up_and_down() {
++        let d = tempfile::tempdir().unwrap();
++        iface(d.path(), "br0", "0x1003\n");
++        iface(d.path(), "br1", "0x1002\n");
++        assert!(run(&Check::InterfaceUp { name: "br0".into() }, d.path()).is_ok());
++        assert!(run(&Check::InterfaceUp { name: "br1".into() }, d.path()).is_err());
++        assert!(
++            run(
++                &Check::InterfaceUp {
++                    name: "nope".into()
++                },
++                d.path()
++            )
++            .is_err()
++        );
++    }
++
++    #[test]
++    fn heartbeat_fresh_stale_and_missing() {
++        let d = tempfile::tempdir().unwrap();
++        let p = d.path().join("hb");
++        fs::write(&p, "").unwrap();
++        let fresh = Check::Heartbeat {
++            path: p.clone(),
++            max_age: Duration::from_secs(5),
++        };
++        assert!(run(&fresh, d.path()).is_ok());
++        let old = SystemTime::now() - Duration::from_secs(60);
++        fs::File::options()
++            .write(true)
++            .open(&p)
++            .unwrap()
++            .set_modified(old)
++            .unwrap();
++        assert!(run(&fresh, d.path()).is_err());
++        let missing = Check::Heartbeat {
++            path: d.path().join("x"),
++            max_age: Duration::from_secs(5),
++        };
++        assert!(run(&missing, d.path()).is_err());
++    }
++
++    #[test]
++    fn command_success_failure_and_timeout() {
++        let d = tempfile::tempdir().unwrap();
++        let t = Duration::from_secs(2);
++        assert!(
++            run(
++                &Check::Command {
++                    argv: vec!["true".into()],
++                    timeout: t
++                },
++                d.path()
++            )
++            .is_ok()
++        );
++        assert!(
++            run(
++                &Check::Command {
++                    argv: vec!["false".into()],
++                    timeout: t
++                },
++                d.path()
++            )
++            .is_err()
++        );
++        let slow = Check::Command {
++            argv: vec!["sleep".into(), "5".into()],
++            timeout: Duration::from_millis(200),
++        };
++        assert_eq!(run(&slow, d.path()), Err(Failure("sleep timed out".into())));
++    }
++
++    #[test]
++    fn all_must_pass() {
++        let d = tempfile::tempdir().unwrap();
++        iface(d.path(), "br0", "0x1003");
++        let t = Duration::from_secs(2);
++        let ok = vec![
++            Check::InterfaceUp { name: "br0".into() },
++            Check::Command {
++                argv: vec!["true".into()],
++                timeout: t,
++            },
++        ];
++        assert!(run_all(&ok, d.path()).is_ok());
++        let bad = vec![
++            ok[0].clone(),
++            Check::Command {
++                argv: vec!["false".into()],
++                timeout: t,
++            },
++        ];
++        assert!(run_all(&bad, d.path()).is_err());
++    }
++}
+diff --git a/guard/src/main.rs b/guard/src/main.rs
+new file mode 100644
+index 0000000..f9fe69f
+--- /dev/null
++++ b/guard/src/main.rs
+@@ -0,0 +1,220 @@
++//! wsa-guard: the fail-open guard.
++//!
++//! Every interval it runs the health checks, decides inline or bypass, switches the relays, and pets the
++//! hardware watchdog.
++//!
++//! What happens when things go wrong:
++//! - The filter is unhealthy: the guard switches the relays to bypass and keeps running (alerted, logged).
++//! - Switching the relays fails: the guard stops petting the watchdog, the hardware resets the box, and
++//!   the relays drop to bypass during the reset.
++//! - The guard itself or the kernel hangs: nobody pets the watchdog, same reset, same bypass.
++//! - Power is lost: non-latching relays drop to bypass with no software involved.
++//! - The guard is stopped on purpose: it switches to bypass and disarms the watchdog.
++
++mod config;
++mod controller;
++mod hardware;
++mod health;
++
++use config::{Config, Relay, WatchdogCfg};
++use controller::{Controller, Mode, Thresholds};
++use hardware::{Bypass, LinuxWatchdog, NoRelay, NoWatchdog, ParallelRelay, Watchdog};
++use std::path::{Path, PathBuf};
++use std::process::ExitCode;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::time::{Duration, Instant};
++
++const DEFAULT_CONFIG: &str = "/etc/wsa/guard.toml";
++
++fn usage() -> ExitCode {
++    eprintln!(
++        "usage: wsa-guard [--config FILE]            run the guard\n\
++         \x20      wsa-guard [--config FILE] check      validate the config and run the health checks once\n\
++         \x20      wsa-guard [--config FILE] set inline|bypass   switch the relays once (hardware test)"
++    );
++    ExitCode::from(2)
++}
++
++fn main() -> ExitCode {
++    let mut args: Vec<String> = std::env::args().skip(1).collect();
++    let mut path = PathBuf::from(DEFAULT_CONFIG);
++    if args.first().map(String::as_str) == Some("--config") {
++        if args.len() < 2 {
++            return usage();
++        }
++        path = PathBuf::from(args.remove(1));
++        args.remove(0);
++    }
++    let cfg = match std::fs::read_to_string(&path)
++        .map_err(|e| e.to_string())
++        .and_then(|t| Config::parse(&t))
++    {
++        Ok(c) => c,
++        Err(e) => {
++            eprintln!("wsa-guard: {}: {e}", path.display());
++            return ExitCode::FAILURE;
++        }
++    };
++    match args
++        .iter()
++        .map(String::as_str)
++        .collect::<Vec<_>>()
++        .as_slice()
++    {
++        [] => run(&cfg),
++        ["check"] => check(&cfg),
++        ["set", "inline"] => set_once(&cfg, Mode::Inline),
++        ["set", "bypass"] => set_once(&cfg, Mode::Bypass),
++        _ => usage(),
++    }
++}
++
++fn open_relay(cfg: &Config) -> std::io::Result<Box<dyn Bypass>> {
++    Ok(match &cfg.relay {
++        Relay::None => Box::new(NoRelay),
++        Relay::Parallel {
++            device,
++            inline_byte,
++            bypass_byte,
++        } => Box::new(ParallelRelay::open(device, *inline_byte, *bypass_byte)?),
++    })
++}
++
++fn open_watchdog(cfg: &Config) -> std::io::Result<Box<dyn Watchdog>> {
++    Ok(match &cfg.watchdog {
++        WatchdogCfg::None => Box::new(NoWatchdog),
++        WatchdogCfg::Linux {
++            device,
++            timeout_secs,
++        } => Box::new(LinuxWatchdog::open(device, *timeout_secs)?),
++    })
++}
++
++fn check(cfg: &Config) -> ExitCode {
++    println!("config OK");
++    match health::run_all(&cfg.health_checks(), Path::new("/sys/class/net")) {
++        Ok(()) => {
++            println!("health: OK");
++            ExitCode::SUCCESS
++        }
++        Err(f) => {
++            println!("health: FAILED - {}", f.0);
++            ExitCode::FAILURE
++        }
++    }
++}
++
++fn set_once(cfg: &Config, mode: Mode) -> ExitCode {
++    match open_relay(cfg).and_then(|mut r| r.set(mode)) {
++        Ok(()) => {
++            println!("relays set to {mode:?}");
++            ExitCode::SUCCESS
++        }
++        Err(e) => {
++            eprintln!("wsa-guard: could not switch relays: {e}");
++            ExitCode::FAILURE
++        }
++    }
++}
++
++fn write_state(path: &Path, mode: Mode, reason: &str) {
++    if let Some(dir) = path.parent() {
++        let _ = std::fs::create_dir_all(dir);
++    }
++    let tmp = path.with_extension("tmp");
++    let text = format!(
++        "mode={}\nreason={reason}\n",
++        match mode {
++            Mode::Inline => "inline",
++            Mode::Bypass => "bypass",
++        }
++    );
++    if std::fs::write(&tmp, text).is_ok() {
++        let _ = std::fs::rename(&tmp, path);
++    }
++}
++
++fn run(cfg: &Config) -> ExitCode {
++    let stop = Arc::new(AtomicBool::new(false));
++    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
++        if let Err(e) = signal_hook::flag::register(sig, Arc::clone(&stop)) {
++            eprintln!("wsa-guard: cannot handle signals: {e}");
++            return ExitCode::FAILURE;
++        }
++    }
++    let mut relay = match open_relay(cfg) {
++        Ok(r) => r,
++        Err(e) => {
++            eprintln!("wsa-guard: cannot open relay: {e}");
++            return ExitCode::FAILURE;
++        }
++    };
++    // Start in bypass before anything else.
++    if let Err(e) = relay.set(Mode::Bypass) {
++        eprintln!("wsa-guard: cannot switch relays to bypass: {e}");
++        return ExitCode::FAILURE;
++    }
++    let mut wdt = match open_watchdog(cfg) {
++        Ok(w) => w,
++        Err(e) => {
++            eprintln!("wsa-guard: cannot open watchdog: {e}");
++            return ExitCode::FAILURE;
++        }
++    };
++    let checks = cfg.health_checks();
++    let sys_net = Path::new("/sys/class/net");
++    let interval = Duration::from_millis(cfg.interval_ms);
++    let mut ctl = Controller::new(Thresholds {
++        healthy_to_inline: cfg.healthy_to_inline,
++        unhealthy_to_bypass: cfg.unhealthy_to_bypass,
++    });
++    let mut relay_ok = true;
++    eprintln!(
++        "wsa-guard: started in bypass ({} health checks)",
++        checks.len()
++    );
++    write_state(&cfg.state_file, Mode::Bypass, "starting");
++
++    while !stop.load(Ordering::Relaxed) {
++        let started = Instant::now();
++        let result = if checks.is_empty() {
++            Err(health::Failure("no health checks configured".into()))
++        } else {
++            health::run_all(&checks, sys_net)
++        };
++        let forced = cfg.force_bypass_file.exists();
++        let reason = match (&result, forced) {
++            (_, true) => "forced bypass (maintenance)".to_string(),
++            (Ok(()), _) => "healthy".to_string(),
++            (Err(f), _) => f.0.clone(),
++        };
++        if let Some(mode) = ctl.tick(result.is_ok(), forced) {
++            eprintln!("wsa-guard: switching to {mode:?}: {reason}");
++            match relay.set(mode) {
++                Ok(()) => relay_ok = true,
++                Err(e) => {
++                    eprintln!(
++                        "wsa-guard: RELAY SWITCH FAILED ({e}) - no longer petting the watchdog"
++                    );
++                    relay_ok = false;
++                }
++            }
++        }
++        write_state(&cfg.state_file, ctl.mode(), &reason);
++        if relay_ok && let Err(e) = wdt.pet() {
++            eprintln!("wsa-guard: watchdog pet failed: {e}");
++        }
++        if let Some(rest) = interval.checked_sub(started.elapsed()) {
++            std::thread::sleep(rest);
++        }
++    }
++
++    eprintln!("wsa-guard: stopping - switching to bypass");
++    let _ = relay.set(Mode::Bypass);
++    write_state(&cfg.state_file, Mode::Bypass, "guard stopped");
++    if let Err(e) = wdt.disarm() {
++        eprintln!("wsa-guard: watchdog disarm failed: {e}");
++    }
++    ExitCode::SUCCESS
++}
