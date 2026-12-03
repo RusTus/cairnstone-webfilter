@@ -11,6 +11,7 @@
 mod conntrack;
 mod dnsrw;
 mod flows;
+mod inspect;
 mod lists;
 mod packet;
 mod policy;

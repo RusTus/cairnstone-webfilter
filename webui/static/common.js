@@ -104,7 +104,7 @@ const CATEGORY_NAMES = {
   malware: 'Malware', phishing: 'Phishing', cryptojacking: 'Crypto mining', gambling: 'Gambling',
   games: 'Games', dating: 'Dating', social_networks: 'Social networks', warez: 'Piracy',
   filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat',
-  quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin',
+  quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin', banking: 'Banking',
 };
 function catName(c) { return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other'); }
 function ago(t) {

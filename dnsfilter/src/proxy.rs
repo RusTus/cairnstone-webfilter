@@ -31,7 +31,7 @@ pub const CONF: &str = "/etc/wsa/proxy.json";
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 4096;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -89,7 +89,12 @@ pub struct Shared {
     /// This box's own addresses (never a destination).
     pub local: RwLock<Vec<IpAddr>>,
     /// Tests only: allow destinations on this box.
-    dial_local: bool,
+    pub(crate) dial_local: bool,
+    /// HTTPS inspection (None: off), re-read when its files change.
+    pub inspect: RwLock<Option<Arc<crate::inspect::Inspector>>>,
+    pub inspect_conf: PathBuf,
+    /// Tests only: the CAs to check sites with (else the system's).
+    pub(crate) test_roots: Option<rustls::RootCertStore>,
     log_path: PathBuf,
     log: Mutex<(u64, Option<LineWriter<fs::File>>)>,
     generation: Arc<AtomicU64>,
@@ -103,6 +108,9 @@ impl Shared {
             conf: RwLock::new(ProxyConf::default()),
             local: RwLock::new(local_addrs()),
             dial_local: false,
+            inspect: RwLock::new(None),
+            inspect_conf: crate::inspect::CONF.into(),
+            test_roots: None,
             log_path,
             log: Mutex::new((u64::MAX, None)),
             generation,
@@ -110,7 +118,7 @@ impl Shared {
         }
     }
 
-    fn write_log(&self, line: serde_json::Value) {
+    pub(crate) fn write_log(&self, line: serde_json::Value) {
         let Ok(mut l) = self.log.lock() else { return };
         let g = self.generation.load(Ordering::Relaxed);
         if l.0 != g {
@@ -128,7 +136,7 @@ impl Shared {
     }
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -178,9 +186,35 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut listener: Option<(u16, TcpListener)> = None;
         let mut last_check = Instant::now() - Duration::from_secs(60);
+        let mut inspect_seen = None;
         loop {
             if last_check.elapsed() >= Duration::from_secs(5) {
                 last_check = Instant::now();
+                let st = crate::inspect::stamp(&shared.inspect_conf);
+                if inspect_seen.as_ref() != Some(&st) {
+                    inspect_seen = Some(st);
+                    let roots = shared
+                        .test_roots
+                        .clone()
+                        .unwrap_or_else(crate::inspect::system_roots);
+                    let ins = match crate::inspect::Inspector::load(&shared.inspect_conf, roots) {
+                        Ok(Some(i)) => {
+                            eprintln!(
+                                "wsa-dns: HTTPS inspection on for {}",
+                                i.conf.groups.join(", ")
+                            );
+                            Some(Arc::new(i))
+                        }
+                        Ok(None) => None,
+                        Err(e) => {
+                            eprintln!("wsa-dns: HTTPS inspection off: {e}");
+                            None
+                        }
+                    };
+                    if let Ok(mut w) = shared.inspect.write() {
+                        *w = ins;
+                    }
+                }
                 let c = ProxyConf::load(&conf_path);
                 if let Ok(mut l) = shared.local.write() {
                     *l = local_addrs();
@@ -248,21 +282,21 @@ fn bind(port: u16) -> io::Result<TcpListener> {
     Ok(l)
 }
 
-struct Request {
-    method: String,
-    target: String,
-    version: String,
-    headers: Vec<(String, String)>,
+pub(crate) struct Request {
+    pub method: String,
+    pub target: String,
+    pub version: String,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Request {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
-    fn has_token(&self, name: &str, token: &str) -> bool {
+    pub fn has_token(&self, name: &str, token: &str) -> bool {
         self.headers
             .iter()
             .filter(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -271,9 +305,9 @@ impl Request {
 }
 
 /// Read an HTTP head (request or response): the first line and the headers.
-type Head = (String, Vec<(String, String)>);
+pub(crate) type Head = (String, Vec<(String, String)>);
 
-fn read_head(r: &mut impl BufRead) -> io::Result<Option<Head>> {
+pub(crate) fn read_head(r: &mut impl BufRead) -> io::Result<Option<Head>> {
     let mut first = String::new();
     let mut total = 0;
     loop {
@@ -327,7 +361,7 @@ fn read_head(r: &mut impl BufRead) -> io::Result<Option<Head>> {
     )))
 }
 
-fn parse_request(r: &mut impl BufRead) -> io::Result<Option<Request>> {
+pub(crate) fn parse_request(r: &mut impl BufRead) -> io::Result<Option<Request>> {
     let Some((line, headers)) = read_head(r)? else {
         return Ok(None);
     };
@@ -398,15 +432,24 @@ pub fn split_url(url: &str) -> Option<(String, u16, String)> {
 }
 
 /// allowed?, the log's action, the category, the group
-type Outcome = (bool, &'static str, Option<String>, Option<String>);
+pub type Outcome = (bool, &'static str, Option<String>, Option<String>);
 
 /// The outcome for a site.
 fn verdict(policy: &Policy, client: IpAddr, name: &str) -> Outcome {
+    verdict_url(policy, client, name, None)
+}
+
+/// The outcome for a whole address (path entries count when the path is known).
+pub fn verdict_url(policy: &Policy, client: IpAddr, name: &str, path: Option<&str>) -> Outcome {
     let Some(g) = policy.group_for(client) else {
         return (true, "allow", None, None);
     };
     let group = Some(g.name.clone());
-    match policy.decide_for(g, client, name) {
+    let v = match path {
+        Some(p) => policy.decide_url(g, client, name, p),
+        None => policy.decide_for(g, client, name),
+    };
+    match v {
         Verdict::Allow | Verdict::AllowListed => (true, "allow", None, group),
         Verdict::Passed { category } => (true, "allow", Some(category), group),
         Verdict::Block { category } if policy.audit => (true, "audit", Some(category), group),
@@ -612,10 +655,31 @@ fn tunnel(
         let (ok, a, c, g) = verdict(&p, ip, &host);
         (ok, a, c, g, connect_name(&p, ip, &host))
     };
+    let ins = sh.inspect.read().ok().and_then(|g| g.clone());
+    let inspected = ins.as_ref().is_some_and(|i| i.group(group.as_deref()));
     if !ok {
         log_conn(
             sh, ip, None, port, "proxy", &host, &group, action, &category, false,
         );
+        if let (true, Some(ins)) = (inspected, &ins) {
+            // inspected: the block page (or the warning page), inside HTTPS
+            if client
+                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                .is_ok()
+            {
+                let first = reader.buffer().to_vec();
+                let who = crate::inspect::Who {
+                    sh,
+                    ip,
+                    site: &host,
+                    group: &group,
+                    blockpage: conf.blockpage,
+                    log_paths: ins.conf.log_paths,
+                };
+                crate::inspect::block_page(ins, &who, client, first);
+            }
+            return;
+        }
         reply(
             &mut client,
             "403 Forbidden",
@@ -713,6 +777,21 @@ fn tunnel(
         ech,
     );
     let started = Instant::now();
+    if let (true, Some(ins)) = (inspected, &ins)
+        && ins.exempt(&site).is_none()
+    {
+        let who = crate::inspect::Who {
+            sh,
+            ip,
+            site: &site,
+            group: &group,
+            blockpage: conf.blockpage,
+            log_paths: ins.conf.log_paths,
+        };
+        let (a, b) = crate::inspect::serve(ins, &who, client, first, up);
+        log_end(sh, ip, server, "https", &site, &group, a, b, started);
+        return;
+    }
     if up.write_all(&first).is_err() {
         return;
     }
@@ -771,7 +850,7 @@ fn copy_count(mut from: TcpStream, mut to: TcpStream) -> u64 {
     n
 }
 
-const HOP: [&str; 9] = [
+pub(crate) const HOP: [&str; 10] = [
     "connection",
     "keep-alive",
     "proxy-connection",
@@ -781,6 +860,7 @@ const HOP: [&str; 9] = [
     "trailer",
     "upgrade",
     "x-wsa-client",
+    "x-wsa-scheme",
 ];
 
 /// Plain HTTP through the proxy: one request per connection (the answer says Connection: close).
@@ -827,7 +907,7 @@ fn http(
     let upgrade = req.has_token("connection", "upgrade") && req.header("upgrade").is_some();
     let (ok, action, category, group, target) = {
         let Ok(p) = sh.policy.read() else { return };
-        let (ok, a, c, g) = verdict(&p, ip, &host);
+        let (ok, a, c, g) = verdict_url(&p, ip, &host, Some(&path));
         (ok, a, c, g, connect_name(&p, ip, &host))
     };
     let local = sh.local.read().map(|l| l.clone()).unwrap_or_default();
@@ -978,7 +1058,7 @@ fn http(
 }
 
 /// Copy a chunked request body as it is (sizes, data, trailers).
-fn copy_chunked(r: &mut impl BufRead, w: &mut impl Write) -> io::Result<u64> {
+pub(crate) fn copy_chunked(r: &mut impl BufRead, w: &mut impl Write) -> io::Result<u64> {
     let mut total = 0u64;
     loop {
         let mut line = String::new();

@@ -97,6 +97,21 @@ class Save(BaseModel):
     groups: list[Group] = Field(min_length=1, max_length=100)
 
 
+def _entry(d: str) -> str:
+    """A site, or a site and the start of its addresses ("example.com/games": with HTTPS inspection or plain HTTP).
+    A pasted address (https://...) means its whole site, as it always has."""
+    d = d.strip()
+    if "/" not in d or re.match(r"^[a-z][a-z0-9+.-]*://", d, flags=re.I):
+        return _domain(d)
+    host, path = d.split("/", 1)
+    path = path.split("#")[0].lower()
+    if not path:
+        return _domain(host)
+    if len(path) > 200 or not re.fullmatch(r"[a-z0-9._~!$&'()*+,;=:@%/?-]+", path):
+        raise HTTPException(422, f'"{d}": the part after the site name has characters that cannot be in an address.')
+    return _domain(host) + "/" + path
+
+
 def _domain(d: str) -> str:
     d = d.strip().lower()
     d = re.sub(r"^[a-z][a-z0-9+.-]*://", "", d).split("/")[0].split(":")[0]
@@ -137,8 +152,8 @@ def _clean(g: Group, categories: set[str]) -> dict:
         raise HTTPException(422, "QUIC must be block or allow.")
     dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731 - keep order, drop repeats
     return {"name": name, "subnets": dedupe(subnets), "block_categories": dedupe(g.block_categories),
-            "allow": dedupe(_domain(d) for d in g.allow if d.strip()),
-            "deny": dedupe(_domain(d) for d in g.deny if d.strip()),
+            "allow": dedupe(_entry(d) for d in g.allow if d.strip()),
+            "deny": dedupe(_entry(d) for d in g.deny if d.strip()),
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
             "device_names": list(dict.fromkeys(dev))}

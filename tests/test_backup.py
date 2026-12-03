@@ -49,6 +49,8 @@ put("/etc/wsa/filter.toml", FILTER)
 put("/etc/wsa/lists.conf", "malware=on\n")
 put("/etc/wsa/web.pem", "KEY AND CERT\n", 0o600)
 put("/etc/wsa/assistant.json", '{"key": "sk-test-secret"}', 0o600)
+put("/etc/wsa/inspect-ca.pem", "CA CERT\n")
+put("/etc/wsa/inspect-ca.key", "CA KEY\n", 0o600)
 put("/etc/wsa/acme/cloudflare.ini", "dns_cloudflare_api_token = test\n", 0o600)
 put("/etc/wsa/bridge", "wan=eth1\nlan=eth2\nconfirmed=yes\n")
 put("/etc/wsa/guard.toml", "[bypass]\nenabled = true\n")
@@ -72,6 +74,8 @@ check("settings are in it", {"files/etc/wsa/filter.toml", "files/etc/wsa/web.pem
 check("this box's own things are not (ports, hardware, Sites membership, sessions)",
       not n & {"files/etc/wsa/bridge", "files/etc/wsa/guard.toml", "files/var/lib/wsa/web/sync.json",
                "files/var/lib/wsa/web/sessions.json"}, n)
+check("inspection CA: the certificate, but not its key without a passphrase",
+      "files/etc/wsa/inspect-ca.pem" in n and "files/etc/wsa/inspect-ca.key" not in n, n)
 check("the backup file is private (0600)", oct(os.stat(tmp + "/plain.tar.gz").st_mode & 0o777) == "0o600")
 
 r = run("create", tmp + "/enc.bin", "--passphrase-env", "PW", env={"PW": "correct horse"})
@@ -87,6 +91,7 @@ check("a wrong passphrase is refused", r.returncode == 3 and "wrong passphrase" 
 put("/etc/wsa/filter.toml", FILTER.replace("192.0.2.1", "198.51.100.7").replace("a.example", "b.example"))
 put("/var/lib/wsa/web/devices.json", '{}')
 os.remove(root + "/etc/wsa/acme/cloudflare.ini")
+os.remove(root + "/etc/wsa/inspect-ca.key")
 r = run("restore", tmp + "/enc.bin", "--passphrase-env", "PW", env={"PW": "correct horse"})
 out = json.loads(r.stdout or "{}")
 check("restore", r.returncode == 0 and "/etc/wsa/filter.toml" in out.get("restored", []), r.stderr)
@@ -97,6 +102,8 @@ check("device names are back", "Printer" in read("/var/lib/wsa/web/devices.json"
 check("files of a restored folder are back, private",
       os.path.exists(root + "/etc/wsa/acme/cloudflare.ini")
       and oct(os.stat(root + "/etc/wsa/acme/cloudflare.ini").st_mode & 0o777) == "0o600")
+check("inspection CA key: in a backup with a passphrase, restored private",
+      read("/etc/wsa/inspect-ca.key") == "CA KEY\n" and oct(os.stat(root + "/etc/wsa/inspect-ca.key").st_mode & 0o777) == "0o600")
 check("secrets restored private (0600)", oct(os.stat(root + "/etc/wsa/assistant.json").st_mode & 0o777) == "0o600")
 check("the hardware settings are untouched", "enabled = true" in read("/etc/wsa/guard.toml"))
 lst = json.loads(run("list").stdout)

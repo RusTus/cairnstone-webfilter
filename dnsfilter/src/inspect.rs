@@ -1,0 +1,1148 @@
+//! HTTPS inspection (proxy mode, opt-in): for the groups chosen in Settings, HTTPS through the proxy is opened
+//! with a certificate made on the spot for the site, signed by the box's inspection CA (which those devices must
+//! trust), and passed on to the real site over a second, fully checked TLS connection.
+//!
+//! What it adds: whole addresses (path entries like "example.com/games" in a group's allow / block lists), the
+//! block page and the warning page for HTTPS sites, and the pages people open in the connection log.
+//!
+//! Never inspected: sites in the exemption lists (built-in: system updates, sign-in services and apps that refuse
+//! a substituted certificate; banks, from the "banking" category list when it is downloaded; the admin's own).
+//! The real site's certificate is always checked against the system's trusted CAs: a site with a bad
+//! certificate is refused with an explanation, never passed on.
+//!
+//! Settings: /etc/wsa/inspect.json (web interface), CA: /etc/wsa/inspect-ca.pem (certificate, then any chain up
+//! to the root) and /etc/wsa/inspect-ca.key (private key, root only). Re-read when they change.
+
+use crate::lists::DomainLists;
+use crate::proxy::{self, Request, Shared};
+use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, Issuer, KeyPair};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+pub const CONF: &str = "/etc/wsa/inspect.json";
+
+/// Never inspected: they refuse a substituted certificate (pinning), or must not be touched.
+pub const BUILT_IN: &[&str] = &[
+    // system updates and sign-in
+    "windowsupdate.com",
+    "update.microsoft.com",
+    "delivery.mp.microsoft.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "login.windows.net",
+    "msftconnecttest.com",
+    "apple.com",
+    "icloud.com",
+    "mzstatic.com",
+    "push.apple.com",
+    // calls and messaging (media and pinned apps)
+    "teams.microsoft.com",
+    "skype.com",
+    "zoom.us",
+    "webex.com",
+    "whatsapp.com",
+    "whatsapp.net",
+    "signal.org",
+    // Microsoft 365 mail (Microsoft asks for no inspection)
+    "outlook.office365.com",
+    "outlook.office.com",
+];
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InspectConf {
+    pub enabled: bool,
+    /// Policy groups whose devices are inspected (by name).
+    pub groups: Vec<String>,
+    /// The admin's own sites never to inspect (each with everything under it).
+    pub exempt: Vec<String>,
+    pub built_in: bool,
+    /// Log the pages people open with their whole address (path and query).
+    pub log_paths: bool,
+    pub ca_cert: PathBuf,
+    pub ca_key: PathBuf,
+    /// Banks (a category list); never inspected while it is downloaded.
+    pub banking: PathBuf,
+}
+
+impl Default for InspectConf {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            groups: vec![],
+            exempt: vec![],
+            built_in: true,
+            log_paths: true,
+            ca_cert: "/etc/wsa/inspect-ca.pem".into(),
+            ca_key: "/etc/wsa/inspect-ca.key".into(),
+            banking: "/var/lib/wsa/lists/banking.txt".into(),
+        }
+    }
+}
+
+pub struct Inspector {
+    pub conf: InspectConf,
+    issuer: Issuer<'static, KeyPair>,
+    /// The CA's own certificate and any chain above it (sent after each site certificate).
+    chain: Vec<CertificateDer<'static>>,
+    leaf_key: KeyPair,
+    exempt: DomainLists,
+    client: Arc<ClientConfig>,
+    cache: Mutex<HashMap<String, Arc<ServerConfig>>>,
+}
+
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// The system's trusted CAs (Debian's ca-certificates), for checking the real sites.
+pub fn system_roots() -> RootCertStore {
+    let mut roots = RootCertStore::empty();
+    let found = rustls_native_certs::load_native_certs();
+    roots.add_parsable_certificates(found.certs);
+    roots
+}
+
+/// What the files' modification times are (to notice changes).
+pub fn stamp(conf_path: &Path) -> Vec<Option<SystemTime>> {
+    let c = load_conf(conf_path);
+    [conf_path, &c.ca_cert, &c.ca_key, &c.banking]
+        .iter()
+        .map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+        .collect()
+}
+
+pub fn load_conf(path: &Path) -> InspectConf {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+impl Inspector {
+    /// Ok(None): inspection is off.
+    pub fn load(conf_path: &Path, roots: RootCertStore) -> Result<Option<Self>, String> {
+        let conf = load_conf(conf_path);
+        if !conf.enabled || conf.groups.is_empty() {
+            return Ok(None);
+        }
+        let read = |p: &Path| fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+        let ca_pem = read(&conf.ca_cert)?;
+        let key = KeyPair::from_pem(&read(&conf.ca_key)?).map_err(|e| format!("CA key: {e}"))?;
+        let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("CA certificate: {e}"))?;
+        let first = chain.first().ok_or("CA certificate: none in the file")?;
+        let issuer =
+            Issuer::from_ca_cert_der(first, key).map_err(|e| format!("CA certificate: {e}"))?;
+        if roots.is_empty() {
+            return Err(
+                "no trusted CAs on this system (ca-certificates) to check sites with".into(),
+            );
+        }
+        let mut exempt = DomainLists::default();
+        if conf.built_in {
+            BUILT_IN
+                .iter()
+                .for_each(|d| exempt.add_domain("built-in", d));
+        }
+        conf.exempt
+            .iter()
+            .for_each(|d| exempt.add_name("exempt", d));
+        if let Ok(f) = fs::File::open(&conf.banking) {
+            let _ = exempt.add_list("banking", BufReader::new(f));
+        }
+        let mut client = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Ok(Some(Self {
+            conf,
+            issuer,
+            chain,
+            leaf_key: KeyPair::generate().map_err(|e| e.to_string())?,
+            exempt,
+            client: Arc::new(client),
+            cache: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    /// Is this group inspected at all?
+    pub fn group(&self, group: Option<&str>) -> bool {
+        group.is_some_and(|g| self.conf.groups.iter().any(|x| x == g))
+    }
+
+    /// Why a site is not inspected (None: it is).
+    pub fn exempt(&self, site: &str) -> Option<&str> {
+        self.exempt.lookup(site)
+    }
+
+    /// A TLS server setup with a certificate for `site`, signed by the CA (made once per site).
+    fn server_config(&self, site: &str) -> Result<Arc<ServerConfig>, String> {
+        if let Some(c) = self.cache.lock().ok().and_then(|m| m.get(site).cloned()) {
+            return Ok(c);
+        }
+        let mut params =
+            CertificateParams::new(vec![site.to_string()]).map_err(|e| e.to_string())?;
+        params.distinguished_name.push(DnType::CommonName, site);
+        let now = time::OffsetDateTime::now_utc();
+        params.not_before = now - time::Duration::days(1);
+        params.not_after = now + time::Duration::days(30);
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        let cert = params
+            .signed_by(&self.leaf_key, &self.issuer)
+            .map_err(|e| e.to_string())?;
+        let mut chain = vec![cert.der().clone()];
+        chain.extend(self.chain.iter().cloned());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.leaf_key.serialize_der()));
+        let mut cfg = ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .map_err(|e| e.to_string())?;
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let cfg = Arc::new(cfg);
+        if let Ok(mut m) = self.cache.lock() {
+            if m.len() > 5000 {
+                m.clear();
+            }
+            m.insert(site.to_string(), Arc::clone(&cfg));
+        }
+        Ok(cfg)
+    }
+}
+
+/// The client's side: what was already read (the ClientHello), then the socket.
+pub struct Prefixed {
+    pre: Cursor<Vec<u8>>,
+    pub sock: TcpStream,
+}
+
+impl Read for Prefixed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.pre.read(buf)?;
+        if n > 0 {
+            return Ok(n);
+        }
+        self.sock.read(buf)
+    }
+}
+
+impl Write for Prefixed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.sock.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.sock.flush()
+    }
+}
+
+type ClientSide = StreamOwned<ServerConnection, Prefixed>;
+type SiteSide = StreamOwned<ClientConnection, TcpStream>;
+
+/// What a request is about, for the log.
+pub struct Who<'a> {
+    pub sh: &'a Shared,
+    pub ip: IpAddr,
+    pub site: &'a str,
+    pub group: &'a Option<String>,
+    pub blockpage: SocketAddr,
+    pub log_paths: bool,
+}
+
+impl Who<'_> {
+    fn log(&self, path: &str, action: &str, category: &Option<String>, server: Option<SocketAddr>) {
+        let mut line = serde_json::json!({
+            "t": proxy::now_secs(), "client": self.ip.to_string(), "server": server.map(|s| s.ip().to_string()),
+            "port": 443, "proto": "https", "sni": self.site, "alpn": [], "ech": false,
+            "group": self.group, "action": action, "category": category,
+        });
+        if self.log_paths {
+            line["path"] = serde_json::Value::from(path.chars().take(1024).collect::<String>());
+        }
+        self.sh.write_log(line);
+    }
+}
+
+/// Open the client's TLS with a certificate for `site`. None (and logged) when the device does not trust the CA.
+fn accept(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) -> Option<ClientSide> {
+    let cfg = ins.server_config(who.site).ok()?;
+    let conn = ServerConnection::new(cfg).ok()?;
+    let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
+    let mut c = StreamOwned::new(
+        conn,
+        Prefixed {
+            pre: Cursor::new(first),
+            sock: client,
+        },
+    );
+    while c.conn.is_handshaking() {
+        if let Err(e) = c.conn.complete_io(&mut c.sock) {
+            // the device does not trust the inspection CA (or gave up): say so in the log, once per connection
+            if !matches!(
+                e.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+            ) {
+                who.log("", "untrusted", &None, None);
+            }
+            return None;
+        }
+    }
+    let _ = c.sock.sock.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
+    Some(c)
+}
+
+/// A blocked (or warned) HTTPS site in an inspected group: the block page, inside the site's own TLS.
+pub fn block_page(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) {
+    let Some(c) = accept(ins, who, client, first) else {
+        return;
+    };
+    let mut cr = BufReader::with_capacity(16 * 1024, c);
+    if let Ok(Some(req)) = proxy::parse_request(&mut cr) {
+        let path = origin_path(&req.target).unwrap_or("/").to_string();
+        to_block_page(&mut cr, &req, &path, who);
+    }
+}
+
+/// HTTPS in an inspected group: request by request, each address checked; then on to the real site.
+pub fn serve(
+    ins: &Inspector,
+    who: &Who,
+    client: TcpStream,
+    first: Vec<u8>,
+    up: TcpStream,
+) -> (u64, u64) {
+    let server = up.peer_addr().ok();
+    let Some(c) = accept(ins, who, client, first) else {
+        return (0, 0);
+    };
+    let mut cr = BufReader::with_capacity(16 * 1024, c);
+    // the real site, its certificate checked
+    let name = match ServerName::try_from(who.site.to_string()) {
+        Ok(n) => n,
+        Err(_) => return (0, 0),
+    };
+    let Ok(conn) = ClientConnection::new(Arc::clone(&ins.client), name) else {
+        return (0, 0);
+    };
+    let _ = up.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
+    let mut s = StreamOwned::new(conn, up);
+    while s.conn.is_handshaking() {
+        if let Err(e) = s.conn.complete_io(&mut s.sock) {
+            who.log("", "bad-certificate", &Some(e.to_string()), server);
+            if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
+                let text = format!(
+                    "{} could not be opened safely: its certificate is not valid ({e}).\n\
+                     This is a problem with the site, not with this network's filter.",
+                    who.site
+                );
+                let _ = write!(
+                    cr.get_mut(),
+                    "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n\
+                     Cache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+                    text.len()
+                );
+                let _ = cr.get_mut().flush();
+            }
+            close(cr.get_mut());
+            return (0, 0);
+        }
+    }
+    let mut sr = BufReader::with_capacity(16 * 1024, s);
+    let (mut up_bytes, mut down_bytes) = (0u64, 0u64);
+    loop {
+        let req = match proxy::parse_request(&mut cr) {
+            Ok(Some(r)) => r,
+            Ok(None) => break,
+            Err(_) => {
+                let _ = cr.get_mut().write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                );
+                break;
+            }
+        };
+        let Some(path) = origin_path(&req.target).map(str::to_string) else {
+            break;
+        };
+        // the address and, when it names another site (domain fronting), the Host header too
+        let host_hdr = req
+            .header("host")
+            .and_then(|h| proxy::split_authority(h, 443))
+            .map(|x| x.0);
+        let mut out = {
+            let Ok(p) = who.sh.policy.read() else { break };
+            let mut o = proxy::verdict_url(&p, who.ip, who.site, Some(&path));
+            if let Some(h) = host_hdr.as_deref().filter(|h| *h != who.site)
+                && o.0
+            {
+                let o2 = proxy::verdict_url(&p, who.ip, h, Some(&path));
+                if !o2.0 {
+                    o = o2;
+                }
+            }
+            o
+        };
+        if !out.0 {
+            if !path.starts_with("/__") {
+                who.log(&path, out.1, &out.2, server);
+            }
+            to_block_page(&mut cr, &req, &path, who);
+            break;
+        }
+        if is_page(&req) {
+            who.log(&path, out.1, &out.2.take(), server);
+        }
+        match forward(&mut cr, &mut sr, &req, &path, who.site) {
+            Forwarded::Again(u, d) => {
+                up_bytes += u;
+                down_bytes += d;
+            }
+            Forwarded::Close(u, d) => {
+                up_bytes += u;
+                down_bytes += d;
+                break;
+            }
+            Forwarded::Upgraded(u, d) => {
+                let (a, b) = relay(cr, sr);
+                return (up_bytes + u + a, down_bytes + d + b);
+            }
+        }
+    }
+    close(cr.get_mut());
+    close_site(sr.get_mut());
+    (up_bytes, down_bytes)
+}
+
+fn close(c: &mut ClientSide) {
+    c.conn.send_close_notify();
+    let _ = c.conn.complete_io(&mut c.sock);
+    let _ = c.sock.sock.shutdown(Shutdown::Both);
+}
+
+fn close_site(s: &mut SiteSide) {
+    s.conn.send_close_notify();
+    let _ = s.conn.complete_io(&mut s.sock);
+    let _ = s.sock.shutdown(Shutdown::Both);
+}
+
+/// "/path?q" from a request target ("https://site/path" is accepted too).
+fn origin_path(target: &str) -> Option<&str> {
+    if target.starts_with('/') {
+        return Some(target);
+    }
+    let rest = target
+        .get(..8)?
+        .eq_ignore_ascii_case("https://")
+        .then(|| &target[8..])?;
+    Some(rest.find('/').map_or("/", |i| &rest[i..]))
+}
+
+/// A page someone opens (not each picture or script on it).
+fn is_page(req: &Request) -> bool {
+    match req.header("sec-fetch-dest") {
+        Some(d) => d.eq_ignore_ascii_case("document") || d.eq_ignore_ascii_case("iframe"),
+        None => {
+            req.method == "GET"
+                && req
+                    .header("accept")
+                    .is_some_and(|a| a.contains("text/html"))
+        }
+    }
+}
+
+/// Send the request to the block page (plain HTTP on this box, with the client's address) and its answer back.
+fn to_block_page(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who: &Who) {
+    let Ok(mut bp) = TcpStream::connect_timeout(&who.blockpage, Duration::from_secs(5)) else {
+        let text = format!("{} is blocked here.", who.site);
+        let _ = write!(
+            cr.get_mut(),
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+            text.len()
+        );
+        return;
+    };
+    let _ = bp.set_read_timeout(Some(Duration::from_secs(15)));
+    let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\n", req.method, path, who.site);
+    for (k, v) in &req.headers {
+        let lk = k.to_ascii_lowercase();
+        if lk != "host" && !proxy::HOP.contains(&lk.as_str()) && lk != "transfer-encoding" {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+    }
+    // the block page's forms are small: pass the body as Content-Length
+    let body = read_body(cr, req, 64 * 1024).unwrap_or_default();
+    if req.header("content-length").is_none() && !body.is_empty() {
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    head.push_str(&format!(
+        "X-WSA-Client: {}\r\nX-WSA-Scheme: https\r\nConnection: close\r\n\r\n",
+        who.ip
+    ));
+    if bp.write_all(head.as_bytes()).is_err() || bp.write_all(&body).is_err() {
+        return;
+    }
+    let mut answer = Vec::new();
+    let _ = bp.read_to_end(&mut answer);
+    let c = cr.get_mut();
+    let _ = c.write_all(&answer);
+    let _ = c.flush();
+}
+
+/// A request body (Content-Length or chunked) read whole, up to `max` bytes.
+fn read_body(r: &mut impl BufRead, req: &Request, max: u64) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    if let Some(n) = req
+        .header("content-length")
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        r.take(n.min(max)).read_to_end(&mut out)?;
+    } else if req.header("transfer-encoding").is_some() {
+        let mut raw = Vec::new();
+        proxy::copy_chunked(r, &mut raw)?;
+        out = dechunk(&raw);
+    }
+    Ok(out)
+}
+
+fn dechunk(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut r = Cursor::new(raw);
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        let Ok(n) = usize::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16) else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        let mut chunk = vec![0; n];
+        if r.read_exact(&mut chunk).is_err() {
+            break;
+        }
+        out.extend(chunk);
+        let mut crlf = [0u8; 2];
+        let _ = r.read_exact(&mut crlf);
+    }
+    out
+}
+
+enum Forwarded {
+    /// Done; the next request may come on the same connection.
+    Again(u64, u64),
+    Close(u64, u64),
+    /// 101 Switching Protocols (WebSocket): both ways as they come from now on.
+    Upgraded(u64, u64),
+}
+
+fn forward(
+    cr: &mut BufReader<ClientSide>,
+    sr: &mut BufReader<SiteSide>,
+    req: &Request,
+    path: &str,
+    site: &str,
+) -> Forwarded {
+    let te = req.header("transfer-encoding");
+    let cl = req.header("content-length");
+    let length: Option<u64> = match cl.map(str::parse) {
+        Some(Ok(n)) => Some(n),
+        Some(Err(_)) => return Forwarded::Close(0, 0),
+        None => None,
+    };
+    if te.is_some() && cl.is_some() || te.is_some_and(|t| !t.eq_ignore_ascii_case("chunked")) {
+        let _ = cr.get_mut().write_all(
+            b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+        return Forwarded::Close(0, 0);
+    }
+    let upgrade = req.has_token("connection", "upgrade") && req.header("upgrade").is_some();
+    let wants_close = req.has_token("connection", "close") || req.version == "HTTP/1.0";
+    let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
+    if req.header("host").is_none() {
+        head.push_str(&format!("Host: {site}\r\n"));
+    }
+    for (k, v) in &req.headers {
+        let lk = k.to_ascii_lowercase();
+        if proxy::HOP.contains(&lk.as_str()) {
+            continue;
+        }
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if upgrade {
+        head.push_str(&format!(
+            "Connection: Upgrade\r\nUpgrade: {}\r\n",
+            req.header("upgrade").unwrap_or("")
+        ));
+    }
+    head.push_str("\r\n");
+    let s = sr.get_mut();
+    if s.write_all(head.as_bytes()).is_err() {
+        return Forwarded::Close(0, 0);
+    }
+    let sent = match (length, te.is_some()) {
+        (Some(n), _) => io::copy(&mut cr.take(n), s).ok(),
+        (None, true) => proxy::copy_chunked(cr, s).ok(),
+        _ => Some(0),
+    };
+    let Some(sent) = sent else {
+        return Forwarded::Close(0, 0);
+    };
+    let _ = s.flush();
+    let up = sent + head.len() as u64;
+    // the answer (1xx interim answers first)
+    loop {
+        let Ok(Some((status, headers))) = proxy::read_head(sr) else {
+            let _ = cr.get_mut().write_all(
+                b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            );
+            return Forwarded::Close(up, 0);
+        };
+        let code: u16 = status
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        let resp_close = headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("connection")
+                && v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close"))
+        }) || status.starts_with("HTTP/1.0");
+        let chunked = headers.iter().any(|(k, v)| {
+            k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+        });
+        let rlen: Option<u64> = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.parse().ok());
+        let no_body =
+            req.method == "HEAD" || code == 204 || code == 304 || (100..200).contains(&code);
+        let until_close = !no_body && !chunked && rlen.is_none();
+        let close_after = wants_close || resp_close || until_close;
+        let mut out = format!("{status}\r\n");
+        for (k, v) in &headers {
+            let lk = k.to_ascii_lowercase();
+            if matches!(
+                lk.as_str(),
+                "connection" | "keep-alive" | "proxy-connection"
+            ) {
+                continue;
+            }
+            out.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if code == 101 {
+            out.push_str("Connection: Upgrade\r\n\r\n");
+        } else if close_after {
+            out.push_str("Connection: close\r\n\r\n");
+        } else {
+            out.push_str("\r\n");
+        }
+        let c = cr.get_mut();
+        if c.write_all(out.as_bytes()).is_err() {
+            return Forwarded::Close(up, 0);
+        }
+        let mut down = out.len() as u64;
+        if code == 101 {
+            let _ = c.flush();
+            return Forwarded::Upgraded(up, down);
+        }
+        if (100..200).contains(&code) {
+            let _ = c.flush();
+            continue;
+        }
+        let body = if no_body {
+            Some(0)
+        } else if chunked {
+            proxy::copy_chunked(sr, c).ok()
+        } else if let Some(n) = rlen {
+            io::copy(&mut sr.take(n), c).ok()
+        } else {
+            io::copy(sr, c).ok()
+        };
+        let _ = c.flush();
+        let Some(b) = body else {
+            return Forwarded::Close(up, down);
+        };
+        down += b;
+        return if close_after {
+            Forwarded::Close(up, down)
+        } else {
+            Forwarded::Again(up, down)
+        };
+    }
+}
+
+/// After an upgrade: copy both ways as data comes, until either side closes or it is idle too long.
+fn relay(cr: BufReader<ClientSide>, sr: BufReader<SiteSide>) -> (u64, u64) {
+    let (c_buf, s_buf) = (cr.buffer().to_vec(), sr.buffer().to_vec());
+    let (mut c, mut s) = (cr.into_inner(), sr.into_inner());
+    let (mut up, mut down) = (0u64, 0u64);
+    if (!c_buf.is_empty() && s.write_all(&c_buf).is_err())
+        || (!s_buf.is_empty() && c.write_all(&s_buf).is_err())
+    {
+        return (0, 0);
+    }
+    up += c_buf.len() as u64;
+    down += s_buf.len() as u64;
+    let _ = c.sock.sock.set_nonblocking(true);
+    let _ = s.sock.set_nonblocking(true);
+    let mut buf = vec![0u8; 32 * 1024];
+    'outer: loop {
+        let mut fds = [
+            libc::pollfd {
+                fd: c.sock.sock.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: s.sock.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two valid pollfds for the duration of the call.
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, proxy::IDLE_TIMEOUT.as_millis() as i32) };
+        if n <= 0 {
+            break;
+        }
+        if fds[0].revents != 0 {
+            loop {
+                match c.read(&mut buf) {
+                    Ok(0) => break 'outer,
+                    Ok(k) => {
+                        let _ = s.sock.set_nonblocking(false);
+                        let ok = s.write_all(&buf[..k]).and_then(|_| s.flush()).is_ok();
+                        let _ = s.sock.set_nonblocking(true);
+                        if !ok {
+                            break 'outer;
+                        }
+                        up += k as u64;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break 'outer,
+                }
+            }
+        }
+        if fds[1].revents != 0 {
+            loop {
+                match s.read(&mut buf) {
+                    Ok(0) => break 'outer,
+                    Ok(k) => {
+                        let _ = c.sock.sock.set_nonblocking(false);
+                        let ok = c.write_all(&buf[..k]).and_then(|_| c.flush()).is_ok();
+                        let _ = c.sock.sock.set_nonblocking(true);
+                        if !ok {
+                            break 'outer;
+                        }
+                        down += k as u64;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => break 'outer,
+                }
+            }
+        }
+    }
+    let _ = c.sock.sock.set_nonblocking(false);
+    let _ = s.sock.set_nonblocking(false);
+    close(&mut c);
+    close_site(&mut s);
+    (up, down)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::Config;
+    use crate::proxy::Shared;
+    use rcgen::{BasicConstraints, IsCa, KeyUsagePurpose};
+    use std::net::TcpListener;
+    use std::sync::RwLock;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    fn ca(name: &str) -> (String, String, KeyPair, CertificateParams) {
+        let key = KeyPair::generate().unwrap();
+        let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+        p.distinguished_name.push(DnType::CommonName, name);
+        p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let cert = p.self_signed(&key).unwrap();
+        (cert.pem(), key.serialize_pem(), key, p)
+    }
+
+    /// A TLS site for `name` with a certificate from the CA given (or self-signed). Each connection: answers
+    /// requests (keep-alive); "GET /ws" upgrades and echoes. Hands over every request head it got.
+    fn site(
+        name: &str,
+        by: Option<(&KeyPair, &CertificateParams)>,
+    ) -> (u16, mpsc::Receiver<String>) {
+        let key = KeyPair::generate().unwrap();
+        let p = CertificateParams::new(vec![name.to_string()]).unwrap();
+        let cert = match by {
+            Some((k, cp)) => p.signed_by(&key, &Issuer::from_params(cp, k)).unwrap(),
+            None => p.self_signed(&key).unwrap(),
+        };
+        let cfg = Arc::new(
+            ServerConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+                )
+                .unwrap(),
+        );
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (cfg, tx) = (Arc::clone(&cfg), tx.clone());
+                std::thread::spawn(move || {
+                    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                    let conn = ServerConnection::new(cfg).unwrap();
+                    let mut r = BufReader::new(StreamOwned::new(conn, s));
+                    while let Ok(Some(req)) = proxy::parse_request(&mut r) {
+                        let mut body = Vec::new();
+                        if let Some(n) = req
+                            .header("content-length")
+                            .and_then(|v| v.parse::<u64>().ok())
+                        {
+                            (&mut r).take(n).read_to_end(&mut body).unwrap();
+                        }
+                        let _ = tx.send(format!(
+                            "{} {} host={} body={}",
+                            req.method,
+                            req.target,
+                            req.header("host").unwrap_or(""),
+                            String::from_utf8_lossy(&body)
+                        ));
+                        if req.target == "/ws" {
+                            let _ = r.get_mut().write_all(
+                                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                            );
+                            let _ = r.get_mut().flush();
+                            let mut line = String::new();
+                            while r.read_line(&mut line).unwrap_or(0) > 0 {
+                                let _ = r.get_mut().write_all(format!("echo {line}").as_bytes());
+                                let _ = r.get_mut().flush();
+                                line.clear();
+                            }
+                            return;
+                        }
+                        let text = format!("page {}", req.target);
+                        let _ = write!(
+                            r.get_mut(),
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nKeep-Alive: timeout=5\r\n\r\n{text}",
+                            text.len()
+                        );
+                        let _ = r.get_mut().flush();
+                    }
+                });
+            }
+        });
+        (port, rx)
+    }
+
+    /// A browser: CONNECT through the proxy, then TLS trusting `trust`.
+    fn browse(
+        proxy: u16,
+        site: &str,
+        port: u16,
+        trust: &str,
+    ) -> Result<StreamOwned<ClientConnection, TcpStream>, String> {
+        let mut s = TcpStream::connect(("127.0.0.1", proxy)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(
+            s,
+            "CONNECT {site}:{port} HTTP/1.1\r\nHost: {site}:{port}\r\n\r\n"
+        )
+        .unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if s.read(&mut b).unwrap_or(0) == 0 {
+                break;
+            }
+            head.push(b[0]);
+        }
+        let head = String::from_utf8_lossy(&head).to_string();
+        if !head.starts_with("HTTP/1.1 200") {
+            return Err(head);
+        }
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(
+            CertificateDer::pem_slice_iter(trust.as_bytes()).map(Result::unwrap),
+        );
+        let cfg = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let conn = ClientConnection::new(
+            Arc::new(cfg),
+            ServerName::try_from(site.to_string()).unwrap(),
+        )
+        .unwrap();
+        let mut t = StreamOwned::new(conn, s);
+        while t.conn.is_handshaking() {
+            t.conn.complete_io(&mut t.sock).map_err(|e| e.to_string())?;
+        }
+        Ok(t)
+    }
+
+    /// One request and its whole answer (by Content-Length, or until closed).
+    fn get(t: &mut StreamOwned<ClientConnection, TcpStream>, req: &str) -> String {
+        t.write_all(req.as_bytes()).unwrap();
+        t.flush().unwrap();
+        let mut r = BufReader::new(t);
+        let Ok(Some((status, headers))) = proxy::read_head(&mut r) else {
+            return String::new();
+        };
+        let n = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.parse::<u64>().ok());
+        let mut body = Vec::new();
+        match n {
+            Some(n) => {
+                let _ = (&mut r).take(n).read_to_end(&mut body);
+            }
+            None => {
+                let _ = r.read_to_end(&mut body);
+            }
+        }
+        format!("{status}\n{}", String::from_utf8_lossy(&body))
+    }
+
+    #[test]
+    fn inspected_https() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |name: &str, text: &str| {
+            let p = dir.path().join(name);
+            fs::write(&p, text).unwrap();
+            p
+        };
+        // the inspection CA (what managed devices trust) and the public web's CA (what the box trusts)
+        let (ins_pem, ins_key, _, _) = ca("Test inspection CA");
+        let (web_pem, _, web_key, web_params) = ca("Test web root");
+        let (good, good_rx) = site("localhost", Some((&web_key, &web_params)));
+        let (bad, _) = site("localhost", None);
+        let c = Config::parse(
+            "[[group]]\nname = \"Students\"\nsubnets = [\"127.0.0.0/8\"]\nblock_categories = [\"gambling\"]\n\
+             deny = [\"localhost/games\"]",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("gambling", "casino.example");
+        let bp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bp_addr = bp.local_addr().unwrap();
+        let (bp_tx, bp_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for mut s in bp.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let req = proxy::parse_request(&mut r).unwrap().unwrap();
+                let _ = bp_tx.send(format!(
+                    "{} {} host={} client={} scheme={}",
+                    req.method,
+                    req.target,
+                    req.header("host").unwrap_or(""),
+                    req.header("x-wsa-client").unwrap_or(""),
+                    req.header("x-wsa-scheme").unwrap_or("")
+                ));
+                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 12\r\nConnection: close\r\n\r\nblock page!\n");
+            }
+        });
+        let conf = w(
+            "inspect.json",
+            &serde_json::json!({"enabled": true, "groups": ["Students"], "built_in": true,
+                "ca_cert": w("ca.pem", &ins_pem), "ca_key": w("ca.key", &ins_key),
+                "banking": dir.path().join("banking.txt")})
+            .to_string(),
+        );
+        let pport = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let pconf = w(
+            "proxy.json",
+            &serde_json::json!({"enabled": true, "port": pport, "allow": [], "blockpage": bp_addr.to_string(),
+                "connect_ports": [443, good, bad]})
+            .to_string(),
+        );
+        let log = dir.path().join("flows.jsonl");
+        let mut sh = Shared::new(
+            Arc::new(RwLock::new(p)),
+            log.clone(),
+            Arc::new(AtomicU64::new(0)),
+        );
+        sh.dial_local = true;
+        sh.inspect_conf = conf.clone();
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(
+            CertificateDer::pem_slice_iter(web_pem.as_bytes()).map(Result::unwrap),
+        );
+        sh.test_roots = Some(roots);
+        let sh = Arc::new(sh);
+        proxy::spawn(pconf, Arc::clone(&sh));
+        let t0 = Instant::now();
+        while TcpStream::connect(("127.0.0.1", pport)).is_err()
+            || sh.inspect.read().unwrap().is_none()
+        {
+            assert!(t0.elapsed() < Duration::from_secs(5), "proxy did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // a device that trusts the inspection CA sees the site, two requests on one connection
+        let mut t = browse(pport, "localhost", good, &ins_pem).expect("trusts the inspection CA");
+        let a = get(
+            &mut t,
+            "GET /one HTTP/1.1\r\nHost: localhost\r\nSec-Fetch-Dest: document\r\n\r\n",
+        );
+        assert_eq!(a, "HTTP/1.1 200 OK\npage /one");
+        let a = get(
+            &mut t,
+            "POST /two HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\nabc",
+        );
+        assert_eq!(a, "HTTP/1.1 200 OK\npage /two");
+        assert!(
+            good_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .starts_with("GET /one host=localhost")
+        );
+        assert!(
+            good_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .ends_with("body=abc")
+        );
+        // a path entry: the block page, inside HTTPS; nothing reaches the site
+        let a = get(&mut t, "GET /games/x HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(
+            a.starts_with("HTTP/1.1 403") && a.ends_with("block page!\n"),
+            "{a}"
+        );
+        let got = bp_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            got,
+            "GET /games/x host=localhost client=127.0.0.1 scheme=https"
+        );
+        assert!(good_rx.try_recv().is_err());
+
+        // WebSocket: both ways after the upgrade
+        let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
+        t.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n").unwrap();
+        t.flush().unwrap();
+        let mut r = BufReader::new(t);
+        let (status, _) = proxy::read_head(&mut r).unwrap().unwrap();
+        assert!(status.contains("101"));
+        r.get_mut().write_all(b"hello\n").unwrap();
+        r.get_mut().flush().unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert_eq!(line, "echo hello\n");
+
+        // a blocked site in an inspected group: the block page, for HTTPS too
+        let mut t = browse(pport, "casino.example", 443, &ins_pem).expect("block page over HTTPS");
+        let a = get(
+            &mut t,
+            "GET /tables HTTP/1.1\r\nHost: casino.example\r\n\r\n",
+        );
+        assert!(a.ends_with("block page!\n"), "{a}");
+        assert!(
+            bp_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .starts_with("GET /tables host=casino.example")
+        );
+
+        // a site with a bad certificate: refused with the reason, never passed on
+        let mut t = browse(pport, "localhost", bad, &ins_pem).unwrap();
+        let a = get(&mut t, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(
+            a.starts_with("HTTP/1.1 502") && a.contains("certificate is not valid"),
+            "{a}"
+        );
+
+        // a device that does not trust the inspection CA cannot be fooled; it is logged
+        assert!(browse(pport, "localhost", good, &web_pem).is_err());
+
+        // an exempt site is not opened: the device sees the real certificate
+        fs::write(
+            &conf,
+            serde_json::json!({"enabled": true, "groups": ["Students"], "exempt": ["localhost"],
+                "ca_cert": dir.path().join("ca.pem"), "ca_key": dir.path().join("ca.key")})
+            .to_string(),
+        )
+        .unwrap();
+        let t0 = Instant::now();
+        while sh
+            .inspect
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|i| i.exempt("localhost").is_none())
+        {
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "settings not re-read"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut t =
+            browse(pport, "localhost", good, &web_pem).expect("exempt: the real certificate");
+        assert_eq!(
+            get(&mut t, "GET /real HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            "HTTP/1.1 200 OK\npage /real"
+        );
+
+        // the log: pages with their paths, the block, the untrusted device
+        std::thread::sleep(Duration::from_millis(300));
+        let lines: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let has = |proto: &str, action: &str, path: Option<&str>| {
+            lines.iter().any(|l| {
+                l["proto"] == proto && l["action"] == action && path.is_none_or(|p| l["path"] == p)
+            })
+        };
+        assert!(has("https", "allow", Some("/one")));
+        assert!(!has("https", "allow", Some("/two"))); // not a page
+        assert!(has("https", "block", Some("/games/x")));
+        assert!(has("https", "bad-certificate", None));
+        assert!(has("https", "untrusted", None));
+        assert!(has("https", "end", None));
+    }
+
+    #[test]
+    fn paths_and_pages() {
+        assert_eq!(origin_path("/a?b"), Some("/a?b"));
+        assert_eq!(origin_path("https://x.example/p"), Some("/p"));
+        assert_eq!(origin_path("https://x.example"), Some("/"));
+        assert_eq!(origin_path("ftp://x"), None);
+        assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), b"abcde");
+    }
+}

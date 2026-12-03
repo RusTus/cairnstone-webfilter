@@ -308,10 +308,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'web', 'directory', 'language', 'proxy'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -734,11 +734,114 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  async function drawInspect(body) {
+    let I;
+    try { I = await api('/api/settings/inspection'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const state = !I.enabled ? '<span class="badge b-plain">Off</span>' : !I.proxy_on ? '<span class="badge b-warn">On, but proxy mode is off</span>'
+      : '<span class="badge b-ok">On</span> <span class="muted">for ' + esc(I.groups.join(', ')) + '</span>';
+    const sw = function (name, on, title, text) {
+      return '<label class="switch-row"><span><b>' + title + '</b><small class="muted">' + text + '</small></span><input type="checkbox" class="switch" name="' +
+        name + '"' + (on ? ' checked' : '') + lock + '></label>';
+    };
+    const step = function (title, text) { return '<li>' + icon('check') + '<span><b>' + title + '</b> ' + text + '</span></li>'; };
+    let ca;
+    if (I.ca) {
+      ca = '<dl class="kv about st-cert"><dt>Name</dt><dd class="mono">' + esc(I.ca.subject) + '</dd>' +
+        (I.ca.kind === 'subordinate' ? '<dt>Signed by</dt><dd class="mono">' + esc(I.ca.issuer) + '</dd>' : '<dt>Kind</dt><dd>This box’s own CA</dd>') +
+        '<dt>Expires</dt><dd>' + esc(I.ca.expires) + '</dd><dt>SHA-256</dt><dd class="mono st-fp">' + esc(I.ca.sha256) + '</dd></dl>' +
+        '<div class="btn-row"><a class="btn ghost" href="/api/settings/inspection/ca.crt" download>' + icon('download') + 'Download the certificate</a>' +
+        (admin ? '<button type="button" class="btn ghost" id="st-ca-remove"' + (I.enabled ? ' disabled title="Turn inspection off first"' : '') + '>' +
+          icon('x') + 'Remove</button>' : '') + '</div>' +
+        '<p class="hint">Only the certificate is downloaded. The private key was made on this box and never leaves it.</p>';
+    } else if (I.pending) {
+      ca = '<p>Have this request signed by your organisation’s CA (Certificate Services, <b>Subordinate Certification Authority</b> template), ' +
+        'then paste the certificate it issues.</p><textarea class="mono" rows="5" readonly>' + esc(I.csr) + '</textarea>' +
+        '<div class="btn-row"><a class="btn ghost" href="/api/settings/inspection/ca.csr" download>' + icon('download') + 'Download the request</a></div>' +
+        (admin ? '<label>The signed certificate (Base-64, with the chain if you have it)<textarea id="st-ca-signed" class="mono" rows="4" ' +
+          'placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><div class="btn-row"><button type="button" class="btn" id="st-ca-add">Add the certificate</button>' +
+          '<button type="button" class="btn ghost" id="st-ca-remove">Start again</button><span class="save-msg" id="st-ca-msg"></span></div>' : '');
+    } else {
+      ca = '<p class="muted">Devices only accept inspected sites from a CA they trust. Choose one:</p>' +
+        (admin ? '<label>Name shown on it<input id="st-ca-name" placeholder="Your organisation" maxlength="60"></label>' +
+          '<div class="st-ca-choice"><button type="button" class="btn" id="st-ca-own">' + icon('plus') + 'Make this box’s own CA</button>' +
+          '<span class="hint">Then put its certificate on the devices (Group Policy).</span></div>' +
+          '<div class="st-ca-choice"><button type="button" class="btn ghost" id="st-ca-req">' + icon('send') + 'Request one from your organisation’s CA</button>' +
+          '<span class="hint">With Active Directory Certificate Services: domain computers trust it already, nothing to deploy.</span></div>' +
+          '<span class="save-msg" id="st-ca-msg"></span>' : '<p class="hint">An administrator sets this up.</p>');
+    }
+    body.innerHTML = '<form id="st-insp"><div class="grid three">' +
+      card('blue', 'lock', 'HTTPS inspection', '<div class="card-body form-grid"><p class="st-cur">' + state + '</p>' +
+        sw('enabled', I.enabled, 'Inspect HTTPS', 'For devices that use the proxy and trust the CA. Off: names only, as now.') +
+        '<div class="st-groups"><b>Groups inspected</b>' + (I.available_groups.length ? I.available_groups.map(function (g) {
+          return '<label class="check-row"><input type="checkbox" name="grp" value="' + esc(g) + '"' + (I.groups.indexOf(g) >= 0 ? ' checked' : '') + lock + '> ' + esc(g) + '</label>';
+        }).join('') : '<p class="muted">No groups yet (Policy page).</p>') +
+        '<span class="hint">Only groups of managed devices that trust the CA. Others would see certificate warnings.</span></div>' +
+        sw('log_paths', I.log_paths, 'Log whole addresses', 'The pages people open, with their path, on the timeline.') +
+        (I.proxy_on ? '' : '<p class="form-warn">' + icon('alert') + '<span>Inspection works through the proxy: turn on <a href="#/settings?tab=proxy">proxy mode</a>.</span></p>') +
+        '</div>', null, 'inspect_on') +
+      card('purple', 'shield', 'Inspection CA', '<div class="card-body form-grid">' + ca + '</div>', null, 'inspect_ca') +
+      card('teal', 'ban', 'Never inspected', '<div class="card-body form-grid">' +
+        sw('built_in', I.built_in, 'Built-in exceptions', 'System updates, sign-in, calls and apps that refuse a substituted certificate.') +
+        '<details class="st-builtin"><summary>The list (' + I.built_in_list.length + ')</summary><p class="mono">' + esc(I.built_in_list.join(', ')) + '</p></details>' +
+        '<p class="st-cur">' + (I.banking_sites ? '<span class="badge b-ok">Banks</span> <span class="muted">' + esc(num(I.banking_sites)) + ' sites (the Banking list)</span>'
+          : '<span class="badge b-warn">Banks</span> <span class="muted">the Banking list is not downloaded yet (<a href="#/lists">Lists</a>)</span>') + '</p>' +
+        '<label>Your own, one per line<textarea name="exempt" rows="4" class="mono" placeholder="healthportal.example"' + lock + '>' +
+        esc(I.exempt.join('\n')) + '</textarea><span class="hint">Each with everything under it. Health, HR or legal sites, for example.</span></label></div>',
+        null, 'inspect_exempt') +
+      '</div>' + saveRow('st-insp-save') + '</form>' +
+      '<div class="grid two">' +
+      card('amber', 'settings', 'Putting the CA on devices', '<div class="card-body"><ul class="st-steps">' +
+        step('Group Policy:', 'Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies, ' +
+          '<b>Trusted Root Certification Authorities</b>: import the downloaded certificate. (Not needed for a CA signed by your own AD CA.)') +
+        step('Firefox:', 'policy <span class="mono">Certificates, ImportEnterpriseRoots</span> on, so it uses the Windows store.') +
+        step('Mac, iPad, phones:', 'a profile from your device management. Many phone apps never accept an added CA: leave phones in groups that are not inspected.') +
+        '</ul></div>', null, null) +
+      card('red', 'search', 'What it adds', '<div class="card-body"><ul class="st-steps">' +
+        step('Page addresses:', 'allow and block entries like <span class="mono">youtube.com/shorts</span> on the Policy page.') +
+        step('Block page for HTTPS:', 'blocked sites show the block page (and the warning page with Continue) instead of a browser error.') +
+        step('Pages on the timeline:', 'each page opened, with its address (not every picture and script).') +
+        step('Sites are still checked:', 'a site with an invalid certificate is refused with the reason, never passed on.') +
+        '</ul></div>', null, null) + '</div>';
+    const f = document.getElementById('st-insp');
+    const msg2 = function (t, ok) { const m = document.getElementById('st-ca-msg'); if (m) { m.className = 'save-msg ' + (ok ? 'ok' : 'bad'); m.textContent = t; } };
+    const caCall = async function (path, opts, confirmText) {
+      if (confirmText && !confirm(confirmText)) return;
+      try { await api(path, opts); await drawInspect(body); } catch (e) { msg2(e.message, false); }
+    };
+    const nameOf = function () { const n = document.getElementById('st-ca-name'); return n ? n.value.trim() : ''; };
+    const own = document.getElementById('st-ca-own');
+    if (own) own.addEventListener('click', function () { caCall('/api/settings/inspection/ca', { method: 'POST', body: { mode: 'own', name: nameOf() } }); });
+    const req = document.getElementById('st-ca-req');
+    if (req) req.addEventListener('click', function () { caCall('/api/settings/inspection/ca', { method: 'POST', body: { mode: 'request', name: nameOf() } }); });
+    const add = document.getElementById('st-ca-add');
+    if (add) add.addEventListener('click', function () {
+      caCall('/api/settings/inspection/ca/signed', { method: 'POST', body: { pem: document.getElementById('st-ca-signed').value } });
+    });
+    const rm = document.getElementById('st-ca-remove');
+    if (rm) rm.addEventListener('click', function () {
+      caCall('/api/settings/inspection/ca', { method: 'DELETE' }, 'Remove the inspection CA and its key?\n\nDevices that trust it would need the new one.');
+    });
+    if (admin) f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-insp-save-msg');
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        await api('/api/settings/inspection', { method: 'PUT', body: { enabled: f.enabled.checked,
+          groups: Array.prototype.map.call(f.querySelectorAll('[name=grp]:checked'), function (x) { return x.value; }),
+          exempt: f.exempt.value.split(/[\s,]+/).filter(Boolean), built_in: f.built_in.checked, log_paths: f.log_paths.checked } });
+        await drawInspect(body);
+        const m2 = document.getElementById('st-insp-save-msg'); m2.className = 'save-msg ok';
+        m2.textContent = 'Saved. The filter picks it up within a few seconds.';
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
-    else if (tab === 'proxy') await drawProxy(body); else await drawTime(body);
+    else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
+    else await drawTime(body);
   }
   await draw();
 }
@@ -1294,9 +1397,11 @@ async function policyPage(main) {
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
     }).join('') + '</div>';
     const allow = '<div class="card-body"><textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
-      esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories.</p></div>';
+      esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories. ' +
+      'A page address like example.com/maths allows only that part (seen with HTTPS inspection, or on plain HTTP).</p></div>';
     const deny = '<div class="card-body"><textarea data-list="deny" rows="7" spellcheck="false" placeholder="example.com">' +
-      esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site.</p></div>';
+      esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. ' +
+      'A page address like youtube.com/shorts blocks only that part (seen with HTTPS inspection, or on plain HTTP).</p></div>';
     const byWho = isByWho(g);
     const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
       '" maxlength="64"></label>' +

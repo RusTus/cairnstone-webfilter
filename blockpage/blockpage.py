@@ -560,7 +560,9 @@ class Handler(BaseHTTPRequestHandler):
             body = page(site or "this site", client, why(client, site), theme).encode()
             status = 403
         else:
-            scheme = "https" if getattr(self.server, "tls", False) else "http"
+            inspected = self.client_address[0].removeprefix("::ffff:") in ("127.0.0.1", "::1") \
+                and self.headers.get("X-WSA-Scheme") == "https"  # (HTTPS inspection relays it here as plain HTTP)
+            scheme = "https" if getattr(self.server, "tls", False) or inspected else "http"
             body = going_page(site, f"{scheme}://{site}{path}", theme, self.lang()).encode()
             status = 200
         self.send_response(status)

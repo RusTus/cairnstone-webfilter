@@ -72,6 +72,8 @@ install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
 install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
 install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.timer
 [ -e /etc/wsa/lists.conf ] || install -m 644 "$SRC/systemd/etc/lists.conf" /etc/wsa/lists.conf
+# (added later: the banks HTTPS inspection never decrypts)
+grep -Eq '^#? *banking ' /etc/wsa/lists.conf || printf '\n# Banks: never decrypted by HTTPS inspection (not for blocking)\nbanking          ut1:bank\n' >> /etc/wsa/lists.conf
 systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck

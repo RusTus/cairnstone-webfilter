@@ -356,6 +356,19 @@ connect to safe_search_target() for groups with it. Origin-form GET /proxy.pac|/
 = the local address; the block page serves /wpad.dat and /proxy.pac the same way (WPAD on port 80). Log lines: proto
 "proxy" (CONNECT) or "http", sni = site; "end" lines with bytes. Web: webui/wsaweb/proxy.py (GET/PUT
 /api/settings/proxy, GET /pac; writes proxy.json + proxy.pac, both 0644; running = the port answers). No proxy
-authentication (people by device address + DC logon events), no HTTPS inspection. Tests: proxy.rs unit + end_to_end,
+authentication (people by device address + DC logon events). Tests: proxy.rs unit + end_to_end,
 blockpage tests, webui/tests/test_proxy.py, tests/install_checks.sh (real install, from the box's own address).
-Next (owner's list): ask the owner.
+HTTPS inspection (Settings, HTTPS inspection; proxy mode only): dnsfilter/src/inspect.rs. /etc/wsa/inspect.json
+{enabled, groups, exempt, built_in, log_paths, ca_cert, ca_key, banking}, reloaded when its stamp (or the CA files')
+changes. In proxy.rs tunnel(): inspected group + not exempt (BUILT_IN, banking list, admin's list) -> serve():
+rustls server with a leaf per site (rcgen, signed by the CA, 30 days, one shared leaf key, cache 5000), ALPN
+http/1.1; upstream rustls client verified against the system roots (never bypassed: 502 page "bad-certificate").
+Keep-alive HTTP/1.1 with response framing, Host header must match the SNI (domain fronting), 101 upgrades relayed.
+Policy::decide_url: group entries with "/" are path rules (host + lowercase path prefix). Blocked/warned go to the
+block page with X-WSA-Client and X-WSA-Scheme: https (trusted from loopback; Continue goes back to https). Logs:
+proto "https", page requests only (Sec-Fetch-Dest document/iframe or Accept text/html), "untrusted" when the device
+refuses our certificate. Web: webui/wsaweb/inspection.py (CA own: openssl EC P-256, pathlen:0, 10 years; request:
+key + CSR, /ca/signed matches the pasted cert to the pending key; ca.crt gives the top certificate, never the key).
+Backups: inspect-ca.key only in encrypted backups (ENCRYPTED_ONLY). Lists: lists.conf "banking ut1:bank".
+Tests: inspect.rs inspected_https (full TLS round trips), webui/tests/test_inspection.py, tests/test_backup.py.
+Next: inspection on the bridge (transparent), if the owner wants it; otherwise ask the owner.

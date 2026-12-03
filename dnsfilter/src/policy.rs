@@ -186,6 +186,9 @@ pub struct Group {
     pub block: HashSet<String>,
     pub allow: DomainLists,
     pub deny: DomainLists,
+    /// Allow / deny entries with a path ("example.com/games"): only seen in plain HTTP and inspected HTTPS.
+    pub allow_paths: Vec<(String, String)>,
+    pub deny_paths: Vec<(String, String)>,
     pub safe_search: bool,
     pub strip_ech: bool,
     pub bypass_canaries: bool,
@@ -292,6 +295,34 @@ pub fn base_domain(name: &str) -> String {
     labels[labels.len().saturating_sub(k)..].join(".")
 }
 
+/// "example.com/games" -> ("example.com", "/games"); None for a plain domain.
+pub fn path_rule(entry: &str) -> Option<(String, String)> {
+    let (host, path) = entry.trim().split_once('/')?;
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let ok = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_');
+    if !ok {
+        return None;
+    }
+    Some((host, format!("/{}", path.to_ascii_lowercase())))
+}
+
+fn host_matches(host: &str, rule: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == rule || host.ends_with(&format!(".{rule}"))
+}
+
+fn path_matches(rules: &[(String, String)], host: &str, path: &str) -> Option<String> {
+    let path = path.to_ascii_lowercase();
+    rules
+        .iter()
+        .find(|(h, p)| host_matches(host, h) && path.starts_with(p.as_str()))
+        .map(|(h, p)| format!("{h}{p}"))
+}
+
 /// Why a name was decided the way it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -355,8 +386,19 @@ impl Config {
             .map(|g| {
                 let mut allow = DomainLists::default();
                 let mut deny = DomainLists::default();
-                g.allow.iter().for_each(|d| allow.add_domain("allow", d));
-                g.deny.iter().for_each(|d| deny.add_domain("deny-list", d));
+                let (mut allow_paths, mut deny_paths) = (Vec::new(), Vec::new());
+                for d in &g.allow {
+                    match path_rule(d) {
+                        Some(r) => allow_paths.push(r),
+                        None => allow.add_domain("allow", d),
+                    }
+                }
+                for d in &g.deny {
+                    match path_rule(d) {
+                        Some(r) => deny_paths.push(r),
+                        None => deny.add_domain("deny-list", d),
+                    }
+                }
                 Group {
                     name: g.name.clone(),
                     subnets: g.subnets.clone(),
@@ -364,6 +406,8 @@ impl Config {
                     block: g.block_categories.iter().cloned().collect(),
                     allow,
                     deny,
+                    allow_paths,
+                    deny_paths,
                     safe_search: g.safe_search,
                     strip_ech: g.strip_ech,
                     bypass_canaries: g.bypass_canaries,
@@ -530,6 +574,19 @@ impl Policy {
         json!({"name": name, "group": g.name, "how": how, "subnets": subnets, "by_who": by_who,
             "verdict": v, "category": if category.is_empty() { None } else { Some(category) },
             "steps": steps, "audit": self.audit, "warn_mode": self.warn})
+    }
+
+    /// A whole address (plain HTTP, or inspected HTTPS): the group's path entries first, then the name.
+    pub fn decide_url(&self, group: &Group, client: IpAddr, host: &str, path: &str) -> Verdict {
+        if path_matches(&group.allow_paths, host, path).is_some() {
+            return Verdict::AllowListed;
+        }
+        if path_matches(&group.deny_paths, host, path).is_some() {
+            return Verdict::Block {
+                category: "deny-list".into(),
+            };
+        }
+        self.decide_for(group, client, host)
     }
 
     /// `decide`, then warn mode for this client: Warn, or Passed when they chose to continue.
@@ -797,6 +854,47 @@ mod tests {
         );
         assert_eq!(p.decide(students, "google.com"), Verdict::Allow);
         assert_eq!(students.quic, Quic::Block);
+    }
+
+    #[test]
+    fn path_entries() {
+        let c = Config::parse(
+            "[[group]]\nname = \"S\"\nsubnets = [\"0.0.0.0/0\"]\nblock_categories = [\"games\"]\n\
+             deny = [\"video.example/Shorts\", \"plain.example\"]\nallow = [\"games.example/maths\"]",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("games", "games.example");
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        let g = p.group_for(ip).unwrap();
+        let block = |c: &str| Verdict::Block { category: c.into() };
+        assert_eq!(
+            p.decide_url(g, ip, "www.video.example", "/shorts/abc"),
+            block("deny-list")
+        );
+        assert_eq!(
+            p.decide_url(g, ip, "video.example", "/watch?v=1"),
+            Verdict::Allow
+        );
+        assert_eq!(p.decide(g, "video.example"), Verdict::Allow); // the name alone is not blocked
+        assert_eq!(
+            p.decide_url(g, ip, "games.example", "/maths/fractions"),
+            Verdict::AllowListed
+        );
+        assert_eq!(
+            p.decide_url(g, ip, "games.example", "/arcade"),
+            block("games")
+        );
+        assert_eq!(
+            p.decide_url(g, ip, "plain.example", "/x"),
+            block("deny-list")
+        );
+        assert_eq!(path_rule("example.com"), None);
+        assert_eq!(
+            path_rule("Example.com/A/b"),
+            Some(("example.com".into(), "/a/b".into()))
+        );
+        assert_eq!(path_rule("bad host/x"), None);
     }
 
     #[test]

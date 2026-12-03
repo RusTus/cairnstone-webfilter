@@ -111,7 +111,7 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
-## 5a. Settings (time, network, web interface, directory, language, proxy)
+## 5a. Settings (time, network, web interface, directory, language, proxy, HTTPS inspection)
 
 **Settings** page (administrators change, help desk can look):
 
@@ -155,6 +155,18 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   handshake. A blocked HTTPS site shows the browser's own "proxy refused" page; a blocked plain-HTTP site shows the
   block page. Proxy connections show on the timeline marked PROXY or HTTP. Group Policy: Edge and Chrome "proxy
   script URL" (PAC URL), or Windows "Use automatic configuration script".
+- **HTTPS inspection** (proxy mode only for now; off by default): for managed devices that trust the box's
+  inspection CA, the proxy opens HTTPS so it can show the block page for HTTPS sites, apply page-address entries
+  (`youtube.com/shorts` in a group's Always allow / Always block lists) and log the pages people open. First the
+  **Inspection CA**: either **Make this box's own CA** (then import its certificate into Trusted Root Certification
+  Authorities with Group Policy; Firefox needs the ImportEnterpriseRoots policy), or **Request one from your
+  organisation's CA** (Active Directory Certificate Services, Subordinate Certification Authority template; paste
+  the issued certificate back; domain computers trust it already). The private key is made on the box and never
+  shown or downloaded; it only goes into passphrase-encrypted backups. Then choose the **groups inspected** (only
+  groups of devices that trust the CA; others see certificate warnings, logged as "untrusted"). **Never inspected**:
+  built-in exceptions (system updates, sign-in, calls, apps that pin their certificates), banks (the Banking
+  category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
+  reason, never passed on.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

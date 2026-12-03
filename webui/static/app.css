@@ -658,3 +658,13 @@ a.btn.ghost:hover { color: var(--link); }
 .st-pac { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
   font-size: 12px; line-height: 1.5; white-space: pre; overflow: auto; max-height: 420px; }
 #st-pac-wrap[hidden] { display: none; }
+
+/* Settings, HTTPS inspection */
+.st-cert.kv.about { grid-template-columns: 90px 1fr; font-size: 13px; }
+.st-fp { font-size: 11.5px; overflow-wrap: anywhere; }
+.st-groups { display: grid; gap: 6px; }
+.st-ca-choice { display: grid; gap: 4px; justify-items: start; }
+.st-builtin summary { cursor: pointer; color: var(--link); }
+.st-builtin p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.form-warn { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--warn-ink); }
+.form-warn svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }

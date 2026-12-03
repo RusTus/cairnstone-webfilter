@@ -11,10 +11,14 @@ hkdf = "0.12.4"
 ipnet = { version = "2.12.3", features = ["serde"] }
 libc = "0.2.191"
 nfq = "0.2.6"
+rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem", "x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.10.8"
 signal-hook = "0.4.6"
+time = { version = "0.3", default-features = false, features = ["std"] }
 toml = "1.2.3"
 
 [dev-dependencies]

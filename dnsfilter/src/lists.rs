@@ -70,6 +70,19 @@ impl DomainLists {
         }
     }
 
+    /// Like `add_domain`, also taking single-label names (an intranet host).
+    pub fn add_name(&mut self, category: &str, name: &str) {
+        let n = name.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !n.is_empty()
+            && n.len() <= 253
+            && n.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+        {
+            let id = self.category_id(category);
+            self.map.entry(n).or_insert(id);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }

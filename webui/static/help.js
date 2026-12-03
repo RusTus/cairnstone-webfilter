@@ -537,6 +537,39 @@ const HELP = {
       'and by the domain controller\'s sign-in events.',
     ],
   },
+  inspect_on: {
+    title: 'HTTPS inspection',
+    short: 'Look inside HTTPS for chosen groups, through the proxy',
+    body: [
+      'Off by default. For the groups you choose, HTTPS through the proxy is opened with a certificate made for each site ' +
+      'by the inspection CA, so the filter sees whole addresses, not only site names. Those devices must use the proxy and ' +
+      'trust the CA; others would see certificate warnings, so choose groups of managed computers only.',
+      'The real site is always reached over a second encrypted connection whose certificate is fully checked. A site ' +
+      'with an invalid certificate is refused with the reason.',
+      'Not yet on the bridge: devices must use the proxy (Settings, Proxy).',
+    ],
+  },
+  inspect_ca: {
+    title: 'Inspection CA',
+    short: 'The certificate authority devices trust for inspected sites',
+    body: [
+      'Either the box makes its own CA (you then put its certificate on the devices, usually by Group Policy), or the box ' +
+      'makes a request that your Active Directory Certificate Services signs as a subordinate CA (domain computers then ' +
+      'trust it already).',
+      'The private key is made on this box and never shown or downloaded. A backup includes it only when the backup has a ' +
+      'passphrase. Removing the CA turns inspection off.',
+    ],
+  },
+  inspect_exempt: {
+    title: 'Never inspected',
+    short: 'Sites that stay encrypted end to end',
+    body: [
+      'Built in: system updates, Microsoft and Apple sign-in, calls and messaging apps, and Microsoft 365 mail (they refuse ' +
+      'or should not get a substituted certificate). Banks come from the Banking category list (Lists page), downloaded ' +
+      'daily. Add health, HR or legal sites of your own.',
+      'Sites that are never inspected are still filtered by name, as without inspection.',
+    ],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',

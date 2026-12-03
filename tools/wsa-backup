@@ -12,7 +12,8 @@ Settings are the admin's choices: filter policy, lists, intrusion detection, ide
 (and its Let's Encrypt setup), device names, sign-in reporting, the wall. Things that belong to this hardware or
 this box's place on the network are left out: the bridge ports, the bypass/watchdog settings, the block page's own
 certificate, the Sites membership, and the block address in the filter (a restored box keeps its own).
-A backup holds secrets (certificate key, assistant key): give a passphrase when it leaves the box.
+A backup holds secrets (certificate key, assistant key): give a passphrase when it leaves the box. The HTTPS
+inspection CA's key is only in backups with a passphrase.
 Encryption: openssl enc, AES-256-CBC with PBKDF2 (600 000 rounds).
 WSA_ROOT puts every path under another directory (tests).
 """
@@ -34,10 +35,12 @@ KEEP_AUTO = 14
 KEEP_SNAP = 3
 MAX_SIZE = 50 << 20
 SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
-            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/proxy.json", "/etc/wsa/proxy.pac", "/etc/wsa/web.pem", "/etc/wsa/acme",
+            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/proxy.json", "/etc/wsa/proxy.pac", "/etc/wsa/inspect.json", "/etc/wsa/inspect-ca.pem", "/etc/wsa/web.pem", "/etc/wsa/acme",
             "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
             "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json"]
-SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
+# the HTTPS inspection CA's private key: only in backups with a passphrase (never in a plain file)
+ENCRYPTED_ONLY = ["/etc/wsa/inspect-ca.key"]
+SECRET = {"/etc/wsa/inspect-ca.key", "/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
 # a previous version: the programs and their service files, plus the settings as they were then
 PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/sbin/wsa-bridge",
             "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",
@@ -120,7 +123,7 @@ def _passphrase(args: list[str]) -> str:
 
 
 def create(out: str, passphrase: str = "", kind: str = "settings") -> dict:
-    files = _write_tar(out, kind, SETTINGS)
+    files = _write_tar(out, kind, SETTINGS + (ENCRYPTED_ONLY if passphrase else []))
     if passphrase:
         with open(out, "rb") as f:
             enc = _openssl(["-salt"], f.read(), passphrase)
@@ -160,7 +163,7 @@ def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
             continue
         path = "/" + m.name[len("files/"):] if m.name.startswith("files/") else None
         allowed = path and ".." not in path.split("/") and m.isfile() and any(
-            path == s or path.startswith(s.rstrip("/") + "/") for s in SETTINGS)
+            path == s or path.startswith(s.rstrip("/") + "/") for s in SETTINGS + (ENCRYPTED_ONLY if encrypted else []))
         if not allowed:
             raise ValueError(f"unexpected item in the backup: {m.name}")
         total += m.size
