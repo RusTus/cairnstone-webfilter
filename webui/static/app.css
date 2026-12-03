@@ -653,3 +653,8 @@ a.btn.ghost:hover { color: var(--link); }
 .st-prev-bar select { width: auto; }
 .st-lang-prev { position: static; }
 #st-lang-frame { width: 100%; height: 600px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+
+/* Settings, Proxy */
+.st-pac { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  font-size: 12px; line-height: 1.5; white-space: pre; overflow: auto; max-height: 420px; }
+#st-pac-wrap[hidden] { display: none; }

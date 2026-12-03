@@ -165,6 +165,29 @@ EOF2
   check "web interface: the request arrived" "[[ ' $got ' == *' blocked.example:Tester '* ]]"
 fi
 
+# proxy mode (Settings, Proxy): off after an install; on, it decides like the bridge
+if [ "$STAGE" = first ]; then
+  check "proxy mode off after an install" "! ss -ltnH 'sport = :3128' | grep -q ."
+  cat > /etc/wsa/proxy.json <<EOF2
+{"enabled": true, "port": 3128, "allow": ["$block_ip/32"], "blockpage": "127.0.0.1:80", "pac_file": "/etc/wsa/proxy.pac"}
+EOF2
+  echo 'function FindProxyForURL(url, host) { return "PROXY %ADDR%:3128; DIRECT"; }' > /etc/wsa/proxy.pac
+  chmod 644 /etc/wsa/proxy.json /etc/wsa/proxy.pac
+  for _ in $(seq 1 30); do ss -ltnH 'sport = :3128' | grep -q . && break; sleep 0.5; done
+  # (from the box's own address: the test client has no route to the management network)
+  px() { curl -s --max-time 10 --interface "$block_ip" --noproxy '' "$@"; }
+  check "proxy: the setup file, with the box's address" "px http://$block_ip:3128/proxy.pac | grep -q 'PROXY $block_ip:3128'"
+  check "proxy: WPAD file from the block page" "px -H 'Host: wpad' http://$block_ip/wpad.dat | grep -q 'PROXY $block_ip:3128'"
+  check "proxy: a blocked HTTP site gets the block page, for this device" \
+    "px -x http://$block_ip:3128 http://blocked.example/ | grep -q '$block_ip'"
+  check "proxy: a blocked HTTPS site is refused" \
+    "[ \"\$(px -o /dev/null -w '%{http_connect}' -x http://$block_ip:3128 https://blocked.example/)\" = 403 ]"
+  check "proxy: in the connection log" "python3 -I -c 'import json,sys; sys.exit(not any(d.get(\"proto\") == \"proxy\" and d.get(\"sni\") == \"blocked.example\" and d.get(\"action\") == \"block\" for d in map(json.loads, open(\"/var/log/wsa/flows.jsonl\"))))'"
+  rm -f /etc/wsa/proxy.json /etc/wsa/proxy.pac
+  for _ in $(seq 1 30); do ss -ltnH 'sport = :3128' | grep -q . || break; sleep 0.5; done
+  check "proxy off again" "! ss -ltnH 'sport = :3128' | grep -q ."
+fi
+
 # fail-open: with the filter stopped, traffic passes unfiltered (never cut off)
 systemctl stop wsa-dns
 check "filter stopped: traffic still passes, unfiltered (fail-open)" "[ \"\$(dig_c blocked.example)\" = 10.9.0.81 ]"

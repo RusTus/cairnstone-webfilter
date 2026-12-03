@@ -16,6 +16,10 @@ security categories. Limited per device (MAX_REQUESTS an hour, one per site).
 Branding (Branding page of the web interface): the organisation's name and logo on every page, and the texts of
 the block and warning pages, with placeholders. Read from BRANDING / LOGO again whenever they change.
 
+Proxy mode: blocked plain-HTTP requests through the proxy (wsa-dns) are relayed here with the client's address in
+X-WSA-Client, trusted only from this box itself. /wpad.dat and /proxy.pac serve the proxy's browser setup file
+(for WPAD: a DNS name "wpad" pointing here), with %ADDR% as the address the browser reached us on.
+
 Standard library only.
 """
 
@@ -43,6 +47,7 @@ NO_REQUEST = {"malware", "phishing", "cryptojacking", "threats"}
 BRANDING = os.environ.get("WSA_BRANDING", "/etc/wsa/branding.json")
 LOGO = os.environ.get("WSA_BRANDING_LOGO", "/etc/wsa/branding-logo")
 LANGUAGE = os.environ.get("WSA_LANGUAGE", "/etc/wsa/language.json")  # Settings, Language (written by the web UI)
+PAC = os.environ.get("WSA_PROXY_PAC", "/etc/wsa/proxy.pac")  # Settings, Proxy: browser setup file (WPAD)
 _here = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.environ.get("WSA_BLOCKPAGE_TEXTS") or next(
     (p for p in (os.path.join(_here, "blockpage-texts.json"), os.path.join(_here, "texts.json")) if os.path.exists(p)),
@@ -444,6 +449,17 @@ def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool, lang
 </dl><p>{e(text)}</p></div></main></body></html>"""
 
 
+def client_of(peer: str, forwarded: str | None) -> str:
+    """Who is asking: the connection's address, or (from the proxy on this box only) X-WSA-Client."""
+    peer = peer.removeprefix("::ffff:")
+    if forwarded and peer in ("127.0.0.1", "::1"):
+        try:
+            return str(ipaddress.ip_address(forwarded.strip())).removeprefix("::ffff:")
+        except ValueError:
+            pass
+    return peer
+
+
 def is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host.strip("[]"))
@@ -460,9 +476,11 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").strip().lower()[:253]
         site = host if host.startswith("[") else host.split(":")[0]
         site = site or "this site"
-        client = self.client_address[0].removeprefix("::ffff:")
+        client = client_of(self.client_address[0], self.headers.get("X-WSA-Client"))
         if self.path.split("?")[0] == "/__logo" and self.command in ("GET", "HEAD"):
             return self.send_logo()
+        if self.path.split("?")[0] in ("/wpad.dat", "/proxy.pac") and self.command in ("GET", "HEAD") and self.send_pac():
+            return
         theme = brand()["theme"] or THEME
         if "theme=light" in self.path:
             theme = "light"
@@ -492,6 +510,23 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_POST = do_HEAD = do_GET
+
+    def send_pac(self) -> bool:
+        try:
+            with open(PAC) as f:
+                text = f.read()
+        except OSError:
+            return False
+        addr = self.connection.getsockname()[0].removeprefix("::ffff:")
+        body = text.replace("%ADDR%", f"[{addr}]" if ":" in addr else addr).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ns-proxy-autoconfig")
+        self.send_header("Cache-Control", "max-age=300")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(body)
+        return True
 
     def send_logo(self):
         lg = logo()

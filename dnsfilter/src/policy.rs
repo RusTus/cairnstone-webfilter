@@ -48,6 +48,9 @@ pub struct Config {
     pub flow_queue: u16,
     #[serde(default = "d_flow_log")]
     pub flow_log_file: PathBuf,
+    /// Proxy mode settings (JSON, written by the web interface; see proxy.rs).
+    #[serde(default = "d_proxy")]
+    pub proxy_file: PathBuf,
     /// The bridge port facing the users. Only connections started from this side are checked.
     /// Default: the `lan=` port in /etc/wsa/bridge (written by wsa-bridge).
     pub lan_port: Option<String>,
@@ -167,6 +170,9 @@ fn d_flow_queue() -> u16 {
 }
 fn d_flow_log() -> PathBuf {
     "/var/log/wsa/flows.jsonl".into()
+}
+fn d_proxy() -> PathBuf {
+    crate::proxy::CONF.into()
 }
 fn d_true() -> bool {
     true

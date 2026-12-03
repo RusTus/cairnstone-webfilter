@@ -14,6 +14,7 @@ mod flows;
 mod lists;
 mod packet;
 mod policy;
+mod proxy;
 mod quic;
 mod tls;
 
@@ -323,6 +324,15 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         cfg.log_file.clone(),
     );
     spawn_heartbeat(cfg.heartbeat_file.clone(), Arc::clone(&last_loop));
+    // proxy mode (off until Settings, Proxy turns it on)
+    proxy::spawn(
+        cfg.proxy_file.clone(),
+        Arc::new(proxy::Shared::new(
+            Arc::clone(&policy),
+            cfg.flow_log_file.clone(),
+            Arc::clone(&log_generation),
+        )),
+    );
     if let Ok(p) = policy.read() {
         spawn_assign(cfg.assign_file.clone(), p.assign.clone());
     }

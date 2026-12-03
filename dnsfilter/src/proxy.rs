@@ -1,0 +1,1377 @@
+//! Proxy mode: an explicit web proxy (browsers set to use it, usually by Group Policy or a PAC / WPAD file),
+//! deciding with the same policy as the bridge.
+//!
+//! - HTTPS (`CONNECT host:443`): the site name is checked, then the name in the TLS handshake too (so a
+//!   tunnel opened to an allowed name cannot carry a blocked site). The traffic stays encrypted: no HTTPS
+//!   inspection. A blocked HTTPS site gets a refusal, which browsers show as their own proxy error page.
+//! - Plain HTTP (`GET http://host/path`): checked by name; a blocked or warned site is answered by the block
+//!   page (relayed to it with the client's address in `X-WSA-Client`, which it trusts from this box only).
+//! - `GET /proxy.pac` or `/wpad.dat` to the proxy itself: the browser setup file the web interface writes
+//!   (`%ADDR%` in it becomes the address the browser reached us on).
+//!
+//! Settings: /etc/wsa/proxy.json (written by the web interface, re-read every few seconds; off by default).
+//! Only clients in `allow` may use it (and this box itself). It never connects to this box's own addresses.
+//! Every connection is logged like the bridge's (proto "proxy" or "http"), with bytes and time when it ends.
+
+use crate::dnsrw::safe_search_target;
+use crate::policy::{Policy, Verdict};
+use crate::tls::{self, Hello};
+use ipnet::IpNet;
+use serde::Deserialize;
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, LineWriter, Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const CONF: &str = "/etc/wsa/proxy.json";
+const MAX_HEAD: usize = 64 * 1024;
+const MAX_CONNECTIONS: usize = 4096;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ProxyConf {
+    pub enabled: bool,
+    pub port: u16,
+    /// Who may use the proxy. Empty: nobody but this box.
+    pub allow: Vec<IpNet>,
+    /// Ports HTTPS tunnels (CONNECT) may go to.
+    pub connect_ports: Vec<u16>,
+    /// The block page's plain-HTTP address on this box.
+    pub blockpage: SocketAddr,
+    /// The browser setup file (PAC), written by the web interface.
+    pub pac_file: PathBuf,
+}
+
+impl Default for ProxyConf {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 3128,
+            allow: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
+                .iter()
+                .filter_map(|s| s.parse().ok())
+                .collect(),
+            connect_ports: vec![443],
+            blockpage: "127.0.0.1:80".parse().unwrap(),
+            pac_file: PathBuf::from("/etc/wsa/proxy.pac"),
+        }
+    }
+}
+
+impl ProxyConf {
+    pub fn load(path: &Path) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|t| {
+                serde_json::from_str(&t)
+                    .map_err(|e| eprintln!("wsa-dns: proxy settings {}: {e}", path.display()))
+                    .ok()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn allowed(&self, ip: IpAddr) -> bool {
+        ip.is_loopback() || self.allow.iter().any(|n| n.contains(&ip))
+    }
+}
+
+/// What the proxy threads share.
+pub struct Shared {
+    pub policy: Arc<RwLock<Policy>>,
+    pub conf: RwLock<ProxyConf>,
+    /// This box's own addresses (never a destination).
+    pub local: RwLock<Vec<IpAddr>>,
+    /// Tests only: allow destinations on this box.
+    dial_local: bool,
+    log_path: PathBuf,
+    log: Mutex<(u64, Option<LineWriter<fs::File>>)>,
+    generation: Arc<AtomicU64>,
+    active: AtomicUsize,
+}
+
+impl Shared {
+    pub fn new(policy: Arc<RwLock<Policy>>, log_path: PathBuf, generation: Arc<AtomicU64>) -> Self {
+        Self {
+            policy,
+            conf: RwLock::new(ProxyConf::default()),
+            local: RwLock::new(local_addrs()),
+            dial_local: false,
+            log_path,
+            log: Mutex::new((u64::MAX, None)),
+            generation,
+            active: AtomicUsize::new(0),
+        }
+    }
+
+    fn write_log(&self, line: serde_json::Value) {
+        let Ok(mut l) = self.log.lock() else { return };
+        let g = self.generation.load(Ordering::Relaxed);
+        if l.0 != g {
+            l.1 = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.log_path)
+                .ok()
+                .map(LineWriter::new);
+            l.0 = g;
+        }
+        if let Some(w) = l.1.as_mut() {
+            let _ = writeln!(w, "{line}");
+        }
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// This box's addresses (getifaddrs).
+pub fn local_addrs() -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    let mut ifa: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills a linked list we walk read-only and free once.
+    unsafe {
+        if libc::getifaddrs(&mut ifa) != 0 {
+            return out;
+        }
+        let mut p = ifa;
+        while !p.is_null() {
+            let a = (*p).ifa_addr;
+            if !a.is_null() {
+                match (*a).sa_family as i32 {
+                    libc::AF_INET => {
+                        let s = &*(a as *const libc::sockaddr_in);
+                        out.push(IpAddr::from(u32::from_be(s.sin_addr.s_addr).to_be_bytes()));
+                    }
+                    libc::AF_INET6 => {
+                        let s = &*(a as *const libc::sockaddr_in6);
+                        out.push(IpAddr::from(s.sin6_addr.s6_addr));
+                    }
+                    _ => {}
+                }
+            }
+            p = (*p).ifa_next;
+        }
+        libc::freeifaddrs(ifa);
+    }
+    out
+}
+
+/// Never tunnel to these: this box's own services, or nowhere.
+fn forbidden(ip: IpAddr, local: &[IpAddr]) -> bool {
+    let ip = ip.to_canonical();
+    ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || local.contains(&ip)
+}
+
+/// Start the proxy (it follows its settings file: on, off, a new port).
+pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
+    std::thread::spawn(move || {
+        let mut listener: Option<(u16, TcpListener)> = None;
+        let mut last_check = Instant::now() - Duration::from_secs(60);
+        loop {
+            if last_check.elapsed() >= Duration::from_secs(5) {
+                last_check = Instant::now();
+                let c = ProxyConf::load(&conf_path);
+                if let Ok(mut l) = shared.local.write() {
+                    *l = local_addrs();
+                }
+                let want = c.enabled.then_some(c.port);
+                if listener.as_ref().map(|x| x.0) != want {
+                    listener = None;
+                    if let Some(port) = want {
+                        match bind(port) {
+                            Ok(l) => {
+                                eprintln!("wsa-dns: proxy on port {port}");
+                                listener = Some((port, l));
+                            }
+                            Err(e) => eprintln!("wsa-dns: proxy port {port}: {e}"),
+                        }
+                    } else {
+                        eprintln!("wsa-dns: proxy off");
+                    }
+                }
+                if let Ok(mut w) = shared.conf.write() {
+                    *w = c;
+                }
+            }
+            let Some((_, l)) = &listener else {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            };
+            let mut pfd = libc::pollfd {
+                fd: l.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd for the duration of the call.
+            if unsafe { libc::poll(&mut pfd, 1, 1000) } <= 0 {
+                continue;
+            }
+            while let Ok((s, peer)) = l.accept() {
+                let _ = s.set_nonblocking(false);
+                let sh = Arc::clone(&shared);
+                if sh.active.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    sh.active.fetch_sub(1, Ordering::Relaxed);
+                    let _ = (&s).write_all(
+                        b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    continue;
+                }
+                let r = std::thread::Builder::new()
+                    .stack_size(256 * 1024)
+                    .spawn(move || {
+                        serve(s, peer, &sh);
+                        sh.active.fetch_sub(1, Ordering::Relaxed);
+                    });
+                if r.is_err() {
+                    shared.active.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+        }
+    });
+}
+
+fn bind(port: u16) -> io::Result<TcpListener> {
+    // [::] takes IPv4 too (unless the system turned that off; then IPv4 only)
+    let l = TcpListener::bind(("::", port)).or_else(|_| TcpListener::bind(("0.0.0.0", port)))?;
+    l.set_nonblocking(true)?;
+    Ok(l)
+}
+
+struct Request {
+    method: String,
+    target: String,
+    version: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+    fn has_token(&self, name: &str, token: &str) -> bool {
+        self.headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+            .any(|(_, v)| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(token)))
+    }
+}
+
+/// Read an HTTP head (request or response): the first line and the headers.
+type Head = (String, Vec<(String, String)>);
+
+fn read_head(r: &mut impl BufRead) -> io::Result<Option<Head>> {
+    let mut first = String::new();
+    let mut total = 0;
+    loop {
+        first.clear();
+        let n = r.take(MAX_HEAD as u64).read_line(&mut first)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        total += n;
+        if !first.trim().is_empty() {
+            break; // (a stray empty line before a request is allowed)
+        }
+        if total > 64 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty lines"));
+        }
+    }
+    let mut headers: Vec<(String, String)> = Vec::new();
+    loop {
+        let mut line = String::new();
+        let n = r
+            .take((MAX_HEAD - total.min(MAX_HEAD)) as u64)
+            .read_line(&mut line)?;
+        total += n;
+        if n == 0 || total >= MAX_HEAD {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "head too long or cut off",
+            ));
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            break;
+        }
+        if line.starts_with([' ', '\t']) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "folded header"));
+        }
+        let Some((k, v)) = line.split_once(':') else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "bad header"));
+        };
+        if k.is_empty() || k.contains([' ', '\t']) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "bad header name",
+            ));
+        }
+        headers.push((k.to_string(), v.trim().to_string()));
+    }
+    Ok(Some((
+        first.trim_end_matches(['\r', '\n']).to_string(),
+        headers,
+    )))
+}
+
+fn parse_request(r: &mut impl BufRead) -> io::Result<Option<Request>> {
+    let Some((line, headers)) = read_head(r)? else {
+        return Ok(None);
+    };
+    let parts: Vec<&str> = line.split(' ').collect();
+    let [method, target, version] = parts.as_slice() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "bad request line",
+        ));
+    };
+    if !version.starts_with("HTTP/1.")
+        || method.is_empty()
+        || !method.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "bad request line",
+        ));
+    }
+    Ok(Some(Request {
+        method: method.to_string(),
+        target: target.to_string(),
+        version: version.to_string(),
+        headers,
+    }))
+}
+
+/// "host:port" (IPv6 in brackets) into a lower-case host and a port.
+pub fn split_authority(a: &str, default_port: u16) -> Option<(String, u16)> {
+    let a = a.rsplit_once('@').map_or(a, |x| x.1); // no user:password@ in what we decide on
+    let (host, port) = if let Some(rest) = a.strip_prefix('[') {
+        let (h, after) = rest.split_once(']')?;
+        h.parse::<std::net::Ipv6Addr>().ok()?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse().ok()?,
+            None if after.is_empty() => default_port,
+            None => return None,
+        };
+        (h.to_string(), port)
+    } else {
+        match a.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse().ok()?),
+            None => (a.to_string(), default_port),
+        }
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let ok = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._:".contains(&b));
+    (ok && port != 0).then_some((host, port))
+}
+
+/// "http://host:port/path?q" into (host, port, "/path?q").
+pub fn split_url(url: &str) -> Option<(String, u16, String)> {
+    let rest = url
+        .get(..7)?
+        .eq_ignore_ascii_case("http://")
+        .then(|| &url[7..])?;
+    let (auth, path) = match rest.find(['/', '?']) {
+        Some(i) if rest.as_bytes()[i] == b'/' => (&rest[..i], rest[i..].to_string()),
+        Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
+        None => (rest, "/".to_string()),
+    };
+    let (h, p) = split_authority(auth, 80)?;
+    Some((h, p, path))
+}
+
+/// allowed?, the log's action, the category, the group
+type Outcome = (bool, &'static str, Option<String>, Option<String>);
+
+/// The outcome for a site.
+fn verdict(policy: &Policy, client: IpAddr, name: &str) -> Outcome {
+    let Some(g) = policy.group_for(client) else {
+        return (true, "allow", None, None);
+    };
+    let group = Some(g.name.clone());
+    match policy.decide_for(g, client, name) {
+        Verdict::Allow | Verdict::AllowListed => (true, "allow", None, group),
+        Verdict::Passed { category } => (true, "allow", Some(category), group),
+        Verdict::Block { category } if policy.audit => (true, "audit", Some(category), group),
+        Verdict::Block { category } => (false, "block", Some(category), group),
+        Verdict::Warn { category } => (false, "warn", Some(category), group),
+    }
+}
+
+/// SafeSearch: for a group with it on, Google / Bing / YouTube / DuckDuckGo are reached at their safe
+/// addresses (as the bridge does through DNS). The site's own name is still what the browser sees.
+fn connect_name(policy: &Policy, client: IpAddr, host: &str) -> String {
+    match policy.group_for(client) {
+        Some(g) if g.safe_search && !policy.audit => {
+            safe_search_target(host).unwrap_or(host).to_string()
+        }
+        _ => host.to_string(),
+    }
+}
+
+fn reply(s: &mut TcpStream, status: &str, text: &str) {
+    let body = format!("{text}\n");
+    let _ = write!(
+        s,
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+enum Dial {
+    Ok(TcpStream, SocketAddr),
+    Forbidden,
+    Failed(String),
+}
+
+fn dial(name: &str, port: u16, local: &[IpAddr], any: bool) -> Dial {
+    let addrs: Vec<SocketAddr> = match (name, port).to_socket_addrs() {
+        Ok(a) => a.collect(),
+        Err(e) => return Dial::Failed(format!("{name}: {e}")),
+    };
+    let ok: Vec<SocketAddr> = addrs
+        .iter()
+        .copied()
+        .filter(|a| any || !forbidden(a.ip(), local))
+        .collect();
+    if ok.is_empty() {
+        return if addrs.is_empty() {
+            Dial::Failed(format!("{name}: no address"))
+        } else {
+            Dial::Forbidden
+        };
+    }
+    let mut last = String::new();
+    for a in ok {
+        match TcpStream::connect_timeout(&a, CONNECT_TIMEOUT) {
+            Ok(s) => return Dial::Ok(s, a),
+            Err(e) => last = format!("{a}: {e}"),
+        }
+    }
+    Dial::Failed(last)
+}
+
+fn serve(mut client: TcpStream, peer: SocketAddr, sh: &Shared) {
+    let ip = peer.ip().to_canonical();
+    let conf = match sh.conf.read() {
+        Ok(c) => c.clone(),
+        Err(_) => return,
+    };
+    if !conf.allowed(ip) {
+        reply(
+            &mut client,
+            "403 Forbidden",
+            "This proxy is not open to your address.",
+        );
+        return;
+    }
+    let _ = client.set_read_timeout(Some(HEAD_TIMEOUT));
+    let _ = client.set_nodelay(true);
+    let Ok(read_half) = client.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::with_capacity(16 * 1024, read_half);
+    let req = match parse_request(&mut reader) {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(_) => {
+            reply(
+                &mut client,
+                "400 Bad Request",
+                "Not a request this proxy understands.",
+            );
+            return;
+        }
+    };
+    if req.method == "CONNECT" {
+        tunnel(client, reader, ip, &req, &conf, sh);
+    } else if req.target.starts_with('/') {
+        own_page(client, &req, &conf);
+    } else {
+        http(client, reader, ip, &req, &conf, sh);
+    }
+}
+
+/// Requests to the proxy itself: the browser setup file.
+fn own_page(mut client: TcpStream, req: &Request, conf: &ProxyConf) {
+    let path = req.target.split('?').next().unwrap_or("");
+    if !matches!(path, "/proxy.pac" | "/wpad.dat") || !matches!(req.method.as_str(), "GET" | "HEAD")
+    {
+        reply(
+            &mut client,
+            "404 Not Found",
+            "This is a web proxy. Its browser setup file is /proxy.pac.",
+        );
+        return;
+    }
+    let Ok(text) = fs::read_to_string(&conf.pac_file) else {
+        reply(
+            &mut client,
+            "404 Not Found",
+            "No browser setup file yet (Settings, Proxy).",
+        );
+        return;
+    };
+    let addr = match client.local_addr().map(|a| a.ip().to_canonical()) {
+        Ok(IpAddr::V6(a)) => format!("[{a}]"),
+        Ok(a) => a.to_string(),
+        Err(_) => "127.0.0.1".into(),
+    };
+    let body = text.replace("%ADDR%", &addr);
+    let _ = write!(
+        client,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nCache-Control: max-age=300\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    if req.method == "GET" {
+        let _ = client.write_all(body.as_bytes());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_conn(
+    sh: &Shared,
+    client: IpAddr,
+    server: Option<SocketAddr>,
+    port: u16,
+    proto: &str,
+    site: &str,
+    group: &Option<String>,
+    action: &str,
+    category: &Option<String>,
+    ech: bool,
+) {
+    sh.write_log(serde_json::json!({
+        "t": now_secs(), "client": client.to_string(), "server": server.map(|s| s.ip().to_string()),
+        "port": port, "proto": proto, "sni": site, "alpn": [], "ech": ech,
+        "group": group, "action": action, "category": category,
+    }));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn log_end(
+    sh: &Shared,
+    client: IpAddr,
+    server: SocketAddr,
+    proto: &str,
+    site: &str,
+    group: &Option<String>,
+    up: u64,
+    down: u64,
+    started: Instant,
+) {
+    sh.write_log(serde_json::json!({
+        "t": now_secs(), "client": client.to_string(), "server": server.ip().to_string(),
+        "port": server.port(), "proto": proto, "sni": site, "group": group, "action": "end",
+        "bytes_up": up, "bytes_down": down, "secs": started.elapsed().as_secs(),
+    }));
+}
+
+/// HTTPS: CONNECT host:port.
+fn tunnel(
+    mut client: TcpStream,
+    mut reader: BufReader<TcpStream>,
+    ip: IpAddr,
+    req: &Request,
+    conf: &ProxyConf,
+    sh: &Shared,
+) {
+    let Some((host, port)) = split_authority(&req.target, 443) else {
+        reply(&mut client, "400 Bad Request", "Bad CONNECT address.");
+        return;
+    };
+    if !conf.connect_ports.contains(&port) {
+        reply(
+            &mut client,
+            "403 Forbidden",
+            "This proxy only opens HTTPS tunnels to the usual ports.",
+        );
+        return;
+    }
+    let (ok, action, category, group, target) = {
+        let Ok(p) = sh.policy.read() else { return };
+        let (ok, a, c, g) = verdict(&p, ip, &host);
+        (ok, a, c, g, connect_name(&p, ip, &host))
+    };
+    if !ok {
+        log_conn(
+            sh, ip, None, port, "proxy", &host, &group, action, &category, false,
+        );
+        reply(
+            &mut client,
+            "403 Forbidden",
+            &format!(
+                "{host} is blocked here ({}).",
+                category.as_deref().unwrap_or("policy")
+            ),
+        );
+        return;
+    }
+    let local = sh.local.read().map(|l| l.clone()).unwrap_or_default();
+    let (mut up, server) = match dial(&target, port, &local, sh.dial_local) {
+        Dial::Ok(s, a) => (s, a),
+        Dial::Forbidden => {
+            reply(
+                &mut client,
+                "403 Forbidden",
+                "This proxy does not connect to its own box.",
+            );
+            return;
+        }
+        Dial::Failed(e) => {
+            reply(
+                &mut client,
+                "502 Bad Gateway",
+                &format!("Could not connect: {e}"),
+            );
+            return;
+        }
+    };
+    if client
+        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        .is_err()
+    {
+        return;
+    }
+    // the TLS handshake names the site again: check that name too
+    let mut first: Vec<u8> = reader.buffer().to_vec();
+    reader.consume(first.len());
+    let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut hello = tls::parse(&first);
+    let mut buf = [0u8; 16 * 1024];
+    while hello == Hello::Incomplete && first.len() < 64 * 1024 {
+        match client.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => first.extend_from_slice(&buf[..n]),
+        }
+        hello = tls::parse(&first);
+    }
+    let (mut site, mut ech) = (host.clone(), false);
+    let (mut action, mut category, mut group) = (action, category, group);
+    if let Hello::Complete(h) = &hello {
+        ech = h.ech;
+        if let Some(sni) = h
+            .sni
+            .as_deref()
+            .map(|s| s.trim_end_matches('.').to_ascii_lowercase())
+            && sni != host
+        {
+            let Ok(p) = sh.policy.read() else { return };
+            let (ok2, a2, c2, g2) = verdict(&p, ip, &sni);
+            site = sni;
+            if !ok2 {
+                drop(p);
+                log_conn(
+                    sh,
+                    ip,
+                    Some(server),
+                    port,
+                    "proxy",
+                    &site,
+                    &g2,
+                    a2,
+                    &c2,
+                    ech,
+                );
+                let _ = client.shutdown(Shutdown::Both);
+                return;
+            }
+            if a2 != "allow" || c2.is_some() {
+                (action, category, group) = (a2, c2, g2);
+            }
+        }
+    }
+    log_conn(
+        sh,
+        ip,
+        Some(server),
+        port,
+        "proxy",
+        &site,
+        &group,
+        action,
+        &category,
+        ech,
+    );
+    let started = Instant::now();
+    if up.write_all(&first).is_err() {
+        return;
+    }
+    let (a, b) = pipe(client, up);
+    log_end(
+        sh,
+        ip,
+        server,
+        "proxy",
+        &site,
+        &group,
+        a + first.len() as u64,
+        b,
+        started,
+    );
+}
+
+/// Copy both ways until both sides are done (or idle too long). Returns (bytes up, bytes down).
+fn pipe(client: TcpStream, server: TcpStream) -> (u64, u64) {
+    let _ = client.set_read_timeout(Some(IDLE_TIMEOUT));
+    let _ = server.set_read_timeout(Some(IDLE_TIMEOUT));
+    let (Ok(c2), Ok(s2)) = (client.try_clone(), server.try_clone()) else {
+        return (0, 0);
+    };
+    let up = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || copy_count(c2, s2));
+    let down = copy_count(server, client);
+    let up = up.ok().and_then(|h| h.join().ok()).unwrap_or(0);
+    (up, down)
+}
+
+fn copy_count(mut from: TcpStream, mut to: TcpStream) -> u64 {
+    let mut buf = [0u8; 16 * 1024];
+    let mut n = 0u64;
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(k) => {
+                if to.write_all(&buf[..k]).is_err() {
+                    let _ = from.shutdown(Shutdown::Both);
+                    break;
+                }
+                n += k as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                // idle too long or reset: end the whole connection
+                let _ = to.shutdown(Shutdown::Both);
+                let _ = from.shutdown(Shutdown::Both);
+                return n;
+            }
+        }
+    }
+    let _ = to.shutdown(Shutdown::Write);
+    n
+}
+
+const HOP: [&str; 9] = [
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "proxy-authorization",
+    "proxy-authenticate",
+    "te",
+    "trailer",
+    "upgrade",
+    "x-wsa-client",
+];
+
+/// Plain HTTP through the proxy: one request per connection (the answer says Connection: close).
+fn http(
+    mut client: TcpStream,
+    mut reader: BufReader<TcpStream>,
+    ip: IpAddr,
+    req: &Request,
+    conf: &ProxyConf,
+    sh: &Shared,
+) {
+    let Some((host, port, path)) = split_url(&req.target) else {
+        reply(
+            &mut client,
+            "400 Bad Request",
+            "Only http:// addresses go through this proxy like this (HTTPS uses CONNECT).",
+        );
+        return;
+    };
+    if port != 80 && port != 443 && port < 1024 {
+        reply(
+            &mut client,
+            "403 Forbidden",
+            "This proxy does not go to that port.",
+        );
+        return;
+    }
+    let te = req.header("transfer-encoding");
+    let cl = req.header("content-length");
+    if te.is_some() && cl.is_some() || te.is_some_and(|t| !t.eq_ignore_ascii_case("chunked")) {
+        reply(&mut client, "400 Bad Request", "Unsupported request body.");
+        return;
+    }
+    let length: Option<u64> = match cl {
+        Some(v) => match v.parse() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                reply(&mut client, "400 Bad Request", "Bad Content-Length.");
+                return;
+            }
+        },
+        None => None,
+    };
+    let upgrade = req.has_token("connection", "upgrade") && req.header("upgrade").is_some();
+    let (ok, action, category, group, target) = {
+        let Ok(p) = sh.policy.read() else { return };
+        let (ok, a, c, g) = verdict(&p, ip, &host);
+        (ok, a, c, g, connect_name(&p, ip, &host))
+    };
+    let local = sh.local.read().map(|l| l.clone()).unwrap_or_default();
+    // blocked or warned: the block page answers (it knows the client from X-WSA-Client)
+    let (mut up, server, blocked) = if ok {
+        match dial(&target, port, &local, sh.dial_local) {
+            Dial::Ok(s, a) => (s, a, false),
+            Dial::Forbidden => {
+                reply(
+                    &mut client,
+                    "403 Forbidden",
+                    "This proxy does not connect to its own box.",
+                );
+                return;
+            }
+            Dial::Failed(e) => {
+                reply(
+                    &mut client,
+                    "502 Bad Gateway",
+                    &format!("Could not connect: {e}"),
+                );
+                return;
+            }
+        }
+    } else {
+        match TcpStream::connect_timeout(&conf.blockpage, CONNECT_TIMEOUT) {
+            Ok(s) => (s, conf.blockpage, true),
+            Err(_) => {
+                reply(
+                    &mut client,
+                    "403 Forbidden",
+                    &format!(
+                        "{host} is blocked here ({}).",
+                        category.as_deref().unwrap_or("policy")
+                    ),
+                );
+                return;
+            }
+        }
+    };
+    // the block page's own form posts (Continue, request access) are not new visits
+    if !(blocked && path.starts_with("/__")) {
+        log_conn(
+            sh,
+            ip,
+            (!blocked).then_some(server),
+            port,
+            "http",
+            &host,
+            &group,
+            action,
+            &category,
+            false,
+        );
+    }
+    let host_header = if port == 80 {
+        host.clone()
+    } else if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut head = format!(
+        "{} {} {}\r\nHost: {}\r\n",
+        req.method, path, req.version, host_header
+    );
+    for (k, v) in &req.headers {
+        let lk = k.to_ascii_lowercase();
+        if lk == "host" || HOP.contains(&lk.as_str()) || (upgrade && lk == "upgrade") {
+            continue;
+        }
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if blocked {
+        head.push_str(&format!("X-WSA-Client: {ip}\r\n"));
+    }
+    if upgrade && !blocked {
+        head.push_str(&format!(
+            "Connection: Upgrade\r\nUpgrade: {}\r\n\r\n",
+            req.header("upgrade").unwrap_or("")
+        ));
+    } else {
+        head.push_str("Connection: close\r\n\r\n");
+    }
+    let started = Instant::now();
+    if up.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+    if upgrade && !blocked {
+        // WebSocket over plain HTTP: after the request, both ways as they come
+        let rest = reader.buffer().to_vec();
+        if !rest.is_empty() && up.write_all(&rest).is_err() {
+            return;
+        }
+        let (a, b) = pipe(client, up);
+        log_end(sh, ip, server, "http", &host, &group, a, b, started);
+        return;
+    }
+    let _ = up.set_read_timeout(Some(IDLE_TIMEOUT));
+    let _ = client.set_read_timeout(Some(IDLE_TIMEOUT));
+    let sent = match (length, te.is_some()) {
+        (Some(n), _) => io::copy(&mut (&mut reader).take(n), &mut up).ok(),
+        (None, true) => copy_chunked(&mut reader, &mut up).ok(),
+        _ => Some(0),
+    };
+    let Some(sent) = sent else { return };
+    // the answer: its head with Connection: close, then everything until the server closes
+    let Ok(up_read) = up.try_clone() else { return };
+    let mut ur = BufReader::with_capacity(16 * 1024, up_read);
+    let Ok(Some((status, headers))) = read_head(&mut ur) else {
+        reply(
+            &mut client,
+            "502 Bad Gateway",
+            "The site sent no proper answer.",
+        );
+        return;
+    };
+    let mut out = format!("{status}\r\n");
+    for (k, v) in &headers {
+        let lk = k.to_ascii_lowercase();
+        if matches!(
+            lk.as_str(),
+            "connection" | "keep-alive" | "proxy-connection"
+        ) {
+            continue;
+        }
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    out.push_str("Connection: close\r\n\r\n");
+    if client.write_all(out.as_bytes()).is_err() {
+        return;
+    }
+    let got = io::copy(&mut ur, &mut client).unwrap_or(0);
+    let _ = client.shutdown(Shutdown::Both);
+    if !blocked {
+        log_end(
+            sh,
+            ip,
+            server,
+            "http",
+            &host,
+            &group,
+            sent + head.len() as u64,
+            got + out.len() as u64,
+            started,
+        );
+    }
+}
+
+/// Copy a chunked request body as it is (sizes, data, trailers).
+fn copy_chunked(r: &mut impl BufRead, w: &mut impl Write) -> io::Result<u64> {
+    let mut total = 0u64;
+    loop {
+        let mut line = String::new();
+        if r.take(1024).read_line(&mut line)? == 0 || !line.ends_with('\n') {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "chunk size"));
+        }
+        let size_hex = line.trim().split(';').next().unwrap_or("").trim();
+        let size = u64::from_str_radix(size_hex, 16)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "chunk size"))?;
+        w.write_all(line.as_bytes())?;
+        total += line.len() as u64;
+        if size == 0 {
+            // trailers, then the empty line
+            loop {
+                let mut t = String::new();
+                if r.take(8192).read_line(&mut t)? == 0 {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "trailers"));
+                }
+                w.write_all(t.as_bytes())?;
+                total += t.len() as u64;
+                if t.trim().is_empty() {
+                    return Ok(total);
+                }
+            }
+        }
+        let n = io::copy(&mut r.take(size + 2), w)?;
+        if n != size + 2 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "chunk"));
+        }
+        total += n;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::Config;
+    use std::io::Cursor;
+
+    #[test]
+    fn authorities_and_urls() {
+        assert_eq!(
+            split_authority("Example.com:443", 443),
+            Some(("example.com".into(), 443))
+        );
+        assert_eq!(
+            split_authority("example.com", 443),
+            Some(("example.com".into(), 443))
+        );
+        assert_eq!(
+            split_authority("[2001:db8::1]:8443", 443),
+            Some(("2001:db8::1".into(), 8443))
+        );
+        assert_eq!(
+            split_authority("user:pw@casino.example:80", 80),
+            Some(("casino.example".into(), 80))
+        );
+        assert_eq!(split_authority("bad host:443", 443), None);
+        assert_eq!(split_authority("x:0", 443), None);
+        assert_eq!(split_authority("[nonsense]:1", 443), None);
+        assert_eq!(
+            split_url("http://www.example.com/a/b?c=1"),
+            Some(("www.example.com".into(), 80, "/a/b?c=1".into()))
+        );
+        assert_eq!(
+            split_url("HTTP://x.example:8080"),
+            Some(("x.example".into(), 8080, "/".into()))
+        );
+        assert_eq!(
+            split_url("http://x.example?q"),
+            Some(("x.example".into(), 80, "/?q".into()))
+        );
+        assert_eq!(split_url("https://x.example/"), None);
+        assert_eq!(split_url("/local"), None);
+    }
+
+    #[test]
+    fn request_parsing() {
+        let mut r = Cursor::new(
+            b"CONNECT a.example:443 HTTP/1.1\r\nHost: a.example:443\r\n\r\nrest".to_vec(),
+        );
+        let q = parse_request(&mut r).unwrap().unwrap();
+        assert_eq!(
+            (q.method.as_str(), q.target.as_str()),
+            ("CONNECT", "a.example:443")
+        );
+        assert_eq!(q.header("HOST"), Some("a.example:443"));
+        let mut rest = String::new();
+        r.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "rest");
+        for bad in [
+            &b"GET / HTTP/2\r\n\r\n"[..],
+            b"get / HTTP/1.1\r\n\r\n",
+            b"GET /\r\n\r\n",
+            b"GET / HTTP/1.1\r\nNo colon\r\n\r\n",
+            b"GET / HTTP/1.1\r\nA: b\r\n folded\r\n\r\n",
+            b"GET / HTTP/1.1\r\nA: b\r\n",
+        ] {
+            assert!(
+                parse_request(&mut Cursor::new(bad.to_vec())).is_err(),
+                "{:?}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        assert!(
+            parse_request(&mut Cursor::new(Vec::new()))
+                .unwrap()
+                .is_none()
+        );
+        let big = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "x".repeat(MAX_HEAD));
+        assert!(parse_request(&mut Cursor::new(big.into_bytes())).is_err());
+    }
+
+    #[test]
+    fn chunked_bodies() {
+        let body = b"4\r\nWiki\r\n5;x=y\r\npedia\r\n0\r\nT: 1\r\n\r\nNEXT";
+        let mut r = Cursor::new(body.to_vec());
+        let mut out = Vec::new();
+        copy_chunked(&mut r, &mut out).unwrap();
+        assert_eq!(out, &body[..body.len() - 4]);
+        assert!(copy_chunked(&mut Cursor::new(b"zz\r\n".to_vec()), &mut Vec::new()).is_err());
+        assert!(
+            copy_chunked(
+                &mut Cursor::new(b"9\r\nshort\r\n".to_vec()),
+                &mut Vec::new()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn settings_and_destinations() {
+        let d = ProxyConf::default();
+        assert!(!d.enabled);
+        assert!(d.allowed("10.1.2.3".parse().unwrap()));
+        assert!(d.allowed("127.0.0.1".parse().unwrap()));
+        assert!(!d.allowed("203.0.113.9".parse().unwrap()));
+        let c: ProxyConf = serde_json::from_str(
+            r#"{"enabled": true, "port": 8080, "allow": ["192.0.2.0/24"], "extra": 1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.enabled, c.port, c.connect_ports.clone()),
+            (true, 8080, vec![443])
+        );
+        assert!(c.allowed("192.0.2.7".parse().unwrap()) && !c.allowed("10.0.0.1".parse().unwrap()));
+        let local: Vec<IpAddr> = vec!["192.0.2.1".parse().unwrap()];
+        assert!(forbidden("127.0.0.1".parse().unwrap(), &local));
+        assert!(forbidden("::ffff:192.0.2.1".parse().unwrap(), &local));
+        assert!(forbidden("0.0.0.0".parse().unwrap(), &local));
+        assert!(!forbidden("192.0.2.2".parse().unwrap(), &local));
+        assert!(!local_addrs().is_empty()); // at least loopback
+    }
+
+    #[test]
+    fn same_decisions_as_the_bridge() {
+        let c = Config::parse(
+            "[[group]]\nname = \"Students\"\nsubnets = [\"10.1.0.0/16\"]\nblock_categories = [\"gambling\"]\nsafe_search = true\n\
+             [[group]]\nname = \"Staff\"\nsubnets = [\"10.2.0.0/16\"]\nsafe_search = false",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("gambling", "casino.example");
+        let st: IpAddr = "10.1.0.5".parse().unwrap();
+        let sf: IpAddr = "10.2.0.5".parse().unwrap();
+        let v = verdict(&p, st, "www.casino.example");
+        assert_eq!(
+            (v.0, v.1, v.2.as_deref(), v.3.as_deref()),
+            (false, "block", Some("gambling"), Some("Students"))
+        );
+        assert!(verdict(&p, sf, "www.casino.example").0);
+        assert!(verdict(&p, "198.51.100.1".parse().unwrap(), "www.casino.example").0); // no group: unfiltered
+        assert_eq!(verdict(&p, st, "dns.google").1, "block"); // encrypted DNS
+        p.audit = true;
+        let v = verdict(&p, st, "casino.example");
+        assert_eq!((v.0, v.1), (true, "audit"));
+        p.audit = false;
+        p.warn = true;
+        assert_eq!(verdict(&p, st, "casino.example").1, "warn");
+        p.passes.grant(st, "casino.example", 60);
+        let v = verdict(&p, st, "casino.example");
+        assert_eq!(
+            (v.0, v.1, v.2.as_deref()),
+            (true, "allow", Some("gambling"))
+        );
+        assert_eq!(
+            connect_name(&p, st, "www.google.com"),
+            "forcesafesearch.google.com"
+        );
+        assert_eq!(connect_name(&p, sf, "www.google.com"), "www.google.com");
+        assert_eq!(connect_name(&p, st, "example.org"), "example.org");
+    }
+
+    /// A server that answers every connection with `answer` and hands over what it was sent.
+    fn stub(answer: &'static [u8]) -> (SocketAddr, std::sync::mpsc::Receiver<Vec<u8>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                s.set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                    if got.windows(4).any(|w| w == b"\r\n\r\n") && answer != b"" {
+                        break;
+                    }
+                }
+                let _ = s.write_all(answer);
+                let _ = tx.send(got);
+            }
+        });
+        (addr, rx)
+    }
+
+    fn ask(port: u16, req: &[u8]) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(req).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn end_to_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Config::parse(
+            "[[group]]\nname = \"Students\"\nsubnets = [\"127.0.0.0/8\"]\nblock_categories = [\"gambling\"]",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("gambling", "casino.example");
+        let (site, site_rx) = stub(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nKeep-Alive: timeout=5\r\nConnection: keep-alive\r\n\r\nok");
+        let (bp, bp_rx) = stub(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\n\r\nblocked");
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let pac = dir.path().join("proxy.pac");
+        fs::write(
+            &pac,
+            "function FindProxyForURL(u, h) { return \"PROXY %ADDR%:3128; DIRECT\"; }",
+        )
+        .unwrap();
+        let conf = dir.path().join("proxy.json");
+        fs::write(
+            &conf,
+            serde_json::json!({"enabled": true, "port": port, "allow": [], "blockpage": bp.to_string(),
+                "pac_file": pac, "connect_ports": [443, site.port()]})
+            .to_string(),
+        )
+        .unwrap();
+        let log = dir.path().join("flows.jsonl");
+        let mut sh = Shared::new(
+            Arc::new(RwLock::new(p)),
+            log.clone(),
+            Arc::new(AtomicU64::new(0)),
+        );
+        sh.dial_local = true;
+        spawn(conf, Arc::new(sh));
+        let t0 = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(t0.elapsed() < Duration::from_secs(5), "proxy did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // plain HTTP, allowed: origin-form upstream, our Host, Connection: close both ways
+        let r = ask(port, format!("GET http://127.0.0.1:{}/a?b HTTP/1.1\r\nHost: evil.example\r\nProxy-Connection: keep-alive\r\nX-WSA-Client: 1.2.3.4\r\n\r\n", site.port()).as_bytes());
+        assert!(
+            r.starts_with("HTTP/1.1 200 OK\r\n") && r.ends_with("\r\n\r\nok"),
+            "{r}"
+        );
+        assert!(
+            r.contains("Connection: close")
+                && !r.contains("keep-alive")
+                && !r.contains("Keep-Alive"),
+            "{r}"
+        );
+        let up = String::from_utf8(site_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(
+            up.starts_with(&format!(
+                "GET /a?b HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n",
+                site.port()
+            )),
+            "{up}"
+        );
+        assert!(
+            !up.contains("evil.example")
+                && !up.contains("Proxy-Connection")
+                && !up.contains("X-WSA-Client"),
+            "{up}"
+        );
+
+        // a body by Content-Length
+        let r = ask(
+            port,
+            format!(
+                "POST http://127.0.0.1:{}/f HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello",
+                site.port()
+            )
+            .as_bytes(),
+        );
+        assert!(r.ends_with("ok"), "{r}");
+        let up = String::from_utf8(site_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(up.ends_with("\r\n\r\nhello"), "{up}");
+
+        // plain HTTP, blocked: the block page answers, told who asked
+        let r = ask(
+            port,
+            b"GET http://www.casino.example/x HTTP/1.1\r\nHost: www.casino.example\r\n\r\n",
+        );
+        assert!(
+            r.starts_with("HTTP/1.1 403") && r.ends_with("blocked"),
+            "{r}"
+        );
+        let up = String::from_utf8(bp_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(
+            up.starts_with("GET /x HTTP/1.1\r\nHost: www.casino.example\r\n")
+                && up.contains("X-WSA-Client: 127.0.0.1\r\n"),
+            "{up}"
+        );
+
+        // HTTPS: a blocked name is refused; a port outside the list too
+        assert!(
+            ask(port, b"CONNECT casino.example:443 HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 403")
+        );
+        assert!(ask(port, b"CONNECT example.org:22 HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 403"));
+
+        // HTTPS: an allowed name whose handshake names a blocked site is cut off before anything reaches it
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut req = format!("CONNECT localhost:{} HTTP/1.1\r\n\r\n", site.port()).into_bytes();
+        req.extend(crate::tls::tests::hello_record("www.casino.example", 0));
+        s.write_all(&req).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 200"));
+        assert!(
+            site_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .is_empty()
+        );
+
+        // HTTPS: allowed both ways, the handshake goes through
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut req = format!("CONNECT localhost:{} HTTP/1.1\r\n\r\n", site.port()).into_bytes();
+        let hello = crate::tls::tests::hello_record("fine.example", 0);
+        req.extend(&hello);
+        s.write_all(&req).unwrap();
+        assert_eq!(site_rx.recv_timeout(Duration::from_secs(5)).unwrap(), hello);
+        drop(s);
+
+        // the browser setup file, with the address the browser used
+        let r = ask(port, b"GET /proxy.pac HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(
+            r.contains("application/x-ns-proxy-autoconfig")
+                && r.contains("PROXY 127.0.0.1:3128; DIRECT"),
+            "{r}"
+        );
+        assert!(ask(port, b"GET /other HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404"));
+        assert!(ask(port, b"nonsense\r\n\r\n").starts_with("HTTP/1.1 400"));
+
+        // everything is in the connection log
+        std::thread::sleep(Duration::from_millis(300));
+        let lines: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let has = |proto: &str, site: &str, action: &str| {
+            lines
+                .iter()
+                .any(|l| l["proto"] == proto && l["sni"] == site && l["action"] == action)
+        };
+        assert!(has("http", "127.0.0.1", "allow") && has("http", "127.0.0.1", "end"));
+        assert!(has("http", "www.casino.example", "block"));
+        assert!(has("proxy", "casino.example", "block"));
+        assert!(has("proxy", "www.casino.example", "block"));
+        assert!(has("proxy", "fine.example", "allow"));
+        assert!(
+            lines
+                .iter()
+                .all(|l| l["client"] == "127.0.0.1" && l["group"] == "Students"),
+            "{lines:?}"
+        );
+    }
+}

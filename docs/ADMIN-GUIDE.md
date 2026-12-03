@@ -111,7 +111,7 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
-## 5a. Settings (time, network, web interface, directory, language)
+## 5a. Settings (time, network, web interface, directory, language, proxy)
 
 **Settings** page (administrators change, help desk can look):
 
@@ -144,6 +144,17 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   (with a fallback). Texts you wrote on the Branding page are shown as written. **Dates and times**: each browser's
   own formats, or one region's (day/month order) and a 12- or 24-hour clock, for the web interface, the wall
   screen, the block page and the summary emails. The web interface itself stays in English.
+- **Proxy**: proxy mode, for networks that set browsers to use a proxy (Group Policy, a setup file, WPAD) - where
+  the box cannot sit in line, or as well as the bridge. Off by default. It uses the same policy as the bridge
+  (groups, categories, lists, SafeSearch, Warn, Audit), by the device's address. Set the port (3128 usual) and the
+  networks that may use it (your own only; 0.0.0.0/0 is refused). Browsers find it through the **browser setup file**
+  (PAC) at `http://<box>:3128/proxy.pac`, also served as `http://wpad.<your domain>/wpad.dat` once a DNS name
+  `wpad` points to the box (or DHCP option 252). The file sends plain names, `.local`, private addresses and the
+  sites you list direct, and lets browsers go direct if the proxy is down (fail-open; can be turned off).
+  HTTPS is not decrypted: the site name is checked in the request and again in the encrypted connection's own
+  handshake. A blocked HTTPS site shows the browser's own "proxy refused" page; a blocked plain-HTTP site shows the
+  block page. Proxy connections show on the timeline marked PROXY or HTTP. Group Policy: Edge and Chrome "proxy
+  script URL" (PAC URL), or Windows "Use automatic configuration script".
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

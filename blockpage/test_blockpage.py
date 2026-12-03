@@ -18,6 +18,7 @@ os.environ["WSA_REQUESTS_CONF"] = os.path.join(tmp, "requests.json")
 os.environ["WSA_BRANDING"] = os.path.join(tmp, "branding.json")
 os.environ["WSA_BRANDING_LOGO"] = os.path.join(tmp, "logo")
 os.environ["WSA_LANGUAGE"] = os.path.join(tmp, "language.json")
+os.environ["WSA_PROXY_PAC"] = os.path.join(tmp, "proxy.pac")
 os.makedirs(os.environ["WSA_REQUESTS_DIR"])
 sys.path.insert(0, os.path.dirname(__file__))
 import blockpage as bp  # noqa: E402
@@ -64,9 +65,9 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 port = srv.server_address[1]
 
 
-def req(method, host, path="/", body=None, lang=None):
+def req(method, host, path="/", body=None, lang=None, headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    h = {"Host": host}
+    h = {"Host": host, **(headers or {})}
     if lang:
         h["Accept-Language"] = lang
     if body is not None:
@@ -195,5 +196,15 @@ check("time as in the region (12-hour)", re.search(r"\d\d/\d\d/\d{4} \d\d:\d\d [
 lang_conf(people="en", region="en-GB", clock="")
 check("time as in the region (24-hour, day first)", re.search(r"<dd>\d\d/\d\d/\d{4} \d\d:\d\d</dd>", req("GET", "evil.example")[1]))
 check("every language has every text", all(set(bp.TEXT[x]) == set(bp.EN) and set(bp.TEXT[x]["cats"]) == set(bp.EN["cats"]) for x in bp.TEXT))
+# proxy mode: the client's address from the proxy on this box; the browser setup file
+st, text = req("GET", "evil.example", headers={"X-WSA-Client": "10.9.8.7"})
+check("proxy: the device named by the proxy", st == 403 and "10.9.8.7" in text, text[:800])
+check("proxy: the header only from this box", bp.client_of("10.0.0.5", "10.9.8.7") == "10.0.0.5"
+      and bp.client_of("127.0.0.1", "nonsense") == "127.0.0.1" and bp.client_of("::ffff:127.0.0.1", "::ffff:10.1.1.1") == "10.1.1.1")
+check("proxy: no setup file yet, no setup file", "FindProxyForURL" not in req("GET", "wpad", "/wpad.dat")[1])
+with open(os.environ["WSA_PROXY_PAC"], "w") as f:
+    f.write('function FindProxyForURL(url, host) { return "PROXY %ADDR%:3128; DIRECT"; }')
+st, text = req("GET", "wpad", "/wpad.dat")
+check("proxy: WPAD file with this box's address", st == 200 and "PROXY 127.0.0.1:3128; DIRECT" in text, text)
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

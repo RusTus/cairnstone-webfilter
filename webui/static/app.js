@@ -308,10 +308,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'web', 'directory', 'language'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'web', 'directory', 'language', 'proxy'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -660,10 +660,85 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  async function drawProxy(body) {
+    let P;
+    try { P = await api('/api/settings/proxy'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const state = !P.enabled ? '<span class="badge b-plain">Off</span>' : P.running ? '<span class="badge b-ok">Running</span>'
+      : '<span class="badge b-warn">Starting (or not answering)</span>';
+    const sw = function (name, on, title, text) {
+      return '<label class="switch-row"><span><b>' + title + '</b><small class="muted">' + text + '</small></span><input type="checkbox" class="switch" name="' +
+        name + '"' + (on ? ' checked' : '') + lock + '></label>';
+    };
+    const step = function (title, text) { return '<li>' + icon('check') + '<span><b>' + title + '</b> ' + text + '</span></li>'; };
+    body.innerHTML = '<form id="st-proxy"><div class="grid three">' +
+      card('blue', 'globe', 'Proxy mode', '<div class="card-body form-grid"><p class="st-cur">' + state +
+        (P.enabled ? ' <span class="muted">on port ' + esc(P.port) + '</span>' : '') + '</p>' +
+        sw('enabled', P.enabled, 'Proxy mode on', 'For browsers set to use a proxy. Bridge filtering carries on as before.') +
+        '<label>Port<input name="port" type="number" min="1024" max="65535" class="mono" value="' + esc(P.port) + '"' + lock +
+        '><span class="hint">3128 and 8080 are the usual ones.</span></label></div>', null, 'proxy_mode') +
+      card('purple', 'lock', 'Who may use it', '<div class="card-body form-grid">' +
+        '<label>Networks or addresses, one per line<textarea name="allow" rows="4" class="mono" placeholder="192.168.10.0/24"' + lock + '>' +
+        esc(P.allow.join('\n')) + '</textarea><span class="hint">Your own networks only: anyone else gets a refusal. ' +
+        'The private ranges are listed to start with.</span></label></div>', null, 'proxy_access') +
+      card('teal', 'monitor', 'Browser setup file', '<div class="card-body form-grid">' +
+        '<p class="muted st-cur">Address: <span class="mono">' + esc(P.pac_url) + '</span></p>' +
+        '<label>Address browsers use for the proxy<input name="address" class="mono" placeholder="This box’s address" value="' +
+        esc(P.address) + '"' + lock + '><span class="hint">Leave empty for the address the browser fetched the file from, or ' +
+        'give a name such as proxy.example.org.</span></label>' +
+        sw('direct_local', P.direct_local, 'Local addresses direct', 'Plain names (intranet), .local and private addresses skip the proxy.') +
+        sw('fail_open', P.fail_open, 'Go direct if the proxy is down', 'Browsers keep working unfiltered instead of stopping.') +
+        '<label>Sites that skip the proxy, one per line<textarea name="direct" rows="3" class="mono" placeholder="intranet.example.org"' + lock + '>' +
+        esc(P.direct.join('\n')) + '</textarea><span class="hint">Each with everything under it.</span></label>' +
+        '<div class="btn-row"><button type="button" class="btn ghost" id="st-pac-show">' + icon('search') + 'Show the file</button></div></div>', null, 'proxy_pac') +
+      '</div>' + saveRow('st-proxy-save') + '</form>' +
+      '<div class="grid one" id="st-pac-wrap" hidden>' + card('teal', 'list', 'Browser setup file (proxy.pac)',
+        '<div class="card-body"><pre class="st-pac mono" id="st-pac"></pre></div>', null, null) + '</div>' +
+      '<div class="grid two">' +
+      card('amber', 'settings', 'Pointing browsers at it', '<div class="card-body"><ul class="st-steps">' +
+        step('Group Policy (Windows, Edge, Chrome):', 'set the proxy script (automatic configuration script) to <span class="mono">' + esc(P.pac_url) + '</span>.') +
+        step('WPAD (automatic):', 'a DNS name <span class="mono">wpad</span> in your domain pointing to this box; browsers set to ' +
+          '"detect settings automatically" fetch <span class="mono">' + esc(P.wpad_url) + '</span>. Or DHCP option 252 with the address above.') +
+        step('One computer:', 'proxy <span class="mono">' + esc(P.box) + '</span> port <span class="mono">' + esc(P.port) + '</span> for HTTP and HTTPS, ' +
+          'or the setup file address.') +
+        '</ul></div>', null, 'proxy_setup') +
+      card('red', 'shieldx', 'What people see', '<div class="card-body"><ul class="st-steps">' +
+        step('Same policy:', 'groups, categories, allow and block lists, SafeSearch, Warn and Audit work as on the bridge, by the device’s address.') +
+        step('HTTPS:', 'checked by site name, in the request and in the encrypted connection’s own handshake. Nothing is decrypted. ' +
+          'A blocked HTTPS site shows the browser’s own “proxy refused” page (a browser shows no other page for it).') +
+        step('Plain HTTP:', 'a blocked site shows the block page, with Continue in Warn mode.') +
+        step('Activity:', 'proxy connections appear on the timeline like any other, marked PROXY or HTTP.') +
+        '</ul></div>', null, null) + '</div>';
+    const f = document.getElementById('st-proxy');
+    document.getElementById('st-pac-show').addEventListener('click', async function () {
+      const pre = document.getElementById('st-pac'), wrap = document.getElementById('st-pac-wrap');
+      if (!wrap.hidden) { wrap.hidden = true; return; }
+      try {
+        const r = await fetch('/api/settings/proxy/pac', { credentials: 'same-origin' });
+        pre.textContent = await r.text();
+      } catch (e) { pre.textContent = e.message; }
+      wrap.hidden = false;
+    });
+    if (admin) f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-proxy-save-msg');
+      const lines = function (t) { return t.split(/[\s,]+/).filter(Boolean); };
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        await api('/api/settings/proxy', { method: 'PUT', body: { enabled: f.enabled.checked, port: Number(f.port.value), allow: lines(f.allow.value),
+          address: f.address.value.trim(), direct: lines(f.direct.value), direct_local: f.direct_local.checked, fail_open: f.fail_open.checked } });
+        await drawProxy(body);
+        const m2 = document.getElementById('st-proxy-save-msg'); m2.className = 'save-msg ok';
+        m2.textContent = 'Saved. The filter picks it up within a few seconds.';
+        if (f.enabled.checked) setTimeout(function () { if (document.getElementById('st-proxy')) drawProxy(body); }, 6000);
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
-    else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body); else await drawTime(body);
+    else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
+    else if (tab === 'proxy') await drawProxy(body); else await drawTime(body);
   }
   await draw();
 }

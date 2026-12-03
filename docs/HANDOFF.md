@@ -344,4 +344,18 @@ texts win when they differ from the English defaults. GET /api/format (no sign-i
 clock; common.js LOC() feeds every toLocale*String call. Emails: language.day()/clock() (summary period).
 Preview: GET /api/settings/language/preview (framed like the Branding preview: sandbox, no scripts).
 Tests: blockpage/test_blockpage.py (languages), webui/tests/test_language.py.
-Next (owner's list): proxy mode.
+Proxy mode (Settings, Proxy): dnsfilter/src/proxy.rs, a thread in wsa-dns (same Policy, passes, assign, flow log).
+Reads /etc/wsa/proxy.json every 5 s (enabled, port, allow, connect_ports [443], blockpage 127.0.0.1:80, pac_file);
+binds [::]:port (falls back to 0.0.0.0). Thread per connection (cap 4096). CONNECT: decide on the host, dial
+(never loopback/this box's addresses), reply 200, read the ClientHello and decide on its SNI too, then pipe;
+refusals are 403 (browsers show their own error; no block page for HTTPS without decryption). Plain HTTP: one
+request per connection (Connection: close both ways), Host rewritten from the URL, hop-by-hop headers dropped,
+Content-Length/chunked bodies copied exactly (both present: 400); blocked/warned go to the block page with
+X-WSA-Client (blockpage.client_of trusts it from loopback only), so Warn's Continue works over HTTP. SafeSearch:
+connect to safe_search_target() for groups with it. Origin-form GET /proxy.pac|/wpad.dat serves pac_file with %ADDR%
+= the local address; the block page serves /wpad.dat and /proxy.pac the same way (WPAD on port 80). Log lines: proto
+"proxy" (CONNECT) or "http", sni = site; "end" lines with bytes. Web: webui/wsaweb/proxy.py (GET/PUT
+/api/settings/proxy, GET /pac; writes proxy.json + proxy.pac, both 0644; running = the port answers). No proxy
+authentication (people by device address + DC logon events), no HTTPS inspection. Tests: proxy.rs unit + end_to_end,
+blockpage tests, webui/tests/test_proxy.py, tests/install_checks.sh (real install, from the box's own address).
+Next (owner's list): ask the owner.

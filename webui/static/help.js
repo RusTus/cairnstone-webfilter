@@ -497,6 +497,46 @@ const HELP = {
       'The web interface itself is in English.',
     ],
   },
+  proxy_mode: {
+    title: 'Proxy mode',
+    short: 'Filter browsers that are set to use a proxy',
+    body: [
+      'For networks that set browsers to use a proxy (Group Policy, a setup file or WPAD), for example where the box cannot ' +
+      'sit in line, or for a second building. The proxy is part of the filter and uses the same policy: groups, categories, ' +
+      'lists, SafeSearch, Warn and Audit mode. Bridge filtering carries on as before, and the two can be used together.',
+      'HTTPS is not decrypted: the proxy checks the site name the browser asks for, and the name in the encrypted ' +
+      'connection\'s handshake, so a connection opened for an allowed name cannot carry a blocked site.',
+      'The filter picks up a change within a few seconds. Off is the default.',
+    ],
+  },
+  proxy_access: {
+    title: 'Who may use the proxy',
+    short: 'Only your own networks',
+    body: [
+      'An open proxy would let anyone use your internet connection, so only the networks listed here may use it; others get ' +
+      'a refusal. 0.0.0.0/0 is refused for that reason. The proxy never connects to this box itself.',
+    ],
+  },
+  proxy_pac: {
+    title: 'Browser setup file',
+    short: 'The PAC file browsers fetch to find the proxy',
+    body: [
+      'The proxy serves it at /proxy.pac on its own port, and the block page serves the same file at /wpad.dat on port 80 for ' +
+      'automatic detection (WPAD).',
+      '"Go direct if the proxy is down" lets browsers carry on unfiltered when the filter is stopped, like the bridge does ' +
+      '(fail-open). Turn it off to stop browsing instead.',
+    ],
+  },
+  proxy_setup: {
+    title: 'Pointing browsers at the proxy',
+    short: 'Group Policy, WPAD, or by hand',
+    body: [
+      'Group Policy is the usual way: Edge and Chrome have a "proxy script URL" (PAC URL) policy; Windows Internet settings have ' +
+      '"Use automatic configuration script". Firefox follows the Windows settings, or its own policies.',
+      'Signing in to the proxy (proxy authentication) is not asked for: people are told apart by their device, as on the bridge, ' +
+      'and by the domain controller\'s sign-in events.',
+    ],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',
