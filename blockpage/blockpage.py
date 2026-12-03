@@ -10,6 +10,7 @@ Standard library only.
 """
 
 import html
+import ipaddress
 import json
 import os
 import socket
@@ -68,10 +69,11 @@ def css(theme: str) -> str:
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;
 background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 .card{width:100%;max-width:560px;background:var(--card);border-radius:6px;box-shadow:var(--shadow);
-border-top:4px solid var(--red);overflow:hidden}
+border-top:4px solid var(--accent);overflow:hidden}
 .head{display:flex;gap:14px;align-items:center;padding:22px 24px;border-bottom:1px solid var(--line)}
 .icon{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;
-background:color-mix(in srgb,var(--red) var(--tint),var(--card));color:var(--bad-ink)}
+background:color-mix(in srgb,var(--accent) var(--tint),var(--card));color:var(--accent-ink)}
+.card{--accent:var(--red);--accent-ink:var(--bad-ink)}.card.info{--accent:var(--blue);--accent-ink:var(--blue)}
 h1{margin:0;font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
 .site{margin:2px 0 0;font-size:20px;font-weight:600;word-break:break-all}
 .body{padding:20px 24px}
@@ -82,6 +84,12 @@ background:color-mix(in srgb,var(--red) var(--tint),var(--card))}
 p{margin:0;color:var(--muted)}
 """
 
+
+SHIELD_OK = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7'
+    'c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>'
+)
 
 SHIELD = (
     '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
@@ -109,20 +117,59 @@ def page(site: str, client_ip: str, info: dict, theme: str) -> str:
 and mention the details above.</p></div></main></body></html>"""
 
 
+def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool) -> str:
+    """Not blocked: either someone opened the filter's own address, or the name is no longer blocked
+    (the browser or device still had the old DNS answer cached)."""
+    e = html.escape
+    if own:
+        title, text = "Web filter", ("This is the web filter for this network. The management interface is "
+                                     "not available here yet.")
+    else:
+        title, text = "This site is not blocked", ("It may have been blocked a moment ago. Close the tab and "
+                                                   "open the site again; if this page comes back, restart "
+                                                   "the browser.")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(title)}</title><style>{css(theme)}</style></head><body>
+<main class="card info"><div class="head"><div class="icon">{SHIELD_OK}</div><div>
+<h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
+<div class="body"><dl>
+<dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
+<dt>Your device</dt><dd>{e(client_ip)}</dd>
+</dl><p>{e(text)}</p></div></main></body></html>"""
+
+
+def is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "blockpage"
     sys_version = ""
 
     def do_GET(self):
-        site = (self.headers.get("Host") or "").split(":")[0].strip().lower()[:253] or "this site"
+        host = (self.headers.get("Host") or "").strip().lower()[:253]
+        site = host if host.startswith("[") else host.split(":")[0]
+        site = site or "this site"
         client = self.client_address[0].removeprefix("::ffff:")
         theme = THEME
         if "theme=light" in self.path:
             theme = "light"
         elif "theme=dark" in self.path:
             theme = "dark"
-        body = page(site, client, why(client, site), theme).encode()
-        self.send_response(403)
+        info = why(client, site)
+        own = is_ip(site) or site == "this site"
+        # no answer from the filter: a name that led here was blocked, so say so
+        if info.get("blocked") or (not info and not own):
+            status, text = 403, page(site, client, info, theme)
+        else:
+            status, text = 200, info_page(site, client, info, theme, own)
+        body = text.encode()
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
