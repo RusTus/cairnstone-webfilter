@@ -1,0 +1,11 @@
+# DNS answers crossing the bridge go to the filter (wsa-dns, queue 0).
+# "bypass": if wsa-dns is not running, answers pass unchanged (fail-open).
+# Needs br_netfilter with net.bridge.bridge-nf-call-iptables=1 so bridged packets reach this hook.
+table inet wsa_dns
+delete table inet wsa_dns
+table inet wsa_dns {
+	chain answers {
+		type filter hook forward priority -10; policy accept;
+		iifname "br0" udp sport 53 queue num 0 bypass
+	}
+}

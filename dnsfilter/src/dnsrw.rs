@@ -1,0 +1,484 @@
+//! Rewrite one DNS response on its way to a client.
+//!
+//! - Blocked name (the name asked for, or any CNAME it leads to): answer with the block page address.
+//! - SafeSearch: Google / Bing / YouTube / DuckDuckGo answered with their safe-search addresses.
+//! - ECH: strip the Encrypted Client Hello key from HTTPS/SVCB answers, so browsers send a visible site
+//!   name the filter can check.
+//! - Anything else: untouched (the original bytes go through).
+
+use crate::policy::{Policy, Verdict};
+use hickory_proto::op::{Message, MessageType, OpCode, ResponseCode};
+use hickory_proto::rr::rdata::svcb::SvcParamKey;
+use hickory_proto::rr::rdata::{A, AAAA, CNAME};
+use hickory_proto::rr::{DNSClass, Name, RData, Record, RecordType};
+use std::collections::HashMap;
+use std::net::IpAddr;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Pass,
+    Block { category: String },
+    SafeSearch,
+    EchStripped,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub qname: String,
+    pub qtype: String,
+    pub group: String,
+    pub action: Action,
+    /// Addresses / names in the (original) answer, for the activity log.
+    pub answers: Vec<String>,
+    /// New response bytes, when the response was changed.
+    pub rewritten: Option<Vec<u8>>,
+}
+
+/// SafeSearch target addresses, kept fresh by a background resolver.
+#[derive(Default, Debug, Clone)]
+pub struct SafeTargets(pub HashMap<String, Vec<IpAddr>>);
+
+/// The safe-search host a name must be answered with, if any.
+pub fn safe_search_target(name: &str) -> Option<&'static str> {
+    let n = name.trim_end_matches('.').to_ascii_lowercase();
+    match n.as_str() {
+        "www.bing.com" => return Some("strict.bing.com"),
+        "duckduckgo.com"
+        | "www.duckduckgo.com"
+        | "start.duckduckgo.com"
+        | "html.duckduckgo.com" => {
+            return Some("safe.duckduckgo.com");
+        }
+        "www.youtube.com"
+        | "m.youtube.com"
+        | "youtubei.googleapis.com"
+        | "youtube.googleapis.com"
+        | "www.youtube-nocookie.com" => return Some("restrict.youtube.com"),
+        _ => {}
+    }
+    // Google: google.com and www.google.<country> (e.g. www.google.co.uk, www.google.de)
+    if n == "google.com" {
+        return Some("forcesafesearch.google.com");
+    }
+    if let Some(tld) = n.strip_prefix("www.google.") {
+        let labels: Vec<&str> = tld.split('.').collect();
+        let ok = match labels.as_slice() {
+            [a] => a.len() >= 2 && a.len() <= 3,
+            [a, b] => matches!(*a, "co" | "com") && b.len() == 2,
+            _ => false,
+        };
+        if ok {
+            return Some("forcesafesearch.google.com");
+        }
+    }
+    None
+}
+
+pub const SAFE_TARGETS: [&str; 4] = [
+    "forcesafesearch.google.com",
+    "strict.bing.com",
+    "restrict.youtube.com",
+    "safe.duckduckgo.com",
+];
+
+fn name_str(n: &Name) -> String {
+    let s = n.to_ascii();
+    s.trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn answer_summary(msg: &Message) -> Vec<String> {
+    msg.answers
+        .iter()
+        .filter_map(|r| match &r.data {
+            RData::A(a) => Some(a.0.to_string()),
+            RData::AAAA(a) => Some(a.0.to_string()),
+            RData::CNAME(c) => Some(format!("cname:{}", name_str(&c.0))),
+            _ => None,
+        })
+        .collect()
+}
+
+fn reset_sections(msg: &mut Message) {
+    msg.answers.clear();
+    msg.authorities.clear();
+    msg.additionals.clear();
+    msg.signature = None;
+    msg.metadata.authentic_data = false;
+    msg.metadata.truncation = false;
+}
+
+/// Process one DNS message going to `client`. None: not a DNS response we handle (passes unchanged).
+pub fn process(
+    payload: &[u8],
+    client: IpAddr,
+    policy: &Policy,
+    safe: &SafeTargets,
+) -> Option<Outcome> {
+    let msg = Message::from_vec(payload).ok()?;
+    if msg.metadata.message_type != MessageType::Response || msg.metadata.op_code != OpCode::Query {
+        return None;
+    }
+    let [q] = msg.queries.as_slice() else {
+        return None;
+    };
+    if q.query_class != DNSClass::IN {
+        return None;
+    }
+    let qname = name_str(&q.name);
+    let qtype = q.query_type;
+    let group = policy.group_for(client)?;
+    let mut out = Outcome {
+        qname: qname.clone(),
+        qtype: qtype.to_string(),
+        group: group.name.clone(),
+        action: Action::Pass,
+        answers: answer_summary(&msg),
+        rewritten: None,
+    };
+
+    // 1. Block: the name asked for, or any name in its CNAME chain.
+    let mut names = vec![qname.clone()];
+    names.extend(msg.answers.iter().filter_map(|r| match &r.data {
+        RData::CNAME(c) => Some(name_str(&c.0)),
+        _ => None,
+    }));
+    let blocked = names.iter().find_map(|n| match policy.decide(group, n) {
+        Verdict::Block { category } => Some(category),
+        _ => None,
+    });
+    // an allow-listed name asked for directly is never blocked through its CNAMEs
+    let blocked = match policy.decide(group, &qname) {
+        Verdict::AllowListed => None,
+        _ => blocked,
+    };
+    if let Some(category) = blocked {
+        let mut m = msg.clone();
+        reset_sections(&mut m);
+        m.metadata.response_code = ResponseCode::NoError;
+        match (qtype, policy.block_ipv4, policy.block_ipv6) {
+            (RecordType::A, Some(ip), _) => {
+                m.answers.push(Record::from_rdata(
+                    q.name.clone(),
+                    policy.block_ttl,
+                    RData::A(A(ip)),
+                ));
+            }
+            (RecordType::AAAA, _, Some(ip)) => {
+                m.answers.push(Record::from_rdata(
+                    q.name.clone(),
+                    policy.block_ttl,
+                    RData::AAAA(AAAA(ip)),
+                ));
+            }
+            (RecordType::A, None, _) => m.metadata.response_code = ResponseCode::NXDomain,
+            // AAAA without a v6 block address, HTTPS, MX...: an empty answer (the A query carries the block)
+            _ => {}
+        }
+        out.action = Action::Block { category };
+        out.rewritten = m.to_vec().ok();
+        return Some(out);
+    }
+
+    // 2. SafeSearch
+    if group.safe_search
+        && let Some(target) = safe_search_target(&qname)
+    {
+        let ips = safe.0.get(target).cloned().unwrap_or_default();
+        let want: Vec<IpAddr> = ips
+            .into_iter()
+            .filter(|ip| match qtype {
+                RecordType::A => ip.is_ipv4(),
+                RecordType::AAAA => ip.is_ipv6(),
+                _ => false,
+            })
+            .collect();
+        let resolved = !safe.0.get(target).map(Vec::is_empty).unwrap_or(true);
+        // until the target is resolved, pass the answer (fail open) rather than break search
+        if resolved
+            && (matches!(qtype, RecordType::A | RecordType::AAAA) || qtype == RecordType::HTTPS)
+        {
+            let mut m = msg.clone();
+            reset_sections(&mut m);
+            m.metadata.response_code = ResponseCode::NoError;
+            if let Ok(t) = Name::from_ascii(format!("{target}.")) {
+                if matches!(qtype, RecordType::A | RecordType::AAAA) {
+                    m.answers.push(Record::from_rdata(
+                        q.name.clone(),
+                        300,
+                        RData::CNAME(CNAME(t.clone())),
+                    ));
+                }
+                for ip in want {
+                    let rd = match ip {
+                        IpAddr::V4(v4) => RData::A(A(v4)),
+                        IpAddr::V6(v6) => RData::AAAA(AAAA(v6)),
+                    };
+                    m.answers.push(Record::from_rdata(t.clone(), 300, rd));
+                }
+            }
+            out.action = Action::SafeSearch;
+            out.rewritten = m.to_vec().ok();
+            return Some(out);
+        }
+    }
+
+    // 3. Strip ECH keys
+    if group.strip_ech {
+        let mut m = msg.clone();
+        let mut changed = false;
+        for r in m.answers.iter_mut() {
+            let svcb = match &mut r.data {
+                RData::HTTPS(h) => &mut h.0,
+                RData::SVCB(s) => s,
+                _ => continue,
+            };
+            let before = svcb.svc_params.len();
+            svcb.svc_params
+                .retain(|(k, _)| *k != SvcParamKey::EchConfigList);
+            changed |= svcb.svc_params.len() != before;
+        }
+        if changed {
+            m.metadata.authentic_data = false;
+            out.action = Action::EchStripped;
+            out.rewritten = m.to_vec().ok();
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::Config;
+    use hickory_proto::op::Query;
+    use hickory_proto::rr::rdata::HTTPS;
+    use hickory_proto::rr::rdata::svcb::{Alpn, EchConfigList, SVCB, SvcParamValue};
+
+    fn policy() -> Policy {
+        let c = Config::parse(
+            r#"
+            block_ipv4 = "192.0.2.10"
+            [[group]]
+            name = "All"
+            subnets = ["0.0.0.0/0"]
+            block_categories = ["malware", "gambling"]
+            allow = ["good.example"]
+            "#,
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("gambling", "casino.example");
+        p.lists.add_domain("malware", "tracker-cname.example");
+        p.lists.add_domain("gambling", "good.example");
+        p
+    }
+
+    fn response(name: &str, qtype: RecordType, answers: Vec<Record>) -> Vec<u8> {
+        let mut m = Message::response(0x1234, OpCode::Query);
+        m.metadata.recursion_desired = true;
+        m.metadata.recursion_available = true;
+        let n = Name::from_ascii(name).unwrap();
+        m.add_query(Query::query(n, qtype));
+        m.answers = answers;
+        m.to_vec().unwrap()
+    }
+
+    fn a(name: &str, ip: &str) -> Record {
+        Record::from_rdata(
+            Name::from_ascii(name).unwrap(),
+            300,
+            RData::A(A(ip.parse().unwrap())),
+        )
+    }
+
+    fn client() -> IpAddr {
+        "10.0.0.5".parse().unwrap()
+    }
+
+    #[test]
+    fn allowed_name_passes_untouched() {
+        let p = policy();
+        let r = response(
+            "fine.example.",
+            RecordType::A,
+            vec![a("fine.example.", "198.51.100.1")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::Pass);
+        assert!(o.rewritten.is_none());
+        assert_eq!(o.answers, vec!["198.51.100.1"]);
+    }
+
+    #[test]
+    fn blocked_name_gets_block_page_address() {
+        let p = policy();
+        let r = response(
+            "www.casino.example.",
+            RecordType::A,
+            vec![a("www.casino.example.", "198.51.100.7")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Block {
+                category: "gambling".into()
+            }
+        );
+        let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+        assert_eq!(m.metadata.id, 0x1234);
+        assert_eq!(m.answers.len(), 1);
+        assert_eq!(
+            m.answers[0].data,
+            RData::A(A("192.0.2.10".parse().unwrap()))
+        );
+    }
+
+    #[test]
+    fn blocked_aaaa_without_v6_address_is_empty() {
+        let p = policy();
+        let r = response("casino.example.", RecordType::AAAA, vec![]);
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+        assert!(m.answers.is_empty());
+        assert_eq!(m.metadata.response_code, ResponseCode::NoError);
+    }
+
+    #[test]
+    fn blocked_through_cname_chain() {
+        let p = policy();
+        let cname = Record::from_rdata(
+            Name::from_ascii("innocent.example.").unwrap(),
+            300,
+            RData::CNAME(CNAME(Name::from_ascii("x.tracker-cname.example.").unwrap())),
+        );
+        let r = response(
+            "innocent.example.",
+            RecordType::A,
+            vec![cname, a("x.tracker-cname.example.", "198.51.100.9")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Block {
+                category: "malware".into()
+            }
+        );
+    }
+
+    #[test]
+    fn allow_list_beats_category() {
+        let p = policy();
+        let r = response(
+            "good.example.",
+            RecordType::A,
+            vec![a("good.example.", "198.51.100.3")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::Pass);
+    }
+
+    #[test]
+    fn safe_search_rewrites_google() {
+        let p = policy();
+        let mut safe = SafeTargets::default();
+        safe.0.insert(
+            "forcesafesearch.google.com".into(),
+            vec!["216.239.38.120".parse().unwrap()],
+        );
+        let r = response(
+            "www.google.com.",
+            RecordType::A,
+            vec![a("www.google.com.", "142.250.1.1")],
+        );
+        let o = process(&r, client(), &p, &safe).unwrap();
+        assert_eq!(o.action, Action::SafeSearch);
+        let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+        assert!(
+            matches!(&m.answers[0].data, RData::CNAME(c) if c.0.to_ascii() == "forcesafesearch.google.com.")
+        );
+        assert_eq!(
+            m.answers[1].data,
+            RData::A(A("216.239.38.120".parse().unwrap()))
+        );
+    }
+
+    #[test]
+    fn safe_search_not_yet_resolved_passes() {
+        let p = policy();
+        let r = response(
+            "www.google.com.",
+            RecordType::A,
+            vec![a("www.google.com.", "142.250.1.1")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::Pass);
+    }
+
+    #[test]
+    fn safe_search_names() {
+        assert_eq!(
+            safe_search_target("www.google.co.uk."),
+            Some("forcesafesearch.google.com")
+        );
+        assert_eq!(
+            safe_search_target("www.google.de"),
+            Some("forcesafesearch.google.com")
+        );
+        assert_eq!(
+            safe_search_target("WWW.YOUTUBE.COM"),
+            Some("restrict.youtube.com")
+        );
+        assert_eq!(safe_search_target("www.bing.com"), Some("strict.bing.com"));
+        assert_eq!(
+            safe_search_target("duckduckgo.com"),
+            Some("safe.duckduckgo.com")
+        );
+        assert_eq!(safe_search_target("mail.google.com"), None);
+        assert_eq!(safe_search_target("www.google.evil.example"), None);
+    }
+
+    #[test]
+    fn ech_is_stripped_other_params_kept() {
+        let p = policy();
+        let svcb = SVCB::new(
+            1,
+            Name::root(),
+            vec![
+                (
+                    SvcParamKey::Alpn,
+                    SvcParamValue::Alpn(Alpn(vec!["h2".into()])),
+                ),
+                (
+                    SvcParamKey::EchConfigList,
+                    SvcParamValue::EchConfigList(EchConfigList(vec![1, 2, 3, 4])),
+                ),
+            ],
+        );
+        let rec = Record::from_rdata(
+            Name::from_ascii("site.example.").unwrap(),
+            300,
+            RData::HTTPS(HTTPS(svcb)),
+        );
+        let r = response("site.example.", RecordType::HTTPS, vec![rec]);
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::EchStripped);
+        let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+        let RData::HTTPS(h) = &m.answers[0].data else {
+            panic!()
+        };
+        assert_eq!(h.0.svc_params.len(), 1);
+        assert_eq!(h.0.svc_params[0].0, SvcParamKey::Alpn);
+    }
+
+    #[test]
+    fn queries_and_garbage_are_ignored() {
+        let p = policy();
+        let mut q = Message::query();
+        q.add_query(Query::query(
+            Name::from_ascii("casino.example.").unwrap(),
+            RecordType::A,
+        ));
+        assert!(process(&q.to_vec().unwrap(), client(), &p, &SafeTargets::default()).is_none());
+        assert!(process(b"\x00\x01garbage", client(), &p, &SafeTargets::default()).is_none());
+    }
+}
