@@ -18,7 +18,8 @@ before any release; never put the codename in the product UI, installer output o
 ## How the owner likes to work
 
 - A release after each item; say when each release is out.
-- Screenshots of every UI change. Dark theme.
+- Screenshots of every UI change (Dark and Light). Look: docs/DESIGN.md (the owner's Sentora "Modern" style;
+  Dark default, Light and Auto too).
 - Hardware probing is opt-in only, never run automatically by an install or update.
 - Never disable TLS verification (certificate pinning is fine).
 - No personal details in test data, docs or commits; keep the owner's contact details private.
@@ -30,5 +31,5 @@ before any release; never put the codename in the product UI, installer output o
 ## Stack
 
 Debian 13 (trixie) minimal + one-command installer (`get.sh` → `install.sh`), Rust for the data path,
-Python/FastAPI web UI and API (patterns from Cynthology). Design: docs/VISION.md, docs/IDENTITY.md,
+Python/FastAPI web UI and API (patterns from Cynthology; look from docs/DESIGN.md). Design: docs/VISION.md, docs/IDENTITY.md,
 docs/PLAN.md, docs/HARDWARE.md.

@@ -11,6 +11,7 @@ their product names are used only to identify compatible hardware.
 
 - [Vision](docs/VISION.md) - how it should work on today's web: the big ideas
 - [Identity model](docs/IDENTITY.md) - authenticated people vs unauthenticated devices
+- [Web UI design](docs/DESIGN.md) - look and colours (Dark / Light / Auto)
 - [Testing in a VMware VM](docs/VM-TESTING.md)
 - [Project plan](docs/PLAN.md) - goals, clean-room rules, architecture, phases
 - [Hardware](docs/HARDWARE.md) - supported models and how to survey a unit
