@@ -21,6 +21,22 @@ with 2+ Intel ports.
   lists.
 - Works without the special hardware too: fail-open is a bonus, not a requirement.
 
+## Clean-room rules
+
+- We never read, run, copy or study the vendor's software (scripts, CGI, binaries, configs, databases) - not in
+  this repository, not in a Claude session.
+- Each unit's original disk is removed, labelled and set aside untouched; our OS goes on a new SSD.
+- Hardware interfaces (which chip drives the bypass, which register or GPIO switches it) are learned by probing
+  the hardware from a Linux live USB and from the chip makers' public docs and open drivers.
+- If a hardware fact can only be learned from the vendor's system, a person other than the code author
+  extracts **only that fact** into a short written note (e.g. "bypass card is maker X model Y"); the note, not
+  the source, is what developers see.
+- Pitfalls and lessons come from public material only: release notes, knowledge-base articles, admin guides,
+  forums, open-source projects in the same space.
+
+See also: **[VISION.md](VISION.md)** - the modern design ideas (DNS control plane, ECH/QUIC-aware
+attribution, layered fail-open, agentless identity, security gateway features, AI).
+
 ## What it does (target for 1.0)
 
 1. **Sits in-line as a transparent bridge.** WAN port to the router/firewall, LAN port to the switch. No IP

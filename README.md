@@ -9,7 +9,8 @@ their product names are used only to identify compatible hardware.
 
 **Status: just started - surveying the hardware.**
 
-- [Project plan](docs/PLAN.md) - goals, architecture, phases
+- [Vision](docs/VISION.md) - how it should work on today's web: the big ideas
+- [Project plan](docs/PLAN.md) - goals, clean-room rules, architecture, phases
 - [Hardware](docs/HARDWARE.md) - supported models and how to survey a unit
 - [`tools/survey.sh`](tools/survey.sh) - read-only hardware survey to run from a Debian live USB
 
