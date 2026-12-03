@@ -14,4 +14,7 @@ Survey run 2026-12-03 on the installed system (not a live USB). Serial numbers, 
 
 Still to fill in by hand:
 - Port labels, left to right, and which interface each is:
-- With power OFF, do WAN and LAN pass traffic to each other (laptop each side, ping)? yes/no:
+
+Power-off bypass test (2026-12-03): laptops on WAN and LAN pinged each other with the box on, and kept
+pinging after the power cord was pulled: the relay passes WAN to LAN without power (fail-open confirmed).
+Still to check: with the box on, does traffic go through the NICs (relay in normal mode) or stay on the relay?
