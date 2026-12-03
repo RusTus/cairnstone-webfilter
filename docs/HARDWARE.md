@@ -41,6 +41,50 @@ large download running across it:
 
 Record the switch-over times for each model in the table below.
 
+## Findings so far
+
+### Common platform
+
+The owner reports that Barracuda's appliances of this generation share this same internal design, whatever
+the product or model number (web filter 310 / 410 / 460, and their other appliance lines). So any discarded
+unit of this design is usable hardware, not only web filters. Exception: the larger enterprise models are a
+different platform - Supermicro servers with hardware RAID. Those are a separate, later target (more CPU and
+disk for big sites; bypass hardware there still to be surveyed). Each new unit still gets a quick check (board
+model, `lspci -nn`, relay board present) since boards may change between production runs.
+
+### Unit 1 (a 460; the owner confirms it is the same hardware as the 410 units)
+
+From photos (no software run yet):
+
+- **Motherboard:** MSI H110M ECO-S01 (MS-7994 v1.2) - a standard desktop board: Intel H110 chipset,
+  LGA1151 (6th/7th-gen Intel), DDR4, SATA, UEFI. Debian 13 runs on this class of board without issues.
+- **Rear I/O:** VGA, DVI, HDMI, USB, PS/2, one RJ45 (the board's own network port -> management port).
+- **Front:** two RJ45 labelled WAN and LAN, wired to a relay board, not directly to a NIC.
+- **NICs:** two single-port add-on cards (one for WAN, one for LAN), each with an **Intel I210-AT**
+  (chip marked WGI210AT), on-card magnetics, an SPI flash, and a cable to the relay board instead of an RJ45.
+  Driver: `igb`, in the stock Debian kernel; supports native XDP and hardware timestamps. To confirm with
+  `lspci -nn` (expected vendor:device 8086:1533).
+- **Relay control cable:** appears to plug into a long two-row header at the bottom edge of the motherboard,
+  near JCOM1. Could be the serial (COM), parallel (LPT) or a USB header - the wire colours (red / white /
+  green / black) are also the standard USB colours, which would mean a USB controller on the relay board.
+  To confirm: header label close-up, and `lsusb` / `ls /dev/ttyS*` / `dmesg | grep -i parport` on a live boot.
+- **Bypass = relay board** (marked BNBN015):
+  - 8 x Takamisawa RY5W-K (non-latching DPDT signal relays) = 16 contacts = all 8 wires of both ports, so
+    the bypass covers all four pairs (gigabit-capable).
+  - 2 x NEC EA2-5NU (positions T9 / T10), function unknown (port disconnect or link/LED switching?).
+  - 8-pin headers J3 / J4: probably the cables from the two NICs.
+  - Non-latching relays fall back to their resting position when unpowered. If the resting position is
+    WAN-LAN (power-off ping test), **fail-open on power loss is pure hardware**.
+
+**Open question: what energises the relays while the box runs.**
+(a) a motherboard power line plus a timer / watchdog circuit on the relay board, or
+(b) a host-controlled line (serial-port DTR/RTS, GPIO, fan header...). For (b) we drive that line and use the
+board's Super I/O hardware watchdog to reset a hung box (relays drop during the reset, traffic flows).
+
+**Next checks:** trace the relay board's control wires to their motherboard header (photo of the header
+label); photo of the relay board with cables moved aside (both sides); listen for relay clicks at power-on /
+BIOS / live-USB boot (no vendor software); power-off ping test; network details (below).
+
 ## Models
 
 | Model | Units | CPU | RAM | Disk | NICs (chip / driver) | Bypass pair & control | Bypass switch time | Serial | Notes |
