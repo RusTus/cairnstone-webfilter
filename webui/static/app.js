@@ -94,6 +94,9 @@ async function enter() {
   document.body.classList.toggle('viewer', me.role === 'viewer');
   document.getElementById('ro-pill').hidden = me.role !== 'viewer';
   document.querySelectorAll('[data-admin]').forEach(function (a) { a.hidden = me.role !== 'admin'; });
+  document.getElementById('nav-setup').hidden = me.role !== 'admin' || me.setup_done;
+  // first sign-in after installing: the getting-started checklist, until an administrator finishes it
+  if (me.role === 'admin' && !me.setup_done && /^#?\/?(dashboard)?$/.test(location.hash)) history.replaceState(null, '', '#/setup');
   document.getElementById('login').hidden = true;
   document.getElementById('app').hidden = false;
   await loadNames();
@@ -123,7 +126,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -748,9 +751,12 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
-    '<div class="grid one" id="cert-wrap"></div>';
+    '<div class="grid one" id="cert-wrap"></div>' +
+    (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   await draw();
   certCard(document.getElementById('cert-wrap'));
+  const su = document.getElementById('st-setup');
+  if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
 }
 
@@ -2052,4 +2058,93 @@ async function adminLogPage(main) {
   f.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   document.querySelector('#al-more button').addEventListener('click', function () { load(true); });
   load();
+}
+
+// ---- getting started: the checklist after installing ----
+async function setupPage(main) {
+  const OPTIONAL = ['adult', 'gambling', 'warez', 'vpn', 'doh', 'filehosting', 'games', 'social_networks', 'dating'];
+  main.innerHTML = '<div class="page-head"><h1>Getting started' + helpTip('setup') + '</h1></div><div id="su-root"><p class="muted">Loading…</p></div>';
+  function step(n, ok, title, body, accent) {
+    return '<section class="card su-step accent-' + (ok ? 'green' : accent || 'blue') + '"><div class="card-head"><span class="su-num' +
+      (ok ? ' ok' : '') + '">' + (ok ? icon('check') : n) + '</span><h2>' + esc(title) + '</h2>' +
+      '<span class="right">' + (ok ? '<span class="badge b-ok">Done</span>' : '<span class="badge b-plain">To do</span>') + '</span></div>' +
+      '<div class="pad">' + body + '</div></section>';
+  }
+  async function draw() {
+    let s, cats;
+    try { s = await api('/api/setup'); cats = (await api('/api/lists')).categories.map(function (c) { return c.category; }); }
+    catch (e) { return; }
+    const root = document.getElementById('su-root');
+    if (!root) return;
+    const blocked = new Set(s.blocked), sec = s.recommended;
+    const secOk = sec.every(function (c) { return blocked.has(c) && s.lists.enabled.indexOf(c) >= 0; });
+    const opt = OPTIONAL.filter(function (c) { return cats.indexOf(c) >= 0; });
+    const box = function (c, on) {
+      return '<label class="su-cat"><input type="checkbox" value="' + esc(c) + '"' + (on ? ' checked' : '') + '><span>' + esc(catName(c)) + '</span></label>';
+    };
+    const MODES = [['audit', 'Audit only', 'Nothing is blocked yet: see what would be, for a few days.'],
+      ['warn', 'Warn', 'People see a warning page and can carry on.'], ['block', 'Block', 'The policy is enforced.']];
+    const all = [s.bridge.ok, secOk, true, s.alerts, s.twostep, s.backup];
+    const left = all.filter(function (x) { return !x; }).length;
+    root.innerHTML = '<p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
+      (left ? '<b>' + left + ' to do.</b>' : '<b>All done.</b>') + '</p><div class="stack">' +
+      step(1, s.bridge.ok, 'Network bridge', s.bridge.ok
+        ? '<p>Traffic passes through the filter between <b>' + esc(s.bridge.wan) + '</b> (to the router) and <b>' + esc(s.bridge.lan) +
+          '</b> (to the network). If the box fails, the bypass keeps the network running.</p>'
+        : '<p>The filter sits between the router and the rest of the network, as a bridge. ' +
+          (s.bridge.wan && !s.bridge.up ? 'Ports chosen: <b>' + esc(s.bridge.wan) + '</b> (router) and <b>' + esc(s.bridge.lan) +
+            '</b> (network), but the bridge is not up. On the box, <code>sudo wsa-bridge status</code> says why.' :
+          s.bridge.up ? 'The bridge is up but not confirmed yet: on the box, run <code>sudo wsa-bridge confirm</code> once the network works through it.'
+            : 'Set it up on the box with <code>sudo wsa-bridge apply WAN LAN</code> (the two network ports; <code>ip -br link</code> lists them), ' +
+              'then <code>sudo wsa-bridge confirm</code>.') + '</p><p class="hint">See <a href="#/status">Status</a> for the ports and services.</p>') +
+      step(2, secOk, 'Block threats', '<p>Choose what to block for <b>' + esc(s.group || 'everyone') + '</b>. The lists are downloaded ' +
+        'from their public sources and kept up to date. Security threats are recommended for every network.</p>' +
+        '<div class="su-cats"><span class="muted small">Security</span>' + sec.map(function (c) { return box(c, true); }).join('') + '</div>' +
+        '<div class="su-cats"><span class="muted small">Content (as your rules require)</span>' + opt.map(function (c) { return box(c, blocked.has(c)); }).join('') + '</div>' +
+        '<div class="btn-row"><button type="button" class="btn" id="su-block">' + icon('shield') + (secOk ? 'Update' : 'Download and block') + '</button>' +
+        '<span class="muted small" id="su-block-msg"></span></div><p class="form-error" id="su-err" hidden></p>' +
+        '<p class="hint">More choices, other groups and site lists: <a href="#/policy">Policy</a>.</p>') +
+      step(3, true, 'How strict to start', '<div class="su-modes">' + MODES.map(function (m) {
+        return '<button type="button" class="su-mode' + (s.mode === m[0] ? ' on' : '') + '" data-mode="' + m[0] + '"><b>' + m[1] +
+          '</b><span>' + m[2] + '</span></button>';
+      }).join('') + '</div><p class="hint">A common start: Audit only for a week, check Reports, then Block.</p>') +
+      step(4, s.alerts, 'Alerts', '<p>Get an email or a chat message when a device looks infected, a threat is blocked, or the box has a problem.</p>' +
+        '<div class="btn-row"><a class="btn ghost" href="#/alerts">' + icon('alert') + (s.alerts ? 'Change alerts' : 'Set up alerts') + '</a></div>', 'amber') +
+      step(5, s.twostep, 'Two-step sign-in', '<p>Protect this administrator account with a code from your phone as well as the password.</p>' +
+        '<div class="btn-row"><a class="btn ghost" href="#/accounts">' + icon('lock') + (s.twostep ? 'Sign-in settings' : 'Set up two-step sign-in') + '</a></div>', 'purple') +
+      step(6, s.backup, 'Keep a copy of the settings', '<p>The box keeps daily backups itself. Download one too, so the settings survive if the box does not.</p>' +
+        '<div class="btn-row"><a class="btn ghost" href="#/backup">' + icon('archive') + 'Backup</a></div>', 'teal') +
+      '</div><div class="btn-row su-finish"><button type="button" class="btn" id="su-done">' + icon('check') + 'Finish</button>' +
+      '<span class="muted small">' + (left ? 'You can finish now and do the rest later.' : '') + '</span></div>';
+    wire();
+  }
+  function wire() {
+    document.getElementById('su-block').addEventListener('click', async function () {
+      const b = this, msg = document.getElementById('su-block-msg'), err = document.getElementById('su-err');
+      const picked = Array.from(document.querySelectorAll('.su-cat input')).map(function (i) { return [i.value, i.checked]; });
+      b.disabled = true; err.hidden = true; msg.textContent = 'Saving…';
+      try {
+        for (const p of picked) if (p[1]) await api('/api/lists/' + encodeURIComponent(p[0]), { method: 'PUT', body: { enabled: true } });
+        const pol = await api('/api/policy');
+        const g = pol.groups[0], want = new Set(g.block_categories);
+        picked.forEach(function (p) { if (p[1]) want.add(p[0]); else want.delete(p[0]); });
+        g.block_categories = Array.from(want);
+        await api('/api/policy', { method: 'PUT', body: { version: pol.version, groups: pol.groups } });
+        await draw();
+        const m = document.getElementById('su-block-msg'); if (m) m.textContent = 'Saved. The lists download in the background (a few minutes).';
+      } catch (e) { err.textContent = e.message; err.hidden = false; msg.textContent = ''; b.disabled = false; }
+    });
+    document.querySelectorAll('.su-mode').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/policy/mode', { method: 'PUT', body: { mode: b.dataset.mode } }); refreshMode(); draw(); }
+        catch (e) { alert(e.message); }
+      });
+    });
+    document.getElementById('su-done').addEventListener('click', async function () {
+      try { await api('/api/setup', { method: 'PUT', body: { done: true } }); } catch (e) { return; }
+      document.getElementById('nav-setup').hidden = true;
+      location.hash = '#/dashboard';
+    });
+  }
+  draw();
 }

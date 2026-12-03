@@ -212,8 +212,9 @@ def logout(request: Request, response: Response, user: str = Depends(any_user)):
 
 @router.get("/me")
 def me(request: Request, user: str = Depends(any_user)):
-    from . import totp
-    return {"user": user, "role": _session(request).get("role", "admin"), "totp": totp.enabled(user)}
+    from . import setup, totp
+    return {"user": user, "role": _session(request).get("role", "admin"), "totp": totp.enabled(user),
+            "setup_done": setup.done()}
 
 
 # ---- two-step sign-in (each account sets up its own) ----

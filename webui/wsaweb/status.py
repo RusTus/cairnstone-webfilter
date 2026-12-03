@@ -35,15 +35,16 @@ def services() -> dict[str, str]:
 
 def bridge() -> dict:
     br = os.path.join(SYS_NET, "br0")
+    ports = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
     if not os.path.isdir(os.path.join(br, "bridge")):
-        return {"up": False, "members": []}
+        return {"up": False, "members": [], "wan": ports.get("wan"), "lan": ports.get("lan"),
+                "confirmed": ports.get("confirmed") == "yes"}
     try:
         members = sorted(os.listdir(os.path.join(br, "brif")))
         with open(os.path.join(br, "operstate")) as f:
             state = f.read().strip()
     except OSError:
         members, state = [], "unknown"
-    ports = _kv("/etc/wsa/bridge")
     return {"up": state == "up", "state": state, "members": members, "wan": ports.get("wan"),
             "lan": ports.get("lan"), "confirmed": ports.get("confirmed") == "yes"}
 

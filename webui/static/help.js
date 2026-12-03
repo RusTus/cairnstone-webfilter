@@ -172,6 +172,15 @@ const HELP = {
       '/var/log/wsa/admin.jsonl on the box (one JSON line per entry), rotated with the other logs.',
     ],
   },
+  setup: {
+    title: 'Getting started',
+    short: 'The steps to finish after installing',
+    body: [
+      'Administrators see this checklist when they sign in, until one of them presses Finish. Each step shows its ' +
+      'state live from the box, so it is ticked however the step was done (here or on its own page).',
+      'To see it again later, use the link at the bottom of the Status page.',
+    ],
+  },
   requests: {
     title: 'Access requests',
     short: 'People ask for a blocked site from the block page',
