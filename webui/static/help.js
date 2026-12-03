@@ -551,6 +551,10 @@ const HELP = {
       'devices. Their QUIC and IPv6 HTTPS are stopped so browsers use IPv4 HTTPS. A device\'s first connection after it ' +
       'is added waits a second. The sites are then reached from this box\'s own address.',
       'Turning it off, or the filter stopping, puts everything back as it was at once (nothing is held back).',
+      'Log searches: the words people search for (Google, Bing, YouTube and others) go on the device page and in ' +
+      'Reports, and worrying ones raise alerts. Off: no search words are kept.',
+      'Old, unsafe settings are not offered: SSL 2 and 3 and TLS 1.0 and 1.1 are never used, and certificates and ' +
+      'site names are always checked.',
     ],
   },
   inspect_ca: {
@@ -597,6 +601,29 @@ const HELP = {
       'Red lines were blocked. The smaller grey names are other parts of the same site (for example images or ' +
       'videos served from another address of the same company).',
       'Some lines are the device working on its own - updates, sync, telemetry - not a person clicking.',
+      'With HTTPS inspection, searches show on the line as small labels. Worrying ones are red.',
+    ],
+  },
+  searches: {
+    title: 'Searches',
+    short: 'What people searched for',
+    body: [
+      'The words typed into Google, Bing, YouTube, DuckDuckGo, Yahoo, Ecosia, Brave and Startpage. They can only be ' +
+      'read with HTTPS inspection on (Settings, HTTPS inspection, Log searches), for the devices that are inspected.',
+      'Red ones match a worrying topic: self-harm or suicide, violence or weapons, extremism, drugs, or your own watch ' +
+      'words. A match is a reason to look, not proof: a pupil writing an essay on drugs searches for drugs too.',
+      'Only signed-in staff see the words. The wall screen shows that a worrying search happened and on which device, ' +
+      'not what was searched.',
+    ],
+  },
+  search_watch: {
+    title: 'Worrying searches',
+    short: 'Searches that raise alerts',
+    body: [
+      'The newest searches that matched a worrying topic, with who searched and when. The same searches raise an ' +
+      'alert on the wall screen and by email (Alerts sets how serious each topic is).',
+      'Watch words: add your own words and phrases (names of local people or places, new slang). Each matches as a ' +
+      'whole word or phrase, so \u201cskill\u201d never matches \u201ckill\u201d. Each built-in topic can be turned off.',
     ],
   },
   activity_chart: {

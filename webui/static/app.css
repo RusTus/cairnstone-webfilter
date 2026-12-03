@@ -216,6 +216,16 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
 .tl-item.blocked .tl-dot { background: var(--red); }
 .tl-body { min-width: 0; padding-bottom: 4px; }
 .tl-site { font-weight: 600; overflow-wrap: anywhere; }
+.tl-searches { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
+.search-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; background: var(--stripe); border: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
+.search-chip svg { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.search-chip.worry { background: color-mix(in srgb, var(--red) var(--tint), transparent); border-color: transparent; }
+.search-chip.worry svg { color: var(--red); }
+.search-list { list-style: none; margin: 0; padding: 0; }
+.search-list li { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.search-list li:last-child { border-bottom: 0; }
+.sl-when { font-size: 12px; min-width: 64px; }
 .tl-hosts { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-meta { color: var(--muted); font-size: 12px; }
 
@@ -596,7 +606,7 @@ a.btn.ghost:hover { color: var(--link); }
 .warn-text svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 
 /* "Why?" panel: every step the filter takes */
-#why { position: fixed; inset: 0; z-index: 50; }
+#why, #watch { position: fixed; inset: 0; z-index: 50; }
 #why[hidden] { display: none; }
 .why-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
 .why-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;

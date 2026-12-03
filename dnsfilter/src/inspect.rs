@@ -71,6 +71,8 @@ pub struct InspectConf {
     pub built_in: bool,
     /// Log the pages people open with their whole address (path and query).
     pub log_paths: bool,
+    /// Log what people search for (search engines' result pages).
+    pub log_searches: bool,
     pub ca_cert: PathBuf,
     pub ca_key: PathBuf,
     /// Banks (a category list); never inspected while it is downloaded.
@@ -89,6 +91,7 @@ impl Default for InspectConf {
             exempt: vec![],
             built_in: true,
             log_paths: true,
+            log_searches: true,
             ca_cert: "/etc/wsa/inspect-ca.pem".into(),
             ca_key: "/etc/wsa/inspect-ca.key".into(),
             banking: "/var/lib/wsa/lists/banking.txt".into(),
@@ -280,6 +283,7 @@ pub struct Who<'a> {
     pub group: &'a Option<String>,
     pub blockpage: SocketAddr,
     pub log_paths: bool,
+    pub log_searches: bool,
 }
 
 impl Who<'_> {
@@ -291,6 +295,12 @@ impl Who<'_> {
         });
         if self.log_paths {
             line["path"] = serde_json::Value::from(path.chars().take(1024).collect::<String>());
+        }
+        if self.log_searches
+            && let Some((engine, term)) = search_term(self.site, path)
+        {
+            line["search"] = serde_json::Value::from(term);
+            line["engine"] = serde_json::Value::from(engine);
         }
         self.sh.write_log(line);
     }
@@ -467,6 +477,100 @@ fn origin_path(target: &str) -> Option<&str> {
         .eq_ignore_ascii_case("https://")
         .then(|| &target[8..])?;
     Some(rest.find('/').map_or("/", |i| &rest[i..]))
+}
+
+/// Search engines: (name, how its host looks, result page paths, the query's parameter).
+const ENGINES: &[(&str, &str, &[&str], &str)] = &[
+    ("Google", "google.", &["/search"], "q"),
+    (
+        "Bing",
+        "bing.com",
+        &[
+            "/search",
+            "/images/search",
+            "/videos/search",
+            "/news/search",
+        ],
+        "q",
+    ),
+    ("YouTube", "youtube.com", &["/results"], "search_query"),
+    (
+        "DuckDuckGo",
+        "duckduckgo.com",
+        &["/", "/html", "/html/", "/lite", "/lite/"],
+        "q",
+    ),
+    ("Yahoo", "search.yahoo.com", &["/search"], "p"),
+    ("Ecosia", "ecosia.org", &["/search"], "q"),
+    (
+        "Brave",
+        "search.brave.com",
+        &["/search", "/images", "/videos", "/news"],
+        "q",
+    ),
+    (
+        "Startpage",
+        "startpage.com",
+        &["/do/search", "/sp/search"],
+        "query",
+    ),
+];
+
+/// What someone searched for, from a search engine's result page address: (engine, words).
+pub fn search_term(site: &str, path: &str) -> Option<(&'static str, String)> {
+    let host = site.trim_end_matches('.').to_ascii_lowercase();
+    let (p, query) = path.split_once('?')?;
+    let p = p.to_ascii_lowercase();
+    for (name, h, paths, param) in ENGINES {
+        let host_ok = if h.ends_with('.') {
+            // google.com, www.google.co.uk, google.de: the "google" label, then one or two (country) labels
+            let labels: Vec<&str> = host.split('.').collect();
+            labels
+                .iter()
+                .position(|l| *l == "google")
+                .is_some_and(|i| (1..=2).contains(&(labels.len() - i - 1)))
+        } else {
+            host == *h || host.ends_with(&format!(".{h}"))
+        };
+        if !host_ok || !paths.contains(&p.as_str()) {
+            continue;
+        }
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            if k == *param {
+                let words = url_decode(v)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let words: String = words.chars().take(200).collect();
+                return (!words.is_empty()).then_some((*name, words));
+            }
+        }
+    }
+    None
+}
+
+/// %XX and + decoding (bad sequences kept as they are).
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (b[i], hex) {
+            (_, Some(v)) => {
+                out.push(v);
+                i += 2;
+            }
+            (b'+', None) => out.push(b' '),
+            (c, None) => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A page someone opens (not each picture or script on it).
@@ -1151,6 +1255,45 @@ mod tests {
         assert!(has("https", "bad-certificate", None));
         assert!(has("https", "untrusted", None));
         assert!(has("https", "end", None));
+    }
+
+    #[test]
+    fn search_terms() {
+        let t = |site, path| search_term(site, path).map(|(e, w)| format!("{e}: {w}"));
+        assert_eq!(
+            t("www.google.com", "/search?q=how+to+tie+a+tie&hl=en").as_deref(),
+            Some("Google: how to tie a tie")
+        );
+        assert_eq!(
+            t(
+                "www.google.co.uk",
+                "/search?client=x&q=caf%C3%A9%20near%20me"
+            )
+            .as_deref(),
+            Some("Google: café near me")
+        );
+        assert_eq!(
+            t("www.youtube.com", "/results?search_query=lofi++beats").as_deref(),
+            Some("YouTube: lofi beats")
+        );
+        assert_eq!(
+            t("www.bing.com", "/images/search?q=cats").as_deref(),
+            Some("Bing: cats")
+        );
+        assert_eq!(
+            t("duckduckgo.com", "/?q=100%25+sure&ia=web").as_deref(),
+            Some("DuckDuckGo: 100% sure")
+        );
+        assert_eq!(
+            t("search.yahoo.com", "/search?p=weather").as_deref(),
+            Some("Yahoo: weather")
+        );
+        assert_eq!(t("www.google.com", "/maps?q=x"), None); // not a result page
+        assert_eq!(t("www.google.com", "/search?q=+"), None); // nothing searched
+        assert_eq!(t("notgoogle.example", "/search?q=x"), None);
+        assert_eq!(t("google.evil.example.com", "/search?q=x"), None);
+        assert_eq!(t("www.example.com", "/search?q=x"), None);
+        assert_eq!(url_decode("a%zz%4"), "a%zz%4");
     }
 
     #[test]

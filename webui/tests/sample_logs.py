@@ -51,6 +51,15 @@ def main() -> None:
                           "sni": site, "group": "Everyone", "action": "end",
                           "bytes_up": rnd.randint(2_000, 400_000), "bytes_down": rnd.randint(20_000, 2_500_000) * big,
                           "secs": secs})
+    # searches seen with HTTPS inspection (a few made-up ones; two match a worrying topic)
+    for i, (c, site, q) in enumerate([
+            ("192.0.2.10", "www.google.com", "volcano facts for kids"), ("192.0.2.11", "www.bing.com", "fractions worksheet"),
+            ("192.0.2.10", "www.youtube.com", "how to draw a dragon"), ("192.0.2.12", "www.google.com", "weather tomorrow"),
+            ("192.0.2.15", "www.google.com", "buy weed online"), ("192.0.2.11", "duckduckgo.com", "minecraft seeds"),
+            ("192.0.2.21", "www.google.com", "i hate my life"), ("192.0.2.12", "www.google.com", "weather tomorrow")]):
+        flows.append({"t": now - 300 - i * 1700, "client": c, "server": "203.0.113.5", "port": 443, "proto": "https",
+                      "sni": site, "path": "/search", "group": "Everyone", "action": "allow", "category": None,
+                      "search": q, "engine": site.split(".")[-2]})
     for name, rows in (("dns.jsonl", dns), ("flows.jsonl", flows)):
         rows.sort(key=lambda r: r["t"])
         with open(os.path.join(out, name), "w") as f:

@@ -200,6 +200,18 @@ security categories). Requests appear on the **Requests** page (with a count in 
 alerts. **Allow** adds the site to the Always allow list of the person's group (or another you choose); **Decline**
 just records it. The form can be turned off on the Requests page.
 
+## 7a. Searches
+
+With HTTPS inspection on, the filter reads what people search for on Google, Bing, YouTube, DuckDuckGo, Yahoo,
+Ecosia, Brave and Startpage (Settings, HTTPS inspection, **Log searches**; on by default, only for inspected devices).
+Searches show on the device page and its timeline, and in **Reports** (Top searches, Worrying searches).
+
+A search is *worrying* when it matches a topic: self-harm or suicide, violence or weapons, extremism, drugs, or your
+own **watch words** (Reports, Worrying searches, Watch words). Matching is by whole words and phrases. Each topic raises
+a wall-screen and email alert at the level set under Alerts (self-harm is Critical by default). The wall screen shows
+that a worrying search happened and on which device, but never the words unless the viewer is signed in. A match is a
+reason to look, not proof.
+
 ## 8. Alerts, reports and logs elsewhere
 
 All on the **Alerts** page.

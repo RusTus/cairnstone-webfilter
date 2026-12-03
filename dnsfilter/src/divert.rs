@@ -538,6 +538,7 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
                 group: &group,
                 blockpage,
                 log_paths: ins.conf.log_paths,
+                log_searches: ins.conf.log_searches,
             };
             crate::inspect::block_page(ins, &who, client, first);
         } else {
@@ -576,6 +577,7 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
             group: &group,
             blockpage,
             log_paths: ins.conf.log_paths,
+            log_searches: ins.conf.log_searches,
         };
         let (a, b) = crate::inspect::serve(ins, &who, client, first, up);
         proxy::log_end(sh, ip, dst, "https", &site, &group, a, b, started);

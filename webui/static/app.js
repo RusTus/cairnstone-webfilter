@@ -782,6 +782,8 @@ async function settingsPage(main) {
         sw('bridge', I.bridge, 'On the bridge too', 'Devices that do not use the proxy: their HTTPS (IPv4) is inspected as it crosses ' +
           'the bridge. Their QUIC and IPv6 HTTPS are stopped, so browsers use IPv4 HTTPS.') +
         sw('log_paths', I.log_paths, 'Log whole addresses', 'The pages people open, with their path, on the timeline.') +
+        sw('log_searches', I.log_searches, 'Log searches', 'What people search for on Google, Bing, YouTube and others, ' +
+          'on the device page and in Reports. Worrying ones raise alerts.') +
         (I.proxy_on || (I.bridge && I.bridge_on) ? '' : '<p class="form-warn">' + icon('alert') + '<span>' +
           (I.bridge ? 'The bridge is not set up on this box. ' : '') + 'Inspection works through <a href="#/settings?tab=proxy">proxy mode</a>' +
           (I.bridge_on ? ' or on the bridge (switch above)' : '') + '.</span></p>') +
@@ -836,7 +838,7 @@ async function settingsPage(main) {
         await api('/api/settings/inspection', { method: 'PUT', body: { enabled: f.enabled.checked,
           groups: Array.prototype.map.call(f.querySelectorAll('[name=grp]:checked'), function (x) { return x.value; }),
           exempt: f.exempt.value.split(/[\s,]+/).filter(Boolean), built_in: f.built_in.checked, log_paths: f.log_paths.checked,
-          bridge: f.bridge.checked } });
+          log_searches: f.log_searches.checked, bridge: f.bridge.checked } });
         await drawInspect(body);
         const m2 = document.getElementById('st-insp-save-msg'); m2.className = 'save-msg ok';
         m2.textContent = 'Saved. The filter picks it up within a few seconds.';
@@ -1197,6 +1199,23 @@ function aboutHtml(d) {
   return html + '</div>';
 }
 
+// A search someone made (seen with HTTPS inspection); worrying ones stand out, with the topic.
+function searchChip(x) {
+  return '<span class="search-chip' + (x.concern ? ' worry' : '') + '"' + (x.concern ? ' title="' + esc(x.concern) + '"' : '') + '>' +
+    icon(x.concern ? 'alert' : 'search') + esc(x.search) + '</span>';
+}
+
+function searchList(rows, showWho) {
+  if (!rows.length) return '<p class="empty">No searches seen. Searches show with HTTPS inspection on.</p>';
+  return '<ul class="search-list">' + rows.map(function (r) {
+    return '<li><span class="sl-when muted">' + esc(ago(r.t)) + '</span>' +
+      searchChip({ search: r.search, concern: r.concern_label }) +
+      (r.concern_label ? ' <span class="badge b-serious">' + esc(r.concern_label) + '</span>' : '') +
+      (showWho ? ' <a class="muted" href="#/device?ip=' + encodeURIComponent(r.client) + '">' +
+        esc(r.name || r.user || r.client) + '</a>' : '') + ' <span class="muted">' + esc(r.site) + '</span></li>';
+  }).join('') + '</ul>';
+}
+
 function timelineHtml(all, shown) {
   if (!all.length) return '<p class="empty">No activity in this time range.</p>';
   const visits = all.slice(0, shown);
@@ -1218,6 +1237,7 @@ function timelineHtml(all, shown) {
       (v.blocked ? ' <span class="badge b-bad">Blocked' + (v.category ? ' · ' + esc(catName(v.category)) : '') + '</span>' : '') +
       (v.actions.indexOf('safesearch') >= 0 ? ' <span class="badge b-info">SafeSearch</span>' : '') +
       '</div>' + (others.length ? '<div class="tl-hosts">' + esc(others.join(', ')) + '</div>' : '') +
+      ((v.searches || []).length ? '<div class="tl-searches">' + v.searches.map(searchChip).join('') + '</div>' : '') +
       '<div class="tl-meta">' + esc(bits.join(' · ')) + '</div></div></li>';
   });
   return out + '</ol>' + (all.length > shown ? '<button type="button" class="btn btn-quiet" id="more">Show more (' +
@@ -1258,6 +1278,8 @@ async function devicePage(main) {
         '<input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
         '<button class="btn" type="submit">Check</button><p class="hint">Shows every step the filter takes for this ' +
         'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why') +
+      ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
+        '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
       card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
         esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
 
@@ -2360,6 +2382,8 @@ const ALERT_TITLES = {
   new_device: function () { return 'New device on the network'; },
   request: function (a) { return 'Asks for ' + a.site + (a.who ? ' (' + a.who + ')' : ''); },
   ids: function (a) { return 'Intrusion alert: ' + a.signature; },
+  search: function (a) { return 'Worrying search (' + (a.topic_label || a.topic) + ')' +
+    (a.terms && a.terms.length ? ': \u201c' + a.terms[0] + '\u201d' : ''); },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
@@ -2445,6 +2469,8 @@ async function wallPage(main) {
     const lv = set.levels;
     const opts = [['off', 'No alert'], ['info', 'Info'], ['warning', 'Warning'], ['serious', 'Serious'], ['critical', 'Critical']];
     const names = { new_device: 'A new device joins the network', request: 'Someone asks for a blocked site', 'deny-list': 'Always-block lists (Policy)',
+      search_self_harm: 'Self-harm or suicide', search_violence: 'Violence or weapons', search_extremism: 'Extremism',
+      search_drugs: 'Drugs', search_own: 'Your watch words (Reports, Searches)',
       ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)' };
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
@@ -2455,11 +2481,14 @@ async function wallPage(main) {
     }
     const keys = Object.keys(lv);
     const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids'; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids'; });
+    const srch = keys.filter(function (c) { return c.indexOf('search_') === 0; });
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' &&
+      c.indexOf('search_') !== 0; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +
       '<div class="levels"><div><h3 class="sub-head">Security</h3>' + sec.map(row).join('') + '<h3 class="sub-head">Devices</h3>' +
-      row('new_device') + row('request') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
+      row('new_device') + row('request') + '<h3 class="sub-head">Worrying searches <small class="muted">(with HTTPS inspection)</small></h3>' +
+      srch.map(row).join('') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
       '<p class="save-msg" id="lv-msg"></p></div>';
     el.querySelectorAll('[data-level]').forEach(function (sel) {
       sel.addEventListener('change', async function () {
@@ -2644,6 +2673,13 @@ async function reportsPage(main) {
       card2('red', 'tag', 'Blocked categories', r.categories.filter(function (c) { return c.blocks > 0; })
         .map(function (c) { return [c.key, c.blocks]; }), n, catName, 'rcategory') +
       card2('amber', 'data', 'Most data', pair(r.data_sites, 'bytes'), bytes, null, 'rsite') + '</div>' +
+      (r.searches && r.searches.count ? '<div class="grid two">' +
+        card('purple', 'search', 'Top searches', '<div class="card-body">' + bars(r.searches.top.map(function (x) {
+          return [x.key, x.count]; }), n) + '</div>', esc(num(r.searches.count)) + ' in all', 'searches') +
+        card('red', 'alert', 'Worrying searches', '<div class="card-body">' + (r.searches.worrying.length ?
+          searchList(r.searches.worrying, true) : '<p class="empty">None in this time range.</p>') + '</div>',
+          '<button type="button" class="btn ghost small-btn" id="r-watch">' + icon('pencil') + 'Watch words</button>',
+          'search_watch') + '</div>' : '') +
       '<p class="hint">Activity is kept for <select id="r-keep" class="inline-select">' + [30, 90, 180, 365, 730, 1095]
         .map(function (d) { return '<option value="' + d + '"' + (d === r.keep_days ? ' selected' : '') + '>' +
           (d % 365 === 0 ? d / 365 + (d === 365 ? ' year' : ' years') : d + ' days') + '</option>'; }).join('') +
@@ -2664,6 +2700,8 @@ async function reportsPage(main) {
     const site = document.getElementById('r-site');
     site.addEventListener('change', function () { set('site', site.value.trim().toLowerCase()); });
     document.getElementById('r-only').addEventListener('change', function (ev) { set('only', ev.target.value); });
+    const ww = document.getElementById('r-watch');
+    if (ww) ww.addEventListener('click', function () { watchWords(draw); });
     document.getElementById('r-keep').addEventListener('change', async function (ev) {
       const d = parseInt(ev.target.value, 10);
       if (d < r.keep_days && !confirm('Keep activity for ' + ev.target.selectedOptions[0].textContent +
@@ -2673,6 +2711,39 @@ async function reportsPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Reports</h1></div><p class="muted">Loading…</p>';
   await draw();
+}
+
+// What counts as a worrying search: the built-in topics (each can be turned off) and the admin's own watch words.
+async function watchWords(done) {
+  let s;
+  try { s = await api('/api/searches/settings'); } catch (e) { alert(e.message); return; }
+  const bg = document.createElement('div');
+  bg.id = 'watch';
+  bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Worrying searches"><div class="card-head">' +
+    '<span class="i">' + icon('alert') + '</span><h2>Worrying searches</h2></div><div class="card-body form-grid"><p class="muted">Searches that match show on the wall screen and in alerts (set the level under Alerts), and here in Reports. ' +
+    'Whole words and phrases, so “skill” never matches “kill”.</p>' +
+    s.topics.map(function (t) {
+      return '<label class="check-row"><input type="checkbox" data-topic="' + esc(t.key) + '"' + (t.on ? ' checked' : '') + '> <span><b>' +
+        esc(t.label) + '</b> <span class="muted">(' + esc(t.examples.slice(0, 3).join(', ')) + ' and ' + (t.count - 3) +
+        ' more)</span></span></label>';
+    }).join('') +
+    '<label class="check-row"><input type="checkbox" data-topic="own"' + (s.own_on ? ' checked' : '') + '> <b>Your watch words</b></label>' +
+    '<label>Your watch words, one per line<textarea id="ww-words" class="mono" rows="6" spellcheck="false" placeholder="One word or phrase a line">' + esc(s.words.join('\n')) +
+    '</textarea><span class="hint">Names of local people or places, slang the built-in lists miss.</span></label><p class="form-error" id="ww-err" hidden></p><div class="btn-row"><button type="button" class="btn" id="ww-save">' +
+    icon('check') + 'Save</button><button type="button" class="btn ghost" id="ww-cancel">Cancel</button></div></div>';
+  document.body.appendChild(bg);
+  const close = function () { bg.remove(); };
+  bg.querySelector('.why-back').addEventListener('click', close);
+  bg.querySelector('#ww-cancel').addEventListener('click', close);
+  bg.querySelector('#ww-save').addEventListener('click', async function () {
+    const off = [];
+    bg.querySelectorAll('[data-topic]').forEach(function (c) { if (!c.checked) off.push(c.dataset.topic); });
+    const words = bg.querySelector('#ww-words').value.split('\n').map(function (w) { return w.trim(); }).filter(Boolean);
+    try {
+      await api('/api/searches/settings', { method: 'PUT', body: { words: words, off: off } });
+      close(); done();
+    } catch (e) { const er = bg.querySelector('#ww-err'); er.textContent = e.message; er.hidden = false; }
+  });
 }
 
 // ---- backup: settings to a file and back, the daily backups kept on the box, the previous version ----

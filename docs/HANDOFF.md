@@ -384,4 +384,12 @@ br0 gets 169.254.87.3/32 (arp_ignore 8: never answers ARP) because the reverse-p
 Debian/Ubuntu default 2) refuses packets on an interface with no IPv4 address; removed on teardown. tproxy did not work here (socket lost through br_netfilter); nft "meta broute" was not in the test kernel.
 Extra upstream CAs: inspect.json "trust" (/etc/wsa/inspect-trust.pem). Config: filter.toml inspect_file.
 Tests: tests/e2e_inspect.sh (namespaces, CI), divert.rs unit test, webui/tests/test_inspection.py.
+
+Search terms (inspected HTTPS): inspect.rs search_term() reads the words from search result pages (Google, Bing,
+YouTube, DuckDuckGo, Yahoo, Ecosia, Brave, Startpage) and logs "search"/"engine" with the page (inspect.json
+log_searches, default on). webui: searches.py (topics self_harm, violence, extremism, drugs: our own short phrase lists,
+whole-word matching; admin watch words in /etc/wsa/searches.json, 0600; /api/searches), wall.py "search" alerts
+(levels search_*; the words are removed from the feed for viewers who are not signed in; email alerts keep them),
+history.py table searches (Reports: top and worrying), devices.py (device page card, timeline labels).
+Tests: webui/tests/test_searches.py, test_history.py, inspect.rs search_terms.
 Next: ask the owner.

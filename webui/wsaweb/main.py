@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall, webconf
+from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
@@ -15,6 +15,7 @@ app.include_router(directory.router)
 app.include_router(language.router)
 app.include_router(proxy.router)
 app.include_router(inspection.router)
+app.include_router(searches.router)
 app.include_router(activity.router)
 app.include_router(status.router)
 app.include_router(policy.router)

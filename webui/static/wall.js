@@ -57,6 +57,9 @@ function describe1(a) {
       why: (a.rule_category ? a.rule_category + '. ' : '') + 'Seen in this device\'s traffic by intrusion detection.', what: true };
     case 'request': return { icon: 'message', title: 'Asks for a blocked site',
       why: (a.who ? a.who + ': ' : '') + '\u201c' + (a.why || '') + '\u201d (answer it on the Requests page)', what: true };
+    case 'search': return { icon: 'search', title: 'Worrying search: ' + (a.topic_label || a.topic),
+      why: (a.terms && a.terms.length ? 'Searched ' + a.terms.map(function (t) { return '\u201c' + t + '\u201d'; }).join(', ') + '. '
+        : '') + 'Seen with HTTPS inspection. The words are on the device\'s page for signed-in staff.', what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

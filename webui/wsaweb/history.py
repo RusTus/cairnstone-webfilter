@@ -41,6 +41,13 @@ CREATE INDEX IF NOT EXISTS hourly_site ON hourly (site, hour);
 CREATE INDEX IF NOT EXISTS hourly_user ON hourly (user, hour);
 CREATE INDEX IF NOT EXISTS hourly_cat ON hourly (category, hour);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS searches (
+  t INTEGER NOT NULL, client TEXT NOT NULL, user TEXT NOT NULL DEFAULT '', site TEXT NOT NULL,
+  term TEXT NOT NULL, concern TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS searches_t ON searches (t);
+CREATE INDEX IF NOT EXISTS searches_client ON searches (client, t);
+CREATE INDEX IF NOT EXISTS searches_user ON searches (user, t);
 """
 
 
@@ -106,9 +113,14 @@ class Ingest:
                 except OSError:
                     continue
             events.extend(t.read_new(limit=32 * 1024 * 1024))  # a big backlog is read over several rounds
+        from . import searches
         binds = users.bindings()
         rows: dict[tuple, list] = {}
+        found = []
         for e in events:
+            if e.search:
+                found.append((e.t, e.client, _user_then(binds.get(e.client), e.t), e.site, e.search,
+                              searches.concern(e.search) or ""))
             hour = e.t - e.t % 3600
             site = site_of(e.site) if e.site and e.site != "?" else (e.server or "?")
             key = (hour, e.client, site, _user_then(binds.get(e.client), e.t))
@@ -134,12 +146,14 @@ class Ingest:
                 "warns = warns + excluded.warns, continues = continues + excluded.continues, "
                 "bytes = bytes + excluded.bytes",
                 [(*k, *v) for k, v in rows.items()])
+            db.executemany("INSERT INTO searches (t, client, user, site, term, concern) VALUES (?,?,?,?,?,?)", found)
             for t in self.tails:
                 if t.inode not in (None, -1):
                     db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", ("pos:" + t.kind, f"{t.inode}:{t.pos}"))
             now = int(time.time())
             if int(_meta(db, "pruned", "0")) < now - 86400:
                 db.execute("DELETE FROM hourly WHERE hour < ?", (now - keep_days(db) * 86400,))
+                db.execute("DELETE FROM searches WHERE t < ?", (now - keep_days(db) * 86400,))
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('pruned', ?)", (str(now),))
         return len(events)
 
@@ -201,6 +215,21 @@ def report(db, since: int, until: int, client="", user="", site="", category="",
                 for r in db.execute(f"SELECT {col}, SUM(lookups), SUM(blocks + warns), SUM(continues), SUM(bytes), "
                                     f"MAX(category) FROM hourly WHERE {where} AND {col} != '' GROUP BY {col} "
                                     f"ORDER BY {order} DESC LIMIT ?", [*args, top])]
+    sw, sa = ["t >= ?", "t < ?"], [since, until]
+    for col, v in (("client", client), ("user", user)):
+        if v:
+            sw.append(f"{col} = ?")
+            sa.append(v)
+    swhere = " AND ".join(sw)
+    from . import searches as srch
+    search_top = [{"key": r[0], "count": r[1], "devices": r[2]} for r in db.execute(
+        f"SELECT lower(term), COUNT(*), COUNT(DISTINCT client) FROM searches WHERE {swhere} GROUP BY lower(term) "
+        f"ORDER BY COUNT(*) DESC LIMIT ?", [*sa, top])]
+    worrying = [{"t": r[0], "client": r[1], "user": r[2], "site": r[3], "search": r[4], "concern": r[5],
+                 "concern_label": srch.label(r[5])} for r in db.execute(
+        f"SELECT t, client, user, site, term, concern FROM searches WHERE {swhere} AND concern != '' "
+        f"ORDER BY t DESC LIMIT 100", sa)]
+    n_searches = db.execute(f"SELECT COUNT(*) FROM searches WHERE {swhere}", sa).fetchone()[0]
     first = db.execute("SELECT MIN(hour) FROM hourly").fetchone()[0]
     return {
         "since": since, "until": until, "step": step, "first": first, "keep_days": keep_days(db),
@@ -213,6 +242,7 @@ def report(db, since: int, until: int, client="", user="", site="", category="",
         "categories": [{"key": r[0], "blocks": r[1], "lookups": r[2]} for r in db.execute(
             f"SELECT category, SUM(blocks + warns), SUM(lookups) FROM hourly WHERE {where} AND category != '' "
             f"GROUP BY category ORDER BY SUM(blocks + warns) DESC, SUM(lookups) DESC LIMIT ?", [*args, top])],
+        "searches": {"count": n_searches, "top": search_top, "worrying": worrying},
     }
 
 
@@ -241,6 +271,8 @@ def get_report(days: int = Query(7, ge=1, le=3660), since: int = Query(0, ge=0),
     ident = Ident()
     for d in out["devices"]:
         d["name"] = ident.admin_name(d["key"]) or ident.auto_name(d["key"])
+    for w in out["searches"]["worrying"]:
+        w["name"] = ident.admin_name(w["client"]) or ident.auto_name(w["client"])
     return out
 
 

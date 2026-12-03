@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .activity import BLOCKED, STORE, Event
-from . import users
+from . import searches, users
 from .auth import STATE_DIR, current_user
 
 NAMES_FILE = os.path.join(STATE_DIR, "devices.json")
@@ -467,11 +467,13 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
         for start, e in items:
             if v is None or start - v["end"] > VISIT_GAP:
                 v = {"site": key, "start": start, "end": e.t, "hosts": Counter(), "lookups": 0, "connections": 0,
-                     "bytes": 0, "blocked": 0, "category": None, "actions": set()}
+                     "bytes": 0, "blocked": 0, "category": None, "actions": set(), "searches": []}
                 visits.append(v)
             v["end"] = max(v["end"], e.t)
             v["hosts"][e.site] += 1
             v["actions"].add(e.action)
+            if e.search and e.search not in v["searches"]:
+                v["searches"].append(e.search)
             if e.kind == "dns":
                 v["lookups"] += 1
             elif e.kind == "conn":
@@ -486,6 +488,8 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
     for v in visits[:limit]:
         v["hosts"] = [h for h, _ in v["hosts"].most_common(4)]
         v["actions"] = sorted(v["actions"])
+        v["searches"] = [{"search": t, "concern": searches.label(searches.concern(t)) or None}
+                         for t in v["searches"][-20:]]
         out.append(v)
     return out
 
@@ -527,6 +531,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
         "blocked_categories": blocked_cat.most_common(8), "timeline": timeline(mine),
+        "searches": searches.recent(mine, since, limit=100),
     }
 
 

@@ -38,6 +38,7 @@ class Event:
     bytes_up: int = 0
     bytes_down: int = 0
     secs: int = 0
+    search: str | None = None  # what was searched for (inspected HTTPS, search engines' result pages)
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
@@ -54,8 +55,10 @@ def parse_line(kind: str, line: str) -> Event | None:
             return Event(int(d["t"]), "end", d["client"], site, "end", None, d.get("group"),
                          d.get("server"), d.get("proto"), int(d.get("bytes_up", 0)),
                          int(d.get("bytes_down", 0)), int(d.get("secs", 0)))
+        q = d.get("search")
         return Event(int(d["t"]), "conn", d["client"], site, d["action"], d.get("category"),
-                     d.get("group"), d.get("server"), d.get("proto"))
+                     d.get("group"), d.get("server"), d.get("proto"),
+                     search=q[:200] if isinstance(q, str) and q.strip() else None)
     except (ValueError, KeyError, TypeError):
         return None
 

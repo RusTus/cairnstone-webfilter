@@ -37,6 +37,11 @@ st, r = call("GET", "/api/history?days=7")
 t = r["totals"]
 check("report totals", st == 200 and t["lookups"] > 0 and t["blocks"] > 0 and t["devices"] > 0 and t["bytes"] > 0, t)
 check("top lists", r["sites"] and r["devices"] and r["blocked_sites"] and r["categories"], list(r))
+rs = r.get("searches", {})
+check("searches counted", rs.get("count", 0) >= 8, rs.get("count"))
+check("top searches", {"key": "weather tomorrow", "count": 2, "devices": 1} in rs.get("top", []), rs.get("top"))
+check("worrying searches, with names", "i hate my life" in [w["search"] for w in rs.get("worrying", [])]
+      and all("name" in w and w["concern_label"] for w in rs.get("worrying", [])), rs.get("worrying"))
 check("by day for a week", r["step"] == 86400 and 1 <= len(r["series"]) <= 8, r["series"])
 site = r["blocked_sites"][0]["key"]
 _, s = call("GET", "/api/history?days=7&site=" + site)

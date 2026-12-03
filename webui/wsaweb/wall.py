@@ -30,7 +30,8 @@ LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 # which blocked categories raise an alert, and how loud; the admin can change these ("off": no alert)
 DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
                   "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical",
-                  "request": "warning"}
+                  "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
+                  "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -115,6 +116,26 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["continued"] = True  # and the person chose to continue
         a["last"] = max(a["last"], e.t)
         a["hosts"][e.site] += 1
+    # worrying searches (inspected HTTPS): one alert per device and topic, with the latest words
+    from . import searches
+    for e in events:
+        if e.t < since or not e.search:
+            continue
+        topic = searches.concern(e.search)
+        level = levels.get(f"search_{topic}", "off") if topic else "off"
+        if level == "off":
+            continue
+        aid = f"search|{e.client}|{topic}"
+        a = groups.get(aid)
+        if not a:
+            a = groups[aid] = {"id": aid, "kind": "search", "level": level, "device": e.client, "site": e.site,
+                               "topic": topic, "topic_label": searches.label(topic), "terms": [], "count": 0,
+                               "first": e.t, "last": e.t}
+        a["count"] += 1
+        a["last"] = max(a["last"], e.t)
+        a["site"] = e.site
+        if e.search not in a["terms"]:
+            a["terms"] = ([e.search] + a["terms"])[:3]
     # new devices: first heard by the device detector in the last day
     new_level = levels.get("new_device", "info")
     for mac, rec in ident.sense.items() if new_level != "off" else ():
@@ -251,7 +272,12 @@ def get_feed(request: Request):
         if d["mode"] == "off":
             raise HTTPException(403, "off")
         raise HTTPException(403, "key")
-    return feed()
+    f = feed()
+    if not session_user(request):
+        # the wall screen may be on show: what someone searched for stays with the signed-in staff
+        for a in f["alerts"]:
+            a.pop("terms", None)
+    return f
 
 
 class Settings(BaseModel):
