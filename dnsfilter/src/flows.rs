@@ -16,6 +16,9 @@ const MAX_BUF: usize = 32 * 1024;
 const MAX_SEGMENTS: u8 = 8;
 const PENDING_TTL: Duration = Duration::from_secs(30);
 const DONE_TTL: Duration = Duration::from_secs(120);
+/// The same client reaching the same site with the same result is logged once per this period (browsers
+/// open several connections at once, and retry blocked ones).
+const REPEAT_QUIET: Duration = Duration::from_secs(60);
 
 type Key = (IpAddr, u16, IpAddr, u16);
 
@@ -54,6 +57,7 @@ struct Pending {
 pub struct Flows {
     pending: HashMap<Key, Pending>,
     done: HashMap<Key, Instant>,
+    recent: HashMap<(IpAddr, String, &'static str, &'static str), Instant>,
     last_gc: Option<Instant>,
 }
 
@@ -65,9 +69,48 @@ impl Flows {
         policy: &Policy,
         now: Instant,
     ) -> (Decision, Option<FlowEvent>) {
+        let (d, ev) = self.tcp_check(seg, policy, now);
+        (d, self.quiet_repeats(ev, now))
+    }
+
+    /// A client-to-server UDP packet to port 443 (QUIC).
+    pub fn quic(
+        &mut self,
+        pkt: &UdpPacket,
+        policy: &Policy,
+        now: Instant,
+    ) -> (Decision, Option<FlowEvent>) {
+        let (d, ev) = self.quic_check(pkt, policy, now);
+        (d, self.quiet_repeats(ev, now))
+    }
+
+    fn quiet_repeats(&mut self, ev: Option<FlowEvent>, now: Instant) -> Option<FlowEvent> {
+        let ev = ev?;
+        let site = ev.sni.clone().unwrap_or_else(|| ev.server.to_string());
+        let key = (ev.client, site, ev.action, ev.proto);
+        match self.recent.get(&key) {
+            Some(t) if now.duration_since(*t) < REPEAT_QUIET => None,
+            _ => {
+                self.recent.insert(key, now);
+                Some(ev)
+            }
+        }
+    }
+
+    fn tcp_check(
+        &mut self,
+        seg: &TcpSegment,
+        policy: &Policy,
+        now: Instant,
+    ) -> (Decision, Option<FlowEvent>) {
         self.gc(now);
         let key = (seg.src, seg.src_port, seg.dst, seg.dst_port);
         if seg.syn || seg.payload.is_empty() || self.done.contains_key(&key) {
+            return (Decision::Accept, None);
+        }
+        // the block page itself: let it through (the DNS log already records why the client is here)
+        if policy.is_block_page(seg.dst) {
+            self.done.insert(key, now);
             return (Decision::Accept, None);
         }
         let Some(group) = policy.group_for(seg.src) else {
@@ -146,7 +189,7 @@ impl Flows {
     }
 
     /// A client-to-server UDP packet to port 443 (QUIC).
-    pub fn quic(
+    fn quic_check(
         &mut self,
         pkt: &UdpPacket,
         policy: &Policy,
@@ -187,6 +230,8 @@ impl Flows {
         self.pending
             .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.done.retain(|_, t| now.duration_since(*t) < DONE_TTL);
+        self.recent
+            .retain(|_, t| now.duration_since(*t) < REPEAT_QUIET);
     }
 
     #[cfg(test)]
@@ -331,6 +376,35 @@ mod tests {
         assert_eq!(
             f.quic(&packet::parse(&q).unwrap(), &p, t).0,
             Decision::Accept
+        );
+    }
+
+    #[test]
+    fn repeats_logged_once_and_block_page_passes() {
+        let mut p = policy();
+        p.block_ipv4 = Some("192.0.2.1".parse().unwrap());
+        let mut f = Flows::default();
+        let t = Instant::now();
+        let hello = hello_record("fine.example", 0);
+        let a = v4_tcp([10, 0, 0, 5], [198, 51, 100, 1], 40000, 443, 1, &hello);
+        let b = v4_tcp([10, 0, 0, 5], [198, 51, 100, 1], 40001, 443, 1, &hello);
+        assert!(f.tcp(&packet::parse_tcp(&a).unwrap(), &p, t).1.is_some());
+        assert!(
+            f.tcp(&packet::parse_tcp(&b).unwrap(), &p, t).1.is_none(),
+            "same site again: quiet"
+        );
+        let c = v4_tcp([10, 0, 0, 5], [198, 51, 100, 1], 40002, 443, 1, &hello);
+        let later = t + Duration::from_secs(61);
+        assert!(
+            f.tcp(&packet::parse_tcp(&c).unwrap(), &p, later)
+                .1
+                .is_some()
+        );
+        // a blocked name that resolved to the block page: connections to the block page pass
+        let bp = seg([10, 0, 0, 5], 443, 1, &hello_record("casino.example", 0));
+        assert_eq!(
+            f.tcp(&packet::parse_tcp(&bp).unwrap(), &p, t),
+            (Decision::Accept, None)
         );
     }
 

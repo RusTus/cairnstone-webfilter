@@ -79,14 +79,20 @@ for u in wsa-dns wsa-blockpage wsa-guard; do
   systemctl enable "$u.service" >/dev/null 2>&1
   systemctl restart "$u.service" || die "$u failed to start - see: journalctl -u $u"
 done
+if [ -d /sys/class/net/br0/bridge ]; then
+  next="  Bridge: in place (filtering)."
+else
+  next="  Next: put WAN and LAN into the filtering bridge (undoes itself unless you confirm):
+      wsa-bridge apply"
+fi
 cat <<EOF
 
 Installed.
   Management address: ${mgmt_ip:-unknown}
-  Next: put WAN and LAN into the filtering bridge (undoes itself unless you confirm):
-      wsa-bridge apply
+$next
   Status:
       wsa-bridge status
-  DNS filter: /etc/wsa/filter.toml (activity log: /var/log/wsa/dns.jsonl)
+  Settings: /etc/wsa/filter.toml (lists: /etc/wsa/lists.conf); after changes: systemctl reload wsa-dns
+  Activity: /var/log/wsa/dns.jsonl (lookups), /var/log/wsa/flows.jsonl (connections)
   Block page: http://${mgmt_ip:-this-box}/
 EOF

@@ -203,6 +203,10 @@ impl Config {
                     )),
                     Err(e) => warn(format!("list {}: {e}", l.path.display())),
                 },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => warn(format!(
+                    "list {}: not downloaded (off in /etc/wsa/lists.conf?) - skipped",
+                    l.category
+                )),
                 Err(e) => warn(format!("list {} not loaded: {e}", l.path.display())),
             }
         }
@@ -242,6 +246,14 @@ impl Config {
 }
 
 impl Policy {
+    /// Is `ip` the block page's address (where blocked names point)?
+    pub fn is_block_page(&self, ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(a) => self.block_ipv4 == Some(a),
+            IpAddr::V6(a) => self.block_ipv6 == Some(a),
+        }
+    }
+
     /// The group with the most specific subnet containing `ip`.
     pub fn group_for(&self, ip: IpAddr) -> Option<&Group> {
         self.groups
