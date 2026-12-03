@@ -1,0 +1,277 @@
+"""Wall screen: a read-only "needs attention now" view for a NOC screen or kiosk, at /wall.
+
+The admin chooses who can open it: nobody (off, the default), anyone who has the link with its key, or
+anyone who can reach the web interface. It never signs anyone in and never changes anything; the key only
+opens this one read-only view. Admins can always see it, and mark alerts as handled from the web UI.
+"""
+import json
+import os
+import secrets
+import tempfile
+import threading
+import time
+from collections import Counter
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from . import status
+from .activity import STORE, Event
+from .auth import STATE_DIR, current_user, session_user
+from .devices import Ident, site_of
+
+SETTINGS_FILE = os.path.join(STATE_DIR, "wall.json")
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+WINDOW = 24 * 3600
+MODES = ("off", "key", "open")
+SECURITY = {"malware", "phishing", "cryptojacking", "threats"}
+LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
+LIST_STALE = 3 * 86400
+
+router = APIRouter(prefix="/api/wall")
+_LOCK = threading.Lock()
+
+
+# ---- settings: {mode, key, handled: {alert id: time}, handled_all: time} ----
+def load() -> dict:
+    try:
+        with open(SETTINGS_FILE) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    if d.get("mode") not in MODES:
+        d["mode"] = "off"
+    if not isinstance(d.get("key"), str) or len(d["key"]) < 20:
+        d["key"] = secrets.token_urlsafe(24)
+    if not isinstance(d.get("handled"), dict):
+        d["handled"] = {}
+    d["handled_all"] = int(d.get("handled_all") or 0)
+    return d
+
+
+def save(d: dict) -> None:
+    cutoff = time.time() - 2 * WINDOW  # handled marks older than the alert window no longer matter
+    d["handled"] = {k: t for k, t in d["handled"].items() if t > cutoff}
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".wall-")
+    with os.fdopen(fd, "w") as f:  # 0600: the key is in here
+        json.dump(d, f, indent=1)
+    os.replace(tmp, SETTINGS_FILE)
+
+
+def _audit(user: str, what: str, **extra) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "what": what, **extra}) + "\n")
+    except OSError:
+        pass
+
+
+# ---- alerts ----
+def event_kind(e: Event) -> tuple[str, str] | None:
+    """(kind, level) for events an admin should see right away, else None."""
+    if e.action != "block":
+        return None
+    if e.category in SECURITY:
+        return "security", "critical"
+    if e.category == "adult":
+        return "adult", "serious"
+    if e.category == "vpn":
+        return "bypass", "warning"
+    return None
+
+
+def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
+           box: dict | None = None) -> list[dict]:
+    since = now - WINDOW
+    groups: dict[str, dict] = {}
+    for e in events:
+        if e.t < since:
+            continue
+        k = event_kind(e)
+        if not k:
+            continue
+        site = site_of(e.site)
+        aid = f"{k[0]}|{e.client}|{site}"
+        a = groups.get(aid)
+        if not a:
+            a = groups[aid] = {"id": aid, "kind": k[0], "level": k[1], "device": e.client, "site": site,
+                               "hosts": Counter(), "category": e.category, "count": 0, "first": e.t, "last": e.t}
+        a["count"] += 1
+        a["last"] = max(a["last"], e.t)
+        a["hosts"][e.site] += 1
+    # new devices: first heard by the device detector in the last day
+    for mac, rec in ident.sense.items():
+        first = int(rec.get("first") or 0)
+        if first < since:
+            continue
+        ips = sorted((rec.get("ips") or {}).items(), key=lambda x: -x[1])
+        ip = ips[0][0] if ips else None
+        aid = f"new|{mac}"
+        groups[aid] = {"id": aid, "kind": "new_device", "level": "info", "device": ip, "mac": mac,
+                       "maker": rec.get("maker"), "what": " · ".join(x for x in (rec.get("kind"), rec.get("os")) if x),
+                       "count": 1, "first": first, "last": first}
+    out = []
+    for a in groups.values():
+        if a["last"] <= max(handled_all, int(handled.get(a["id"], 0))):
+            continue
+        if "hosts" in a:
+            a["hosts"] = [h for h, _ in a["hosts"].most_common(3)]
+        if a.get("device"):
+            a["name"] = ident.admin_name(a["device"]) or ident.auto_name(a["device"])
+        out.append(a)
+    out.extend(box_alerts(box or {}, now))
+    out.sort(key=lambda a: (LEVELS[a["level"]], -a["last"]))
+    return out[:60]
+
+
+def box_alerts(box: dict, now: int) -> list[dict]:
+    """Problems with the box itself: these stay up until fixed (they cannot be marked as handled)."""
+    out = []
+    names = {"wsa-dns": "Filter", "wsa-blockpage": "Block page", "wsa-guard": "Fail-open guard",
+             "wsa-web": "Web UI", "wsa-sense": "Device detector"}
+    for svc, st in (box.get("services") or {}).items():
+        if st != "active":
+            out.append({"id": "svc|" + svc, "kind": "service", "level": "critical", "service": names.get(svc, svc),
+                        "state": st, "last": now, "box": True})
+    guard = box.get("guard") or {}
+    if guard.get("mode") == "bypass":
+        out.append({"id": "bypass", "kind": "unfiltered", "level": "critical", "reason": guard.get("reason"),
+                    "last": now, "box": True})
+    lists = box.get("lists") or []
+    stale = [x["category"] for x in lists if now - x["updated"] > LIST_STALE]
+    if stale:
+        out.append({"id": "lists", "kind": "lists_old", "level": "warning", "categories": stale,
+                    "updated": min(x["updated"] for x in lists if x["category"] in stale), "last": now, "box": True})
+    return out
+
+
+def stats(events: list[Event], now: int) -> dict:
+    since = now - WINDOW
+    hours = [[0, 0] for _ in range(24)]
+    lookups = blocks = up_down = 0
+    devices, online = set(), set()
+    cats: Counter = Counter()
+    recent: list[dict] = []
+    for e in events:
+        if e.t < since:
+            continue
+        devices.add(e.client)
+        if e.t >= now - 900:
+            online.add(e.client)
+        h = min(23, (e.t - since) // 3600)
+        if e.kind == "dns":
+            lookups += 1
+            hours[h][0] += 1
+        if e.action == "block":
+            blocks += 1
+            hours[h][1] += 1
+            cats[e.category or "other"] += 1
+            recent.append(e)
+        if e.kind == "end":
+            up_down += e.bytes_up + e.bytes_down
+    return {"lookups": lookups, "blocks": blocks, "data": up_down, "devices": len(devices),
+            "online": len(online), "hours": hours, "hours_start": since,
+            "categories": cats.most_common(6),
+            "recent": [{"t": e.t, "device": e.client, "site": e.site, "category": e.category}
+                       for e in recent[-8:][::-1]]}
+
+
+def feed(now: int | None = None, box: dict | None = None) -> dict:
+    now = now or int(time.time())
+    events = STORE.snapshot()
+    ident = Ident()
+    with _LOCK:
+        d = load()
+    if box is None:
+        box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
+               "bridge": status.bridge()}
+    al = alerts(events, now, ident, d["handled"], d["handled_all"], box)
+    s = stats(events, now)
+    names = {}
+    for r in s["recent"]:
+        names[r["device"]] = ident.admin_name(r["device"]) or ident.auto_name(r["device"])
+    level = min((LEVELS[a["level"]] for a in al), default=9)
+    return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v},
+            "state": "critical" if level <= 1 else "warning" if level == 2 else "ok",
+            "filtering": (box.get("guard") or {}).get("mode", "unknown"),
+            "services_ok": all(v == "active" for v in (box.get("services") or {}).values())}
+
+
+def _allowed(request: Request, d: dict) -> bool:
+    if session_user(request):
+        return True
+    if d["mode"] == "open":
+        return True
+    if d["mode"] == "key":
+        given = request.headers.get("x-wall-key", "")
+        return bool(given) and secrets.compare_digest(given.encode(), d["key"].encode())
+    return False
+
+
+@router.get("/feed")
+def get_feed(request: Request):
+    with _LOCK:
+        d = load()
+    if not _allowed(request, d):
+        if d["mode"] == "off":
+            raise HTTPException(403, "off")
+        raise HTTPException(403, "key")
+    return feed()
+
+
+class Settings(BaseModel):
+    mode: str
+
+
+@router.get("/settings")
+def get_settings(user: str = Depends(current_user)):
+    with _LOCK:
+        d = load()
+        if not os.path.exists(SETTINGS_FILE):
+            save(d)  # keep the key that is shown
+    return {"mode": d["mode"], "key": d["key"]}
+
+
+@router.put("/settings")
+def put_settings(body: Settings, user: str = Depends(current_user)):
+    if body.mode not in MODES:
+        raise HTTPException(422, "Unknown setting.")
+    with _LOCK:
+        d = load()
+        old = d["mode"]
+        d["mode"] = body.mode
+        save(d)
+    if old != body.mode:
+        _audit(user, "wall-screen", **{"from": old, "to": body.mode})
+    return {"mode": d["mode"], "key": d["key"]}
+
+
+@router.post("/key")
+def new_key(user: str = Depends(current_user)):
+    with _LOCK:
+        d = load()
+        d["key"] = secrets.token_urlsafe(24)
+        save(d)
+    _audit(user, "wall-screen-key")
+    return {"mode": d["mode"], "key": d["key"]}
+
+
+class Handled(BaseModel):
+    id: str | None = None  # None: everything shown now
+
+
+@router.post("/handled")
+def mark_handled(body: Handled, user: str = Depends(current_user)):
+    now = int(time.time())
+    with _LOCK:
+        d = load()
+        if body.id:
+            if len(body.id) > 400:
+                raise HTTPException(422, "Unknown alert.")
+            d["handled"][body.id] = now
+        else:
+            d["handled_all"] = now
+        save(d)
+    _audit(user, "alert-handled", alert=body.id or "all")
+    return {"ok": True}

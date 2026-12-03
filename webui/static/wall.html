@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Wall screen - Cynthology</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/wall.css">
+<script src="/static/theme.js"></script>
+<script src="/static/wall-theme.js"></script>
+</head>
+<body class="wall">
+<header class="wall-top">
+  <div class="brand"><span class="brand-mark" data-icon="shield"></span>Web filter<span class="wall-sub">Wall screen</span></div>
+  <div class="wall-right">
+    <span class="wall-updated" id="updated"><span class="dot"></span><span id="updated-text">Connecting…</span></span>
+    <span class="wall-clock" id="clock"></span>
+    <button class="icon-btn" id="theme" title="Dark or light"><span data-icon="sun"></span></button>
+    <button class="icon-btn" id="full" title="Full screen"><span data-icon="maximize"></span></button>
+  </div>
+</header>
+<main class="wall-main" id="wall"></main>
+<script src="/static/common.js"></script>
+<script src="/static/wall.js"></script>
+</body>
+</html>

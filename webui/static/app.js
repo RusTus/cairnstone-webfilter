@@ -1,77 +1,7 @@
-// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, devices, device, policy, status.
+// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, devices, device, policy, status, wall.
+// Shared helpers (icons, esc, num, bytes, when, ago, catName) are in common.js.
 'use strict';
 
-// ---- icons (Lucide style, ISC licence: 24x24, 2px strokes) ----
-const ICONS = {
-  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
-  shieldx: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/>',
-  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
-  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
-  server: '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
-  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
-  data: '<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>',
-  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
-  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
-  tag: '<path d="M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/>',
-  list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
-  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
-  cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
-  sliders: '<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
-  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
-  pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
-  back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
-  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
-  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
-};
-function icon(name) {
-  return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
-}
-function drawIcons(root) {
-  root.querySelectorAll('[data-icon]').forEach(function (el) { el.innerHTML = icon(el.dataset.icon); });
-}
-
-// ---- helpers ----
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-  });
-}
-function num(n) { return Number(n || 0).toLocaleString(); }
-function bytes(n) {
-  n = Number(n || 0);
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
-  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
-}
-function when(t) {
-  const d = new Date(t * 1000);
-  const ago = Math.max(0, Date.now() / 1000 - t);
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  if (ago < 86400) return hm;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + hm;
-}
-function duration(s) {
-  s = Number(s || 0);
-  if (s < 60) return s + ' s';
-  if (s < 3600) return Math.round(s / 60) + ' min';
-  if (s < 86400) return (s / 3600).toFixed(1) + ' h';
-  return Math.floor(s / 86400) + ' d ' + Math.floor((s % 86400) / 3600) + ' h';
-}
-const CATEGORY_NAMES = {
-  malware: 'Malware', phishing: 'Phishing', cryptojacking: 'Crypto mining', gambling: 'Gambling',
-  games: 'Games', dating: 'Dating', social_networks: 'Social networks', warez: 'Piracy',
-  filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat',
-  quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin',
-};
-function catName(c) { return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other'); }
 const ACTIONS = {
   block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
   safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
@@ -168,7 +98,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage };
+    policy: policyPage, status: statusPage, wall: wallPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -207,8 +137,9 @@ function linkDevices(root) {
 
 async function dashboard(main) {
   async function draw() {
-    let s;
+    let s, w = null;
     try { s = await api('/api/activity/summary?hours=24'); } catch (e) { return; }
+    try { w = await api('/api/wall/feed'); } catch (e) { /* the strip is optional */ }
     const recent = s.recent_blocks.length ? '<div class="table-wrap"><table class="fixed"><thead><tr><th class="w-time">Time</th><th class="w-dev">Device</th>' +
       '<th>Site</th></tr></thead><tbody>' + s.recent_blocks.map(function (e) {
         return '<tr><td>' + esc(when(e.t)) + '</td><td class="site"><button class="link-btn" data-device="' + esc(e.client) +
@@ -216,7 +147,7 @@ async function dashboard(main) {
           '">' + esc(e.site) + '<div class="sub">' + esc(catName(e.category)) + '</div></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No blocks in the last 24 hours.</p>';
     main.innerHTML = '<div class="page-head"><h1>Dashboard</h1><span class="muted">Last 24 hours</span></div>' +
-      '<div class="grid stats">' +
+      attentionStrip(w) + '<div class="grid stats">' +
       statCard('blue', 'globe', num(s.lookups), 'Lookups', 'lookups') +
       statCard('green', 'monitor', num(s.devices), 'Devices') +
       statCard('amber', 'data', bytes(s.bytes_up + s.bytes_down), 'Data (HTTPS)', 'data') +
@@ -286,14 +217,6 @@ function editName(ip, after) {
   api('/api/devices/' + encodeURIComponent(ip), { method: 'PUT', body: { name: name } })
     .then(function () { return loadNames(); }).then(after)
     .catch(function (e) { alert(e.message); });
-}
-function ago(t) {
-  if (!t) return 'Not seen';
-  const s = Math.max(0, Date.now() / 1000 - t);
-  if (s < 90) return 'Just now';
-  if (s < 3600) return Math.round(s / 60) + ' min ago';
-  if (s < 86400) return Math.round(s / 3600) + ' h ago';
-  return Math.round(s / 86400) + ' d ago';
 }
 
 const DEVICE_VIEWS = [
@@ -670,6 +593,116 @@ async function statusPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><p class="muted">Loading…</p>';
   await draw();
   timer = setInterval(draw, 15000);
+}
+
+// ---- wall screen (settings and alerts; the screen itself is wall.html) ----
+function attentionStrip(w) {
+  if (!w || !w.alerts.length) return '';
+  const crit = w.alerts.filter(function (a) { return a.level === 'critical'; }).length;
+  const n = w.alerts.length;
+  return '<a class="attention ' + (crit ? 'st-critical' : 'st-warning') + '" href="#/wall">' + icon('alert') + '<span><b>' +
+    esc(n + (n === 1 ? ' thing needs' : ' things need') + ' attention') + '</b>' + (crit ? ' · ' + esc(crit + ' critical') : '') +
+    '</span><span class="go">See them</span></a>';
+}
+const WALL_MODES = [
+  ['off', 'Off', 'Only signed-in administrators can see the wall screen.'],
+  ['key', 'With its link', 'Anyone with the link below can see the wall screen, without signing in. The link has a ' +
+    'secret key in it; make a new key to stop old links working.'],
+  ['open', 'Anyone on the network', 'Anyone who can reach this web interface can open /wall without signing in.'],
+];
+const ALERT_TITLES = {
+  security: function (a) { return catName(a.category) + ' site blocked'; },
+  adult: function () { return 'Adult site blocked'; }, bypass: function () { return 'VPN or proxy blocked'; },
+  new_device: function () { return 'New device on the network'; },
+  service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
+  lists_old: function () { return 'Category lists are out of date'; },
+};
+const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };
+async function wallPage(main) {
+  let set;
+  async function drawSettings() {
+    try { set = await api('/api/wall/settings'); } catch (e) { return; }
+    const link = location.origin + '/wall' + (set.mode === 'key' ? '#key=' + encodeURIComponent(set.key) : '');
+    const mode = WALL_MODES.find(function (m) { return m[0] === set.mode; });
+    document.getElementById('wall-settings').innerHTML =
+      '<div class="card-body"><p class="muted wall-intro">A big, simple screen for the IT office or a NOC: it shows ' +
+      'what needs attention right now, refreshes itself and never signs out.</p>' +
+      '<div class="field-label">Who can see it</div><div class="seg text" id="wall-mode">' + WALL_MODES.map(function (m) {
+        return '<button type="button" data-mode="' + m[0] + '" class="' + (m[0] === set.mode ? 'on' : '') + '">' + esc(m[1]) + '</button>';
+      }).join('') + '</div><p class="hint">' + esc(mode[2]) + '</p>' +
+      (set.mode === 'off' ? '' : '<div class="field-label">Link for the wall screen</div><div class="link-row">' +
+        '<input readonly class="mono" id="wall-link" value="' + esc(link) + '">' +
+        '<button type="button" class="btn ghost" id="wall-copy">' + icon('copy') + 'Copy</button>' +
+        '<a class="btn" href="' + esc(link) + '" target="_blank" rel="noopener">' + icon('external') + 'Open</a></div>' +
+        (set.mode === 'key' ? '<button type="button" class="btn ghost small-btn" id="wall-newkey">' + icon('refresh') +
+          'Make a new key</button>' : '') +
+        '<p class="hint">For a light screen add <span class="mono">' + (set.mode === 'key' ? '&amp;' : '#') +
+        'theme=light</span> to the end of the link. On the kiosk, press F11 or the full-screen button.</p>') + '</div>';
+    document.querySelectorAll('#wall-mode [data-mode]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (b.dataset.mode === 'open' && !confirm('Anyone who can reach this web interface will see device names and ' +
+          'the sites in the alerts, without signing in. Continue?')) return;
+        try { await api('/api/wall/settings', { method: 'PUT', body: { mode: b.dataset.mode } }); } catch (e) { alert(e.message); }
+        drawSettings();
+      });
+    });
+    const copy = document.getElementById('wall-copy');
+    if (copy) copy.addEventListener('click', function () {
+      const inp = document.getElementById('wall-link');
+      inp.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(inp.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
+      copy.innerHTML = icon('check') + 'Copied';
+    });
+    const nk = document.getElementById('wall-newkey');
+    if (nk) nk.addEventListener('click', async function () {
+      if (!confirm('Make a new key? Wall screens using the old link stop working until they get the new one.')) return;
+      try { await api('/api/wall/key', { method: 'POST' }); } catch (e) { alert(e.message); }
+      drawSettings();
+    });
+  }
+  async function drawAlerts() {
+    let w;
+    try { w = await api('/api/wall/feed'); } catch (e) { return; }
+    const el = document.getElementById('wall-alerts');
+    if (!el) return;
+    const rows = w.alerts.map(function (a) {
+      const lv = LEVEL_BADGE[a.level];
+      const t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
+      const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' :
+        esc(a.mac || '');
+      return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
+        (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + '</td><td class="site">' + who + '</td><td class="num">' +
+        (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
+        (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
+          esc(a.id) + '">' + icon('check') + 'Handled</button>') + '</td></tr>';
+    }).join('');
+    el.innerHTML = w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
+      '<th>What</th><th class="w-dev">Device</th><th class="num w-n">Times</th><th class="w-ago">Last</th><th class="w-act"></th></tr></thead><tbody>' +
+      rows + '</tbody></table></div>' : '<p class="empty">Nothing needs attention. Alerts from the last 24 hours show here ' +
+      'until they are marked as handled.</p>';
+    document.getElementById('wall-count').textContent = w.alerts.length ? w.alerts.length + ' open' : '';
+    document.getElementById('wall-all').hidden = !w.alerts.some(function (a) { return !a.box; });
+    el.querySelectorAll('[data-handled]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        b.disabled = true;
+        try { await api('/api/wall/handled', { method: 'POST', body: { id: b.dataset.handled } }); } catch (e) { alert(e.message); }
+        drawAlerts();
+      });
+    });
+    linkDevices(el);
+  }
+  main.innerHTML = '<div class="page-head"><h1>Wall screen</h1></div><div class="grid one">' +
+    card('blue', 'tv', 'Wall screen', '<div id="wall-settings"><p class="empty">Loading…</p></div>', null, 'wall') +
+    card('red', 'alert', 'Needs attention', '<div class="card-body flush" id="wall-alerts"><p class="empty">Loading…</p></div>',
+      '<span id="wall-count"></span><button type="button" class="btn ghost small-btn" id="wall-all" hidden>' + icon('check') +
+      'Mark all handled</button>', 'wall_alerts') + '</div>';
+  document.getElementById('wall-all').addEventListener('click', async function () {
+    if (!confirm('Mark everything shown as handled? Anything new still shows up.')) return;
+    try { await api('/api/wall/handled', { method: 'POST', body: {} }); } catch (e) { alert(e.message); }
+    drawAlerts();
+  });
+  await Promise.all([drawSettings(), drawAlerts()]);
+  timer = setInterval(drawAlerts, 15000);
 }
 
 start();

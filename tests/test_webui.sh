@@ -43,6 +43,8 @@ echo "--- device detector"
 python3 sense/test_wsasense.py || fail=1
 echo "--- devices"
 python3 webui/tests/test_devices.py "$u" || fail=1
+echo "--- wall screen"
+python3 webui/tests/test_wall.py "$u" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

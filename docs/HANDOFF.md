@@ -47,6 +47,11 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - sense/ (wsa-sense, Python): passive device detector on the LAN port - DHCP, mDNS, NetBIOS, SSDP, ARP,
   IEEE maker list (wsa-lists downloads oui.txt). Web UI shows detected names, "About this device", lookup
   clues; admin names are kept by MAC. See docs/IDENTITY.md. Help (i) icons: webui/static/help.js. tests/test_webui.sh in CI on Debian trixie packages.
+- Wall screen (webui/wsaweb/wall.py, static/wall.*): https://BOX:8443/wall, a read-only NOC/kiosk view of what
+  needs attention (security/adult/VPN blocks grouped per device+site, new devices, services down, fail-open,
+  stale lists) plus 24 h stats. Off by default; admin picks Off / link with key (#key=..., sent as X-Wall-Key) /
+  open. Alerts marked handled in the web UI (settings + handled marks: /var/lib/wsa/web/wall.json).
+  Dashboard shows a "needs attention" strip. Shared JS helpers: static/common.js.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
@@ -56,7 +61,8 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Opt-in "Identify new devices" (active, once per MAC; docs/IDENTITY.md); turning list downloads on/off;
+2. Wall screen: which categories alert could be a setting; real IDS (e.g. Suricata) later.
+   Opt-in "Identify new devices" (active, once per MAC; docs/IDENTITY.md); turning list downloads on/off;
    indexed long-term activity store; users from domain controller logon events.
 3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

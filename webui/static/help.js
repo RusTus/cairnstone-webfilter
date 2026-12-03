@@ -226,6 +226,30 @@ const HELP = {
       'plus abuse.ch threat data) and kept on the box. The number is how many sites each list holds.',
     ],
   },
+  wall: {
+    title: 'Wall screen',
+    short: 'A screen for the IT office that shows what needs attention, without signing in',
+    body: [
+      'The wall screen is meant for a TV or monitor in the IT office or NOC. It shows one big answer - all clear, ' +
+      'or what needs attention - plus a few numbers, and refreshes itself every 15 seconds. It never signs out.',
+      'It is read-only: nobody can change anything from it. Choose who can open it: only signed-in administrators ' +
+      '(Off), anyone with its link (the link holds a secret key), or anyone on the network.',
+      'It shows device names and the sites in the alerts, so put it where only the people who should see that can.',
+    ],
+  },
+  wall_alerts: {
+    title: 'Alerts',
+    short: 'Things an administrator should know about right away',
+    body: [
+      'Critical: a device tried to reach a malware, phishing or crypto-mining site (it may be infected), a filter ' +
+      'service stopped, or filtering is off. Serious: an adult site was blocked. Warning: a VPN or proxy was blocked ' +
+      '(someone may be trying to get around the filter), or the category lists are out of date. Info: a new device ' +
+      'joined the network.',
+      'Repeats are grouped: one line per device and site, with how many times it happened. Mark a line as handled ' +
+      'once you have dealt with it; it comes back only if it happens again. Problems with the box itself stay until fixed.',
+      'This is based on what the filter blocks. It is not a full intrusion-detection system.',
+    ],
+  },
 };
 
 function helpTip(key) {

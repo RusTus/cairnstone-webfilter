@@ -123,13 +123,18 @@ def login(body: Login, request: Request, response: Response):
 def current_user(request: Request) -> str:
     """Dependency: the signed-in admin (401 otherwise). State-changing requests must also carry the
     X-WSA header, which other sites' pages cannot add (with SameSite=Strict, a second guard against CSRF)."""
-    token = request.cookies.get(COOKIE, "")
-    s = SESSIONS.get(token)
-    if not s or s["exp"] <= time.time():
+    user = session_user(request)
+    if not user:
         raise HTTPException(401, "Not signed in.")
     if request.method not in ("GET", "HEAD") and request.headers.get("x-wsa") != "1":
         raise HTTPException(403, "Missing request header.")
-    return s["user"]
+    return user
+
+
+def session_user(request: Request) -> str | None:
+    """The signed-in admin, or None (no error): for pages that also work without signing in."""
+    s = SESSIONS.get(request.cookies.get(COOKIE, ""))
+    return s["user"] if s and s["exp"] > time.time() else None
 
 
 @router.post("/logout")

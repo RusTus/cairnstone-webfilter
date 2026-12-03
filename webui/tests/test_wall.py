@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Wall screen test against a running dev server with sample logs (see tests/test_webui.sh). Usage: test_wall.py URL
+The server's session cookie must already be signed in through this test's own login."""
+import http.cookiejar
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from wsaweb.activity import Event  # noqa: E402
+from wsaweb.wall import alerts  # noqa: E402
+
+base = sys.argv[1]
+admin = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                    urllib.request.ProxyHandler({}))
+anon = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+fails = 0
+
+
+def call(opener, method, path, body=None, headers=None):
+    h = {"X-WSA": "1", "Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(base + path, method=method, headers=h,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with opener.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+# grouping and levels, without the server
+class FakeIdent:
+    sense = {"00:00:5e:00:53:99": {"first": 990, "ips": {"192.0.2.77": 995}, "kind": "Tablet", "maker": "Example"}}
+
+    def admin_name(self, ip): return "Front desk" if ip == "192.0.2.5" else None
+    def auto_name(self, ip): return None
+
+
+def ev(t, client, site, cat, action="block"):
+    return Event(t, "dns", client, site, action, cat, "Everyone", None, "A")
+
+
+evs = [ev(900, "192.0.2.5", "a.bad.example", "malware"), ev(950, "192.0.2.5", "b.bad.example", "malware"),
+       ev(960, "192.0.2.6", "adult.example", "adult"), ev(970, "192.0.2.7", "vpn.example", "vpn"),
+       ev(980, "192.0.2.8", "casino.example", "gambling"), ev(985, "192.0.2.8", "fine.example", None, "pass")]
+box = {"services": {"wsa-dns": "failed", "wsa-web": "active"}, "guard": {"mode": "inline"},
+       "lists": [{"category": "malware", "updated": 1000 - 4 * 86400}]}
+a = alerts(evs, 1000, FakeIdent(), {}, 0, box)
+kinds = [x["kind"] for x in a]
+check("alert kinds and order", kinds == ["service", "security", "adult", "lists_old", "bypass", "new_device"], kinds)
+sec = a[1]
+check("repeats grouped by device and site", sec["count"] == 2 and sec["site"] == "bad.example" and sec["name"] == "Front desk", sec)
+check("ordinary blocks are not alerts", "gambling" not in [x.get("category") for x in a])
+b = alerts(evs, 1000, FakeIdent(), {sec["id"]: 999}, 0, box)
+check("handled alert hidden", sec["id"] not in [x["id"] for x in b])
+c = alerts(evs + [ev(1000, "192.0.2.5", "c.bad.example", "malware")], 1000, FakeIdent(), {sec["id"]: 999}, 0, box)
+check("comes back when it happens again", sec["id"] in [x["id"] for x in c])
+d = alerts(evs, 1000, FakeIdent(), {}, 999, box)
+check("mark all handled keeps box problems", [x["kind"] for x in d] == ["service", "lists_old"], [x["kind"] for x in d])
+
+# the API
+check("page is public", anon.open(base + "/wall").status == 200)
+s, d = call(anon, "GET", "/api/wall/feed")
+check("off by default", s == 403 and d["detail"] == "off", (s, d))
+s, _ = call(anon, "GET", "/api/wall/settings")
+check("settings need sign-in", s == 401, s)
+s, _ = call(admin, "POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+check("login", s == 200, s)
+s, d = call(admin, "GET", "/api/wall/feed")
+check("admins always see it", s == 200 and "alerts" in d and "stats" in d, s)
+s, st = call(admin, "PUT", "/api/wall/settings", {"mode": "key"})
+key = st.get("key", "")
+check("key mode", s == 200 and st["mode"] == "key" and len(key) >= 20, st)
+s, d = call(anon, "GET", "/api/wall/feed")
+check("no key refused", s == 403 and d["detail"] == "key", (s, d))
+s, _ = call(anon, "GET", "/api/wall/feed", headers={"X-Wall-Key": key + "x"})
+check("wrong key refused", s == 403, s)
+s, d = call(anon, "GET", "/api/wall/feed", headers={"X-Wall-Key": key})
+check("right key works", s == 200 and d["alerts"], (s, len(d.get("alerts", []))))
+s, _ = call(anon, "POST", "/api/wall/handled", {}, headers={"X-Wall-Key": key})
+check("the key cannot change anything", s == 401, s)
+s, st2 = call(admin, "POST", "/api/wall/key")
+check("new key", s == 200 and st2["key"] != key, st2)
+s, _ = call(anon, "GET", "/api/wall/feed", headers={"X-Wall-Key": key})
+check("old key stops working", s == 403, s)
+first = d["alerts"][0]["id"] if not d["alerts"][0].get("box") else next(x["id"] for x in d["alerts"] if not x.get("box"))
+s, _ = call(admin, "POST", "/api/wall/handled", {"id": first})
+s, d = call(admin, "GET", "/api/wall/feed")
+check("handled alert gone", first not in [x["id"] for x in d["alerts"]])
+s, _ = call(admin, "POST", "/api/wall/handled", {})
+s, d = call(admin, "GET", "/api/wall/feed")
+check("mark all handled", all(x.get("box") for x in d["alerts"]), [x["kind"] for x in d["alerts"]])
+s, _ = call(admin, "PUT", "/api/wall/settings", {"mode": "open"})
+s, d = call(anon, "GET", "/api/wall/feed")
+check("open to anyone", s == 200, s)
+s, _ = call(admin, "PUT", "/api/wall/settings", {"mode": "everyone!"})
+check("unknown mode refused", s == 422, s)
+call(admin, "PUT", "/api/wall/settings", {"mode": "off"})
+s, _ = call(anon, "GET", "/api/wall/feed")
+check("off again", s == 403, s)
+sys.exit(1 if fails else 0)

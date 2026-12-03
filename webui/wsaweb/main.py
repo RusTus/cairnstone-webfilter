@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import activity, auth, devices, policy, status
+from . import activity, auth, devices, policy, status, wall
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
@@ -15,6 +15,7 @@ app.include_router(activity.router)
 app.include_router(status.router)
 app.include_router(policy.router)
 app.include_router(devices.router)
+app.include_router(wall.router)
 
 
 @app.middleware("http")
@@ -37,3 +38,9 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/wall")
+def wall_page():
+    """The wall screen (see wall.py). The page itself holds no data; its feed checks who may see it."""
+    return FileResponse(os.path.join(STATIC, "wall.html"), headers={"Cache-Control": "no-cache"})
