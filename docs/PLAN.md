@@ -142,7 +142,8 @@ Differences from a NAS that the installer must handle:
    which ports are the bypass pair, how bypass is controlled (bypass NIC driver, watchdog-held relay, GPIO,
    SMBus/I²C), CPU/RAM/disk, serial console, BIOS quirks. Record results in `docs/HARDWARE.md`.
 1. **Boot and bridge.** Debian 13 on the box, br0 across WAN+LAN, mgmt port up, fail-open working:
-   kill the software -> traffic still flows; pull the power -> traffic still flows.
+   kill the software -> traffic still flows; pull the power -> traffic still flows. Done when the
+   [fail-open acceptance tests](HARDWARE.md#fail-open-acceptance-tests-phase-1-is-done-when-all-pass-on-each-model) pass.
 2. **DNS filtering + block page** with category lists, per-subnet policy, safe search.
 3. **SNI/Host filtering on the bridge**, DoH/DoT/QUIC control, connection logging.
 4. **Admin web UI + reports.**

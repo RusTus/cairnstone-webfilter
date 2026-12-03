@@ -25,10 +25,26 @@ static IPs in the same subnet and ping. If they reach each other, the box has ha
 - NIC chipsets (Intel igb / e1000e / ixgbe expected).
 - CPU, RAM (max supported), disk (often small and old - plan to replace with an SSD), serial console speed.
 
+## Fail-open acceptance tests (phase 1 is done when all pass on each model)
+
+With the unit in-line between two test machines (or the real switch and firewall), a continuous ping and a
+large download running across it:
+
+1. **Power loss:** pull the power cord. Traffic between WAN and LAN must keep flowing (a short blip while the
+   relay switches is acceptable; note how long).
+2. **Filter dies, box still running:** kill the filter service without rebooting. The health check fails,
+   the watchdog is no longer petted, it times out and switches to bypass. Traffic keeps flowing.
+3. **Box hangs:** freeze the kernel (e.g. `echo c > /proc/sysrq-trigger` on a test unit). The watchdog must
+   switch to bypass.
+4. **Recovery:** power back / service restarted. Once the filter is healthy again it must come back into the
+   path cleanly, with no loop or long outage, and log + alert both the bypass and the return.
+
+Record the switch-over times for each model in the table below.
+
 ## Models
 
-| Model | Units | CPU | RAM | Disk | NICs (chip / driver) | Bypass pair & control | Serial | Notes |
-|-------|-------|-----|-----|------|----------------------|-----------------------|--------|-------|
-| 310   |       |     |     |      |                      |                       |        |       |
-| 410   |       |     |     |      |                      |                       |        |       |
-| 610   |       |     |     |      |                      |                       |        |       |
+| Model | Units | CPU | RAM | Disk | NICs (chip / driver) | Bypass pair & control | Bypass switch time | Serial | Notes |
+|-------|-------|-----|-----|------|----------------------|-----------------------|--------------------|--------|-------|
+| 310   |       |     |     |      |                      |                       |                    |        |       |
+| 410   |       |     |     |      |                      |                       |                    |        |       |
+| 610   |       |     |     |      |                      |                       |                    |        |       |
