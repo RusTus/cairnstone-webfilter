@@ -6,7 +6,8 @@ only - no vendor software, drivers, category data or branding - plus ordinary x8
 ## How to survey a unit
 
 1. Clear the BIOS password if there is one (CMOS jumper or remove the battery for a minute).
-2. Boot a Debian 13 live USB (serial console or VGA + keyboard).
+2. Boot a Debian 13 live USB (serial console or VGA + keyboard). A unit already running this project's Debian install
+   needs no live USB: run the survey there (the hardware facts are the same).
 3. Copy `tools/survey.sh` to the unit (second USB stick, or `wget` from GitHub if it has network) and run
    `sudo bash survey.sh`. It changes nothing on the unit's disks.
 4. Extract the archive, fill in `NOTES.txt` by hand (port labels, which interface is which port, power-off
