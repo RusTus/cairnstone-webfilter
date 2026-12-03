@@ -111,7 +111,7 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
-## 5a. Settings (time, network, web interface, directory)
+## 5a. Settings (time, network, web interface, directory, language)
 
 **Settings** page (administrators change, help desk can look):
 
@@ -139,6 +139,11 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   - **Look up groups** of signed-in people when the domain controller script did not send them (older copies).
   - The Policy page's AD groups field gets **Find a group in the directory**.
   - **Check a person** shows someone's groups and what directory sign-in would give them.
+- **Language**: what people on the network see (the block page, the warning page and the access request form) in
+  English, Español, Français, Deutsch, Nederlands, Português or Italiano, or in each visitor's own browser language
+  (with a fallback). Texts you wrote on the Branding page are shown as written. **Dates and times**: each browser's
+  own formats, or one region's (day/month order) and a 12- or 24-hour clock, for the web interface, the wall
+  screen, the block page and the summary emails. The web interface itself stays in English.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

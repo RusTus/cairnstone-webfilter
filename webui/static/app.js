@@ -82,6 +82,7 @@ async function start() {
   });
   window.addEventListener('hashchange', route);
   loadBrand();
+  await loadFormat();
   try {
     await api('/api/auth/me', { noRedirect: true });
     enter();
@@ -307,10 +308,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'web', 'directory'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'web', 'directory', 'language'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -587,10 +588,82 @@ async function settingsPage(main) {
       } catch (e) { out.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
     });
   }
+  async function drawLang(body) {
+    let L;
+    try { L = await api('/api/settings/language'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const opts = function (list, cur) {
+      return list.map(function (x) { return '<option value="' + esc(x.code) + '"' + (x.code === cur ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('');
+    };
+    const auto = L.people === 'auto';
+    body.innerHTML = '<form id="st-lang"><div class="grid two">' +
+      card('red', 'shieldx', 'What people on the network see', '<div class="card-body form-grid">' +
+        '<p class="muted">The block page, the warning page (Warn mode) and the access request form.</p>' +
+        '<label class="radio-row"><input type="radio" name="mode" value="one"' + (auto ? '' : ' checked') + lock + '> One language for everyone</label>' +
+        '<label class="st-indent">Language<select name="people"' + lock + '>' + opts(L.languages, auto ? 'en' : L.people) + '</select></label>' +
+        '<label class="radio-row"><input type="radio" name="mode" value="auto"' + (auto ? ' checked' : '') + lock + '> Each visitor\u2019s own (their browser\u2019s language)</label>' +
+        '<label class="st-indent">When their language is not in the list<select name="fallback"' + lock + '>' + opts(L.languages, L.fallback) + '</select></label>' +
+        '<span class="hint">Your own texts from <a href="#/branding">Branding</a> are shown as they are, in every language.</span></div>', null, 'language_people') +
+      card('blue', 'clock', 'Dates and times', '<div class="card-body form-grid">' +
+        '<label>Format<select name="region"' + lock + '>' + opts(L.regions, L.region) + '</select></label>' +
+        '<label>Clock<select name="clock"' + lock + '><option value=""' + (L.clock ? '' : ' selected') + '>As the format says</option>' +
+        '<option value="12"' + (L.clock === '12' ? ' selected' : '') + '>12-hour (2:05 PM)</option><option value="24"' +
+        (L.clock === '24' ? ' selected' : '') + '>24-hour (14:05)</option></select></label>' +
+        '<div class="st-sample"><span class="muted">Looks like</span><b id="st-lang-sample"></b></div>' +
+        '<span class="hint">For this web interface, the wall screen, the block page and the emails. The web interface itself stays in English.</span></div>',
+        null, 'language_formats') +
+      '</div>' + saveRow('st-lang-save') + '</form>' +
+      '<div class="grid one">' + card('purple', 'search', 'Preview', '<div class="card-body bd-preview st-lang-prev">' +
+        '<div class="st-prev-bar"><select id="st-prev-lang">' + opts(L.languages, auto ? 'en' : L.people) + '</select>' +
+        '<div class="seg text" id="st-prev-kind"><button type="button" data-k="block" class="on">Block page</button><button type="button" data-k="warn">Warning page</button></div></div>' +
+        '<iframe id="st-lang-frame" title="Preview" sandbox referrerpolicy="no-referrer"></iframe>' +
+        '<p class="hint">With your saved branding (sample site and device). The time on it uses the saved format.</p></div>', null, null) + '</div>';
+    const f = document.getElementById('st-lang');
+    const sample = function () {
+      const d = new Date(2026, 11, 3, 14, 5);
+      const o = { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+      if (f.clock.value) o.hour12 = f.clock.value === '12';
+      document.getElementById('st-lang-sample').textContent = d.toLocaleString(f.region.value || undefined, o) +
+        ' · ' + d.toLocaleDateString(f.region.value || undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    };
+    const sync2 = function () {
+      const a = f.mode.value === 'auto';
+      f.people.disabled = !admin || a; f.fallback.disabled = !admin || !a;
+    };
+    f.querySelectorAll('[name=mode]').forEach(function (r) { r.addEventListener('change', sync2); });
+    f.region.addEventListener('change', sample); f.clock.addEventListener('change', sample);
+    sync2(); sample();
+    let kind = 'block';
+    const frame = function () {
+      document.getElementById('st-lang-frame').src = '/api/settings/language/preview?lang=' + encodeURIComponent(document.getElementById('st-prev-lang').value) + '&kind=' + kind;
+    };
+    document.getElementById('st-prev-lang').addEventListener('change', frame);
+    document.querySelectorAll('#st-prev-kind button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        kind = b.dataset.k;
+        document.querySelectorAll('#st-prev-kind button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        frame();
+      });
+    });
+    f.people.addEventListener('change', function () { document.getElementById('st-prev-lang').value = f.people.value; frame(); });
+    frame();
+    if (admin) f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-lang-save-msg');
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        await api('/api/settings/language', { method: 'PUT', body: { people: f.mode.value === 'auto' ? 'auto' : f.people.value,
+          fallback: f.fallback.value, region: f.region.value, clock: f.clock.value } });
+        FMT.region = f.region.value; FMT.clock = f.clock.value;
+        await drawLang(body);
+        const m2 = document.getElementById('st-lang-save-msg'); m2.className = 'save-msg ok'; m2.textContent = 'Saved.';
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
-    else if (tab === 'directory') await drawDir(body); else await drawTime(body);
+    else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body); else await drawTime(body);
   }
   await draw();
 }
@@ -870,9 +943,9 @@ function hourChart(d) {
   const step = d.bucket_secs;
   const fmt = function (t) {
     const x = new Date(t * 1000);
-    return step >= 86400 ? x.toLocaleDateString([], { month: 'short', day: 'numeric' })
-      : step >= 3600 * 6 ? x.toLocaleDateString([], { weekday: 'short' }) + ' ' + x.toLocaleTimeString([], { hour: 'numeric' })
-      : x.toLocaleTimeString([], { hour: 'numeric' });
+    return step >= 86400 ? x.toLocaleDateString(...LOC({ month: 'short', day: 'numeric' }))
+      : step >= 3600 * 6 ? x.toLocaleDateString(...LOC({ weekday: 'short' })) + ' ' + x.toLocaleTimeString(...LOC({ hour: 'numeric' }))
+      : x.toLocaleTimeString(...LOC({ hour: 'numeric' }));
   };
   const every = Math.max(1, Math.round(d.hours.length / 8));
   const bars = d.hours.map(function (b, i) {
@@ -921,8 +994,8 @@ function aboutHtml(d) {
     row('Description', esc(idf.snmp || ''));
     row('Signed-in user', esc(idf.user || ''));
     row('Addresses', esc(Object.keys(a.ips || {}).join(', ')));
-    row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString() : ''));
-    row('Last seen', esc(a.last ? new Date(a.last * 1000).toLocaleString() + ' (' + ago(a.last).toLowerCase() + ')' : ''));
+    row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString(...LOC()) : ''));
+    row('Last seen', esc(a.last ? new Date(a.last * 1000).toLocaleString(...LOC()) + ' (' + ago(a.last).toLowerCase() + ')' : ''));
     const ANSWER = { dns: 'DNS', netbios: 'NetBIOS', mdns: 'mDNS', upnp: 'UPnP', snmp: 'SNMP', smb: 'SMB' };
     row('Identified', idf.t ? esc(ago(idf.t)) + (idf.found ? ' <span class="muted small">(answered: ' +
       esc(idf.answered.map(function (k) { return ANSWER[k] || k; }).join(', ')) + ')</span>' :
@@ -943,9 +1016,9 @@ function timelineHtml(all, shown) {
   if (!all.length) return '<p class="empty">No activity in this time range.</p>';
   const visits = all.slice(0, shown);
   let day = '', out = '<ol class="timeline">';
-  const t2 = function (t) { return new Date(t * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+  const t2 = function (t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: 'numeric', minute: '2-digit' })); };
   visits.forEach(function (v) {
-    const dd = new Date(v.start * 1000).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    const dd = new Date(v.start * 1000).toLocaleDateString(...LOC({ weekday: 'long', month: 'long', day: 'numeric' }));
     if (dd !== day) { day = dd; out += '<li class="tl-day">' + esc(dd) + '</li>'; }
     const len = v.end - v.start;
     const span = len >= 60 ? t2(v.start) + ' – ' + t2(v.end) : t2(v.start);
@@ -1399,8 +1472,7 @@ async function statusPage(main) {
       esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
       esc(bytes(sys.mem_total)) + '</dd>' + (hw.kind ? '<dt>Hardware</dt><dd>' + esc(hw.short || hw.kind) +
       (hw.revision ? '<div class="sub">Model and revision: ' + esc(hw.revision) + '</div>' : '') + '</dd>' : '') +
-      (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' + esc(new Date(sys.build.installed).toLocaleString([],
-        { dateStyle: 'medium', timeStyle: 'short' })) +
+      (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' + esc(new Date(sys.build.installed).toLocaleString(...LOC({ dateStyle: 'medium', timeStyle: 'short' }))) +
       (sys.build.commit ? ' <span class="muted mono small">' + esc(sys.build.commit.slice(0, 7)) + '</span>' : '') + '</dd>' : '') + '</dl>';
     const lists = listsTable(L, sys);
     const body = document.getElementById('st-body');
@@ -1601,8 +1673,8 @@ async function brandingPage(main) {
 const SEV = { 1: ['High', 'b-bad'], 2: ['Medium', 'b-warn'], 3: ['Low', 'b-plain'] };
 function timeShort(t) {
   const d = new Date(t * 1000);
-  return (Date.now() - d < 86400000 ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') +
-    d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return (Date.now() - d < 86400000 ? '' : d.toLocaleDateString(...LOC({ month: 'short', day: 'numeric' })) + ' ') +
+    d.toLocaleTimeString(...LOC({ hour: 'numeric', minute: '2-digit' }));
 }
 async function idsPage(main) {
   const f = { hours: 24, sev: 0, quiet: false, device: '' };
@@ -1983,7 +2055,7 @@ async function certCard(wrap, tab) {
   tab = tab || (cur.kind === 'builtin' ? 'letsencrypt' : cur.kind);
   const kind = CERT_KINDS[cur.kind] || CERT_KINDS.builtin;
   const days = cur.not_after ? Math.floor((cur.not_after * 1000 - Date.now()) / 86400000) : null;
-  const exp = days === null ? '-' : esc(new Date(cur.not_after * 1000).toLocaleDateString()) + ' <span class="badge ' +
+  const exp = days === null ? '-' : esc(new Date(cur.not_after * 1000).toLocaleDateString(...LOC())) + ' <span class="badge ' +
     (days < 14 ? 'b-bad' : days < 30 ? 'b-warn' : 'b-plain') + '">' + esc(days < 0 ? 'expired' : days === 0 ? 'today' : 'in ' + days + (days === 1 ? ' day' : ' days')) + '</span>';
   const issuer = (cur.issuer || '').match(/CN=([^,]+)/);
   const now = '<dl class="kv"><dt>In use</dt><dd><span class="badge ' + kind[1] + '">' + esc(kind[0]) + '</span></dd>' +
@@ -2388,7 +2460,7 @@ async function reportsPage(main) {
       '<p class="hint">Activity is kept for <select id="r-keep" class="inline-select">' + [30, 90, 180, 365, 730, 1095]
         .map(function (d) { return '<option value="' + d + '"' + (d === r.keep_days ? ' selected' : '') + '>' +
           (d % 365 === 0 ? d / 365 + (d === 365 ? ' year' : ' years') : d + ' days') + '</option>'; }).join('') +
-      '</select>, summed per hour' + (r.first ? ', since ' + esc(new Date(r.first * 1000).toLocaleDateString()) : '') +
+      '</select>, summed per hour' + (r.first ? ', since ' + esc(new Date(r.first * 1000).toLocaleDateString(...LOC())) : '') +
       '. New activity shows within a minute.</p>';
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('#r-range [data-days]').forEach(function (b) {
@@ -2699,8 +2771,8 @@ async function summaryCard(root) {
     const last = s.last || {};
     const state = !s.enabled ? '<span class="badge b-plain">Off</span>' : last.time && !last.ok
       ? '<span class="badge b-bad" title="' + esc(last.error || '') + '">Last send failed</span>'
-      : '<span class="badge b-ok">Next: ' + esc(new Date(s.next * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short',
-        hour: '2-digit', minute: '2-digit' })) + '</span>';
+      : '<span class="badge b-ok">Next: ' + esc(new Date(s.next * 1000).toLocaleString(...LOC({ weekday: 'short', day: 'numeric', month: 'short',
+        hour: '2-digit', minute: '2-digit' }))) + '</span>';
     root.innerHTML = card('teal', 'chart', 'Summary report by email', '<div class="card-body form-grid">' +
       '<p>A short digest of what the filter did: lookups and blocks compared with the period before, the most blocked ' +
       'categories, sites and devices, failed sign-ins, waiting access requests and anything not running.</p>' +

@@ -5,13 +5,14 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, directory, explain, history, settings, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall, webconf
+from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, directory, explain, history, language, settings, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
 app = FastAPI(title="Web filter", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
 app.include_router(directory.router)
+app.include_router(language.router)
 app.include_router(activity.router)
 app.include_router(status.router)
 app.include_router(policy.router)
@@ -53,7 +54,7 @@ async def security_headers(request, call_next):
     h = response.headers
     h["X-Content-Type-Options"] = "nosniff"
     h["Referrer-Policy"] = "no-referrer"
-    if h.get("X-WSA-Preview") and request.url.path == "/api/branding/preview":
+    if h.get("X-WSA-Preview") and request.url.path in ("/api/branding/preview", "/api/settings/language/preview"):
         # the block page preview: shown in a frame on the Branding page, with its own inline styles; no scripts,
         # no forms, nothing loaded from elsewhere
         del h["X-WSA-Preview"]

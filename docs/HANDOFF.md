@@ -304,7 +304,7 @@ Devices page, Unnamed: a help icon and the likely reason under it (devices.unnam
 equipment, known only by address, Identify off). Named devices on the box's own ports get a "This box" badge.
 Tests: webui/tests/test_unnamed.py.
 
-## Settings page (Time, Network, Web interface, Directory)
+## Settings page (Time, Network, Web interface, Directory, Language)
 
 tools/wsa-system (root helper, /usr/local/sbin): time (timedatectl set-timezone; NTP servers in
 /etc/systemd/timesyncd.conf.d/wsa.conf, removed for the standard servers; restarts systemd-timesyncd, which
@@ -337,4 +337,11 @@ directory users from successful sign-ins in the admin log. users.report: logons 
 directory in a background thread when lookup_groups is on (groups_from: "directory"; cache 1 h). API: GET/PUT
 /api/directory, POST /test (form values, not saved), GET /groups?q (Policy finder), POST /lookup. Tests:
 webui/tests/test_directory.py with WSA_LDAP_MOCK=webui/tests/ldap_mock.json (ldap3 MOCK_SYNC; no TLS there).
-Next tabs (owner's list): language; then proxy mode.
+Language tab: webui/wsaweb/language.py, /etc/wsa/language.json {people: code|auto, fallback, region, clock} (0644:
+the block page reads it). Block page texts per language in blockpage/texts.json (installed as
+/usr/local/lib/wsa/blockpage-texts.json); blockpage.pick_language() reads Accept-Language for "auto"; Branding's own
+texts win when they differ from the English defaults. GET /api/format (no sign-in; wall screen too) gives region and
+clock; common.js LOC() feeds every toLocale*String call. Emails: language.day()/clock() (summary period).
+Preview: GET /api/settings/language/preview (framed like the Branding preview: sandbox, no scripts).
+Tests: blockpage/test_blockpage.py (languages), webui/tests/test_language.py.
+Next (owner's list): proxy mode.

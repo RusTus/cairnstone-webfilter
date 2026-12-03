@@ -477,6 +477,26 @@ const HELP = {
     short: 'Their groups, and what directory sign-in gives them',
     body: ['Uses the saved settings. Handy before turning sign-in on, and to see why a policy group by AD group does or does not apply.'],
   },
+  language_people: {
+    title: 'What people on the network see',
+    short: 'The language of the block page, the warning page and the request form',
+    body: [
+      'Built in: English, Español, Français, Deutsch, Nederlands, Português and Italiano. "Each visitor\'s own" follows ' +
+      'the language set in each person\'s browser, so a mixed school or office gets the right one for everyone.',
+      'Texts you wrote yourself on the Branding page are shown as written, whatever the language: to use the translated ' +
+      'standard texts, leave those boxes empty there. Categories, buttons and messages are always translated.',
+      'The translations are short and plain; tell us if one reads oddly in your language.',
+    ],
+  },
+  language_formats: {
+    title: 'Dates and times',
+    short: 'Day and month order, and a 12- or 24-hour clock',
+    body: [
+      '"Each browser\'s own" shows dates the way each computer is set up. Choosing a format makes every screen agree: ' +
+      'this web interface, the wall screen, the time on the block page and the dates in the summary emails.',
+      'The web interface itself is in English.',
+    ],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',

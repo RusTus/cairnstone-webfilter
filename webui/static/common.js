@@ -65,7 +65,20 @@ function esc(s) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
   });
 }
-function num(n) { return Number(n || 0).toLocaleString(); }
+// Date, time and number formats (Settings, Language): a region (en-GB...) and a clock (12 or 24), or the browser's own.
+const FMT = { region: '', clock: '' };
+function LOC(opts) {
+  const o = Object.assign({}, opts || {});
+  if (FMT.clock && o.hour12 === undefined) o.hour12 = FMT.clock === '12';
+  return [FMT.region || undefined, o];
+}
+async function loadFormat() {
+  try {
+    const r = await fetch('/api/format', { credentials: 'same-origin' });
+    if (r.ok) Object.assign(FMT, await r.json());
+  } catch (e) { /* the browser's own formats */ }
+}
+function num(n) { return Number(n || 0).toLocaleString(...LOC()); }
 function bytes(n) {
   n = Number(n || 0);
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -76,9 +89,9 @@ function bytes(n) {
 function when(t) {
   const d = new Date(t * 1000);
   const ago = Math.max(0, Date.now() / 1000 - t);
-  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const hm = d.toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit', second: '2-digit' }));
   if (ago < 86400) return hm;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + hm;
+  return d.toLocaleDateString(...LOC({ month: 'short', day: 'numeric' })) + ' ' + hm;
 }
 function duration(s) {
   s = Number(s || 0);

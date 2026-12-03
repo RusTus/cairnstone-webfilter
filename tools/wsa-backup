@@ -34,7 +34,7 @@ KEEP_AUTO = 14
 KEEP_SNAP = 3
 MAX_SIZE = 50 << 20
 SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
-            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/web.pem", "/etc/wsa/acme",
+            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/web.pem", "/etc/wsa/acme",
             "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
             "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json"]
 SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
@@ -137,7 +137,8 @@ def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
         raise ValueError("too big for a settings backup")
     with open(path, "rb") as f:
         data = f.read()
-    if data[:8] == b"Salted__":
+    encrypted = data[:8] == b"Salted__"
+    if encrypted:
         if not passphrase:
             raise ValueError("this backup is encrypted: give its passphrase")
         data = _openssl(["-d"], data, passphrase)
@@ -145,7 +146,8 @@ def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
         tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
         members = tar.getmembers()
     except (tarfile.TarError, OSError, EOFError):
-        raise ValueError("not a backup made by this box")
+        # (a wrong passphrase now and then decrypts to rubbish instead of failing: say so too)
+        raise ValueError("wrong passphrase, or not a backup made by this box" if encrypted else "not a backup made by this box")
     names = {m.name: m for m in members}
     if "manifest.json" not in names:
         raise ValueError("not a backup made by this box (no manifest)")

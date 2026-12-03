@@ -36,6 +36,7 @@ install -m 755 "$SRC/wsa-guard" /usr/local/sbin/wsa-guard
 install -m 755 "$SRC/wsa-dns" /usr/local/sbin/wsa-dns
 install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
 install -m 644 "$SRC/blockpage/blockpage.py" /usr/local/lib/wsa/blockpage.py
+install -m 644 "$SRC/blockpage/texts.json" /usr/local/lib/wsa/blockpage-texts.json
 install -m 644 "$SRC/systemd/wsa-dns.service" /etc/systemd/system/wsa-dns.service
 install -m 644 "$SRC/systemd/wsa-blockpage.service" /etc/systemd/system/wsa-blockpage.service
 rm -rf /usr/local/lib/wsa/web

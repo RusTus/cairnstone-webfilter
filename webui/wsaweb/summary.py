@@ -117,8 +117,8 @@ def build(d: dict, until: float) -> tuple[str, str]:
     t = r["totals"]
     host = socket.gethostname()
     label = "Weekly" if d["every"] == "weekly" else "Daily"
-    period = (time.strftime("%a %d %b", time.localtime(since)) + " to " +
-              time.strftime("%a %d %b %Y, %H:%M", time.localtime(until)))
+    from . import language  # Settings, Language: day and month order, 12- or 24-hour clock
+    period = language.day(since) + " to " + language.day(until, year=True) + ", " + language.clock(until)
     lines = [f"{label} summary for the web filter on {host}", period, ""]
     lines += [f"Lookups:          {_num(t['lookups'])}{_change(t['lookups'], prev['lookups'])}",
               f"Blocked:          {_num(t['blocks'])}{_change(t['blocks'], prev['blocks'])}",

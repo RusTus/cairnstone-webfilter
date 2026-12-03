@@ -42,25 +42,98 @@ REQUESTS_CONF = os.environ.get("WSA_REQUESTS_CONF", "/etc/wsa/requests.json")
 NO_REQUEST = {"malware", "phishing", "cryptojacking", "threats"}
 BRANDING = os.environ.get("WSA_BRANDING", "/etc/wsa/branding.json")
 LOGO = os.environ.get("WSA_BRANDING_LOGO", "/etc/wsa/branding-logo")
+LANGUAGE = os.environ.get("WSA_LANGUAGE", "/etc/wsa/language.json")  # Settings, Language (written by the web UI)
+_here = os.path.dirname(os.path.abspath(__file__))
+TEXTS = os.environ.get("WSA_BLOCKPAGE_TEXTS") or next(
+    (p for p in (os.path.join(_here, "blockpage-texts.json"), os.path.join(_here, "texts.json")) if os.path.exists(p)),
+    os.path.join(_here, "blockpage-texts.json"))
 MAX_REQUESTS = 5
 _asked: dict = {}  # device -> [(time, site)]
 _asked_lock = threading.Lock()
 # signs the Continue button, so only a warning page this box showed can open a site (not a link from elsewhere)
 SECRET = os.urandom(32)
 
-LABELS = {
-    "adult": "Adult content",
-    "gambling": "Gambling",
-    "malware": "Malware",
-    "phishing": "Phishing",
-    "threats": "Security threat",
-    "dating": "Dating",
-    "games": "Games",
-    "social_networks": "Social networks",
-    "warez": "Piracy",
-    "ads": "Advertising",
-    "deny-list": "Blocked by your administrator",
-}
+# ---- languages (texts.json; Settings, Language picks one or follows the visitor's browser) ----
+def _load_texts() -> dict:
+    try:
+        with open(TEXTS, encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if not k.startswith("_") and isinstance(v, dict)}
+    except (OSError, ValueError):
+        return {}
+
+
+TEXT = _load_texts()
+EN = TEXT.get("en", {})
+LABELS = dict(EN.get("cats", {}))  # (English names, for anything that still wants them)
+_lang: dict = {"key": None, "data": {}}
+
+
+def language() -> dict:
+    """{people: en|es|...|auto, fallback, region, clock}: re-read only after a change."""
+    key = _mtime(LANGUAGE)
+    with _brand_lock:
+        if key != _lang["key"]:
+            d = {"people": "en", "fallback": "en", "region": "", "clock": ""}
+            try:
+                with open(LANGUAGE) as f:
+                    got = json.load(f)
+                if isinstance(got, dict):
+                    d.update({k: str(got[k]) for k in d if isinstance(got.get(k), str)})
+            except (OSError, ValueError):
+                pass
+            _lang.update(key=key, data=d)
+        return dict(_lang["data"])
+
+
+def pick_language(accept: str = "") -> str:
+    """The language for one visitor: the setting, or (auto) the first of their browser's languages we have."""
+    d = language()
+    if d["people"] != "auto":
+        return d["people"] if d["people"] in TEXT else "en"
+    prefs = []
+    for i, part in enumerate((accept or "")[:500].split(",")):
+        bits = part.strip().split(";")
+        q = 1.0
+        for x in bits[1:]:
+            if x.strip().startswith("q="):
+                try:
+                    q = float(x.strip()[2:])
+                except ValueError:
+                    q = 0
+        code = bits[0].strip().lower().split("-")[0]
+        if code and q > 0:
+            prefs.append((-q, i, code))
+    for _, _, code in sorted(prefs):
+        if code in TEXT:
+            return code
+    return d["fallback"] if d["fallback"] in TEXT else "en"
+
+
+def T(lang: str) -> dict:
+    t = dict(EN)
+    t.update(TEXT.get(lang, {}))
+    t["cats"] = {**EN.get("cats", {}), **TEXT.get(lang, {}).get("cats", {})}
+    return t
+
+
+def label_of(cat: str | None, t: dict) -> str:
+    return t["cats"].get(cat or "", (cat or "").replace("_", " ").capitalize() or t["filtered"])
+
+
+def when_text() -> str:
+    """The time on the block page, in the box's date and clock format (Settings, Language)."""
+    d = language()
+    h12 = d["clock"] == "12" or (d["clock"] != "24" and d["region"] in ("en-US", "en-CA", "en-AU", "en-NZ", "en-IN", "en-PH"))
+    date = {"en-US": "%m/%d/%Y", "en-GB": "%d/%m/%Y", "en-IE": "%d/%m/%Y", "en-AU": "%d/%m/%Y", "en-NZ": "%d/%m/%Y",
+            "en-ZA": "%Y/%m/%d", "en-IN": "%d/%m/%Y", "en-CA": "%Y-%m-%d"}.get(d["region"], "%Y-%m-%d")
+    return time.strftime(date + (" %I:%M %p" if h12 else " %H:%M"))
+
+
+def texts(b: dict, t: dict) -> dict:
+    """The block and warning texts: Branding's own when set, else this language's."""
+    return {k: (b[k] if b.get(k) and b[k] != DEFAULTS[k] else t[k]) for k in ("block_title", "block_text", "warn_title", "warn_text")}
+
 
 
 # ---- branding ----
@@ -241,60 +314,63 @@ def requests_on() -> bool:
         return True
 
 
-def request_form(site: str, client_ip: str, info: dict) -> str:
+def request_form(site: str, client_ip: str, info: dict, t: dict | None = None) -> str:
     if not requests_on() or info.get("category") in NO_REQUEST or is_ip(site) or site == "this site":
         return ""
+    tx = t or T("en")
     t = int(time.time())
     e = html.escape
     return f"""<form class="ask" method="post" action="/__request">
 <input type="hidden" name="site" value="{e(site)}"><input type="hidden" name="t" value="{t}">
 <input type="hidden" name="mac" value="{sign(client_ip, "request|" + site, t)}">
-<label>Your name<input name="who" maxlength="80" autocomplete="name"></label>
-<label>Why do you need it?<textarea name="why" maxlength="500" rows="3" required></textarea></label>
-<button type="submit">Ask for access</button></form>"""
+<label>{e(tx["your_name"])}<input name="who" maxlength="80" autocomplete="name"></label>
+<label>{e(tx["why_need"])}<textarea name="why" maxlength="500" rows="3" required></textarea></label>
+<button type="submit">{e(tx["ask_button"])}</button></form>"""
 
 
-def values(site: str, client_ip: str, info: dict, label: str, b: dict) -> dict:
+def values(site: str, client_ip: str, info: dict, label: str, b: dict, t: dict | None = None) -> dict:
+    t = t or T("en")
     return {"site": site, "category": label, "policy": info.get("group") or "-", "device": client_ip,
-            "organisation": b["name"] or "this organisation", "contact": b["contact"] or "your administrator"}
+            "organisation": b["name"] or t["this_org"], "contact": b["contact"] or t["your_admin"]}
 
 
 def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__logo", form: bool = True,
-         b: dict | None = None) -> str:
-    cat = info.get("category")
-    label = LABELS.get(cat, (cat or "").replace("_", " ").capitalize() or "Filtered")
-    when = time.strftime("%Y-%m-%d %H:%M")
+         b: dict | None = None, lang: str = "") -> str:
+    lang = lang or pick_language()
+    t = T(lang)
+    label = label_of(info.get("category"), t)
     e = html.escape
     b = b or brand()
-    v = values(site, client_ip, info, label, b)
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    x = texts(b, t)
+    v = values(site, client_ip, info, label, b, t)
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Site blocked</title><style>{css(theme)}</style></head><body>
+<title>{e(t["page_blocked"])}</title><style>{css(theme)}</style></head><body>
 <main class="card">{org_bar(b, logo_url)}<div class="head"><div class="icon">{SHIELD}</div><div>
-<h1>{e(fill_line(b["block_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
+<h1>{e(fill_line(x["block_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
-<dt>Category</dt><dd><span class="cat">{e(label)}</span></dd>
-<dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
-<dt>Your device</dt><dd>{e(client_ip)}</dd>
-<dt>Time</dt><dd>{e(when)}</dd>
-</dl><div class="text">{fill(b["block_text"], v)}</div>{ask_text(site, client_ip, info, b, form)}</div></main></body></html>"""
+<dt>{e(t["category"])}</dt><dd><span class="cat">{e(label)}</span></dd>
+<dt>{e(t["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
+<dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
+<dt>{e(t["time"])}</dt><dd>{e(when_text())}</dd>
+</dl><div class="text">{fill(x["block_text"], v)}</div>{ask_text(site, client_ip, info, b, form, t)}</div></main></body></html>"""
 
 
 def fill_line(template: str, v: dict) -> str:
     return " ".join(re.sub(r"\{(\w+)\}", lambda m: str(v.get(m.group(1), m.group(0))), template).split())
 
 
-def ask_text(site: str, client_ip: str, info: dict, b: dict, form: bool = True) -> str:
-    f = request_form(site, client_ip, info) if form else ""
+def ask_text(site: str, client_ip: str, info: dict, b: dict, form: bool = True, t: dict | None = None) -> str:
+    t = t or T("en")
+    f = request_form(site, client_ip, info, t) if form else ""
     if f:
-        return "<p>If you need this site for your work, ask for access:</p>" + f
-    return (f"<p>If you need this site for your work, contact {html.escape(b['contact'] or 'your administrator')} "
-            "and mention the details above.</p>")
+        return f"<p>{html.escape(t['ask_intro'])}</p>" + f
+    return f"<p>{html.escape(fill_line(t['ask_contact'], {'contact': b['contact'] or t['your_admin']}))}</p>"
 
 
-def message_page(title: str, site: str, text: str, theme: str, ok: bool) -> str:
+def message_page(title: str, site: str, text: str, theme: str, ok: bool, lang: str = "en") -> str:
     e = html.escape
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(title)}</title><style>{css(theme)}</style></head><body>
 <main class="card{' info' if ok else ''}">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK if ok else SHIELD}</div><div>
@@ -310,64 +386,61 @@ WARN_ICON = (
 
 
 def warn_page(site: str, path: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__logo",
-              b: dict | None = None) -> str:
+              b: dict | None = None, lang: str = "") -> str:
     """Warn mode: the site is not for work, but people may continue (and that is logged)."""
-    cat = info.get("category")
-    label = LABELS.get(cat, (cat or "").replace("_", " ").capitalize() or "Filtered")
+    lang = lang or pick_language()
+    tx = T(lang)
+    label = label_of(info.get("category"), tx)
     minutes = int(info.get("minutes") or 60)
     t = int(time.time())
     e = html.escape
     b = b or brand()
-    v = values(site, client_ip, info, label, b)
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    x = texts(b, tx)
+    v = values(site, client_ip, info, label, b, tx)
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Are you sure?</title><style>{css(theme)}</style></head><body>
+<title>{e(tx["page_sure"])}</title><style>{css(theme)}</style></head><body>
 <main class="card warn">{org_bar(b, logo_url)}<div class="head"><div class="icon">{WARN_ICON}</div><div>
-<h1>{e(fill_line(b["warn_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
+<h1>{e(fill_line(x["warn_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
-<dt>Category</dt><dd><span class="cat">{e(label)}</span></dd>
-<dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
-<dt>Your device</dt><dd>{e(client_ip)}</dd>
-</dl>{fill(b["warn_text"], v)}
+<dt>{e(tx["category"])}</dt><dd><span class="cat">{e(label)}</span></dd>
+<dt>{e(tx["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
+<dt>{e(tx["device"])}</dt><dd>{e(client_ip)}</dd>
+</dl>{fill(x["warn_text"], v)}
 <form method="post" action="/__continue"><input type="hidden" name="site" value="{e(site)}">
 <input type="hidden" name="path" value="{e(path)}"><input type="hidden" name="t" value="{t}">
 <input type="hidden" name="mac" value="{sign(client_ip, site, t)}">
-<button type="submit">Continue to the site</button>
-<span class="note">Opens it on this device for {minutes} minutes.</span></form></div></main></body></html>"""
+<button type="submit">{e(tx["continue"])}</button>
+<span class="note">{e(fill_line(tx["opens_for"], {"minutes": minutes}))}</span></form></div></main></body></html>"""
 
 
-def going_page(site: str, url: str, theme: str) -> str:
+def going_page(site: str, url: str, theme: str, lang: str = "en") -> str:
     e = html.escape
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    t = T(lang)
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <meta http-equiv="refresh" content="6;url={e(url)}">
-<title>Opening {e(site)}</title><style>{css(theme)}</style></head><body>
+<title>{e(fill_line(t["opening_title"], {"site": site}))}</title><style>{css(theme)}</style></head><body>
 <main class="card info"><div class="head"><div class="icon">{SHIELD_OK}</div><div>
-<h1>Opening the site</h1><div class="site">{e(site)}</div></div></div>
-<div class="body"><p>Your visit is recorded. The site opens in a few seconds (it takes a moment for this
-device to forget the warning). If this page comes back, wait a minute and <a href="{e(url)}">try again</a>.</p>
+<h1>{e(t["opening"])}</h1><div class="site">{e(site)}</div></div></div>
+<div class="body"><p>{e(t["opening_text"])} <a href="{e(url)}">{e(t["try_again"])}</a>.</p>
 </div></main></body></html>"""
 
 
-def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool) -> str:
+def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool, lang: str = "en") -> str:
     """Not blocked: either someone opened the filter's own address, or the name is no longer blocked
     (the browser or device still had the old DNS answer cached)."""
     e = html.escape
-    if own:
-        title, text = "Web filter", ("This is the web filter for this network. The management interface is "
-                                     "not available here yet.")
-    else:
-        title, text = "This site is not blocked", ("It may have been blocked a moment ago. Close the tab and "
-                                                   "open the site again; if this page comes back, restart "
-                                                   "the browser.")
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    t = T(lang)
+    title, text = (t["filter"], t["filter_text"]) if own else (t["not_blocked"], t["not_blocked_text"])
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(title)}</title><style>{css(theme)}</style></head><body>
 <main class="card info">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK}</div><div>
 <h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
-<dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
-<dt>Your device</dt><dd>{e(client_ip)}</dd>
+<dt>{e(t["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
+<dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
 </dl><p>{e(text)}</p></div></main></body></html>"""
 
 
@@ -396,6 +469,7 @@ class Handler(BaseHTTPRequestHandler):
         elif "theme=dark" in self.path:
             theme = "dark"
         info = why(client, site)
+        lang = self.lang()
         own = is_ip(site) or site == "this site"
         path = self.path if self.path.startswith("/") and len(self.path) <= 1024 else "/"
         if self.command == "POST" and self.path == "/__continue":
@@ -404,11 +478,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.do_request(client, theme)
         # no answer from the filter: a name that led here was blocked, so say so
         if info.get("warn"):
-            status, text = 403, warn_page(site, path, client, info, theme)
+            status, text = 403, warn_page(site, path, client, info, theme, lang=lang)
         elif info.get("blocked") or (not info and not own):
-            status, text = 403, page(site, client, info, theme)
+            status, text = 403, page(site, client, info, theme, lang=lang)
         else:
-            status, text = 200, info_page(site, client, info, theme, own)
+            status, text = 200, info_page(site, client, info, theme, own, lang)
         body = text.encode()
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -451,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
             status = 403
         else:
             scheme = "https" if getattr(self.server, "tls", False) else "http"
-            body = going_page(site, f"{scheme}://{site}{path}", theme).encode()
+            body = going_page(site, f"{scheme}://{site}{path}", theme, self.lang()).encode()
             status = 200
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -478,6 +552,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_request(self, client: str, theme: str):
+        lang = self.lang()
+        t = T(lang)
+        msg = lambda title, text, ok=False: message_page(t[title], site or t["this_site"], t[text], theme, ok, lang)  # noqa: E731
         f = self._form()
         site = f.get("site", "").strip().lower()[:253]
         who = " ".join(f.get("who", "").split())[:80]
@@ -485,19 +562,16 @@ class Handler(BaseHTTPRequestHandler):
         info = why(client, site) if site else {}
         token = token_ok(client, "request|" + site, f.get("t", ""), f.get("mac", ""))
         if not token or not site or is_ip(site) or not requests_on() or info.get("category") in NO_REQUEST:
-            return self._html(403, message_page("Request not sent", site or "this site",
-                                                "This page has expired. Open the site again to ask.", theme, False))
+            return self._html(403, msg("not_sent", "expired"))
         if not reason:
-            return self._html(400, message_page("Request not sent", site, "Say why you need the site.", theme, False))
+            return self._html(400, msg("not_sent", "say_why"))
         now = time.time()
         with _asked_lock:
             mine = [x for x in _asked.get(client, []) if x[0] > now - 3600]
             if any(x[1] == site for x in mine):
-                return self._html(200, message_page("Already asked", site, "Your request for this site is with "
-                                                    "your administrator.", theme, True))
+                return self._html(200, msg("already", "already_text", True))
             if len(mine) >= MAX_REQUESTS:
-                return self._html(429, message_page("Request not sent", site, "Too many requests from this device. "
-                                                    "Try again later.", theme, False))
+                return self._html(429, msg("not_sent", "too_many"))
             mine.append((now, site))
             _asked[client] = mine
         rec = {"t": int(now), "client": client, "site": site, "category": info.get("category"),
@@ -511,10 +585,11 @@ class Handler(BaseHTTPRequestHandler):
             os.replace(tmp, os.path.join(REQUESTS_DIR, name))
         except OSError as e:
             print(f"blockpage: cannot save a request: {e}", file=sys.stderr)
-            return self._html(500, message_page("Request not sent", site, "Something went wrong on the filter. "
-                                                "Contact your administrator.", theme, False))
-        return self._html(200, message_page("Request sent", site, "Your administrator will look at it. If it is "
-                                            "allowed, the site opens within a minute or two.", theme, True))
+            return self._html(500, msg("not_sent", "went_wrong"))
+        return self._html(200, msg("sent", "sent_text", True))
+
+    def lang(self) -> str:
+        return pick_language(self.headers.get("Accept-Language", ""))
 
     def log_message(self, *args):
         pass

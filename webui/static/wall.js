@@ -113,13 +113,13 @@ function chart(s) {
   const max = Math.max.apply(null, s.hours.map(function (h) { return h[0]; }).concat([1]));
   const bars = s.hours.map(function (h, i) {
     const t = new Date((s.hours_start + i * 3600) * 1000);
-    const label = t.toLocaleTimeString([], { hour: 'numeric' });
+    const label = t.toLocaleTimeString(...LOC({ hour: 'numeric' }));
     return '<div class="wbar" title="' + esc(label + ': ' + num(h[0]) + ' lookups, ' + num(h[1]) + ' blocked') + '">' +
       '<div class="wfill" data-h="' + (100 * h[0] / max).toFixed(1) + '"><div class="wblock" data-h="' +
       (h[0] ? Math.min(100, 100 * h[1] / h[0]) : 0).toFixed(1) + '"></div></div></div>';
   }).join('');
   const ticks = [0, 6, 12, 18, 24].map(function (i) {
-    return '<span>' + esc(new Date((s.hours_start + i * 3600) * 1000).toLocaleTimeString([], { hour: 'numeric' })) + '</span>';
+    return '<span>' + esc(new Date((s.hours_start + i * 3600) * 1000).toLocaleTimeString(...LOC({ hour: 'numeric' }))) + '</span>';
   }).join('');
   return '<div class="legend"><span><i class="key ok"></i>Lookups</span><span><i class="key bad"></i>Blocked</span></div>' +
     '<div class="wchart">' + bars + '</div><div class="wticks">' + ticks + '</div>';
@@ -137,7 +137,7 @@ function catBars(cats) {
 function recentHtml(f) {
   if (!f.stats.recent.length) return '<p class="empty">Nothing blocked yet.</p>';
   return '<ul class="recent">' + f.stats.recent.slice(0, 7).map(function (r) {
-    return '<li><span class="r-time">' + esc(new Date(r.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) +
+    return '<li><span class="r-time">' + esc(new Date(r.t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' }))) +
       '</span><span class="r-main"><span class="r-site">' + esc(r.site) + '</span><span class="r-dev">' +
       esc(f.names[r.device] || r.device) + ' · ' + esc(catName(r.category)) + '</span></span></li>';
   }).join('') + '</ul>';
@@ -175,7 +175,7 @@ function setUpdated(ok) {
   const u = document.getElementById('updated');
   u.classList.toggle('bad', !ok);
   document.getElementById('updated-text').textContent = ok ? 'Live' :
-    lastOk ? 'Connection lost · showing ' + new Date(lastOk).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Cannot reach the box';
+    lastOk ? 'Connection lost · showing ' + new Date(lastOk).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })) : 'Cannot reach the box';
 }
 
 async function load() {
@@ -205,8 +205,8 @@ async function load() {
 
 function tick() {
   const d = new Date();
-  document.getElementById('clock').innerHTML = '<b>' + esc(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) +
-    '</b><span>' + esc(d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })) + '</span>';
+  document.getElementById('clock').innerHTML = '<b>' + esc(d.toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' }))) +
+    '</b><span>' + esc(d.toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }))) + '</span>';
 }
 
 // Big screens (a 4K TV): scale the whole page so it looks like the 1920x1080 layout, just sharper.
@@ -242,9 +242,7 @@ function setup() {
     else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
   });
   window.addEventListener('hashchange', function () { fitScreen(); load(); });
-  tick();
-  setInterval(tick, 1000);
-  load();
+  loadFormat().then(function () { tick(); setInterval(tick, 1000); load(); });
   setInterval(function () {
     // a kiosk runs for weeks: reload now and then to pick up a newer version of this page
     if (Date.now() - started > 6 * 3600 * 1000 && lastOk && Date.now() - lastOk < REFRESH * 2) location.reload();

@@ -17,6 +17,7 @@ os.environ["WSA_REQUESTS_DIR"] = os.path.join(tmp, "requests")
 os.environ["WSA_REQUESTS_CONF"] = os.path.join(tmp, "requests.json")
 os.environ["WSA_BRANDING"] = os.path.join(tmp, "branding.json")
 os.environ["WSA_BRANDING_LOGO"] = os.path.join(tmp, "logo")
+os.environ["WSA_LANGUAGE"] = os.path.join(tmp, "language.json")
 os.makedirs(os.environ["WSA_REQUESTS_DIR"])
 sys.path.insert(0, os.path.dirname(__file__))
 import blockpage as bp  # noqa: E402
@@ -63,9 +64,11 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 port = srv.server_address[1]
 
 
-def req(method, host, path="/", body=None):
+def req(method, host, path="/", body=None, lang=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     h = {"Host": host}
+    if lang:
+        h["Accept-Language"] = lang
     if body is not None:
         body = urllib.parse.urlencode(body)
         h["Content-Type"] = "application/x-www-form-urlencoded"
@@ -155,5 +158,42 @@ with open(os.environ["WSA_BRANDING_LOGO"], "wb") as f:
     f.write(b"<svg onload=alert(1)>")
 check("not a picture: not shown or served", "/__logo" not in req("GET", "evil.example")[1]
       and req("GET", "evil.example", "/__logo")[0] == 404)
+
+# languages (Settings, Language)
+os.unlink(os.environ["WSA_BRANDING"])
+os.unlink(os.environ["WSA_BRANDING_LOGO"])
+
+
+def lang_conf(**d):
+    with open(os.environ["WSA_LANGUAGE"], "w") as f:
+        json.dump(d, f)
+    os.utime(os.environ["WSA_LANGUAGE"], ns=(1, os.stat(os.environ["WSA_LANGUAGE"]).st_mtime_ns + 10 ** 9))
+
+
+st, text = req("GET", "evil.example", lang="de-DE,de;q=0.9")
+check("standard: English whatever the browser says", "This site is blocked" in text and 'lang="en"' in text)
+lang_conf(people="auto", fallback="en")
+st, text = req("GET", "evil.example", lang="de-DE,de;q=0.9,en;q=0.5")
+check("auto: the browser's language", "Diese Website ist gesperrt" in text and "Schadsoftware" in text and 'lang="de"' in text
+      and "Ihren Administrator" in text, text[:600])
+st, text = req("GET", "evil.example", lang="ja,fr;q=0.8,de;q=0.5")
+check("auto: the first one we have", "Ce site est bloqué" in text)
+check("auto: none we have, the fallback", "This site is blocked" in req("GET", "evil.example", lang="ja")[1])
+check("auto: no header, the fallback", "This site is blocked" in req("GET", "evil.example")[1])
+st, text = req("GET", "es.casino.example", lang="es")
+check("warning page translated", "Continuar al sitio" in text and "60 minutos" in text and "Juegos de azar" in text, text[:600])
+st, text = req("POST", "games.example", "/__request", {"site": "games.example", "t": "1", "mac": "x"}, lang="nl")
+check("request answers translated", "Aanvraag niet verstuurd" in text and "verlopen" in text, text[:400])
+lang_conf(people="it", fallback="en")
+check("one language for everyone", "Questo sito è bloccato" in req("GET", "evil.example", lang="de")[1])
+with open(os.environ["WSA_BRANDING"], "w") as f:
+    json.dump({"block_title": "Nicht hier: {site}"}, f)
+st, text = req("GET", "evil.example")
+check("Branding's own text wins, the rest translated", "Nicht hier: evil.example" in text and "Questa rete filtra" in text)
+lang_conf(people="en", region="en-US", clock="")
+check("time as in the region (12-hour)", re.search(r"\d\d/\d\d/\d{4} \d\d:\d\d [AP]M", req("GET", "evil.example")[1]))
+lang_conf(people="en", region="en-GB", clock="")
+check("time as in the region (24-hour, day first)", re.search(r"<dd>\d\d/\d\d/\d{4} \d\d:\d\d</dd>", req("GET", "evil.example")[1]))
+check("every language has every text", all(set(bp.TEXT[x]) == set(bp.EN) and set(bp.TEXT[x]["cats"]) == set(bp.EN["cats"]) for x in bp.TEXT))
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
