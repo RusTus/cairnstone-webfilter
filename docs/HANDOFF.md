@@ -134,7 +134,9 @@ token change and past the 7 days is sent the new document with the old token it 
 every member, only ever sent to current members). Sites page: Up to date / Catching up / Not reachable. Local per site: subnets, mode, certificate, devices, logs. A group with no
 subnets and no AD groups is now allowed (applies to nobody here) as long as another group applies to someone.
 A box's new key or address is published by the box itself. Test: tests/test_sync.sh (three boxes over HTTPS).
-Not yet: device names across sites, a combined Activity view, renames (a rename is a new group elsewhere).
+Device names: names given by MAC address are shared (`devices` {mac: name} in the document; on join the
+joining box's own MAC names are added, the group's win where both named a device); names given by IP address stay
+local. Not yet: a combined Activity view, renames (a rename is a new group elsewhere).
 
 ## Intrusion detection (Suricata)
 

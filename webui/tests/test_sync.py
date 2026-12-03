@@ -87,6 +87,27 @@ A, B, C = (Box(n, u) for n, u in zip("abc", urls))
 for x in (A, B, C):
     x.call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 
+# the device detector at each site: one laptop (same MAC) has a different address at A and at B
+M1, M2 = "00:00:5e:00:53:10", "00:00:5e:00:53:20"
+for name, devs in (("a", {M1: "10.1.0.5"}), ("b", {M1: "10.2.0.7", M2: "10.2.0.9"})):
+    with open(f"{tmp}/{name}/sense.json", "w") as f:
+        json.dump({"devices": {m: {"mac": m, "first": 1, "last": int(time.time()), "ips": {ip: int(time.time())}}
+                               for m, ip in devs.items()}}, f)
+
+
+def names(x):
+    return x.call("GET", "/api/devices/names")[1]["names"]
+
+
+def saved(x):
+    with open(f"{tmp}/{x.name}/state/devices.json") as f:
+        return {k: v["name"] for k, v in json.load(f).items()}
+
+
+A.call("PUT", "/api/devices/10.1.0.5", {"name": "Reception laptop"})
+B.call("PUT", "/api/devices/10.2.0.9", {"name": "Lab scanner"})
+B.call("PUT", "/api/devices/10.2.0.99", {"name": "Only at B"})      # no MAC known: a name for this site's address
+
 # before joining: A has a Staff group; B covers its own subnet
 st, r = A.save(lambda gs: gs + [{**gs[0], "name": "Staff", "subnets": ["10.1.0.0/16"], "allow": [], "deny": []}])
 check("A: add a Staff group", st == 200, r)
@@ -115,6 +136,17 @@ check("B got A's groups", list(g) == list(A.groups()), list(g))
 check("B kept its own subnets", g["Everyone"]["subnets"] == ["10.2.0.0/16"], g["Everyone"])
 check("a new group applies to nobody at B until it gets subnets there", g["Staff"]["subnets"] == [], g["Staff"])
 check("A still has its subnets", A.groups()["Staff"]["subnets"] == ["10.1.0.0/16"])
+check("device names: B got A's name for the laptop (by MAC, at B's own address)",
+      soon(lambda: names(B).get("10.2.0.7") == "Reception laptop"), names(B))
+check("device names: B's own names were added to the group", soon(lambda: saved(A).get(M2) == "Lab scanner"), saved(A))
+check("device names: a name for an address stays at its site",
+      names(B).get("10.2.0.99") == "Only at B" and "10.2.0.99" not in saved(A))
+check("Sites page counts the shared names", soon(lambda: A.call("GET", "/api/sync")[1]["devices"] == 2))
+B.call("PUT", "/api/devices/10.2.0.7", {"name": "Front desk laptop"})
+check("a rename on B reaches A", soon(lambda: names(A).get("10.1.0.5") == "Front desk laptop"), names(A))
+A.call("PUT", "/api/devices/10.1.0.5", {"name": ""})
+check("removing a name on A removes it at B", soon(lambda: "10.2.0.7" not in names(B)), names(B))
+A.call("PUT", "/api/devices/10.1.0.5", {"name": "Front desk laptop"})
 
 st, r = B.save(lambda gs: [dict(x, deny=x["deny"] + ["example.org"]) if x["name"] == "Staff" else x for x in gs])
 check("B changes Staff (saving a group with no subnets is fine once joined)", st == 200, r)
@@ -126,6 +158,7 @@ st, r = C.call("POST", "/api/sync/join", {"code": r["code"]})
 check("C joins through B", st == 200 and len(r["members"]) == 3, r)
 check("A learns about C", soon(lambda: len(A.call("GET", "/api/sync")[1]["members"]) == 3))
 check("C has the shared policy", "example.org" in C.groups()["Staff"]["deny"])
+check("C has the shared device names", soon(lambda: saved(C).get(M1) == "Front desk laptop"), saved(C) if os.path.exists(f"{tmp}/c/state/devices.json") else {})
 st, r = A.save(lambda gs: [dict(x, safe_search=True) if x["name"] == "Staff" else x for x in gs])
 check("a change on A reaches B and C", soon(lambda: B.groups()["Staff"]["safe_search"] and C.groups()["Staff"]["safe_search"]))
 check("all three see each other", soon(lambda: all(

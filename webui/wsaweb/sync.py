@@ -8,6 +8,7 @@ version it had). A change on any box (Policy page) is pushed to the others right
 the others every minute, and every 10 s while one of them is unreachable, so a box that was offline or cut off gets
 the change as soon as it can be reached again, from either side.
 Per-site parts stay local: which subnets a group covers, the mode (audit/warn/block), the box's certificate.
+Device names given by MAC address are shared ("devices": {mac: name}); names given by IP address stay local.
 Box-to-box calls use the shared token over HTTPS pinned to each member's public key; removing a box changes the
 token (the old one still works for 7 days for boxes that were offline, never for the removed box). A box that
 was offline longer than that is sent the new document using the token it still has (never to the removed box).
@@ -103,10 +104,33 @@ def local_groups() -> list[dict]:
     return [{k: v for k, v in policy._group_out(g).items() if k != "subnets"} for g in cfg.get("group", [])]
 
 
+def local_devices() -> dict[str, str]:
+    """Device names given by MAC address (shared: a laptop keeps its MAC at every site). Names given by IP address
+    stay local, as an address means different devices at different sites."""
+    from .devices import MAC_RE, load_saved
+    return {k: v for k, v in load_saved().items() if MAC_RE.match(k)}
+
+
+def _apply_devices(doc: dict) -> bool:
+    """Make this box's MAC-address names the shared ones. A document from an older box without names: no change."""
+    from . import devices
+    if not isinstance(doc.get("devices"), dict):
+        return False
+    with devices._LOCK:
+        saved = devices.load_saved()
+        new = {**{k: v for k, v in saved.items() if not devices.MAC_RE.match(k)}, **doc["devices"]}
+        if new == saved:
+            return False
+        devices._save_names(new)
+    return True
+
+
 def _apply(doc: dict, who: str) -> str | None:
     """Put the shared groups into filter.toml, keeping this site's subnets. Returns an error, or None."""
     from . import policy, users
     try:
+        if _apply_devices(doc):
+            _audit(who, {"what": "device names from another site", "count": len(doc["devices"])})
         with policy._LOCK:
             cfg, _ = policy._read()
             old = {g.get("name", "").lower(): g for g in cfg.get("group", [])}
@@ -221,6 +245,19 @@ def on_local_change(user: str) -> None:
         _publish(s, doc, user)
 
 
+def on_device_names_change(user: str) -> None:
+    """Called after a device is named on this box."""
+    with _LOCK:
+        s = _load()
+        if not s["doc"]:
+            return
+        doc = copy.deepcopy(s["doc"])
+        doc["devices"] = local_devices()
+        if doc["devices"] == s["doc"].get("devices"):
+            return
+        _publish(s, doc, user)
+
+
 def _receive(doc: dict, via: str) -> dict:
     """A document from another box (pushed or pulled). Adopt it when newer."""
     with _LOCK:
@@ -260,9 +297,17 @@ def _valid_doc(doc) -> bool:
                 and isinstance(doc["members"], list) and isinstance(doc["token"], str) and len(doc["token"]) >= 32
                 and all(URL.fullmatch(m["url"]) and PIN.fullmatch(m["pin"]) and isinstance(m["id"], str)
                         for m in doc["members"])
-                and all(isinstance(g, dict) and isinstance(g.get("name"), str) for g in doc["groups"]))
+                and all(isinstance(g, dict) and isinstance(g.get("name"), str) for g in doc["groups"])
+                and _valid_devices(doc.get("devices", {})))
     except (KeyError, TypeError):
         return False
+
+
+def _valid_devices(d) -> bool:
+    from .devices import MAC_RE
+    return isinstance(d, dict) and len(d) <= 20000 and all(
+        isinstance(k, str) and MAC_RE.match(k) and isinstance(v, str) and 0 < len(v) <= 64
+        and not any(ord(c) < 32 for c in v) for k, v in d.items())
 
 
 def sync_once() -> None:
@@ -402,7 +447,8 @@ def accept(a: Accept):
         if m["id"] == s["id"]:
             raise HTTPException(422, "A box cannot join itself.")
         doc = copy.deepcopy(s["doc"]) if s["doc"] else {
-            "v": 1, "counter": 0, "token": secrets.token_urlsafe(32), "members": [_me(s)], "groups": local_groups()}
+            "v": 1, "counter": 0, "token": secrets.token_urlsafe(32), "members": [_me(s)], "groups": local_groups(),
+            "devices": local_devices()}
         doc["members"] = [x for x in doc["members"] if x["id"] != m["id"]] + [
             {"id": m["id"], "name": m["name"][:64], "url": m["url"], "pin": m["pin"]}]
         doc = _publish(s, doc, "join")
@@ -428,6 +474,7 @@ def _status() -> dict:
         out["version"] = {"counter": doc["counter"], "t": doc.get("t"), "by": doc.get("by"),
                           "box": names.get(doc.get("box"), doc.get("box"))}
         out["groups"] = [g["name"] for g in doc["groups"]]
+        out["devices"] = len(doc.get("devices") or {})
     return out
 
 
@@ -494,6 +541,7 @@ def join(body: Join, user: str = Depends(current_user)):
         if not s["url"]:
             raise HTTPException(422, "First set this box's address.")
         me = _me(s)
+    mine = local_devices()
     try:
         st, doc = _call(c["u"], c["p"], "POST", "/api/sync/accept", {"secret": c["s"], "member": me}, timeout=30)
     except PinMismatch as e:
@@ -511,6 +559,13 @@ def join(body: Join, user: str = Depends(current_user)):
         _save(s)
     err = _apply(doc, user)
     _audit(user, {"what": "joined", "with": c.get("n"), "url": c["u"]})
+    shared = doc.get("devices") if isinstance(doc.get("devices"), dict) else {}
+    extra = {k: v for k, v in mine.items() if k not in shared}
+    if extra:                    # this box's own names are added to the group's (the group's win where both named it)
+        from . import devices
+        with devices._LOCK:
+            devices._save_names({**devices.load_saved(), **extra})
+        on_device_names_change(user)
     if err:
         with _LOCK:
             s = _load()

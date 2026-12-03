@@ -146,6 +146,10 @@ const HELP = {
       'A change on any box is sent to the others at once. A box that was offline or cut off gets the latest policy as ' +
       'soon as it can be reached again: the others keep trying every 10 seconds, and it checks as soon as it starts. ' +
       'The list shows which boxes are up to date. If two boxes changed the policy, the later change wins.',
+      'Device names are shared too, for devices the box knows by hardware (MAC) address: a laptop named at one site has ' +
+      'that name at every site, whatever address it gets there. A name given to an address only (when the box does not ' +
+      'know the device\'s hardware address) stays at that site, because the same address can be a different device ' +
+      'elsewhere.',
       'Each site keeps its own addresses (subnets) for each group, so a group added at another site applies to nobody ' +
       'here until you give it addresses (or it uses AD groups). The mode, the certificate, devices and logs stay local, ' +
       'and every box keeps filtering on its own if the others cannot be reached. A group renamed at one site is a new ' +

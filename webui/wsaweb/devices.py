@@ -298,6 +298,9 @@ def set_name(addr: str, body: Name, user: str = Depends(current_user)):
         if name:
             names[mac or ip] = name
         _save_names(names)
+    if mac and old != (name or None):
+        from . import sync
+        sync.on_device_names_change(user)
     if old != (name or None):
         try:
             with open(ADMIN_LOG, "a") as f:

@@ -1073,7 +1073,9 @@ async function sitesPage(main) {
           '<div class="card-body"><dl class="kv"><dt>Shared policy</dt><dd>Version ' + esc(v.counter) + ', changed ' +
           esc(ago(v.t).toLowerCase()) + (v.by === 'join' ? ' when a box joined, on ' : v.by === 'sync' ? ' (a box\'s address or key), on ' :
             ' by ' + esc(v.by) + ' on ') + esc(v.box) + '</dd><dt>Groups</dt><dd>' +
-          esc(s.groups.join(', ')) + '</dd></dl><div class="btn-row"><button type="button" class="btn ghost" id="s-now">' +
+          esc(s.groups.join(', ')) + '</dd><dt>Device names</dt><dd>' + esc(num(s.devices || 0)) + ' shared' +
+          '<div class="sub muted small">Names of devices the box knows by hardware (MAC) address. Names given to an ' +
+          'address only stay at this site.</div></dd></dl><div class="btn-row"><button type="button" class="btn ghost" id="s-now">' +
           icon('refresh') + 'Check now</button><button type="button" class="btn btn-danger" id="s-leave">Leave the group</button>' +
           '</div></div>', '<span class="muted small">' + esc(s.members.length) + ' boxes</span>', 'sites') +
         '<div class="stack">' + me + card('teal', 'plus', 'Add a site', '<div class="card-body">' + add + '</div>') + '</div></div>';
