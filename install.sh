@@ -31,6 +31,7 @@ install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
 install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
 install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.timer
 [ -e /etc/wsa/lists.conf ] || install -m 644 "$SRC/systemd/etc/lists.conf" /etc/wsa/lists.conf
+systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 644 "$SRC/tools/wsa-common.sh" /usr/local/lib/wsa/common.sh
 install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.service
@@ -71,7 +72,6 @@ if [ ! -e /etc/wsa/blockpage.pem ]; then
 fi
 
 echo "==> Starting services"
-systemctl daemon-reload
 systemctl enable --now wsa-lists.timer >/dev/null 2>&1
 for u in wsa-dns wsa-blockpage wsa-guard; do
   systemctl enable "$u.service" >/dev/null 2>&1
