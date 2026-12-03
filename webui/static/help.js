@@ -250,6 +250,19 @@ const HELP = {
       'Repeats are grouped: one line per device and site, with how many times it happened. Mark a line as handled ' +
       'once you have dealt with it; it comes back only if it happens again. Problems with the box itself stay until fixed.',
       'This is based on what the filter blocks. It is not a full intrusion-detection system.',
+      'You choose which kinds of blocks raise an alert, and how loud, under "What raises an alert".',
+    ],
+  },
+  alert_levels: {
+    title: 'What raises an alert',
+    short: 'Pick which blocked sites show up on the wall screen, and how loud',
+    body: [
+      'Every blocked site is recorded in Activity. This only decides which ones also pop up as alerts on the wall ' +
+      'screen and the Dashboard.',
+      'Critical and Serious turn the wall screen\'s banner red; Warning turns it amber; Info only adds a line. ' +
+      'No alert keeps that kind of block quiet.',
+      'Encrypted DNS is off by default: phones and browsers try it on their own many times a day, which would ' +
+      'flood the screen.',
     ],
   },
 };

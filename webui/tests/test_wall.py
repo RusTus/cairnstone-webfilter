@@ -66,6 +66,12 @@ check("comes back when it happens again", sec["id"] in [x["id"] for x in c])
 d = alerts(evs, 1000, FakeIdent(), {}, 999, box)
 check("mark all handled keeps box problems", [x["kind"] for x in d] == ["service", "lists_old"], [x["kind"] for x in d])
 
+lv = {"malware": "critical", "adult": "off", "gambling": "warning", "new_device": "off"}
+e = alerts(evs, 1000, FakeIdent(), {}, 0, {}, lv)
+check("levels: chosen categories alert, others stay quiet",
+      sorted(x["category"] for x in e) == ["gambling", "malware"] and next(x for x in e if x["category"] == "gambling")["level"] == "warning",
+      [(x["kind"], x.get("category"), x["level"]) for x in e])
+
 # the API
 check("page is public", anon.open(base + "/wall").status == 200)
 s, d = call(anon, "GET", "/api/wall/feed")
@@ -103,7 +109,14 @@ s, d = call(anon, "GET", "/api/wall/feed")
 check("open to anyone", s == 200, s)
 s, _ = call(admin, "PUT", "/api/wall/settings", {"mode": "everyone!"})
 check("unknown mode refused", s == 422, s)
-call(admin, "PUT", "/api/wall/settings", {"mode": "off"})
+s, st = call(admin, "PUT", "/api/wall/levels", {"levels": {"gambling": "serious", "adult": "off"}})
+check("set alert levels", s == 200 and st["levels"]["gambling"] == "serious" and st["levels"]["adult"] == "off"
+      and st["levels"]["malware"] == "critical", st)
+s, _ = call(admin, "PUT", "/api/wall/levels", {"levels": {"gambling": "loud"}})
+check("unknown level refused", s == 422, s)
+call(admin, "POST", "/api/wall/handled", {"id": None})
+s, d = call(admin, "GET", "/api/wall/feed")
+s, _ = call(admin, "PUT", "/api/wall/settings", {"mode": "off"})
 s, _ = call(anon, "GET", "/api/wall/feed")
 check("off again", s == 403, s)
 sys.exit(1 if fails else 0)

@@ -33,7 +33,11 @@ function describe(a) {
         'This device tried to reach an address on a threat-intelligence list.',
       what: true };
     case 'adult': return { icon: 'eyeoff', title: 'Adult site blocked', why: 'Someone on this device tried to open an adult site.', what: true };
-    case 'bypass': return { icon: 'lock', title: 'VPN or proxy blocked', why: 'Someone may be trying to get around the filter.', what: true };
+    case 'bypass': return a.category === 'doh' ? { icon: 'lock', title: 'Encrypted DNS blocked',
+      why: 'A browser or app tried to send its lookups past the filter. Phones and browsers often try this on their own.', what: true }
+      : { icon: 'lock', title: 'VPN or proxy blocked', why: 'Someone may be trying to get around the filter.', what: true };
+    case 'blocked': return { icon: 'shieldx', title: (a.category === 'deny-list' ? 'Always-blocked site' : cat + ' site') + ' blocked',
+      why: a.category === 'deny-list' ? 'This site is on an Always block list.' : 'Blocked by the policy.', what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

@@ -6,6 +6,7 @@ opens this one read-only view. Admins can always see it, and mark alerts as hand
 """
 import json
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -26,6 +27,10 @@ WINDOW = 24 * 3600
 MODES = ("off", "key", "open")
 SECURITY = {"malware", "phishing", "cryptojacking", "threats"}
 LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
+# which blocked categories raise an alert, and how loud; the admin can change these ("off": no alert)
+DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
+                  "adult": "serious", "vpn": "warning", "new_device": "info"}
+CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
 router = APIRouter(prefix="/api/wall")
@@ -46,6 +51,9 @@ def load() -> dict:
     if not isinstance(d.get("handled"), dict):
         d["handled"] = {}
     d["handled_all"] = int(d.get("handled_all") or 0)
+    lv = d.get("levels") if isinstance(d.get("levels"), dict) else {}
+    d["levels"] = {**DEFAULT_LEVELS, **{k: v for k, v in lv.items() if isinstance(k, str) and CAT_RE.match(k)
+                                        and (v in LEVELS or v == "off")}}
     return d
 
 
@@ -68,27 +76,27 @@ def _audit(user: str, what: str, **extra) -> None:
 
 
 # ---- alerts ----
-def event_kind(e: Event) -> tuple[str, str] | None:
+def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     """(kind, level) for events an admin should see right away, else None."""
     if e.action != "block":
         return None
-    if e.category in SECURITY:
-        return "security", "critical"
-    if e.category == "adult":
-        return "adult", "serious"
-    if e.category == "vpn":
-        return "bypass", "warning"
-    return None
+    level = levels.get(e.category or "", "off")
+    if level == "off":
+        return None
+    kind = ("security" if e.category in SECURITY else "adult" if e.category == "adult"
+            else "bypass" if e.category in ("vpn", "doh") else "blocked")
+    return kind, level
 
 
 def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
-           box: dict | None = None) -> list[dict]:
+           box: dict | None = None, levels: dict | None = None) -> list[dict]:
+    levels = DEFAULT_LEVELS if levels is None else levels
     since = now - WINDOW
     groups: dict[str, dict] = {}
     for e in events:
         if e.t < since:
             continue
-        k = event_kind(e)
+        k = event_kind(e, levels)
         if not k:
             continue
         site = site_of(e.site)
@@ -101,14 +109,15 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         a["last"] = max(a["last"], e.t)
         a["hosts"][e.site] += 1
     # new devices: first heard by the device detector in the last day
-    for mac, rec in ident.sense.items():
+    new_level = levels.get("new_device", "info")
+    for mac, rec in ident.sense.items() if new_level != "off" else ():
         first = int(rec.get("first") or 0)
         if first < since:
             continue
         ips = sorted((rec.get("ips") or {}).items(), key=lambda x: -x[1])
         ip = ips[0][0] if ips else None
         aid = f"new|{mac}"
-        groups[aid] = {"id": aid, "kind": "new_device", "level": "info", "device": ip, "mac": mac,
+        groups[aid] = {"id": aid, "kind": "new_device", "level": new_level, "device": ip, "mac": mac,
                        "maker": rec.get("maker"), "what": " · ".join(x for x in (rec.get("kind"), rec.get("os")) if x),
                        "count": 1, "first": first, "last": first}
     out = []
@@ -186,7 +195,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
                "bridge": status.bridge()}
-    al = alerts(events, now, ident, d["handled"], d["handled_all"], box)
+    al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"])
     s = stats(events, now)
     names = {}
     for r in s["recent"]:
@@ -224,13 +233,38 @@ class Settings(BaseModel):
     mode: str
 
 
+def _out(d: dict) -> dict:
+    cats = [x["category"] for x in status.lists()]
+    known = list(dict.fromkeys([*DEFAULT_LEVELS, *cats, "deny-list"]))
+    return {"mode": d["mode"], "key": d["key"], "levels": {c: d["levels"].get(c, "off") for c in known}}
+
+
 @router.get("/settings")
 def get_settings(user: str = Depends(current_user)):
     with _LOCK:
         d = load()
         if not os.path.exists(SETTINGS_FILE):
             save(d)  # keep the key that is shown
-    return {"mode": d["mode"], "key": d["key"]}
+    return _out(d)
+
+
+class Levels(BaseModel):
+    levels: dict[str, str]
+
+
+@router.put("/levels")
+def put_levels(body: Levels, user: str = Depends(current_user)):
+    for c, v in body.levels.items():
+        if not CAT_RE.match(c) or not (v in LEVELS or v == "off"):
+            raise HTTPException(422, f"Unknown setting for {c[:40]!r}.")
+    with _LOCK:
+        d = load()
+        changes = {c: [d["levels"].get(c, "off"), v] for c, v in body.levels.items() if d["levels"].get(c, "off") != v}
+        d["levels"].update(body.levels)
+        save(d)
+    if changes:
+        _audit(user, "alert-levels", changes=changes)
+    return _out(d)
 
 
 @router.put("/settings")
@@ -244,7 +278,7 @@ def put_settings(body: Settings, user: str = Depends(current_user)):
         save(d)
     if old != body.mode:
         _audit(user, "wall-screen", **{"from": old, "to": body.mode})
-    return {"mode": d["mode"], "key": d["key"]}
+    return _out(d)
 
 
 @router.post("/key")
@@ -254,7 +288,7 @@ def new_key(user: str = Depends(current_user)):
         d["key"] = secrets.token_urlsafe(24)
         save(d)
     _audit(user, "wall-screen-key")
-    return {"mode": d["mode"], "key": d["key"]}
+    return _out(d)
 
 
 class Handled(BaseModel):

@@ -666,7 +666,9 @@ const WALL_MODES = [
 ];
 const ALERT_TITLES = {
   security: function (a) { return catName(a.category) + ' site blocked'; },
-  adult: function () { return 'Adult site blocked'; }, bypass: function () { return 'VPN or proxy blocked'; },
+  adult: function () { return 'Adult site blocked'; },
+  bypass: function (a) { return a.category === 'doh' ? 'Encrypted DNS blocked' : 'VPN or proxy blocked'; },
+  blocked: function (a) { return (a.category === 'deny-list' ? 'Always-blocked site' : catName(a.category) + ' site') + ' blocked'; },
   new_device: function () { return 'New device on the network'; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
@@ -745,17 +747,53 @@ async function wallPage(main) {
     });
     linkDevices(el);
   }
+  function drawLevels() {
+    const el = document.getElementById('wall-levels');
+    const lv = set.levels;
+    const opts = [['off', 'No alert'], ['info', 'Info'], ['warning', 'Warning'], ['serious', 'Serious'], ['critical', 'Critical']];
+    const names = { new_device: 'A new device joins the network', 'deny-list': 'Always-block lists (Policy)' };
+    function row(c) {
+      return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
+        '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
+        esc(lv[c]) + '">' + opts.map(function (o) {
+          return '<option value="' + o[0] + '"' + (lv[c] === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+        }).join('') + '</select></div>';
+    }
+    const keys = Object.keys(lv);
+    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0; });
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device'; });
+    el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
+      'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +
+      '<div class="levels"><div><h3 class="sub-head">Security</h3>' + sec.map(row).join('') + '<h3 class="sub-head">Devices</h3>' +
+      row('new_device') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
+      '<p class="save-msg" id="lv-msg"></p></div>';
+    el.querySelectorAll('[data-level]').forEach(function (sel) {
+      sel.addEventListener('change', async function () {
+        const body = {}; body[sel.dataset.level] = sel.value;
+        const m = document.getElementById('lv-msg');
+        try {
+          set = await api('/api/wall/levels', { method: 'PUT', body: { levels: body } });
+          sel.className = 'lv-' + sel.value;
+          m.textContent = 'Saved.'; m.className = 'save-msg ok';
+          drawAlerts();
+        } catch (e) { m.textContent = e.message; m.className = 'save-msg bad'; }
+      });
+    });
+  }
   main.innerHTML = '<div class="page-head"><h1>Wall screen</h1></div><div class="grid one">' +
     card('blue', 'tv', 'Wall screen', '<div id="wall-settings"><p class="empty">Loading…</p></div>', null, 'wall') +
     card('red', 'alert', 'Needs attention', '<div class="card-body flush" id="wall-alerts"><p class="empty">Loading…</p></div>',
       '<span id="wall-count"></span><button type="button" class="btn ghost small-btn" id="wall-all" hidden>' + icon('check') +
-      'Mark all handled</button>', 'wall_alerts') + '</div>';
+      'Mark all handled</button>', 'wall_alerts') +
+    card('purple', 'sliders', 'What raises an alert', '<div id="wall-levels"><p class="empty">Loading…</p></div>', null, 'alert_levels') +
+    '</div>';
   document.getElementById('wall-all').addEventListener('click', async function () {
     if (!confirm('Mark everything shown as handled? Anything new still shows up.')) return;
     try { await api('/api/wall/handled', { method: 'POST', body: {} }); } catch (e) { alert(e.message); }
     drawAlerts();
   });
   await Promise.all([drawSettings(), drawAlerts()]);
+  if (set) drawLevels();
   timer = setInterval(drawAlerts, 15000);
 }
 

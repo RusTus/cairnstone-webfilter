@@ -378,3 +378,11 @@ a.btn { display: inline-block; } a.btn:hover { color: #fff; }
 .lists-table td .sub { color: var(--muted); font-size: 12px; }
 .lists-table td.num .switch { vertical-align: middle; }
 .hint.pad { padding: 10px 18px 14px; margin: 0; }
+.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 32px; }
+.level-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 7px 0; }
+.level-row + .level-row { border-top: 1px solid var(--line); }
+.level-row span { display: grid; min-width: 0; }
+.level-row select { flex: none; width: 130px; }
+.level-row select.lv-critical { color: var(--bad-ink); } .level-row select.lv-serious { color: var(--purple); }
+.level-row select.lv-warning { color: var(--warn-ink); } .level-row select.lv-info { color: var(--info-ink); }
+.level-row select.lv-off { color: var(--muted); }
