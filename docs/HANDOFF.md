@@ -380,7 +380,8 @@ QUIC and IPv6 TCP/UDP 443 from inspected devices. Sets are filled from the flow 
 whose group is inspected is dropped while it is added (its retry is diverted); every 5 s devices no longer inspected
 leave. serve_to(): SO_ORIGINAL_DST, ClientHello SNI, policy, block page / inspect::serve / pipe (exempt, no SNI),
 upstream from the management address. Fail-open: tables deleted when turned off, at start/stop, and by ExecStopPost.
-tproxy did not work here (socket lost through br_netfilter); nft "meta broute" was not in the test kernel.
+br0 gets 169.254.87.3/32 (arp_ignore 8: never answers ARP) because the reverse-path check (rp_filter 1 or 2,
+Debian/Ubuntu default 2) refuses packets on an interface with no IPv4 address; removed on teardown. tproxy did not work here (socket lost through br_netfilter); nft "meta broute" was not in the test kernel.
 Extra upstream CAs: inspect.json "trust" (/etc/wsa/inspect-trust.pem). Config: filter.toml inspect_file.
 Tests: tests/e2e_inspect.sh (namespaces, CI), divert.rs unit test, webui/tests/test_inspection.py.
 Next: ask the owner.

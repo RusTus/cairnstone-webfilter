@@ -2,7 +2,8 @@
 //! inspected groups is taken off the bridge and handed to this program, which treats it like a proxy connection
 //! (inspect::serve). No device settings are needed beyond trusting the CA.
 //!
-//! How, with a bridge that has no address:
+//! How, with a bridge that has no address of its own on the network (only a private, never-announced 169.254
+//! address, which the kernel's reverse-path check needs):
 //! - The devices to inspect are in the nftables sets `clients4` (filled here as devices are seen; each entry
 //!   checked against the policy again every few seconds). A device's first HTTPS connection after it joins the set
 //!   loses its first packet (its retry, a second later, is the first to be inspected).
@@ -32,6 +33,9 @@ use std::time::{Duration, Instant};
 
 /// Where diverted connections arrive (an address on the loopback device; never reachable from outside).
 pub const ADDR: Ipv4Addr = Ipv4Addr::new(169, 254, 87, 2);
+/// The bridge's own private address: without any address the kernel's reverse-path check (rp_filter, on in
+/// Debian) refuses what arrives on it. Never announced (arp_ignore 8: the bridge answers no ARP at all).
+pub const BRIDGE_ADDR: Ipv4Addr = Ipv4Addr::new(169, 254, 87, 3);
 pub const PORT: u16 = 15443;
 /// Packet mark of the answers (routing table MARK sends them to the bridge).
 pub const MARK: u32 = 0x5756;
@@ -119,8 +123,31 @@ fn run(cmd: &str, args: &[&str], input: Option<&str>) -> Result<(), String> {
 
 /// Routing for the answers, the arrival address, and the rules.
 fn setup(lan: &str, mac: &str) -> Result<(), String> {
+    setup_net()?;
+    run("nft", &["-f", "-"], Some(&ruleset(lan, mac)))
+}
+
+/// The addresses and routing (also put back if the network service removes them).
+fn setup_net() -> Result<(), String> {
     let table = MARK.to_string();
     let mark = format!("{MARK:#x}");
+    // the bridge stays silent: no ARP answers, no address announcements
+    std::fs::write("/proc/sys/net/ipv4/conf/br0/arp_ignore", "8")
+        .map_err(|e| format!("br0 arp_ignore: {e}"))?;
+    let _ = std::fs::write("/proc/sys/net/ipv4/conf/br0/arp_announce", "2");
+    run(
+        "ip",
+        &[
+            "addr",
+            "replace",
+            &format!("{BRIDGE_ADDR}/32"),
+            "dev",
+            "br0",
+            "scope",
+            "link",
+        ],
+        None,
+    )?;
     run(
         "ip",
         &["addr", "replace", &format!("{ADDR}/32"), "dev", "lo"],
@@ -162,15 +189,28 @@ fn setup(lan: &str, mac: &str) -> Result<(), String> {
         ],
         None,
     )?;
-    // answers come in on the bridge for an address the routing table has elsewhere (loose check is fine)
+    // devices' addresses are routed elsewhere (the management port): the loose check is what applies
     let _ = std::fs::write("/proc/sys/net/ipv4/conf/br0/rp_filter", "0");
-    run("nft", &["-f", "-"], Some(&ruleset(lan, mac)))
+    Ok(())
+}
+
+/// Are the addresses still there?
+fn net_ok() -> bool {
+    let l = proxy::local_addrs();
+    l.contains(&IpAddr::V4(ADDR)) && l.contains(&IpAddr::V4(BRIDGE_ADDR))
 }
 
 /// Remove the rules (nothing is diverted any more).
 pub fn teardown() {
     let _ = run("nft", &["delete", "table", "inet", TABLE], None);
     let _ = run("nft", &["delete", "table", "bridge", TABLE], None);
+    if proxy::local_addrs().contains(&IpAddr::V4(BRIDGE_ADDR)) {
+        let _ = run(
+            "ip",
+            &["addr", "del", &format!("{BRIDGE_ADDR}/32"), "dev", "br0"],
+            None,
+        );
+    }
 }
 
 enum Msg {
@@ -346,6 +386,10 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
                 // the bridge's address changed (ports added or replaced): load the rules again
                 dd.on.store(false, Ordering::Relaxed);
                 last = Instant::now() - Duration::from_secs(60);
+            } else if on && !net_ok() {
+                if let Err(e) = setup_net() {
+                    eprintln!("wsa-dns: inspection on the bridge: {e}");
+                }
             } else if on {
                 // devices whose group changed (or is no longer inspected) leave the sets
                 let gone: Vec<IpAddr> = dd

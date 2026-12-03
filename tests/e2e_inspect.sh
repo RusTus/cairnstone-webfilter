@@ -34,6 +34,8 @@ ip -n wsi-r addr add 10.7.0.1/24 dev r1 && ip -n wsi-r link set r1 up
 ip -n wsi-f addr add 10.7.0.2/24 dev m0 && ip -n wsi-f route add default via 10.7.0.1
 ip netns exec wsi-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
 ip netns exec wsi-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
+# as Debian and Ubuntu set it (loose reverse-path check)
+ip netns exec wsi-f sysctl -qw net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.default.rp_filter=2
 # the rules that send traffic to the filter (iptables where this kernel lacks nftables' queue, as in some sandboxes)
 if ! ip netns exec wsi-f nft -f "$(dirname "$0")/../systemd/wsa-dns.nft" 2>/dev/null; then
   ipt() { ip netns exec wsi-f iptables "$@"; }
@@ -143,6 +145,10 @@ check "a page address on the block list: block page over HTTPS" \
 check "a blocked site: block page over HTTPS" "$(get "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
 check "an exempt site is passed on unopened" "$(get "$T/sites-ca.pem" exempt.example /e)" "site page /e"
 check "QUIC from an inspected device is dropped" "$(quic)" ""
+ip -n wsi-c route add 169.254.0.0/16 dev c0
+ip netns exec wsi-c timeout 4 python3 -c "import socket;socket.create_connection(('169.254.87.3',443),timeout=3)" 2>/dev/null || true
+check "the bridge answers no ARP (stays invisible)" \
+  "$(ip -n wsi-c neigh show 169.254.87.3 | grep -cE 'REACHABLE|STALE|DELAY' | tr -d ' ')" "0"
 check "pages are logged with their address" \
   "$(grep '"proto":"https"' "$T/flows.jsonl" | grep -c '"path":"/b?x=1"')" "1"
 check "blocks are logged" "$(grep '"sni":"www.casino.example"' "$T/flows.jsonl" | grep -c '"action":"block"' | tr -d ' ' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
@@ -151,6 +157,7 @@ inspect false 3
 for _ in $(seq 20); do grep -q "inspection on the bridge off" "$T/wsa-dns.err" && break; sleep 0.5; done
 check "turned off: rules removed" "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes || echo no)" "no"
 check "turned off: the site's own certificate again" "$(get "$T/sites-ca.pem" fine.example /a)" "site page /a"
+check "turned off: the private address is gone" "$(ip -n wsi-f -o addr show dev br0 | grep -c 169.254.87.3 | tr -d ' ')" "0"
 
 inspect true 4
 for _ in $(seq 20); do [ "$(grep -c "inspection on the bridge (LAN" "$T/wsa-dns.err")" = 2 ] && break; sleep 0.5; done

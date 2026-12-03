@@ -11,6 +11,7 @@ ExecStart=/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml
 # HTTPS inspection on the bridge: its rules go with the filter (fail-open), however it stopped
 ExecStopPost=-/usr/sbin/nft delete table inet wsa_inspect
 ExecStopPost=-/usr/sbin/nft delete table bridge wsa_inspect
+ExecStopPost=-/usr/sbin/ip addr del 169.254.87.3/32 dev br0
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2
