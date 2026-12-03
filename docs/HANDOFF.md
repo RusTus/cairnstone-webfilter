@@ -43,7 +43,10 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
   reloads; changes are logged to /var/log/wsa/admin.jsonl.
   Devices: names per address (/var/lib/wsa/web/devices.json), shown everywhere; Devices list; a page per
   device with lookups/sites/data/blocks, an activity-by-hour chart and a timeline of visits (a site's
-  activity merged while gaps stay under 10 minutes). tests/test_webui.sh in CI on Debian trixie packages.
+  activity merged while gaps stay under 10 minutes).
+- sense/ (wsa-sense, Python): passive device detector on the LAN port - DHCP, mDNS, NetBIOS, SSDP, ARP,
+  IEEE maker list (wsa-lists downloads oui.txt). Web UI shows detected names, "About this device", lookup
+  clues; admin names are kept by MAC. See docs/IDENTITY.md. Help (i) icons: webui/static/help.js. tests/test_webui.sh in CI on Debian trixie packages.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
@@ -53,6 +56,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Web UI: turning list downloads on/off (lists.conf); names learned from DHCP; indexed long-term activity store.
+2. Opt-in "Identify new devices" (active, once per MAC; docs/IDENTITY.md); turning list downloads on/off;
+   indexed long-term activity store; users from domain controller logon events.
 3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

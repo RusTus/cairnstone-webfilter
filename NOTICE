@@ -5,3 +5,10 @@ Third-party data used by this project (downloaded at run time, not stored in thi
 - malware-filter (URLhaus and phishing domain lists) - https://gitlab.com/malware-filter
   Licence: see the project; URLhaus data by abuse.ch (CC0).
 - Optional: HaGeZi DNS blocklists - https://github.com/hagezi/dns-blocklists (GPL-3.0).
+- IEEE Registration Authority MAC address block assignments (MA-L, public listing) -
+  https://standards-oui.ieee.org/ - used to show the maker of a device.
+
+Code:
+
+- Icons in the web UI are drawn in the style of Lucide (ISC licence) - https://lucide.dev/
+- webui/static/favicon.svg is the Cynthology icon (same owner).

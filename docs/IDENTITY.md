@@ -25,6 +25,32 @@ prove who is using that device. The two halves get different controls:
   it and a **confidence**. Bindings expire on logoff, address change, lease expiry or inactivity.
 - **Zone:** a network segment (VLAN or subnet) with its own baseline policy - staff, guest, IoT, servers.
 
+## Device detector (what a device is, without any sign-in)
+
+`wsa-sense` listens on the LAN port and **sends nothing**. A kernel socket filter passes it only the
+announcements devices make anyway, and it keeps one record per MAC address (`/var/lib/wsa/sense/devices.json`),
+written only when something new is learned:
+
+- **DHCP** (v4 and v6): the name the device gives itself, its vendor tag (`MSFT 5.0`, `android-dhcp-14`), the
+  order it asks for options in (an OS hint), and from the server's reply the address it got.
+- **mDNS / Bonjour**: names ("Rob's MacBook Pro"), models (`MacBookPro18,1`), services (AirPlay, printing, Cast).
+- **NetBIOS name registrations**: Windows computer names and workgroup/domain.
+- **SSDP / UPnP**: product strings of TVs, streamers, consoles, printers.
+- **ARP**: which IP address each MAC uses now. **IEEE MAC prefixes**: the maker (downloaded daily). A
+  locally administered MAC is reported as a private (randomised) address.
+- In the web UI, **lookups** add clues (Windows checks msftconnecttest.com, Apple captive.apple.com...).
+
+Admin-given names are stored by MAC when it is known, so they follow a device across DHCP address changes.
+
+**Later, opt-in (off by default): "Identify new devices"** - one small burst per new MAC, results saved:
+reverse DNS at the company DNS server, NetBIOS node status, mDNS device-info query, UPnP description
+fetch, SNMP sysName/sysDescr, SMB negotiation (Windows version, domain). No port scans or OS fingerprint scans
+(security tools treat those as attacks). Manual "Identify again" per device.
+
+Users are **not** learnable this way on current Windows (NetBIOS stopped carrying the user name after XP;
+asking a PC who is logged in needs admin rights). Users come from the methods below - first the domain
+controller logon events.
+
 ## How people get authenticated (most transparent first)
 
 1. **Domain logon events (agentless SSO).** A small collector reads logon events from the Active Directory

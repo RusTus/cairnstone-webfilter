@@ -1,0 +1,23 @@
+[Unit]
+Description=Device detector (learns device names and types by listening on the LAN port; sends nothing)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/wsa/wsasense.py
+DynamicUser=yes
+StateDirectory=wsa/sense
+Environment=WSA_SENSE_STATE=/var/lib/wsa/sense/devices.json
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_PACKET AF_UNIX
+MemoryMax=256M
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

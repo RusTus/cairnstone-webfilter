@@ -217,6 +217,15 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
 .tl-hosts { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-meta { color: var(--muted); font-size: 12px; }
 
+/* ---- device details ---- */
+.small { font-size: 12px; }
+td .sub { color: var(--muted); font-size: 12px; }
+.kv.about { grid-template-columns: 120px 1fr; }
+.kv.about dd { overflow-wrap: anywhere; }
+.clue-head { margin-top: 16px; }
+.clues { margin: 0; padding-left: 18px; }
+.clues li { padding: 2px 0; }
+
 /* ---- policy ---- */
 .head-actions { display: flex; align-items: center; gap: 14px; }
 .save-msg { color: var(--muted); font-size: 13px; }
@@ -281,6 +290,31 @@ textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
 .form-grid { display: grid; gap: 12px; }
 .form-grid label { display: grid; gap: 6px; color: var(--muted); }
 .form-grid .hint { margin-top: -6px; }
+
+/* ---- help ---- */
+button.help {
+  display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 4px; padding: 0; border: 0;
+  border-radius: 50%; background: none; color: var(--muted); cursor: pointer; vertical-align: middle;
+  text-transform: none; letter-spacing: 0;
+}
+button.help:hover, button.help:focus-visible { color: var(--blue); background: color-mix(in srgb, var(--blue) var(--tint), var(--card)); }
+button.help svg.i { width: 15px; height: 15px; vertical-align: 0; }
+.card-head button.help { margin-left: 0; }
+.tabs button.help { align-self: center; }
+.help-back {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .35); display: flex; justify-content: flex-end;
+}
+.help-panel {
+  width: min(420px, 100%); height: 100%; overflow-y: auto; background: var(--card); color: var(--ink);
+  border-left: 4px solid var(--blue); box-shadow: -4px 0 18px rgba(0, 0, 0, .3); padding: 18px 22px;
+  animation: help-in .15s ease-out;
+}
+@keyframes help-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.help-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.help-head > svg.i { color: var(--blue); width: 22px; height: 22px; }
+.help-head h2 { font-size: 18px; font-weight: 600; flex: 1; }
+.help-short { font-weight: 600; }
+.help-panel p { margin: 0 0 12px; line-height: 1.6; }
 
 /* ---- login ---- */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }

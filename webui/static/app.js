@@ -25,6 +25,8 @@ const ICONS = {
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   pencil: '<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/>',
   back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
 };
 function icon(name) {
@@ -79,9 +81,11 @@ function actionBadge(a) {
   return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>';
 }
 
-let NAMES = {};  // device address -> name given by an admin
-function devLabel(ip) { return NAMES[ip] || ip; }
-async function loadNames() { try { NAMES = await api('/api/devices/names'); } catch (e) { /* keep old */ } }
+let NAMES = {}, AUTO = {};  // device address -> name given by an admin / name the device detector learned
+function devLabel(ip) { return NAMES[ip] || AUTO[ip] || ip; }
+async function loadNames() {
+  try { const r = await api('/api/devices/names'); NAMES = r.names; AUTO = r.auto; } catch (e) { /* keep old */ }
+}
 function devLink(ip) {
   return '<a href="#/device?ip=' + encodeURIComponent(ip) + '" title="' + esc(ip) + '">' + esc(devLabel(ip)) + '</a>';
 }
@@ -171,14 +175,14 @@ function route() {
   });
   fn(document.getElementById('main'));
 }
-function card(accent, iconName, title, body, right) {
+function card(accent, iconName, title, body, right, help) {
   return '<section class="card accent-' + accent + '"><div class="card-head">' + icon(iconName) +
-    '<h2>' + esc(title) + '</h2>' + (right ? '<span class="right">' + right + '</span>' : '') + '</div>' + body + '</section>';
+    '<h2>' + esc(title) + '</h2>' + (help ? helpTip(help) : '') + (right ? '<span class="right">' + right + '</span>' : '') + '</div>' + body + '</section>';
 }
-function statCard(accent, iconName, value, label) {
+function statCard(accent, iconName, value, label, help) {
   return '<section class="card accent-' + accent + '"><div class="stat"><span class="stat-icon">' + icon(iconName) +
     '</span><div><div class="stat-value">' + esc(value) + '</div><div class="stat-label">' + esc(label) +
-    '</div></div></div></section>';
+    (help ? helpTip(help) : '') + '</div></div></div></section>';
 }
 function bars(items, fmt, nameFmt, link) {
   if (!items.length) return '<p class="empty">Nothing yet.</p>';
@@ -213,10 +217,10 @@ async function dashboard(main) {
       }).join('') + '</tbody></table></div>' : '<p class="empty">No blocks in the last 24 hours.</p>';
     main.innerHTML = '<div class="page-head"><h1>Dashboard</h1><span class="muted">Last 24 hours</span></div>' +
       '<div class="grid stats">' +
-      statCard('blue', 'globe', num(s.lookups), 'Lookups') +
+      statCard('blue', 'globe', num(s.lookups), 'Lookups', 'lookups') +
       statCard('green', 'monitor', num(s.devices), 'Devices') +
-      statCard('amber', 'data', bytes(s.bytes_up + s.bytes_down), 'Data (HTTPS)') +
-      statCard('red', 'shieldx', num(s.blocks), 'Blocked') +
+      statCard('amber', 'data', bytes(s.bytes_up + s.bytes_down), 'Data (HTTPS)', 'data') +
+      statCard('red', 'shieldx', num(s.blocks), 'Blocked', 'blocked') +
       '</div><div class="grid two">' +
       card('purple', 'tag', 'Blocked by category', bars(s.blocked_categories, num, catName)) +
       card('teal', 'shieldx', 'Most blocked sites', bars(s.blocked_sites, num, null, 'site')) +
@@ -235,7 +239,7 @@ async function dashboard(main) {
 
 async function activity(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  main.innerHTML = '<div class="page-head"><h1>Activity</h1><span class="muted" id="act-count"></span></div>' +
+  main.innerHTML = '<div class="page-head"><h1>Activity' + helpTip('activity') + '</h1><span class="muted" id="act-count"></span></div>' +
     '<section class="card accent-blue"><form class="filters" id="act-filters">' +
     '<input type="search" name="client" placeholder="Device address" value="' + esc(q.get('client') || '') + '">' +
     '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
@@ -277,7 +281,7 @@ async function activity(main) {
 
 // ---- devices ----
 function editName(ip, after) {
-  const name = prompt('Name for ' + ip + ' (leave empty to remove the name):', NAMES[ip] || '');
+  const name = prompt('Name for ' + ip + ' (leave empty to remove the name):', NAMES[ip] || AUTO[ip] || '');
   if (name === null) return;
   api('/api/devices/' + encodeURIComponent(ip), { method: 'PUT', body: { name: name } })
     .then(function () { return loadNames(); }).then(after)
@@ -297,17 +301,22 @@ async function devicesPage(main) {
     let list;
     try { list = await api('/api/devices?hours=168'); } catch (e) { return; }
     const rows = list.map(function (d) {
-      return '<tr><td>' + (d.name ? devLink(d.ip) : '<a class="unnamed" href="#/device?ip=' + encodeURIComponent(d.ip) +
-        '">Unnamed</a>') +
-        '</td><td class="mono">' + esc(d.ip) + '</td><td>' + esc(d.group || '') + '</td><td>' + esc(ago(d.last)) +
-        '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' + esc(num(d.sites)) + '</td><td class="num">' +
+      const href = '#/device?ip=' + encodeURIComponent(d.ip);
+      const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
+        : d.auto_name ? '<a href="' + href + '">' + esc(d.auto_name) + '</a> <span class="muted small">detected</span>' + helpTip('detected')
+        : '<a class="unnamed" href="' + href + '">Unnamed</a>';
+      const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
+      return '<tr><td>' + name + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
+        (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
+        (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
+        esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
         (d.blocks ? '<span class="badge b-bad">' + esc(num(d.blocks)) + '</span>' : '0') + '</td><td class="num">' +
         esc(bytes(d.bytes)) + '</td><td class="num"><button class="icon-btn small" data-name="' + esc(d.ip) +
         '" title="Name this device">' + icon('pencil') + '</button></td></tr>';
     }).join('');
-    main.innerHTML = '<div class="page-head"><h1>Devices</h1><span class="muted">Seen in the last 7 days</span></div>' +
-      '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table><thead><tr><th>Name</th>' +
-      '<th>Address</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th><th class="num">Sites</th>' +
+    main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><span class="muted">Seen in the last 7 days</span></div>' +
+      '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
+      '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
       '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">No devices seen yet.</p>') + '</section>';
     main.querySelectorAll('[data-name]').forEach(function (b) {
@@ -345,6 +354,39 @@ function sizeChart(root) {
     el.style.height = el.dataset.h + '%';
     el.querySelectorAll('[data-f]').forEach(function (s) { s.style.flexGrow = s.dataset.f; });
   });
+}
+
+function aboutHtml(d) {
+  const a = d.about, rows = [];
+  const row = function (k, v) { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
+  if (a) {
+    row('Type', esc(a.kind || ''));
+    row('System', esc(a.os || ''));
+    row('Maker', esc(a.maker || (a.private_mac ? 'Hidden (private address)' : '')));
+    row('MAC address', '<span class="mono">' + esc(a.mac) + '</span>' + (a.private_mac ?
+      ' <span class="badge b-info">Private address</span>' + helpTip('private_mac') : ''));
+    const names = Object.keys(a.names || {});
+    row('Names seen', names.map(function (n) {
+      return esc(n) + ' <span class="muted small">(' + esc(a.names[n].join(', ')) + ')</span>';
+    }).join('<br>'));
+    const t = a.mdns_txt || {};
+    row('Model', esc([t.model, t.md, t.am, t.rpmd, t.ty, t.usb_mdl].filter(Boolean).join(' · ')));
+    row('Workgroup', esc(a.workgroup || ''));
+    row('Services', esc((a.services || []).join(', ')));
+    row('DHCP tag', a.dhcp_vendor ? '<span class="mono">' + esc(a.dhcp_vendor) + '</span>' : '');
+    row('Product', esc((a.ssdp || []).join('; ')));
+    row('Addresses', esc(Object.keys(a.ips || {}).join(', ')));
+    row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString() : ''));
+  }
+  let html = '<div class="card-body">' + (rows.length ? '<dl class="kv about">' + rows.join('') + '</dl>' :
+    '<p class="muted">Not identified yet. The device detector learns about a device when it joins the network or ' +
+    'renews its address, usually within an hour or two.</p>');
+  if (d.clues && d.clues.length) {
+    html += '<h3 class="sub-head clue-head">Clues from its lookups</h3><ul class="clues">' + d.clues.map(function (c) {
+      return '<li>' + esc(c.what) + ' <span class="muted small">(looks up ' + esc(c.seen) + ')</span></li>';
+    }).join('') + '</ul>';
+  }
+  return html + '</div>';
 }
 
 function timelineHtml(all, shown) {
@@ -387,21 +429,23 @@ async function devicePage(main) {
       return '<button type="button" data-h="' + r[0] + '"' + (r[0] === hours ? ' class="on"' : '') + '>' + r[1] + '</button>';
     }).join('') + '</div>';
     main.innerHTML = '<a class="back" href="#/devices">' + icon('back') + 'Devices</a>' +
-      '<div class="page-head"><div class="dev-title"><h1>' + esc(d.name || d.ip) + '</h1>' +
+      '<div class="page-head"><div class="dev-title"><h1>' + esc(d.name || d.auto_name || d.ip) + '</h1>' +
+      (!d.name && d.auto_name ? '<span class="badge b-plain" title="Name the device gave itself">Detected</span>' + helpTip('detected') : '') +
       '<button class="icon-btn" id="rename" title="Name this device">' + icon('pencil') + '</button>' +
-      '<span class="muted">' + (d.name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
+      '<span class="muted">' + (d.name || d.auto_name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
       'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
       '<div class="grid stats">' +
-      statCard('blue', 'globe', num(d.lookups), 'Lookups') +
+      statCard('blue', 'globe', num(d.lookups), 'Lookups', 'lookups') +
       statCard('teal', 'list', num(d.sites), 'Sites') +
-      statCard('amber', 'data', bytes(d.bytes_up + d.bytes_down), 'Data (HTTPS)') +
-      statCard('red', 'shieldx', num(d.blocks), 'Blocked') + '</div>' +
+      statCard('amber', 'data', bytes(d.bytes_up + d.bytes_down), 'Data (HTTPS)', 'data') +
+      statCard('red', 'shieldx', num(d.blocks), 'Blocked', 'blocked') + '</div>' +
       '<div class="grid one">' + card('blue', 'activity', d.bucket_secs >= 86400 ? 'Activity by day' :
-        d.bucket_secs > 3600 ? 'Activity by 6 hours' : 'Activity by hour', hourChart(d)) + '</div>' +
-      '<div class="grid two">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
-      card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div>' +
+        d.bucket_secs > 3600 ? 'Activity by 6 hours' : 'Activity by hour', hourChart(d), null, 'activity_chart') + '</div>' +
+      '<div class="grid two">' + card('green', 'monitor', 'About this device', aboutHtml(d), null, 'about_device') +
+      '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
+      card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
-        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''));
+        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
@@ -466,7 +510,7 @@ async function policyPage(main) {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
       return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + esc(x.name) + '</button>';
-    }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button></div>';
+    }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>';
     const sec = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) >= 0; });
     const con = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) < 0; });
     const catsBody = '<div class="card-body"><h3 class="sub-head">Security</h3><div class="tiles">' +
@@ -474,7 +518,7 @@ async function policyPage(main) {
       con.map(function (c) { return catTile(c, g); }).join('') + '</div></div>';
     const sw = '<div class="card-body switches">' + SWITCHES.map(function (s) {
       const on = s[0] === 'quic' ? g.quic === 'block' : !!g[s[0]];
-      return '<label class="switch-row"><span><b>' + esc(s[1]) + '</b><small class="muted">' + esc(s[2]) +
+      return '<label class="switch-row"><span><b>' + esc(s[1]) + helpTip(s[0]) + '</b><small class="muted">' + esc(s[2]) +
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
     }).join('') + '</div>';
     const allow = '<div class="card-body"><textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
@@ -491,11 +535,11 @@ async function policyPage(main) {
       '</button></div></div>' + tabs +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
-        esc(g.block_categories.filter(function (c) { return c !== 'doh'; }).length) + ' on') +
-      '<div class="stack">' + card('blue', 'shield', 'Protection', sw) +
-      card('teal', 'users', 'Applies to', who) + '</div>' +
-      card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites') +
-      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites') + '</div>';
+        esc(g.block_categories.filter(function (c) { return c !== 'doh'; }).length) + ' on', 'categories') +
+      '<div class="stack">' + card('blue', 'shield', 'Protection', sw, null, 'protection') +
+      card('teal', 'users', 'Applies to', who, null, 'groups') + '</div>' +
+      card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
+      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div>';
     wire();
   }
   function changed() {
@@ -569,7 +613,8 @@ async function statusPage(main) {
   async function draw() {
     let s;
     try { s = await api('/api/status'); } catch (e) { return; }
-    const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI' };
+    const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI',
+      'wsa-sense': 'Device detector' };
     const svc = '<dl class="kv">' + Object.keys(s.services).map(function (k) {
       const st = s.services[k];
       return '<dt>' + esc(svcNames[k] || k) + '</dt><dd><span class="badge ' + (st === 'active' ? 'b-ok' : 'b-bad') + '">' +
@@ -594,11 +639,11 @@ async function statusPage(main) {
           esc(when(l.updated)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No lists downloaded yet.</p>';
     main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid two">' +
-      card('blue', 'server', 'Services', '<div class="card-body">' + svc + '</div>') +
-      card('green', 'network', 'Bridge and fail-open', '<div class="card-body">' + br + '</div>') +
+      card('blue', 'server', 'Services', '<div class="card-body">' + svc + '</div>', null, 'services') +
+      card('green', 'network', 'Bridge and fail-open', '<div class="card-body">' + br + '</div>', null, 'failopen') +
       card('amber', 'cpu', 'System', '<div class="card-body">' + sy + '</div>') +
       card('purple', 'list', 'Category lists', '<div class="card-body flush">' + lists + '</div>',
-        esc(num(s.lists.reduce(function (a, l) { return a + l.domains; }, 0))) + ' domains') +
+        esc(num(s.lists.reduce(function (a, l) { return a + l.domains; }, 0))) + ' domains', 'lists') +
       '</div>';
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><p class="muted">Loading…</p>';

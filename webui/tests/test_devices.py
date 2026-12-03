@@ -4,6 +4,7 @@ import http.cookiejar
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -50,6 +51,14 @@ tl2 = timeline([ev(1000, "en.wikipedia.org"), ev(1700, "en.wikipedia.org"),
 check("a long connection joins the visits it spans", len(tl2) == 1 and tl2[0]["start"] == 1000, tl2)
 check("timeline marks blocked visits", tl[1]["blocked"] == 1 and tl[1]["category"] == "gambling")
 
+# what the device detector learned (its state file; the server reads it on each request when it changes)
+sense_path = os.environ["WSA_SENSE_STATE"]
+with open(sense_path, "w") as f:
+    json.dump({"version": 1, "devices": {"00:00:5e:00:53:10": {
+        "mac": "00:00:5e:00:53:10", "first": 1, "last": 2, "ips": {"192.0.2.10": 2}, "private_mac": False,
+        "names": {"ACCT-PC-07": ["DHCP", "NetBIOS"]}, "maker": "Example Maker Inc.", "os": "Windows",
+        "kind": "Computer", "dhcp_vendor": "MSFT 5.0"}}}, f)
+
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 st, devs = call("GET", "/api/devices?hours=24")
 check("device list", st == 200 and len(devs) >= 5 and all("lookups" in d for d in devs), (st, devs[:1]))
@@ -57,7 +66,26 @@ ip = devs[0]["ip"]
 st, r = call("PUT", f"/api/devices/{ip}", {"name": "  Front   desk PC "})
 check("name a device", st == 200 and r["name"] == "Front desk PC", r)
 st, names = call("GET", "/api/devices/names")
-check("names list", names.get(ip) == "Front desk PC", names)
+check("names list", names["names"].get(ip) == "Front desk PC", names)
+check("detected name", names["auto"].get("192.0.2.10") == "ACCT-PC-07", names["auto"])
+st, devs = call("GET", "/api/devices?hours=24")
+pc = next(d for d in devs if d["ip"] == "192.0.2.10")
+check("device list has what the detector learned", pc["mac"] == "00:00:5e:00:53:10" and pc["kind"] == "Computer"
+      and pc["auto_name"] == "ACCT-PC-07", pc)
+st, d = call("GET", "/api/devices/192.0.2.10?hours=24")
+check("device page has the detector record", d["about"]["dhcp_vendor"] == "MSFT 5.0", d.get("about"))
+# a name given to a device the detector knows follows its MAC address to a new IP address
+call("PUT", "/api/devices/192.0.2.10", {"name": "Accounting PC"})
+with open(sense_path) as f:
+    sense = json.load(f)
+sense["devices"]["00:00:5e:00:53:10"]["ips"] = {"192.0.2.99": 3}
+with open(sense_path + ".tmp", "w") as f:
+    json.dump(sense, f)
+os.utime(sense_path + ".tmp", (time.time() + 5, time.time() + 5))
+os.replace(sense_path + ".tmp", sense_path)
+st, names = call("GET", "/api/devices/names")
+check("name follows the MAC to its new address", names["names"].get("192.0.2.99") == "Accounting PC"
+      and "192.0.2.10" not in names["names"], names["names"])
 st, r = call("PUT", "/api/devices/not-an-ip", {"name": "x"})
 check("bad address refused", st == 422, (st, r))
 st, d = call("GET", f"/api/devices/{ip}?hours=24")
@@ -66,5 +94,5 @@ check("device detail", st == 200 and d["name"] == "Front desk PC" and d["lookups
 st, d7 = call("GET", f"/api/devices/{ip}?hours=168")
 check("7-day view in 6-hour steps", d7["bucket_secs"] == 6 * 3600, d7.get("bucket_secs"))
 st, r = call("PUT", f"/api/devices/{ip}", {"name": ""})
-check("remove a name", st == 200 and ip not in call("GET", "/api/devices/names")[1])
+check("remove a name", st == 200 and ip not in call("GET", "/api/devices/names")[1]["names"])
 sys.exit(1 if fails else 0)

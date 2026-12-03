@@ -26,6 +26,28 @@ fetch() {
   esac
 }
 
+OUI_URL="${WSA_OUI_URL:-https://standards-oui.ieee.org/oui/oui.csv}"
+OUI_OUT="${WSA_OUI:-/var/lib/wsa/oui.txt}"
+
+# MAC address prefixes -> manufacturer (public IEEE registry), for the device detector. Kept if it fails.
+oui_update() {
+  local tmp n
+  tmp=$(mktemp "$(dirname "$OUI_OUT")/.oui.XXXXXX")
+  if curl -fsSL --retry 3 --max-time 300 --max-filesize 50000000 "$OUI_URL" \
+      | python3 -I -c 'import csv, sys
+for row in csv.reader(sys.stdin):
+    if len(row) > 2 and len(row[1]) == 6 and row[0] == "MA-L":
+        print(row[1].upper() + "\t" + " ".join(row[2].split()))' > "$tmp" \
+      && n=$(wc -l < "$tmp") && [ "$n" -ge 10000 ]; then
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$OUI_OUT"
+    echo "manufacturers: $n MAC prefixes"
+  else
+    rm -f "$tmp"
+    echo "manufacturers: download failed - keeping the previous copy" >&2
+  fi
+}
+
 entries() { grep -cv '^[[:space:]]*\(#\|!\|$\)' "$1" || true; }
 
 update() {
@@ -62,6 +84,7 @@ update() {
       failed=1
     fi
   done
+  oui_update || true
   if [ $changed = 1 ] && systemctl is-active -q wsa-dns.service 2>/dev/null; then
     systemctl reload wsa-dns.service
   fi

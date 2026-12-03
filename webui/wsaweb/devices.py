@@ -1,4 +1,4 @@
-"""Devices: names the admin gives to addresses, the list of devices seen, and one device's activity.
+"""Devices: what the detector learned, names the admin gives, the list of devices seen, one device's activity.
 
 The timeline groups a device's lookups and connections into visits: everything for one site (its main
 domain, so en.wikipedia.org and upload.wikimedia.org stay separate but www. and cdn. parts of one site
@@ -7,6 +7,7 @@ join) with no gap longer than VISIT_GAP.
 import ipaddress
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -36,8 +37,88 @@ def site_of(host: str) -> str:
     return ".".join(parts[-n:])
 
 
-# ---- names ----
-def load_names() -> dict[str, str]:
+# ---- what the device detector learned (wsa-sense), by MAC address ----
+SENSE_FILE = os.environ.get("WSA_SENSE_STATE", "/var/lib/wsa/sense/devices.json")
+_sense_cache: list = [None, {}]  # [mtime, devices]
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+NAME_SOURCES = ("NetBIOS", "DHCP", "DHCPv6", "mDNS", "UPnP")
+
+
+def sense_devices() -> dict[str, dict]:
+    try:
+        m = os.path.getmtime(SENSE_FILE)
+    except OSError:
+        return {}
+    if _sense_cache[0] != m:
+        try:
+            with open(SENSE_FILE) as f:
+                _sense_cache[1] = json.load(f).get("devices", {})
+            _sense_cache[0] = m
+        except (OSError, ValueError):
+            pass
+    return _sense_cache[1]
+
+
+def best_name(rec: dict) -> str | None:
+    """The detected name to show: Windows/DHCP names first, then mDNS, then UPnP."""
+    names = rec.get("names") or {}
+    for src in NAME_SOURCES:
+        for n, srcs in names.items():
+            if src in srcs:
+                return n
+    # no name announced: describe it ("Roku", "Example Printer Co. printer")
+    kind, os_, maker = rec.get("kind"), rec.get("os"), rec.get("maker")
+    if os_ and kind and kind not in ("Computer", "Phone", "Phone or tablet", "Tablet"):
+        return os_
+    if maker and kind:
+        return f"{maker.split(',')[0]} {kind.lower()}"
+    return os_ or kind
+
+
+class Ident:
+    """Address -> device: MAC (from the detector), admin name (saved by MAC when known), detected name."""
+
+    def __init__(self):
+        self.sense = sense_devices()
+        self.mac_of: dict[str, str] = {}
+        seen: dict[str, int] = {}
+        for mac, rec in self.sense.items():
+            for ip, t in (rec.get("ips") or {}).items():
+                if t >= seen.get(ip, -1):
+                    seen[ip], self.mac_of[ip] = t, mac
+        self.saved = load_saved()
+
+    def admin_name(self, ip: str) -> str | None:
+        mac = self.mac_of.get(ip)
+        return (self.saved.get(mac) if mac else None) or self.saved.get(ip)
+
+    def auto_name(self, ip: str) -> str | None:
+        mac = self.mac_of.get(ip)
+        return best_name(self.sense[mac]) if mac else None
+
+    def record(self, ip: str) -> dict | None:
+        mac = self.mac_of.get(ip)
+        return self.sense.get(mac) if mac else None
+
+    def name_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+        admin, auto = {}, {}
+        for key, name in self.saved.items():
+            if MAC_RE.match(key):
+                rec = self.sense.get(key) or {}
+                for ip in rec.get("ips") or {}:
+                    if self.mac_of.get(ip) == key:
+                        admin[ip] = name
+            else:
+                admin.setdefault(key, name)
+        for ip, mac in self.mac_of.items():
+            n = best_name(self.sense[mac])
+            if n:
+                auto[ip] = n
+        return admin, auto
+
+
+# ---- names the admin gives (keyed by MAC address when the detector knows it, else by IP address) ----
+def load_saved() -> dict[str, str]:
     try:
         with open(NAMES_FILE) as f:
             d = json.load(f)
@@ -67,7 +148,8 @@ class Name(BaseModel):
 
 @router.get("/names")
 def get_names(user: str = Depends(current_user)):
-    return load_names()
+    admin, auto = Ident().name_maps()
+    return {"names": admin, "auto": auto}
 
 
 @router.put("/{addr}")
@@ -77,25 +159,28 @@ def set_name(addr: str, body: Name, user: str = Depends(current_user)):
     if any(ord(c) < 32 for c in name):
         raise HTTPException(422, "The name has characters that are not allowed.")
     with _LOCK:
-        names = load_names()
-        old = names.get(ip)
+        ident = Ident()
+        mac = ident.mac_of.get(ip)
+        names = ident.saved
+        old = ident.admin_name(ip)
+        names.pop(ip, None)
+        if mac:
+            names.pop(mac, None)
         if name:
-            names[ip] = name
-        else:
-            names.pop(ip, None)
+            names[mac or ip] = name
         _save_names(names)
     if old != (name or None):
         try:
             with open(ADMIN_LOG, "a") as f:
                 f.write(json.dumps({"t": int(time.time()), "user": user, "what": "device-name", "device": ip,
-                                    "from": old, "to": name or None}) + "\n")
+                                    "mac": mac, "from": old, "to": name or None}) + "\n")
         except OSError:
             pass
-    return {"ip": ip, "name": name or None}
+    return {"ip": ip, "mac": mac, "name": name or None}
 
 
 # ---- devices seen ----
-def device_list(events: list[Event], since: int, names: dict[str, str]) -> list[dict]:
+def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
     devs: dict[str, dict] = {}
     for e in events:
         if e.t < since:
@@ -114,22 +199,55 @@ def device_list(events: list[Event], since: int, names: dict[str, str]) -> list[
             d["blocks"] += 1
         if e.kind == "end":
             d["bytes"] += e.bytes_up + e.bytes_down
+    admin, _ = ident.name_maps()
+    for ip in admin:
+        if ip not in devs:
+            devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
+                        "group": None, "sites": set()}
     out = []
     for d in devs.values():
         d["sites"] = len(d["sites"])
-        d["name"] = names.get(d["ip"])
+        d["name"] = ident.admin_name(d["ip"])
+        d["auto_name"] = ident.auto_name(d["ip"])
+        rec = ident.record(d["ip"]) or {}
+        d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os")})
         out.append(d)
-    for ip, name in names.items():
-        if ip not in devs:
-            out.append({"ip": ip, "name": name, "first": None, "last": None, "lookups": 0, "blocks": 0,
-                        "bytes": 0, "group": None, "sites": 0})
     out.sort(key=lambda d: -(d["last"] or 0))
     return out
 
 
 @router.get("")
 def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), user: str = Depends(current_user)):
-    return device_list(STORE.snapshot(), int(time.time()) - hours * 3600, load_names())
+    return device_list(STORE.snapshot(), int(time.time()) - hours * 3600, Ident())
+
+
+# ---- clues from what a device looks up (operating systems check these when they join a network) ----
+CLUES = (
+    ("msftconnecttest.com", "Windows"), ("msftncsi.com", "Windows"), ("windowsupdate.com", "Windows"),
+    ("captive.apple.com", "Apple (iPhone, iPad or Mac)"), ("swscan.apple.com", "macOS"),
+    ("mesu.apple.com", "Apple (iPhone, iPad or Mac)"),
+    ("connectivitycheck.gstatic.com", "Android or ChromeOS"), ("connectivitycheck.android.com", "Android"),
+    ("play.googleapis.com", "Android"), ("clients3.google.com", "Android or ChromeOS"),
+    ("connectivity-check.ubuntu.com", "Ubuntu Linux"), ("nmcheck.gnome.org", "Linux (GNOME)"),
+    ("networkcheck.kde.org", "Linux (KDE)"), ("detectportal.firefox.com", "Firefox browser"),
+    ("xboxlive.com", "Xbox"), ("playstation.net", "PlayStation"), ("roku.com", "Roku"),
+    ("device-metrics-us.amazon.com", "Amazon device (Echo, Fire TV or Kindle)"),
+    ("samsungcloudsolution.com", "Samsung device"), ("lgtvsdp.com", "LG TV"),
+)
+
+
+def clues(events: list[Event]) -> list[dict]:
+    found: dict[str, dict] = {}
+    for e in events:
+        if e.kind != "dns":
+            continue
+        name = e.site.lower()
+        for dom, what in CLUES:
+            if name == dom or name.endswith("." + dom):
+                c = found.setdefault(what, {"what": what, "seen": name, "count": 0})
+                c["count"] += 1
+                break
+    return sorted(found.values(), key=lambda c: -c["count"])
 
 
 # ---- one device ----
@@ -170,7 +288,7 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
     return out
 
 
-def device_detail(events: list[Event], ip: str, since: int, hours: int, names: dict[str, str]) -> dict:
+def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: Ident) -> dict:
     mine = [e for e in events if e.client == ip and e.t >= since]
     span = 3600 if hours <= 48 else 6 * 3600 if hours <= 24 * 8 else 24 * 3600
     now = int(time.time())
@@ -200,7 +318,8 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, names: d
             down += e.bytes_down
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
-        "ip": ip, "name": names.get(ip), "group": group, "since": since, "bucket_secs": span,
+        "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ident.record(ip),
+        "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
@@ -211,4 +330,4 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, names: d
 @router.get("/{addr}")
 def get_device(addr: str, hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(current_user)):
     ip = _ip(addr)
-    return device_detail(STORE.snapshot(), ip, int(time.time()) - hours * 3600, hours, load_names())
+    return device_detail(STORE.snapshot(), ip, int(time.time()) - hours * 3600, hours, Ident())

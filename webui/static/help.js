@@ -1,0 +1,264 @@
+// Plain-language help behind the (i) icons. Each entry: short (the hover text) and body (paragraphs shown
+// when the icon is clicked). Text only - it is escaped when shown.
+'use strict';
+
+const HELP = {
+  lookups: {
+    title: 'Lookups',
+    short: 'How many times devices asked "where is this website?"',
+    body: [
+      'Before a device can open a website, it asks the network for the site\'s address. That question is a ' +
+      'lookup (a DNS lookup). The filter sees every one of them, which is how it knows where each device is going.',
+      'One web page can cause many lookups (pictures, ads and fonts often come from other sites), so this number ' +
+      'is always much bigger than the number of pages people opened.',
+    ],
+  },
+  data: {
+    title: 'Data (HTTPS)',
+    short: 'How much was downloaded and uploaded over secure connections',
+    body: [
+      'This adds up the size of every secure (HTTPS) connection that passed through the filter, in both directions.',
+      'It is counted when a connection closes, so it can lag a minute or so behind. Video, updates and cloud ' +
+      'backups are usually the biggest users.',
+    ],
+  },
+  blocked: {
+    title: 'Blocked',
+    short: 'Attempts that the policy stopped',
+    body: [
+      'Each time a device tried to reach something the policy does not allow, the filter stopped it and counted it here.',
+      'The same site is often tried several times in a row (browsers and apps retry), so a few clicks can add up to ' +
+      'many blocks. Click a site or a device to see exactly what happened.',
+    ],
+  },
+  activity: {
+    title: 'Activity',
+    short: 'Everything devices did, newest first',
+    body: [
+      'This is the full record: every lookup and every connection, with the device, the site, whether it was ' +
+      'allowed, and how much data it used.',
+      'Use the boxes at the top to narrow it down - for example type a site name to see who visited it, or pick ' +
+      '"Blocked" to see only what the policy stopped.',
+    ],
+  },
+  devices: {
+    title: 'Devices',
+    short: 'Every computer, phone and gadget the filter has seen',
+    body: [
+      'Each row is one device on your network. The filter recognises most devices by itself (see "Detected" names) ' +
+      'and you can give any device a name of your own with the pencil button.',
+      'Names you give are saved against the device\'s hardware address, so they stay with the device even when it ' +
+      'gets a different IP address.',
+    ],
+  },
+  detected: {
+    title: 'Detected names',
+    short: 'A name the device announced about itself',
+    body: [
+      'Most devices tell the network their name when they connect - a Windows PC gives its computer name, an iPhone ' +
+      'says something like "Rob\'s iPhone", a printer gives its model.',
+      'The filter only listens for these announcements; it never scans or contacts the device. If you give the ' +
+      'device a name yourself, yours is shown instead.',
+    ],
+  },
+  about_device: {
+    title: 'About this device',
+    short: 'What the filter worked out about this device by listening',
+    body: [
+      'Devices announce a surprising amount about themselves when they join a network: their name, the maker, ' +
+      'the model, the operating system, and services such as printing or screen casting.',
+      'The device detector collects these announcements and remembers them per device. It only listens - it does ' +
+      'not send anything to the device. A device that has not joined or renewed its address since the filter was ' +
+      'installed may not be identified yet; this usually fills in within an hour or two.',
+      '"Clues from its lookups" are guesses from the addresses it checks when it connects (for example, Windows ' +
+      'checks msftconnecttest.com and Apple devices check captive.apple.com).',
+    ],
+  },
+  private_mac: {
+    title: 'Private address',
+    short: 'The device uses a made-up hardware address for privacy',
+    body: [
+      'Modern phones and laptops (iPhone, Android, Windows) can make up a random hardware address for each Wi-Fi ' +
+      'network, so they are harder to track. That is why the maker shows as hidden.',
+      'The address stays the same on your network, so names and history still work. On company devices it can be ' +
+      'turned off in the Wi-Fi settings ("Private Wi-Fi address" or "Random hardware address").',
+    ],
+  },
+  timeline: {
+    title: 'Timeline',
+    short: 'What this device did, visit by visit',
+    body: [
+      'Each line is a visit: everything the device did with one website, joined together while the gaps stay under ' +
+      '10 minutes. The time shows when it started and ended, with how long it lasted and how much data it used.',
+      'Red lines were blocked. The smaller grey names are other parts of the same site (for example images or ' +
+      'videos served from another address of the same company).',
+      'Some lines are the device working on its own - updates, sync, telemetry - not a person clicking.',
+    ],
+  },
+  activity_chart: {
+    title: 'Activity chart',
+    short: 'How busy the device was over time',
+    body: [
+      'Each bar is one hour (or 6 hours, or a day for longer ranges). Its height is the number of lookups; the red ' +
+      'part is how many of them were blocked. Hover over a bar to see the numbers.',
+      'Busy bars at night are usually updates or apps working in the background.',
+    ],
+  },
+  categories: {
+    title: 'Blocked categories',
+    short: 'Kinds of websites this group cannot open',
+    body: [
+      'Each category is a list of websites of one kind (gambling, adult, games...), downloaded every day from ' +
+      'public, well-maintained sources. Tick a category to block every site on its list for this group.',
+      'The Security ones (malware, phishing, crypto mining) protect against attacks and should stay on for everyone.',
+      'Greyed-out categories have not been downloaded yet; they are switched on in /etc/wsa/lists.conf for now.',
+    ],
+  },
+  protection: {
+    title: 'Protection',
+    short: 'Stops the usual tricks for getting around the filter',
+    body: [
+      'Browsers and apps have several ways to hide where they are going. These switches close those gaps so the ' +
+      'filter can see and apply the policy. The defaults suit almost everyone.',
+    ],
+  },
+  block_doh: {
+    title: 'Block encrypted DNS',
+    short: 'Keeps devices from hiding their lookups',
+    body: [
+      'Some browsers can send their "where is this website?" questions in an encrypted tunnel to Google, Cloudflare ' +
+      'and others, straight past the filter. With this on, those services are blocked, so devices fall back to the ' +
+      'normal way and the filter sees every lookup.',
+      'Nothing breaks: browsers switch back automatically.',
+    ],
+  },
+  quic: {
+    title: 'Block QUIC (HTTP/3)',
+    short: 'Makes browsers use the connection type the filter can check',
+    body: [
+      'QUIC is a newer, faster way to connect to websites. It hides more of the connection, which makes checking ' +
+      'harder. With this on, browsers quietly fall back to normal HTTPS, which works everywhere and which the filter ' +
+      'can check. Most people never notice a difference.',
+    ],
+  },
+  safe_search: {
+    title: 'Force SafeSearch',
+    short: 'Turns on the safe mode of search engines and YouTube',
+    body: [
+      'Google, Bing, DuckDuckGo and YouTube all have a "safe" mode that hides explicit results. With this on, the ' +
+      'filter sends these sites to their safe versions, and people cannot switch it off in their settings.',
+      'Good for schools, guests and shared computers.',
+    ],
+  },
+  strip_ech: {
+    title: 'Remove Encrypted Client Hello',
+    short: 'Keeps the site name visible to the filter',
+    body: [
+      'Encrypted Client Hello (ECH) is a new browser feature that hides which website a connection is going to. ' +
+      'With this on, the filter quietly turns it off for your network, so it can keep checking site names. ' +
+      'Sites work normally.',
+    ],
+  },
+  bypass_canaries: {
+    title: 'Turn off browser bypass',
+    short: 'Tells browsers and phones not to go around the filter',
+    body: [
+      'Firefox and iCloud Private Relay first ask the network whether they are allowed to go around it. With this ' +
+      'on, the filter answers "no", so they keep using your network\'s filtering, as the network owner intends.',
+    ],
+  },
+  allow: {
+    title: 'Always allow',
+    short: 'Sites this group can always open, even if a category blocks them',
+    body: [
+      'Type one site per line, like example.com. It covers the whole site, including addresses such as ' +
+      'www.example.com and mail.example.com.',
+      'Use it when a category blocks something people need for work. It wins over the categories, but not over ' +
+      'Always block.',
+    ],
+  },
+  deny: {
+    title: 'Always block',
+    short: 'Sites this group can never open',
+    body: [
+      'Type one site per line, like example.com. It covers the whole site. Blocked sites show the block page in the ' +
+      'browser, which tells the person it was blocked by the administrator.',
+    ],
+  },
+  groups: {
+    title: 'Groups',
+    short: 'Different rules for different devices',
+    body: [
+      'A group is a set of rules for some of your devices, picked by their addresses - for example a guest Wi-Fi ' +
+      'range (10.0.50.0/24) or one computer (10.0.5.23).',
+      'When a device matches several groups, the most specific one wins: a single address beats a range, and a ' +
+      'small range beats a big one. "Everyone" (0.0.0.0/0) catches every device no other group matches.',
+      'Later you will also be able to pick people by their sign-in (Active Directory).',
+    ],
+  },
+  services: {
+    title: 'Services',
+    short: 'The programs that make up the filter',
+    body: [
+      'Filter: checks lookups and connections against the policy. Block page: what people see when a site is ' +
+      'blocked. Fail-open guard: keeps the internet working if anything goes wrong. Web UI: this page. ' +
+      'Device detector: learns what each device is.',
+      'All of them should say Running. If one does not, it restarts by itself within seconds; if it stays down, ' +
+      'restarting the box usually fixes it.',
+    ],
+  },
+  failopen: {
+    title: 'Bridge and fail-open',
+    short: 'How traffic passes through the box, and what happens if it fails',
+    body: [
+      'The box sits between your router and your network like a cable with a brain: everything passes through it. ' +
+      'That is the bridge.',
+      '"Fail-open" means that if the filter software stops or the box has a problem, traffic keeps flowing ' +
+      'unfiltered rather than cutting everyone off. "Filtering (inline)" is the normal state; "Bypass" means traffic ' +
+      'is passing straight through right now.',
+    ],
+  },
+  lists: {
+    title: 'Category lists',
+    short: 'The website lists behind the categories',
+    body: [
+      'These are downloaded every night from public sources (mainly the UT1 lists of the University of Toulouse, ' +
+      'plus abuse.ch threat data) and kept on the box. The number is how many sites each list holds.',
+    ],
+  },
+};
+
+function helpTip(key) {
+  const h = HELP[key];
+  if (!h) return '';
+  return '<button type="button" class="help" data-help="' + key + '" title="' + esc(h.short) +
+    '" aria-label="What is ' + esc(h.title) + '?">' + icon('info') + '</button>';
+}
+
+function openHelp(key) {
+  const h = HELP[key];
+  if (!h) return;
+  closeHelp();
+  const back = document.createElement('div');
+  back.className = 'help-back';
+  back.innerHTML = '<aside class="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">' +
+    '<div class="help-head">' + icon('info') + '<h2 id="help-title">' + esc(h.title) + '</h2>' +
+    '<button type="button" class="icon-btn" id="help-close" title="Close">' + icon('x') + '</button></div>' +
+    '<p class="help-short">' + esc(h.short) + '</p>' +
+    h.body.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('') + '</aside>';
+  document.body.appendChild(back);
+  back.addEventListener('click', function (ev) { if (ev.target === back) closeHelp(); });
+  document.getElementById('help-close').addEventListener('click', closeHelp);
+  document.getElementById('help-close').focus();
+}
+
+function closeHelp() {
+  const b = document.querySelector('.help-back');
+  if (b) b.remove();
+}
+
+document.addEventListener('click', function (ev) {
+  const b = ev.target.closest && ev.target.closest('[data-help]');
+  if (b) { ev.preventDefault(); ev.stopPropagation(); openHelp(b.dataset.help); }
+}, true);
+document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeHelp(); });
