@@ -52,7 +52,9 @@ attribution, layered fail-open, agentless identity, security gateway features, A
      we can see.
    - Optional, opt-in **HTTPS inspection** (full URL paths, file types, malware scan) for networks that can
      install our CA certificate on their devices (schools, businesses with managed devices). Off by default.
-4. **Policies per group**: by subnet / IP / VLAN first, then by user (captive portal, LDAP / Active Directory,
+4. **People and devices** (see [IDENTITY.md](IDENTITY.md)): authenticated users get policy from their groups;
+   unauthenticated devices (IoT, guests, unknown) get least-privilege policy by device class and trust level.
+   **Policies per group**: by subnet / IP / VLAN first, then by user (captive portal, LDAP / Active Directory,
    Google Workspace / Entra ID sign-in). Schedules (e.g. games allowed after 15:00).
 5. **Safe search / restricted mode** enforcement for Google, Bing, YouTube, DuckDuckGo.
 6. **Block page** that explains why, with an optional "request access" button to the admin.
@@ -83,8 +85,8 @@ attribution, layered fail-open, agentless identity, security gateway features, A
 - **OS:** Debian 13 (trixie) minimal, same base as Cynthology, so install/update/signing tooling can be reused.
 - **Data path:** Linux bridge + nftables. The fast path stays in the kernel; only the first packets of a
   connection (TLS ClientHello, HTTP request line) go to user space via NFQUEUE, then the verdict is cached
-  per connection (conntrack mark). Language for the data-path daemon: Go or Rust (to decide), for speed and
-  safety.
+  per connection (conntrack mark). Language for the data-path daemon: **Rust** (decided), for speed and
+  memory safety.
 - **Control plane / UI:** Python + FastAPI backend and a web frontend, borrowing patterns from Cynthology.
 - **Category data:** start with openly licensed lists (e.g. UT1 / Université Toulouse blacklists, CC BY-SA;
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
@@ -108,5 +110,4 @@ attribution, layered fail-open, agentless identity, security gateway features, A
 
 - Which models do we have, and how many of each? (Survey every model at least once.)
 - Public product name (Koodaberra is the codename)?
-- Data-path language: Go or Rust?
-- Main audience first: schools, small business, or home/family? (Affects reports, user identity, defaults.)
+- Main audience first: **businesses** (decided) - auditing user activity is the centrepiece.

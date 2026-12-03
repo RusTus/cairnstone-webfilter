@@ -120,6 +120,8 @@ the kernel fast path.
 
 ## 4. Identity without agents ★
 
+Full design: [IDENTITY.md](IDENTITY.md) - authenticated people vs unauthenticated devices.
+
 Policies by person and device, not just IP address:
 
 - **Automatic device inventory:** DHCP, mDNS/Bonjour, NetBIOS, user agents and fingerprints identify "iPad",
@@ -197,8 +199,7 @@ that sits next to whatever firewall the customer already has. Full router/firewa
 
 ## Open choices to settle early
 
-1. Data-path language: **Rust** (my recommendation: memory-safe, fast, good eBPF and packet-parsing libraries)
-   or Go.
+1. Data-path language: **Rust** - decided.
 2. XDP vs nftables-bridge fast path - decided by benchmarks on the real units.
 3. First audience (schools, small business, families) - drives identity, reporting and safeguarding priorities.
 4. Bridge-only for 1.0, or gateway mode too.
