@@ -4,6 +4,10 @@ Third-party data used by this project (downloaded at run time, not stored in thi
   Licence: Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0).
 - malware-filter (URLhaus and phishing domain lists) - https://gitlab.com/malware-filter
   Licence: see the project; URLhaus data by abuse.ch (CC0).
+- Optional: newly registered domains by smet.cz - https://smet.cz/nrd/
+  Licence: Creative Commons Attribution 4.0 (CC BY 4.0).
+- Optional: newly registered domains by WhoisDS (https://www.whoisds.com/newly-registered-domains, free list:
+  "may be reused, including for commercial purposes, without a license"), via https://github.com/cenk/nrd (MIT).
 - Optional: HaGeZi DNS blocklists - https://github.com/hagezi/dns-blocklists (GPL-3.0).
 - IEEE Registration Authority MAC address block assignments (MA-L, public listing) -
   https://standards-oui.ieee.org/ - used to show the maker of a device.

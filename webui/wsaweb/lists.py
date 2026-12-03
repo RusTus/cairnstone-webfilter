@@ -25,7 +25,8 @@ RELOAD = os.environ.get("WSA_RELOAD", "systemctl reload wsa-dns").split()
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 LINE = re.compile(r"^(#\s*)?([a-z0-9_-]{1,40})\s+((?:https://|ut1:)\S+)\s*$")
 # rough sizes, so the admin knows before turning a big list on (domains, extra filter memory in MB)
-BIG = {"adult": (4_600_000, 550), "threats": (900_000, 120)}
+BIG = {"adult": (4_600_000, 550), "threats": (900_000, 120),
+       "newly_registered": (2_800_000, 350)}
 
 router = APIRouter(prefix="/api/lists")
 _LOCK = threading.Lock()

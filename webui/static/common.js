@@ -104,7 +104,7 @@ function duration(s) {
 const CATEGORY_NAMES = {
   malware: 'Malware', phishing: 'Phishing', cryptojacking: 'Crypto mining', gambling: 'Gambling',
   games: 'Games', dating: 'Dating', social_networks: 'Social networks', warez: 'Piracy',
-  filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat',
+  filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat', newly_registered: 'Newly registered',
   quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin', banking: 'Banking',
 };
 // app names (Policy, Apps), filled once signed in: "app:steam" -> "Steam (app)"

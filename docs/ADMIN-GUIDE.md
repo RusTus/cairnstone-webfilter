@@ -144,7 +144,13 @@ warning page; a program's own connections have no page to show, so they are bloc
 first.
 
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
-security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
+security threats, newly registered) need a few hundred MB of memory; the box refuses one when memory is short and
+says why.
+
+**Newly registered** (off by default): sites registered in the last 7-10 days, about 2.8 million names, lists by smet.cz
+(https://smet.cz/nrd/, CC BY 4.0) and WhoisDS (free list, via https://github.com/cenk/nrd). Scams and malware often use brand-new sites, but so do some honest new shops and
+services. Turn it on, add it to a group in Audit first, and look at Activity before blocking. Blocks from it raise a
+"warning" wall alert (change the level under Wall screen settings).
 
 ## 5a. Settings (time, network, web interface, directory, language, proxy, HTTPS inspection)
 

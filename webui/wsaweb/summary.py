@@ -24,7 +24,7 @@ EVERY = float(os.environ.get("WSA_SUMMARY_EVERY", "300"))
 EMAIL = re.compile(r"^[^@\s,;<>]{1,64}@[A-Za-z0-9.-]{1,253}$")
 NAMES = {"malware": "Malware", "phishing": "Phishing", "cryptojacking": "Crypto mining", "gambling": "Gambling",
          "games": "Games", "dating": "Dating", "social_networks": "Social networks", "warez": "Piracy",
-         "filehosting": "File hosting", "vpn": "VPN", "doh": "Encrypted DNS", "adult": "Adult", "threats": "Security threat",
+         "filehosting": "File hosting", "vpn": "VPN", "doh": "Encrypted DNS", "adult": "Adult", "threats": "Security threat", "newly_registered": "Newly registered",
          "quic": "QUIC (HTTP/3)", "deny-list": "Blocked by admin"}
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 

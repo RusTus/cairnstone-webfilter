@@ -1326,10 +1326,11 @@ async function devicePage(main) {
 }
 
 // ---- policy ----
-const SECURITY_CATS = ['malware', 'phishing', 'cryptojacking', 'threats'];
+const SECURITY_CATS = ['malware', 'phishing', 'cryptojacking', 'threats', 'newly_registered'];
 const CAT_HELP = {
   malware: 'Sites that spread malicious software', phishing: 'Fake log-in and scam pages',
   cryptojacking: 'Hidden crypto mining in web pages', threats: 'Wider threat-intelligence list',
+  newly_registered: 'Sites registered in the last 7-10 days (lists by smet.cz, CC BY 4.0, and WhoisDS)',
   gambling: 'Betting, casinos and poker', games: 'Online games', dating: 'Dating sites and apps',
   social_networks: 'Facebook, Instagram, TikTok and similar', warez: 'Pirated software, films and music',
   filehosting: 'File sharing and upload sites', vpn: 'VPN and proxy services that hide traffic',

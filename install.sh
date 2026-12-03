@@ -74,6 +74,7 @@ install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.time
 [ -e /etc/wsa/lists.conf ] || install -m 644 "$SRC/systemd/etc/lists.conf" /etc/wsa/lists.conf
 # (added later: the banks HTTPS inspection never decrypts)
 grep -Eq '^#? *banking ' /etc/wsa/lists.conf || printf '\n# Banks: never decrypted by HTTPS inspection (not for blocking)\nbanking          ut1:bank\n' >> /etc/wsa/lists.conf
+grep -Eq '^#? *newly_registered ' /etc/wsa/lists.conf || printf '\n# Sites registered in the last 7-10 days (about 2.8 million domains). Lists by smet.cz (https://smet.cz/nrd/,\n# CC BY 4.0) and WhoisDS via https://github.com/cenk/nrd. Uncomment both to use:\n#newly_registered https://smet.cz/nrd/data/7d.txt\n#newly_registered https://dl.cenk.app/nrd/nrd-last-10-days.txt\n' >> /etc/wsa/lists.conf
 systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
@@ -117,6 +118,9 @@ if [ ! -e /etc/wsa/filter.toml ]; then
   sed "s/@BLOCK_IPV4@/$mgmt_ip/" "$SRC/dnsfilter/filter.default.toml" > /etc/wsa/filter.toml
   chmod 644 /etc/wsa/filter.toml
 fi
+# (added later: the newly registered sites list; used only once it is turned on in lists.conf)
+grep -q '^category = "newly_registered"' /etc/wsa/filter.toml \
+  || printf '\n[[list]]\ncategory = "newly_registered"\npath = "/var/lib/wsa/lists/newly_registered.txt"\n' >> /etc/wsa/filter.toml
 check_out=$(/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml check 2>&1) \
   || die "/etc/wsa/filter.toml is not valid: $check_out"
 echo "==> Downloading category lists"

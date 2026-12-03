@@ -25,10 +25,11 @@ SETTINGS_FILE = os.path.join(STATE_DIR, "wall.json")
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 WINDOW = 24 * 3600
 MODES = ("off", "key", "open")
-SECURITY = {"malware", "phishing", "cryptojacking", "threats"}
+SECURITY = {"malware", "phishing", "cryptojacking", "threats", "newly_registered"}
 LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 # which blocked categories raise an alert, and how loud; the admin can change these ("off": no alert)
 DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
+                  "newly_registered": "warning",
                   "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical",
                   "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
                   "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",

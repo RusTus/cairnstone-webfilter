@@ -59,12 +59,16 @@ path = "/var/lib/wsa/lists/adult.txt"
 category = "threats"
 path = "/var/lib/wsa/lists/threats.txt"
 
+[[list]]
+category = "newly_registered"
+path = "/var/lib/wsa/lists/newly_registered.txt"
+
 # Groups: a device gets the group whose subnet matches it most specifically.
 [[group]]
 name = "Everyone"
 subnets = ["0.0.0.0/0", "::/0"]
 # available: malware phishing cryptojacking gambling games dating social_networks warez filehosting vpn doh
-# (adult, threats: enable in /etc/wsa/lists.conf first)
+# (adult, threats, newly_registered: enable in /etc/wsa/lists.conf first)
 block_categories = ["malware", "phishing", "cryptojacking"]
 allow = []
 deny = []
