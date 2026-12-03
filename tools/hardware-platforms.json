@@ -10,7 +10,10 @@
    "match": {"board_name": "MS-7994|H110M ECO"},
    "ports": {"chip": "Intel I210", "pci": ["8086:1533"], "count": 2},
    "bypass": "relay board on the parallel port (pin mapping still to confirm on a real unit)",
-   "revisions": []
+   "revisions": [
+    {"name": "Version 3 (model number on the label still to confirm)", "fingerprints": ["hw-c3335a61a1"],
+     "survey": "hardware/surveys/msi-h110-v3"}
+   ]
   }
  ]
 }
