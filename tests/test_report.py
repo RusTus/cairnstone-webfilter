@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     box(tmp, H110, APPLIANCE_NICS)
     out = report(tmp)
     check("H110 board: appliance platform", "Appliance hardware: MSI H110 board platform" in out)
-    check("says which models it was seen in", "seen in Barracuda 410 / 460 units" in out)
+    check("says which models it was seen in", "seen in Barracuda 310 / 410 / 460 units" in out)
     check("revision not known yet, asks for the label", "Model and revision: not known yet" in out and "model on the label" in out)
     fp = re.search(r"Fingerprint: (hw-[0-9a-f]{10})", out)
     check("fingerprint shown", bool(fp))
