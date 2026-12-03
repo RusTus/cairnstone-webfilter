@@ -69,6 +69,12 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
    Owner tries the Assistant with the organisation's API key.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
+Back burner (owner to revisit):
+- Assistant with a local model server: an open-source model on a separate machine at the site (Ollama or
+  llama.cpp), chosen next to the API key, so nothing leaves the building. Not on the filter box itself (too little
+  CPU and memory; small models are unreliable at choosing lookups). Answers weaker than the hosted model.
+- Sites: a combined Activity view across sites; group renames (a rename is a new group elsewhere today).
+
 ## Users from domain controllers
 
 The Users page (webui/wsaweb/users.py) shows who is signed in at each address. A PowerShell script
