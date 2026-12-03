@@ -11,7 +11,9 @@ for c in malware phishing cryptojacking gambling games dating social_networks wa
   printf '%s-1.example\n%s-2.example\n' "$c" "$c" > "$tmp/lists/$c.txt"
 done
 sed -e 's/@BLOCK_IPV4@/192.0.2.1/' -e "s#/var/lib/wsa/lists#$tmp/lists#" dnsfilter/filter.default.toml > "$tmp/filter.toml"
-export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json"
+cp systemd/etc/lists.conf "$tmp/lists.conf"
+export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF="$tmp/lists.conf" \
+  WSA_LISTS_START="touch $tmp/lists-started" WSA_LISTS_RUNNING=false
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -43,6 +45,8 @@ echo "--- device detector"
 python3 sense/test_wsasense.py || fail=1
 echo "--- devices"
 python3 webui/tests/test_devices.py "$u" || fail=1
+echo "--- category lists"
+python3 webui/tests/test_lists.py "$u" "$tmp" || fail=1
 echo "--- wall screen"
 python3 webui/tests/test_wall.py "$u" || fail=1
 echo "--- sign out"

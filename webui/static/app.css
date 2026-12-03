@@ -371,3 +371,10 @@ button.help svg.i { width: 15px; height: 15px; vertical-align: 0; }
 .alerts-table .w-lvl { width: 100px; } .alerts-table .w-dev { width: 220px; } .alerts-table .w-n { width: 70px; }
 .alerts-table .w-ago { width: 100px; } .alerts-table .w-act { width: 130px; }
 a.btn { display: inline-block; } a.btn:hover { color: #fff; }
+
+/* ---- category list downloads (Status page) ---- */
+.lists-table tr.group-row th { background: var(--stripe); color: var(--muted); font-size: 12px; padding-top: 8px; padding-bottom: 8px; }
+.lists-table td { vertical-align: middle; }
+.lists-table td .sub { color: var(--muted); font-size: 12px; }
+.lists-table td.num .switch { vertical-align: middle; }
+.hint.pad { padding: 10px 18px 14px; margin: 0; }

@@ -415,7 +415,7 @@ const CAT_HELP = {
   gambling: 'Betting, casinos and poker', games: 'Online games', dating: 'Dating sites and apps',
   social_networks: 'Facebook, Instagram, TikTok and similar', warez: 'Pirated software, films and music',
   filehosting: 'File sharing and upload sites', vpn: 'VPN and proxy services that hide traffic',
-  adult: 'Adult content',
+  adult: 'Adult content', doh: 'Encrypted-DNS servers that could skip the filter',
 };
 const SWITCHES = [
   ['block_doh', 'Block encrypted DNS', 'Stops devices from skipping the filter with DNS over HTTPS or TLS.'],
@@ -447,7 +447,7 @@ async function policyPage(main) {
       esc(c.category) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(catName(c.category)) + '</b><small>' +
       esc(CAT_HELP[c.category] || '') + '</small><small class="muted">' +
-      (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded (turn on in /etc/wsa/lists.conf)') +
+      (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded - turn it on under Status, Category lists') +
       '</small></span></label>';
   }
   function draw() {
@@ -553,10 +553,66 @@ async function policyPage(main) {
   draw();
 }
 
+// ---- category list downloads (Status page) ----
+function listsTable(L, sys) {
+  if (!L.categories.length) return '<p class="empty">No categories in /etc/wsa/lists.conf.</p>';
+  const sec = L.categories.filter(function (c) { return SECURITY_CATS.indexOf(c.category) >= 0; });
+  const con = L.categories.filter(function (c) { return SECURITY_CATS.indexOf(c.category) < 0; });
+  function row(c) {
+    const state = !c.enabled ? '<span class="muted">Off</span>' : c.downloaded ? esc(num(c.domains)) + ' sites' :
+      L.running ? '<span class="badge b-info">Downloading…</span>' : '<span class="badge b-warn">Not downloaded yet</span>';
+    const big = c.big && !c.enabled ? '<div class="sub">Large: about ' + esc(num(c.big.domains)) + ' sites, needs about ' +
+      esc(c.big.memory_mb) + ' MB more memory</div>' : '';
+    return '<tr><td><b>' + esc(catName(c.category)) + '</b><div class="sub">' + esc(CAT_HELP[c.category] || c.sources.join(', ')) +
+      '</div>' + big + '</td><td class="num">' + state + '</td><td>' + (c.updated ? esc(when(c.updated)) : '') +
+      '</td><td class="num"><input type="checkbox" class="switch" data-list-cat="' + esc(c.category) + '"' + (c.enabled ? ' checked' : '') +
+      ' aria-label="Download ' + esc(catName(c.category)) + '"></td></tr>';
+  }
+  function part(title, rows) {
+    return rows.length ? '<tr class="group-row"><th colspan="4">' + esc(title) + '</th></tr>' + rows.map(row).join('') : '';
+  }
+  return '<div class="table-wrap"><table class="lists-table"><thead><tr><th>Category</th><th class="num">Sites</th><th>Updated</th>' +
+    '<th class="num">Download</th></tr></thead><tbody>' + part('Security', sec) + part('Content', con) + '</tbody></table></div>' +
+    '<p class="hint pad">Lists are downloaded every night. Turning one on starts a download now; turning one off removes it, ' +
+    'and groups that block it stop blocking those sites. Pick what each group blocks on the Policy page.</p>';
+}
+function wireLists(main, L, redraw) {
+  const now = document.getElementById('lists-now');
+  if (now) now.addEventListener('click', async function () {
+    now.disabled = true;
+    try { await api('/api/lists/update', { method: 'POST' }); } catch (e) { alert(e.message); }
+    redraw();
+  });
+  main.querySelectorAll('[data-list-cat]').forEach(function (cb) {
+    cb.addEventListener('change', async function () {
+      const cat = cb.dataset.listCat, c = L.categories.find(function (x) { return x.category === cat; });
+      let ok = true;
+      if (cb.checked && c.big) {
+        ok = confirm(catName(cat) + ' is a large list: about ' + num(c.big.domains) + ' sites. The filter needs about ' +
+          c.big.memory_mb + ' MB more memory for it (more while it reloads). Turn it on?');
+      } else if (!cb.checked) {
+        let users = [];
+        try {
+          const p = await api('/api/policy');
+          users = p.groups.filter(function (g) { return g.block_categories.indexOf(cat) >= 0; }).map(function (g) { return g.name; });
+        } catch (e) { /* ask anyway */ }
+        ok = confirm('Turn off ' + catName(cat) + '? Its list is removed' + (users.length ? ', and these groups stop blocking ' +
+          'those sites: ' + users.join(', ') : '') + '.' + (SECURITY_CATS.indexOf(cat) >= 0 ? '\n\nThis is a security list. ' +
+          'Keeping it on is strongly recommended.' : ''));
+      }
+      if (!ok) { cb.checked = !cb.checked; return; }
+      cb.disabled = true;
+      try { await api('/api/lists/' + encodeURIComponent(cat), { method: 'PUT', body: { enabled: cb.checked } }); }
+      catch (e) { alert(e.message); }
+      redraw();
+    });
+  });
+}
+
 async function statusPage(main) {
   async function draw() {
-    let s;
-    try { s = await api('/api/status'); } catch (e) { return; }
+    let s, L;
+    try { s = await api('/api/status'); L = await api('/api/lists'); } catch (e) { return; }
     const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI',
       'wsa-sense': 'Device detector' };
     const svc = '<dl class="kv">' + Object.keys(s.services).map(function (k) {
@@ -577,18 +633,16 @@ async function statusPage(main) {
       esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
       esc(bytes(sys.mem_total)) + '</dd>' + (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' +
       esc(sys.build.installed) + '</dd>' : '') + '</dl>';
-    const lists = s.lists.length ? '<div class="table-wrap"><table><thead><tr><th>Category</th><th class="num">Domains</th>' +
-      '<th>Updated</th></tr></thead><tbody>' + s.lists.map(function (l) {
-        return '<tr><td>' + esc(catName(l.category)) + '</td><td class="num">' + esc(num(l.domains)) + '</td><td>' +
-          esc(when(l.updated)) + '</td></tr>';
-      }).join('') + '</tbody></table></div>' : '<p class="empty">No lists downloaded yet.</p>';
+    const lists = listsTable(L, sys);
     main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid two">' +
       card('blue', 'server', 'Services', '<div class="card-body">' + svc + '</div>', null, 'services') +
       card('green', 'network', 'Bridge and fail-open', '<div class="card-body">' + br + '</div>', null, 'failopen') +
       card('amber', 'cpu', 'System', '<div class="card-body">' + sy + '</div>') +
-      card('purple', 'list', 'Category lists', '<div class="card-body flush">' + lists + '</div>',
-        esc(num(s.lists.reduce(function (a, l) { return a + l.domains; }, 0))) + ' domains', 'lists') +
-      '</div>';
+      '</div><div class="grid one">' + card('purple', 'list', 'Category lists', '<div class="card-body flush">' + lists + '</div>',
+        (L.running ? '<span class="badge b-info">Downloading…</span>' : esc(num(s.lists.reduce(function (a, l) { return a + l.domains; }, 0))) +
+        ' sites') + '<button type="button" class="btn ghost small-btn" id="lists-now"' + (L.running ? ' disabled' : '') + '>' +
+        icon('refresh') + 'Download now</button>', 'lists') + '</div>';
+    wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><p class="muted">Loading…</p>';
   await draw();

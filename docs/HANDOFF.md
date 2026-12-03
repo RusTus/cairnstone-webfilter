@@ -53,7 +53,8 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
   open; scales itself up on 4K TVs (#zoom=N overrides). Alerts marked handled in the web UI (settings + handled marks: /var/lib/wsa/web/wall.json).
   Dashboard shows a "needs attention" strip. Shared JS helpers: static/common.js.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
-- tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
+- tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf. Status page switches turn
+  categories on/off (webui/wsaweb/lists.py comments lines in/out, removes the file, starts a download).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
 - docs/PLAN.md "Certificates": Let's Encrypt (DNS-01) for the box's name; own or company (AD CS) CA for
   HTTPS inspection, off by default.

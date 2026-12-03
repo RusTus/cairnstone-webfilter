@@ -13,8 +13,8 @@ StateDirectory=wsa/web
 StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
-# writes: filter.toml (Policy page) and the admin log
-ReadWritePaths=/etc/wsa /var/log/wsa
+# writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off
+ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists
 ProtectHome=yes
 PrivateTmp=yes
 Restart=always

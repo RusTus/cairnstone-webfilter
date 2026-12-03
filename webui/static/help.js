@@ -111,7 +111,7 @@ const HELP = {
       'Each category is a list of websites of one kind (gambling, adult, games...), downloaded every day from ' +
       'public, well-maintained sources. Tick a category to block every site on its list for this group.',
       'The Security ones (malware, phishing, crypto mining) protect against attacks and should stay on for everyone.',
-      'Greyed-out categories have not been downloaded yet; they are switched on in /etc/wsa/lists.conf for now.',
+      'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
     ],
   },
   protection: {
@@ -224,6 +224,8 @@ const HELP = {
     body: [
       'These are downloaded every night from public sources (mainly the UT1 lists of the University of Toulouse, ' +
       'plus abuse.ch threat data) and kept on the box. The number is how many sites each list holds.',
+      'Use the switches to choose which lists the box downloads. A list that is off cannot be blocked by any group. ' +
+      'The Adult list is large (millions of sites), so it is off until you turn it on; check the box has the memory.',
     ],
   },
   wall: {
