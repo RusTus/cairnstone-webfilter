@@ -31,6 +31,8 @@ install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
 install -m 644 "$SRC/sense/wsasense.py" /usr/local/lib/wsa/wsasense.py
 install -m 644 "$SRC/systemd/wsa-sense.service" /etc/systemd/system/wsa-sense.service
+install -m 644 "$SRC/sense/wsaidentify.py" /usr/local/lib/wsa/wsaidentify.py
+install -m 644 "$SRC/systemd/wsa-identify.service" /etc/systemd/system/wsa-identify.service
 install -m 644 "$SRC/systemd/etc/modules-load-wsa.conf" /etc/modules-load.d/wsa.conf
 install -m 644 "$SRC/systemd/etc/sysctl-wsa.conf" /etc/sysctl.d/90-wsa.conf
 install -m 644 "$SRC/systemd/etc/logrotate-wsa" /etc/logrotate.d/wsa
@@ -83,7 +85,7 @@ fi
 
 echo "==> Starting services"
 systemctl enable --now wsa-lists.timer >/dev/null 2>&1
-for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense; do
+for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify; do
   systemctl enable "$u.service" >/dev/null 2>&1
   systemctl restart "$u.service" || die "$u failed to start - see: journalctl -u $u"
 done

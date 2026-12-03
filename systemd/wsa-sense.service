@@ -5,6 +5,8 @@ After=network.target
 [Service]
 ExecStart=/usr/bin/python3 -I /usr/local/lib/wsa/wsasense.py
 DynamicUser=yes
+# shared with wsa-identify (same state directory)
+User=wsa-sense
 StateDirectory=wsa/sense
 Environment=WSA_SENSE_STATE=/var/lib/wsa/sense/devices.json
 AmbientCapabilities=CAP_NET_RAW

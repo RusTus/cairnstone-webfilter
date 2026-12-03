@@ -103,7 +103,10 @@ function route() {
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
   });
-  fn(document.getElementById('main'));
+  // a fresh container per page: a slow reply for the page left behind lands in the old, detached one
+  const old = document.getElementById('main'), main = old.cloneNode(false);
+  old.replaceWith(main);
+  fn(main);
 }
 function card(accent, iconName, title, body, right, help) {
   return '<section class="card accent-' + accent + '"><div class="card-head">' + icon(iconName) +
@@ -229,8 +232,9 @@ async function devicesPage(main) {
   if (view === null) { try { view = localStorage.getItem('wsa-devices-view'); } catch (e) { /* ignore */ } }
   if (view === null || !DEVICE_VIEWS.some(function (v) { return v[0] === view; })) view = 'within=7';
   async function draw() {
-    let list;
+    let list, idset = { enabled: false };
     try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
+    try { idset = await api('/api/devices/identify/settings'); } catch (e) { /* shown as off */ }
     const rows = list.map(function (d) {
       const href = '#/device?ip=' + encodeURIComponent(d.ip);
       const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
@@ -249,6 +253,8 @@ async function devicesPage(main) {
       return '<option value="' + v[0] + '"' + (v[0] === view ? ' selected' : '') + '>' + esc(v[1]) + '</option>';
     }).join('') + '</select></label>';
     main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><div class="head-actions">' +
+      '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
+      'id="identify-on"' + (idset.enabled ? ' checked' : '') + '></label>' +
       '<span class="muted">' + esc(num(list.length)) + (list.length === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
       '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
       '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
@@ -256,6 +262,15 @@ async function devicesPage(main) {
       : '<p class="empty">No devices match.</p>') + '</section>' +
       '<p class="hint">Lookups, blocked and data cover the last 7 days. Last seen also counts what the device ' +
       'detector heard (devices it has learned about are remembered for good).</p>';
+    document.getElementById('identify-on').addEventListener('change', async function (ev) {
+      const cb = ev.target;
+      if (cb.checked && !confirm('Identify new devices?\n\nThe first time a device is seen, the box asks it once who it is: ' +
+        'reverse DNS, NetBIOS name, mDNS, UPnP description, SNMP (community "public") and an SMB hello (Windows version ' +
+        'and domain; no password is sent). These are ordinary questions computers ask each other; there are no port scans. ' +
+        'Some security tools may still notice them.')) { cb.checked = false; return; }
+      try { await api('/api/devices/identify/settings', { method: 'PUT', body: { enabled: cb.checked } }); }
+      catch (e) { alert(e.message); cb.checked = !cb.checked; }
+    });
     document.getElementById('dev-view').addEventListener('change', function (ev) {
       view = ev.target.value;
       try { localStorage.setItem('wsa-devices-view', view); } catch (e) { /* ignore */ }
@@ -318,9 +333,20 @@ function aboutHtml(d) {
     row('DHCP tag', a.dhcp_vendor ? '<span class="mono">' + esc(a.dhcp_vendor) + '</span>' : '');
     row('Network boot', a.pxe ? '<span class="mono">' + esc(a.pxe) + '</span>' : '');
     row('Product', esc((a.ssdp || []).join('; ')));
+    const idf = a.identified || {};
+    row('Domain', esc(idf.domain || ''));
+    row('Full name', idf.dns_name ? '<span class="mono">' + esc(idf.dns_name) + '</span>' : '');
+    row('Windows build', esc(idf.version || ''));
+    row('Make and model', esc(idf.model || ''));
+    row('Description', esc(idf.snmp || ''));
+    row('Signed-in user', esc(idf.user || ''));
     row('Addresses', esc(Object.keys(a.ips || {}).join(', ')));
     row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString() : ''));
     row('Last seen', esc(a.last ? new Date(a.last * 1000).toLocaleString() + ' (' + ago(a.last).toLowerCase() + ')' : ''));
+    const ANSWER = { dns: 'DNS', netbios: 'NetBIOS', mdns: 'mDNS', upnp: 'UPnP', snmp: 'SNMP', smb: 'SMB' };
+    row('Identified', idf.t ? esc(ago(idf.t)) + (idf.found ? ' <span class="muted small">(answered: ' +
+      esc(idf.answered.map(function (k) { return ANSWER[k] || k; }).join(', ')) + ')</span>' :
+      ' <span class="muted small">(it did not answer)</span>') + helpTip('identify') : '');
   }
   let html = '<div class="card-body">' + (rows.length ? '<dl class="kv about">' + rows.join('') + '</dl>' :
     '<p class="muted">Not identified yet. The device detector learns about a device when it joins the network or ' +
@@ -385,7 +411,9 @@ async function devicePage(main) {
       statCard('red', 'shieldx', num(d.blocks), 'Blocked', 'blocked') + '</div>' +
       '<div class="grid one">' + card('blue', 'activity', d.bucket_secs >= 86400 ? 'Activity by day' :
         d.bucket_secs > 3600 ? 'Activity by 6 hours' : 'Activity by hour', hourChart(d), null, 'activity_chart') + '</div>' +
-      '<div class="grid two">' + card('green', 'monitor', 'About this device', aboutHtml(d), null, 'about_device') +
+      '<div class="grid two">' + card('green', 'monitor', 'About this device', aboutHtml(d), d.about && d.about.mac ?
+        '<button type="button" class="btn ghost small-btn" id="identify-again" title="Ask the device who it is (once)">' +
+        icon('refresh') + 'Identify</button>' : null, 'about_device') +
       '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
       card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
@@ -401,6 +429,15 @@ async function devicePage(main) {
     const more = document.getElementById('more');
     if (more) more.addEventListener('click', function () { shown += 100; draw(); });
     document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
+    const idb = document.getElementById('identify-again');
+    if (idb) idb.addEventListener('click', async function () {
+      idb.disabled = true;
+      try {
+        await api('/api/devices/' + encodeURIComponent(ip) + '/identify', { method: 'POST' });
+        idb.innerHTML = icon('clock') + 'Asking…';
+        setTimeout(draw, 15000);
+      } catch (e) { alert(e.message); idb.disabled = false; }
+    });
   }
   main.innerHTML = '<p class="muted">Loading…</p>';
   await draw();
@@ -614,7 +651,7 @@ async function statusPage(main) {
     let s, L;
     try { s = await api('/api/status'); L = await api('/api/lists'); } catch (e) { return; }
     const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI',
-      'wsa-sense': 'Device detector' };
+      'wsa-sense': 'Device detector', 'wsa-identify': 'Device identification' };
     const svc = '<dl class="kv">' + Object.keys(s.services).map(function (k) {
       const st = s.services[k];
       return '<dt>' + esc(svcNames[k] || k) + '</dt><dd><span class="badge ' + (st === 'active' ? 'b-ok' : 'b-bad') + '">' +

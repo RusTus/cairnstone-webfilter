@@ -10,7 +10,7 @@ from .auth import current_user
 SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
 GUARD_STATE = os.environ.get("WSA_GUARD_STATE", "/run/wsa/guard.state")
 LISTS_DIR = os.environ.get("WSA_LISTS_DIR", "/var/lib/wsa/lists")
-SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web", "wsa-sense")
+SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web", "wsa-sense", "wsa-identify")
 
 router = APIRouter(prefix="/api/status")
 _list_counts: dict[str, tuple[float, int]] = {}

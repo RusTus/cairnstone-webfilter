@@ -42,9 +42,10 @@ written only when something new is learned:
 
 Admin-given names are stored by MAC when it is known, so they follow a device across DHCP address changes.
 
-**Later, opt-in (off by default): "Identify new devices"** - one small burst per new MAC, results saved:
+**Opt-in (off by default): "Identify new devices"** (sense/wsaidentify.py, service wsa-identify; switch on the Devices page,
+"Identify" button per device) - one small burst per new MAC, results saved in identify.json:
 reverse DNS at the company DNS server, NetBIOS node status, mDNS device-info query, UPnP description
-fetch, SNMP sysName/sysDescr, SMB negotiation (Windows version, domain). No port scans or OS fingerprint scans
+fetch, SNMP sysName/sysDescr, SMB negotiation + NTLM challenge (Windows version, domain; no credentials). No port scans or OS fingerprint scans
 (security tools treat those as attacks). Manual "Identify again" per device.
 
 Users are **not** learnable this way on current Windows (NetBIOS stopped carrying the user name after XP;

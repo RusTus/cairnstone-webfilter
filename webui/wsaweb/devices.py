@@ -39,9 +39,54 @@ def site_of(host: str) -> str:
 
 # ---- what the device detector learned (wsa-sense), by MAC address ----
 SENSE_FILE = os.environ.get("WSA_SENSE_STATE", "/var/lib/wsa/sense/devices.json")
-_sense_cache: list = [None, {}]  # [mtime, devices]
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
-NAME_SOURCES = ("NetBIOS", "DHCP", "DHCPv6", "mDNS", "UPnP")
+NAME_SOURCES = ("NetBIOS", "SMB", "DHCP", "DHCPv6", "DNS", "mDNS", "UPnP", "SNMP")
+# opt-in identification (sense/wsaidentify.py): its answers, its on/off switch and "Identify again" requests
+IDENTIFY_FILE = os.environ.get("WSA_IDENTIFY_STATE", os.path.join(os.path.dirname(SENSE_FILE), "identify.json"))
+IDENTIFY_CONF = os.environ.get("WSA_IDENTIFY_CONF", "/etc/wsa/identify.conf")
+IDENTIFY_AGAIN = os.environ.get("WSA_IDENTIFY_AGAIN", "/etc/wsa/identify-again")
+_identify_cache: list = [None, None, {}]  # [sense mtime, identify mtime, merged devices]
+
+
+def _load_devices(path: str) -> dict:
+    with open(path) as f:
+        return json.load(f).get("devices", {})
+
+
+def merge_identified(rec: dict, idf: dict) -> dict:
+    """A detector record with what identification learned added (names, Windows version, model...)."""
+    rec = {**rec, "names": {k: list(v) for k, v in (rec.get("names") or {}).items()}}
+
+    def name(n, src):
+        if n and not n.replace(".", "").isdigit():
+            rec["names"].setdefault(n, [])
+            if src not in rec["names"][n]:
+                rec["names"][n].append(src)
+    nb, sm, dn, md, up, sn = (idf.get(k) or {} for k in ("netbios", "smb", "dns", "mdns", "upnp", "snmp"))
+    name(nb.get("name"), "NetBIOS")
+    name(sm.get("computer"), "SMB")
+    name((dn.get("name") or "").split(".")[0], "DNS")
+    name(md.get("name"), "mDNS")
+    name(up.get("friendlyName"), "UPnP")
+    name(sn.get("name"), "SNMP")
+    model = " ".join(x for x in (up.get("manufacturer"), up.get("modelName"), up.get("modelNumber")) if x) or None
+    rec["identified"] = {k: v for k, v in {
+        "t": idf.get("t"), "found": idf.get("found"), "answered": sorted(k for k in ("dns", "netbios", "mdns", "upnp", "snmp", "smb") if idf.get(k)),
+        "os": sm.get("os"), "version": sm.get("version"), "domain": sm.get("dns_domain") or sm.get("domain") or nb.get("domain"),
+        "dns_name": sm.get("dns_name") or dn.get("name"), "model": model, "snmp": sn.get("descr"),
+        "user": nb.get("user"), "services": md.get("services"), "server": up.get("server")}.items() if v}
+    if sm.get("os") and not (rec.get("os") or "").startswith("Windows"):
+        rec["os"], rec["kind"] = sm["os"], rec.get("kind") or "Computer"
+    elif sm.get("os"):
+        rec["os"] = sm["os"]
+    hint = " ".join([sn.get("descr", ""), up.get("deviceType", ""), model or ""]).lower()
+    if any(w in hint for w in ("printer", "jetdirect", "laserjet", "officejet", "mfp")):
+        rec["kind"] = "Printer"
+    elif any(w in hint for w in ("mediarenderer", "television", "tv")) and not rec.get("kind"):
+        rec["kind"] = "TV / media"
+    elif any(w in hint for w in ("switch", "router", "access point", "firewall")) and not rec.get("kind"):
+        rec["kind"] = "Network device"
+    return rec
 
 
 def sense_devices() -> dict[str, dict]:
@@ -49,14 +94,21 @@ def sense_devices() -> dict[str, dict]:
         m = os.path.getmtime(SENSE_FILE)
     except OSError:
         return {}
-    if _sense_cache[0] != m:
+    try:
+        mi = os.path.getmtime(IDENTIFY_FILE)
+    except OSError:
+        mi = None
+    if _identify_cache[:2] != [m, mi]:
         try:
-            with open(SENSE_FILE) as f:
-                _sense_cache[1] = json.load(f).get("devices", {})
-            _sense_cache[0] = m
+            sense = _load_devices(SENSE_FILE)
         except (OSError, ValueError):
-            pass
-    return _sense_cache[1]
+            return _identify_cache[2]
+        try:
+            idf = _load_devices(IDENTIFY_FILE) if mi else {}
+        except (OSError, ValueError):
+            idf = {}
+        _identify_cache[:] = [m, mi, {mac: merge_identified(r, idf[mac]) if mac in idf else r for mac, r in sense.items()}]
+    return _identify_cache[2]
 
 
 def best_name(rec: dict) -> str | None:
@@ -144,6 +196,75 @@ def _ip(addr: str) -> str:
 
 class Name(BaseModel):
     name: str = Field(max_length=64)
+
+
+# ---- "Identify new devices" (off by default) ----
+def identify_enabled() -> bool:
+    try:
+        with open(IDENTIFY_CONF) as f:
+            return any(line.strip().lower() in ("enabled=yes", "enabled=true", "enabled=1") for line in f)
+    except OSError:
+        return False
+
+
+def _audit(user: str, **what) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, **what}) + "\n")
+    except OSError:
+        pass
+
+
+class IdentifySettings(BaseModel):
+    enabled: bool
+
+
+@router.get("/identify/settings")
+def get_identify(user: str = Depends(current_user)):
+    return {"enabled": identify_enabled()}
+
+
+@router.put("/identify/settings")
+def put_identify(body: IdentifySettings, user: str = Depends(current_user)):
+    text = ("# Identify new devices: ask each new device once who it is (reverse DNS, NetBIOS, mDNS, UPnP, SNMP,\n"
+            "# SMB hello). Set in the web interface (Devices). See sense/wsaidentify.py.\n"
+            f"enabled={'yes' if body.enabled else 'no'}\n")
+    d = os.path.dirname(os.path.abspath(IDENTIFY_CONF))
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".identify-", dir=d)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, IDENTIFY_CONF)
+    except OSError as e:
+        raise HTTPException(500, f"Cannot write the settings in {d}: {e.strerror}.")
+    _audit(user, what="identify-devices", enabled=body.enabled)
+    return {"enabled": body.enabled}
+
+
+@router.post("/{addr}/identify")
+def identify_again(addr: str, user: str = Depends(current_user)):
+    ip = _ip(addr)
+    mac = Ident().mac_of.get(ip)
+    if not mac:
+        raise HTTPException(404, "The device detector has not seen this device's hardware address yet, so it cannot be "
+                                 "identified. It usually appears within a few minutes of the device being active.")
+    now = int(time.time())
+    try:
+        with open(IDENTIFY_AGAIN) as f:
+            lines = f.read().splitlines()[-199:]
+    except OSError:
+        lines = []
+    lines.append(f"{mac} {now}")
+    try:
+        with open(IDENTIFY_AGAIN + ".tmp", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.chmod(IDENTIFY_AGAIN + ".tmp", 0o644)
+        os.replace(IDENTIFY_AGAIN + ".tmp", IDENTIFY_AGAIN)
+    except OSError as e:
+        raise HTTPException(500, f"Cannot save the request: {e.strerror}.")
+    _audit(user, what="identify-again", device=ip, mac=mac)
+    return {"mac": mac, "asked": now}
 
 
 @router.get("/names")

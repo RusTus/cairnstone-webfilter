@@ -109,4 +109,32 @@ st, d7 = call("GET", f"/api/devices/{ip}?hours=168")
 check("7-day view in 6-hour steps", d7["bucket_secs"] == 6 * 3600, d7.get("bucket_secs"))
 st, r = call("PUT", f"/api/devices/{ip}", {"name": ""})
 check("remove a name", st == 200 and ip not in call("GET", "/api/devices/names")[1]["names"])
+
+# "Identify new devices": merged answers, the switch, and "Identify again"
+from wsaweb.devices import merge_identified  # noqa: E402
+m = merge_identified({"mac": "00:00:5e:00:53:10", "names": {"desktop": ["DHCP"]}, "kind": None, "os": None},
+                     {"t": 5, "found": True, "netbios": {"name": "ACCT-PC-07", "domain": "CORP"},
+                      "smb": {"os": "Windows 11", "version": "10.0.22631", "computer": "ACCT-PC-07", "dns_domain": "corp.example",
+                              "dns_name": "acct-pc-07.corp.example"}, "dns": {"name": "acct-pc-07.corp.example"}})
+check("identified: names, Windows version, domain", m["names"]["ACCT-PC-07"] == ["NetBIOS", "SMB"] and m["os"] == "Windows 11"
+      and m["kind"] == "Computer" and m["identified"]["domain"] == "corp.example" and "acct-pc-07" in m["names"]
+      and m["identified"]["answered"] == ["dns", "netbios", "smb"], m)
+p = merge_identified({"names": {}}, {"found": True, "snmp": {"descr": "HP ETHERNET MULTI-ENVIRONMENT,JETDIRECT", "name": "NPI1"}})
+check("identified: printer from SNMP", p["kind"] == "Printer" and "NPI1" in p["names"], p)
+st, r = call("GET", "/api/devices/identify/settings")
+check("identify is off by default", st == 200 and r["enabled"] is False, r)
+st, r = call("PUT", "/api/devices/identify/settings", {"enabled": True})
+with open(os.environ["WSA_IDENTIFY_CONF"]) as f:
+    check("turn identify on", st == 200 and "enabled=yes" in f.read(), r)
+call("PUT", "/api/devices/identify/settings", {"enabled": False})
+st, r = call("POST", "/api/devices/192.0.2.99/identify")
+with open(os.environ["WSA_IDENTIFY_AGAIN"]) as f:
+    check("identify again", st == 200 and r["mac"] == "00:00:5e:00:53:10" and "00:00:5e:00:53:10" in f.read(), (st, r))
+st, r = call("POST", "/api/devices/192.0.2.250/identify")
+check("identify again needs a known device", st == 404, st)
+with open(os.path.join(os.path.dirname(sense_path), "identify.json"), "w") as f:
+    json.dump({"devices": {"00:00:5e:00:53:10": {"t": 5, "found": True, "smb": {"os": "Windows 11", "computer": "ACCT-PC-07"}}}}, f)
+st, d = call("GET", "/api/devices/192.0.2.99?hours=24")
+check("device page shows what identification learned", d["about"]["identified"]["os"] == "Windows 11"
+      and "ACCT-PC-07" in d["about"]["names"], d["about"])
 sys.exit(1 if fails else 0)

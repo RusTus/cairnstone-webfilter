@@ -52,6 +52,9 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
   stale lists) plus 24 h stats. Off by default; admin picks Off / link with key (#key=..., sent as X-Wall-Key) /
   open; scales itself up on 4K TVs (#zoom=N overrides). Alerts marked handled in the web UI (settings + handled marks: /var/lib/wsa/web/wall.json).
   Dashboard shows a "needs attention" strip. Shared JS helpers: static/common.js.
+- sense/wsaidentify.py (wsa-identify): opt-in "Identify new devices" (rDNS, NetBIOS status, mDNS, UPnP, SNMP,
+  SMB/NTLM hello), shares wsa-sense's dynamic user and state dir; settings /etc/wsa/identify.conf, requests
+  /etc/wsa/identify-again. Web merges identify.json into device records.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf. Status page switches turn
   categories on/off (webui/wsaweb/lists.py comments lines in/out, removes the file, starts a download).
@@ -63,7 +66,6 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 
 1. Owner tries the web UI on the VM.
 2. Wall screen: which categories alert could be a setting; real IDS (e.g. Suricata) later.
-   Opt-in "Identify new devices" (active, once per MAC; docs/IDENTITY.md); turning list downloads on/off;
-   indexed long-term activity store; users from domain controller logon events.
+   Indexed long-term activity store; users from domain controller logon events.
 3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

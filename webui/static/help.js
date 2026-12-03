@@ -74,6 +74,21 @@ const HELP = {
       'checks msftconnecttest.com and Apple devices check captive.apple.com).',
     ],
   },
+  identify: {
+    title: 'Identify new devices',
+    short: 'Ask each new device once who it is (off unless you turn it on)',
+    body: [
+      'Normally the filter only listens. With this on, the first time a device shows up the box also asks it a few ' +
+      'ordinary questions, once: its name in the company DNS, its Windows (NetBIOS) name and domain, its model ' +
+      '(UPnP and mDNS, which printers, TVs and Macs answer), SNMP (switches, printers, UPS units) and an SMB hello, ' +
+      'which tells the Windows version and domain without any password.',
+      'There are no port scans and nothing is sent to addresses outside your network. A device that answers nothing ' +
+      'is asked again after a day, at most three times.',
+      'The Identify button on a device\'s page asks that one device right away, even with this switch off.',
+      'The box needs to be able to reach the devices from its own address (its management port on the same network, ' +
+      'or a route to it).',
+    ],
+  },
   private_mac: {
     title: 'Private address',
     short: 'The device uses a made-up hardware address for privacy',

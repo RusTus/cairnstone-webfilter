@@ -386,3 +386,5 @@ a.btn { display: inline-block; } a.btn:hover { color: #fff; }
 .level-row select.lv-critical { color: var(--bad-ink); } .level-row select.lv-serious { color: var(--purple); }
 .level-row select.lv-warning { color: var(--warn-ink); } .level-row select.lv-info { color: var(--info-ink); }
 .level-row select.lv-off { color: var(--muted); }
+.id-switch { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin-right: 6px; }
+.id-switch span { display: inline-flex; align-items: center; }

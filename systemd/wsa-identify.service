@@ -1,0 +1,24 @@
+[Unit]
+Description=Identify new devices (opt-in, off by default: asks each new device once who it is)
+After=network.target wsa-sense.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/wsa/wsaidentify.py
+# The detector's user and state directory: reads devices.json, writes identify.json next to it.
+DynamicUser=yes
+User=wsa-sense
+StateDirectory=wsa/sense
+Environment=WSA_SENSE_STATE=/var/lib/wsa/sense/devices.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

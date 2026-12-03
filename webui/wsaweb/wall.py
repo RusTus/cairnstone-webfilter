@@ -138,7 +138,8 @@ def box_alerts(box: dict, now: int) -> list[dict]:
     """Problems with the box itself: these stay up until fixed (they cannot be marked as handled)."""
     out = []
     names = {"wsa-dns": "Filter", "wsa-blockpage": "Block page", "wsa-guard": "Fail-open guard",
-             "wsa-web": "Web UI", "wsa-sense": "Device detector"}
+             "wsa-web": "Web UI", "wsa-sense": "Device detector",
+             "wsa-identify": "Device identification"}
     for svc, st in (box.get("services") or {}).items():
         if st != "active":
             out.append({"id": "svc|" + svc, "kind": "service", "level": "critical", "service": names.get(svc, svc),
