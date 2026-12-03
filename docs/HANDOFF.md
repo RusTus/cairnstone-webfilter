@@ -304,7 +304,7 @@ Devices page, Unnamed: a help icon and the likely reason under it (devices.unnam
 equipment, known only by address, Identify off). Named devices on the box's own ports get a "This box" badge.
 Tests: webui/tests/test_unnamed.py.
 
-## Settings page (Time, Network)
+## Settings page (Time, Network, Web interface)
 
 tools/wsa-system (root helper, /usr/local/sbin): time (timedatectl set-timezone; NTP servers in
 /etc/systemd/timesyncd.conf.d/wsa.conf, removed for the standard servers; restarts systemd-timesyncd, which
@@ -319,5 +319,12 @@ service's ProtectSystem sandbox); net-apply through `systemd-run --on-active=2` 
 (after a `--check` run). The page shows the configured fixed address (from the stanza, netmask form too). A banner
 (fixed, bottom) with a countdown, Keep and Undo now shows on every page while a change is on trial.
 Tests: tests/test_system.py (fake root: WSA_ROOT, WSA_SYSTEM_FAKE command log, WSA_SYSTEM_IP), and
-webui/tests/test_settings_api.py in test_webui.sh. Next tabs (owner's list): web interface (certificate, port,
-who may reach it), Directory (AD/LDAP), language.
+webui/tests/test_settings_api.py in test_webui.sh.
+Web interface tab: webui/wsaweb/webconf.py, /etc/wsa/web.json {allow, idle_minutes, session_hours} (mtime-cached;
+deleting it = open to all). main.py's middleware answers 403 plain text to addresses outside `allow` (loopback always
+allowed); PUT /api/settings/web refuses a list without the caller. auth.py: idle sign-out from the session's last use
+(in memory), session length from web.json at sign-in. Port: `wsa-system web-port N [--check]` writes WSA_WEB_PORT
+to /etc/wsa/web.env (read by wsa-web.service), /etc/wsa/web-pending.json, wsa-web-revert timer scheduled before the
+restart; web-keep, web-revert. GET /api/settings/pending feeds the one banner for both trials. The certificate card
+moved from Status to this tab. Tests: test_settings_api.py (web part), test_webconf.py (allowed + lock-out).
+Next tabs (owner's list): Directory (AD/LDAP), language; then proxy mode.

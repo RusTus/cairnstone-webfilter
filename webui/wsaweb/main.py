@@ -2,10 +2,10 @@
 import os
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, explain, history, settings, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall
+from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, explain, history, settings, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
@@ -44,7 +44,11 @@ users.start()
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    response = await call_next(request)
+    if not webconf.allowed(request.client.host if request.client else ""):
+        # Settings, Web interface: only some networks may open it
+        response = PlainTextResponse("This address may not open the web interface of this box.", status_code=403)
+    else:
+        response = await call_next(request)
     h = response.headers
     h["X-Content-Type-Options"] = "nosniff"
     h["Referrer-Policy"] = "no-referrer"

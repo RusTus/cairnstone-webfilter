@@ -29,7 +29,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_BACKUP_BIN="python3 -I $PWD/tools/wsa-backup" WSA_ROOT="$tmp/root" WSA_ROLLBACK_RUN="" \
   WSA_REQUESTS_DIR="$tmp/requests" WSA_REQUESTS_CONF="$tmp/requests.json" WSA_MEMINFO="$tmp/meminfo" \
   WSA_REPORT_BIN="python3 $PWD/webui/tests/fake_report.py" FAKE_REPORT_DIR="$tmp/hw" \
-  WSA_BRANDING="$tmp/branding.json" WSA_BRANDING_LOGO="$tmp/branding-logo"
+  WSA_BRANDING="$tmp/branding.json" WSA_BRANDING_LOGO="$tmp/branding-logo" WSA_WEB_CONF="$tmp/web.json"
 # a fake root for the Settings page's helper (wsa-system): Debian's network and time files
 mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"
 printf 'auto lo\niface lo inet loopback\n\nallow-hotplug ens33\niface ens33 inet dhcp\n' > "$tmp/root/etc/network/interfaces"
@@ -96,6 +96,7 @@ echo "--- diagnostic report"
 python3 webui/tests/test_report_api.py "$u" || fail=1
 echo "--- settings (time, network)"
 python3 webui/tests/test_settings_api.py "$u" "$tmp/root" "$tmp/syscmds" || fail=1
+python3 webui/tests/test_webconf.py || fail=1
 echo "--- why (explain)"
 python3 webui/tests/test_explain.py "$u" || fail=1
 echo "--- branding"

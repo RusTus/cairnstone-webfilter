@@ -1,5 +1,5 @@
 [Unit]
-Description=Web filter management interface (HTTPS, port 8443)
+Description=Web filter management interface (HTTPS, port 8443 unless Settings, Web interface says otherwise)
 After=network.target wsa-dns.service
 
 [Service]
@@ -7,8 +7,10 @@ After=network.target wsa-dns.service
 # Python: the web UI's own environment (install.sh), Debian's packages plus the assistant's client library.
 WorkingDirectory=/usr/local/lib/wsa/web
 ExecStart=/usr/local/lib/wsa/venv/bin/python3 -I -m uvicorn wsaweb.main:app --app-dir /usr/local/lib/wsa/web \
-  --host 0.0.0.0 --port 8443 --ssl-certfile /etc/wsa/web.pem --no-server-header \
+  --host 0.0.0.0 --port ${WSA_WEB_PORT} --ssl-certfile /etc/wsa/web.pem --no-server-header \
   --no-access-log
+# WSA_WEB_PORT: the standard here; /etc/wsa/web.env (written by wsa-system web-port) can change it
+Environment=WSA_WEB_PORT=8443
 EnvironmentFile=-/etc/wsa/web.env
 StateDirectory=wsa/web
 StateDirectoryMode=0700

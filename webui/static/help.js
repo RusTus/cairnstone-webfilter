@@ -407,6 +407,34 @@ const HELP = {
       'the old settings by itself, so a typo cannot lock you out. The block page moves with the address.',
     ],
   },
+  web_port: {
+    title: 'Web interface port',
+    short: 'The port you open this web interface on',
+    body: [
+      '8443 is the standard. 80 and 443 belong to the block page, 53 to the filter and 22 to SSH, so they are refused.',
+      'A new port is tried for 2 minutes. Open the box on the new port and press Keep; otherwise it goes back to the ' +
+      'old port by itself. From a console, wsa-system web-revert goes back at once.',
+    ],
+  },
+  web_access: {
+    title: 'Who can open the web interface',
+    short: 'Limit the web interface to the networks your IT staff use',
+    body: [
+      'Other addresses get a short refusal before any sign-in page. The block page is not affected: everyone still sees it. ' +
+      'The wall screen and other sites\' boxes (Sites page) use the web interface too, so list their addresses as well.',
+      'You cannot save a list that leaves out the address you are using. If you lock yourself out anyway (for example after ' +
+      'moving desks), delete /etc/wsa/web.json from a console: everyone may open it again at once.',
+    ],
+  },
+  web_session: {
+    title: 'Sign-in',
+    short: 'When people are signed out',
+    body: [
+      'Idle: nobody used the web interface for this long (a page that refreshes itself, like the Dashboard on a wall ' +
+      'screen, counts as use). At most: signed out this long after signing in, whatever happens. Use the wall screen ' +
+      'link for an always-on display instead of a signed-in browser.',
+    ],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',

@@ -16,9 +16,10 @@ import subprocess
 import time
 import zoneinfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from . import webconf
 from .auth import admin_user, any_user, audit
 
 _here = os.path.dirname(os.path.abspath(__file__))
@@ -209,4 +210,93 @@ def undo_network(user: str = Depends(admin_user)):
         raise HTTPException(409, "No network change is waiting.")
     helper("net-revert", later=True)
     audit(user, "settings", what="network undone")
+    return {"ok": True}
+
+
+# ---- the web interface: port, who may open it, sign-in sessions ----
+def _web_pending() -> dict | None:
+    raw = _read(system().WEB_PENDING)
+    if not raw:
+        return None
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return None
+    d["left"] = max(0, d.get("deadline", 0) - int(time.time()))
+    return d
+
+
+@router.get("/pending")
+def get_pending(user: str = Depends(any_user)):
+    """Changes on trial (for the banner on every page)."""
+    return {"network": _pending(), "web": _web_pending()}
+
+
+@router.get("/web")
+def get_web(request: Request, user: str = Depends(any_user)):
+    c = webconf.load()
+    return {"port": WEB_PORT, "configured_port": system().web_port_now(), "allow": c["allow"],
+            "idle_minutes": c["idle_minutes"], "session_hours": c["session_hours"],
+            "idle_choices": webconf.IDLE_CHOICES, "session_choices": webconf.SESSION_CHOICES,
+            "client": request.client.host if request.client else "", "pending": _web_pending()}
+
+
+class WebIn(BaseModel):
+    port: int = Field(ge=1, le=65535)
+    allow: list[str] = Field(default_factory=list, max_length=50)
+    idle_minutes: int
+    session_hours: int
+
+
+@router.put("/web")
+def put_web(body: WebIn, request: Request, user: str = Depends(admin_user)):
+    before = get_web(request, user)
+    if body.idle_minutes not in webconf.IDLE_CHOICES or body.session_hours not in webconf.SESSION_CHOICES:
+        raise HTTPException(422, "Pick the times from the lists.")
+    nets = []
+    for n in (x.strip() for x in body.allow):
+        if not n:
+            continue
+        try:
+            nets.append(str(ipaddress.ip_network(n, strict=False)))
+        except ValueError:
+            raise HTTPException(422, f"Not an address or network: {n}")
+    client = before["client"]
+    if nets:
+        try:
+            a = ipaddress.ip_address(client)
+            a = getattr(a, "ipv4_mapped", None) or a
+        except ValueError:
+            a = None
+        if a is None or (not a.is_loopback and not any(a in ipaddress.ip_network(n) for n in nets)):
+            raise HTTPException(422, f"You are connecting from {client}, which is not in the list: you would lock "
+                                     "yourself out. Add it (or its network) first.")
+    changed = {k: v for k, v in (("allow", nets), ("idle_minutes", body.idle_minutes), ("session_hours", body.session_hours))
+               if before[k] != v}
+    if changed:
+        webconf.save({"allow": nets, "idle_minutes": body.idle_minutes, "session_hours": body.session_hours})
+    port = None
+    if body.port != before["configured_port"]:
+        helper("web-port", str(body.port), "--check")
+        helper("web-port", str(body.port), later=True)
+        port = body.port
+    if changed or port:
+        audit(user, "settings", what="web interface", changed=sorted(changed) + (["port"] if port else []), **changed,
+              **({"port": port} if port else {}), before={k: before[k] for k in ("allow", "idle_minutes", "session_hours", "configured_port")})
+    return {"saved": bool(changed), "port": port, "undo_secs": system().UNDO_SECS if port else None}
+
+
+@router.post("/web/keep")
+def keep_web(request: Request, user: str = Depends(admin_user)):
+    helper("web-keep")
+    audit(user, "settings", what="web port kept")
+    return get_web(request, user)
+
+
+@router.post("/web/undo")
+def undo_web(user: str = Depends(admin_user)):
+    if not _web_pending():
+        raise HTTPException(409, "No port change is waiting.")
+    helper("web-revert", later=True)
+    audit(user, "settings", what="web port undone")
     return {"ok": True}

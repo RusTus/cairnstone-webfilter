@@ -7,6 +7,8 @@ it also works by hand.
   wsa-system hostname NAME
   wsa-system net-apply --mode dhcp|static [--address 192.168.1.5/24 --gateway 192.168.1.1] [--dns "1.1.1.1 9.9.9.9"]
   wsa-system net-apply ... --check    only check them
+  wsa-system web-port 9443 [--check]  move the web interface to another port (on trial, like net-apply)
+  wsa-system web-keep | web-revert
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -34,6 +36,9 @@ SELF = os.environ.get("WSA_SYSTEM_SELF", "/usr/local/sbin/wsa-system")
 PENDING = "/etc/wsa/network-pending.json"
 UNDO = "/etc/wsa/network-undo"
 TIMESYNCD_CONF = "/etc/systemd/timesyncd.conf.d/wsa.conf"
+WEB_ENV = "/etc/wsa/web.env"
+WEB_PENDING = "/etc/wsa/web-pending.json"
+RESERVED_PORTS = {22: "SSH", 53: "DNS", 80: "the block page", 443: "the block page"}
 HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 ZONE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")
@@ -300,6 +305,62 @@ def net_revert() -> None:
     os.unlink(p(PENDING))
 
 
+# ---- the web interface's port ----
+def web_port_now() -> int:
+    for line in (read(WEB_ENV) or "").splitlines():
+        if line.strip().startswith("WSA_WEB_PORT="):
+            try:
+                return int(line.split("=", 1)[1].strip().strip('"'))
+            except ValueError:
+                pass
+    return 8443
+
+
+def set_web_env(port: int) -> None:
+    lines = [x for x in (read(WEB_ENV) or "").splitlines() if not x.strip().startswith("WSA_WEB_PORT=")]
+    write(WEB_ENV, "\n".join(lines + [f"WSA_WEB_PORT={port}"]) + "\n", 0o600)
+
+
+def web_port(port: int, check: bool = False) -> dict:
+    if read(WEB_PENDING):
+        raise Refused("an earlier port change is waiting to be kept or undone")
+    if port in RESERVED_PORTS:
+        raise Refused(f"port {port} is used by {RESERVED_PORTS[port]}")
+    if not 1024 <= port <= 65535:
+        raise Refused("a port from 1024 to 65535 (8443 is the standard)")
+    old = web_port_now()
+    if port == old:
+        raise Refused(f"the web interface already uses port {port}")
+    if not FAKE and run(["ss", "-Hltn", f"sport = :{port}"], check=False).strip():
+        raise Refused(f"port {port} is already in use on this box")
+    if check:
+        return {"ok": True}
+    pend = {"old": old, "port": port, "deadline": int(time.time()) + UNDO_SECS}
+    write(WEB_PENDING, json.dumps(pend), 0o644)
+    run(["systemctl", "stop", "wsa-web-revert.timer"], check=False)
+    run(["systemd-run", "--quiet", "--collect", "--unit=wsa-web-revert", f"--on-active={UNDO_SECS}", SELF, "web-revert"])
+    set_web_env(port)
+    run(["systemctl", "restart", "wsa-web.service"])
+    return pend
+
+
+def web_keep() -> None:
+    if not read(WEB_PENDING):
+        raise Refused("no port change is waiting")
+    run(["systemctl", "stop", "wsa-web-revert.timer"], check=False)
+    os.unlink(p(WEB_PENDING))
+
+
+def web_revert() -> None:
+    raw = read(WEB_PENDING)
+    if not raw:
+        return
+    set_web_env(int(json.loads(raw)["old"]))
+    os.unlink(p(WEB_PENDING))
+    run(["systemctl", "stop", "wsa-web-revert.timer"], check=False)
+    run(["systemctl", "restart", "wsa-web.service"])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="wsa-system")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -315,6 +376,11 @@ def main() -> int:
     n.add_argument("--gateway")
     n.add_argument("--dns")
     n.add_argument("--check", action="store_true", help="only check the settings; change nothing")
+    w = sub.add_parser("web-port")
+    w.add_argument("port", type=int)
+    w.add_argument("--check", action="store_true")
+    sub.add_parser("web-keep")
+    sub.add_parser("web-revert")
     sub.add_parser("net-keep")
     sub.add_parser("net-revert")
     a = ap.parse_args()
@@ -329,6 +395,12 @@ def main() -> int:
         elif a.cmd == "net-apply":
             print(json.dumps(net_apply(a.mode, a.address, a.gateway, a.dns.split() if a.dns is not None else None,
                                        a.check)))
+        elif a.cmd == "web-port":
+            print(json.dumps(web_port(a.port, a.check)))
+        elif a.cmd == "web-keep":
+            web_keep()
+        elif a.cmd == "web-revert":
+            web_revert()
         elif a.cmd == "net-keep":
             net_keep()
         elif a.cmd == "net-revert":

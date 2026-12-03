@@ -43,7 +43,7 @@ bridge), 4 GB of memory or more, and a fresh minimal Debian 13 (trixie) install 
    ```
 
 4. Open `https://BOX-ADDRESS:8443/` and sign in (section 3). The browser warns about the certificate until you
-   give the box a real one (Status page, "Certificate").
+   give the box a real one (Settings, Web interface, "Box certificate").
 
 Hardware checks (the bypass relay, the watchdog) are never run by the installer: they are separate, opt-in steps
 (docs/HARDWARE.md).
@@ -111,7 +111,7 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
-## 5a. Settings (time and network)
+## 5a. Settings (time, network, web interface)
 
 **Settings** page (administrators change, help desk can look):
 
@@ -124,6 +124,12 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   back to the old settings by itself. The block page moves with the address. The filtering bridge (WAN, LAN) has
   no address and is not changed here. Only a port set up by Debian's own network settings (ifupdown) can be
   changed; the page says so otherwise.
+- **Web interface**: its port (8443 standard; a new port is tried for 2 minutes like a new address, Keep in the
+  banner), who may open it (any address, or only listed networks; a list without your own address is refused, and the
+  block page is never affected), when people are signed out (idle time and longest sign-in), and the box's
+  certificate (moved here from the Status page).
+  Locked out anyway? From a console: `rm /etc/wsa/web.json` opens it to every address again;
+  `wsa-system web-revert` undoes a port change on trial.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

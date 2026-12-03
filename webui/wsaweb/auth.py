@@ -18,11 +18,13 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from . import webconf
+
 DEV = os.environ.get("WSA_DEV") == "1"
 STATE_DIR = os.environ.get("WSA_STATE_DIR", "/var/lib/wsa/web")
 SESSIONS_FILE = os.path.join(STATE_DIR, "sessions.json")
 COOKIE = "wsa_session"
-SESSION_TTL = 8 * 3600
+SESSION_TTL = 8 * 3600  # the standard; Settings, Web interface can change it (webconf)
 ADMIN_GROUPS = ("wsa-admin", "sudo")
 VIEWER_GROUPS = ("wsa-viewer",)
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
@@ -154,17 +156,25 @@ def login(body: Login, request: Request, response: Response):
         for k in keys:
             FAILS.pop(k, None)
         token = secrets.token_urlsafe(32)
-        SESSIONS[token] = {"user": user, "ip": ip, "exp": time.time() + SESSION_TTL, "role": role}
+        ttl = webconf.load()["session_hours"] * 3600
+        SESSIONS[token] = {"user": user, "ip": ip, "exp": time.time() + ttl, "seen": time.time(), "role": role}
         _save()
     audit(user, "sign-in", ok=True, ip=ip, role=role)
-    response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="strict",
+    response.set_cookie(COOKIE, token, max_age=ttl, httponly=True, samesite="strict",
                         secure=not DEV, path="/")
     return {"user": user}
 
 
 def _session(request: Request) -> dict | None:
     s = SESSIONS.get(request.cookies.get(COOKIE, ""))
-    return s if s and s["exp"] > time.time() else None
+    now = time.time()
+    if not s or s["exp"] <= now:
+        return None
+    idle = webconf.load()["idle_minutes"] * 60
+    if idle and now - s.get("seen", now) > idle:
+        return None  # signed out for being idle (Settings, Web interface)
+    s["seen"] = now  # (kept in memory; after a restart the idle time starts again)
+    return s
 
 
 def any_user(request: Request) -> str:

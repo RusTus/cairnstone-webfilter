@@ -144,8 +144,9 @@ for u in $SERVICES; do
   case " $failed " in *" $u "*) ;; *) systemctl is-active -q "$u.service" || failed="$failed $u" ;; esac
 done
 web_up=""
+web_port=$(sed -n 's/^WSA_WEB_PORT=\([0-9]*\).*/\1/p' /etc/wsa/web.env 2>/dev/null | tail -1); web_port=${web_port:-8443}
 for _ in $(seq 1 20); do
-  if (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null; then web_up=1; break; fi
+  if (exec 3<>"/dev/tcp/127.0.0.1/$web_port") 2>/dev/null; then web_up=1; break; fi
   sleep 1
 done
 case " $failed " in *" wsa-web "*) ;; *) [ -n "$web_up" ] || failed="$failed wsa-web" ;; esac
@@ -176,7 +177,7 @@ $next
   Settings: /etc/wsa/filter.toml (lists: /etc/wsa/lists.conf); after changes: systemctl reload wsa-dns
   Backups: daily, on the box (Backup page); the previous version is kept:  wsa-backup rollback
   Activity: /var/log/wsa/dns.jsonl (lookups), /var/log/wsa/flows.jsonl (connections)
-  Web interface: https://${mgmt_ip:-this-box}:8443/  (sign in as root or a member of the sudo group;
+  Web interface: https://${mgmt_ip:-this-box}:${web_port}/  (sign in as root or a member of the sudo group;
       the certificate is self-signed for now, so the browser warns once)
   Block page: http://${mgmt_ip:-this-box}/
 EOF

@@ -269,10 +269,10 @@ async function activity(main) {
 // ---- settings: time and network ----
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = q.get('tab') === 'network' ? 'network' : 'time';
+  let tab = ['network', 'web'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -388,43 +388,99 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  async function drawWeb(body) {
+    let w;
+    try { w = await api('/api/settings/web'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const mins = function (m) { return m === 0 ? 'Never' : m < 60 ? m + ' minutes' : m === 60 ? '1 hour' : (m / 60) + ' hours'; };
+    const url = location.protocol + '//' + location.hostname + ':' + w.port + '/';
+    body.innerHTML = '<form id="st-web"><div class="grid three">' +
+      card('blue', 'globe', 'Address and port', '<div class="card-body form-grid"><p class="muted st-cur">Now: <span class="mono">' +
+        esc(url) + '</span></p><label>Port<input name="port" type="number" min="1024" max="65535" class="mono" value="' + esc(w.configured_port) +
+        '"' + lock + '><span class="hint">8443 is the standard. A new port is tried for 2 minutes, like a new address: open it and ' +
+        'press Keep.</span></label></div>', null, 'web_port') +
+      card('purple', 'lock', 'Who can open it', '<div class="card-body form-grid">' +
+        '<label class="radio-row"><input type="radio" name="who" value="any"' + (w.allow.length ? '' : ' checked') + lock + '> Any address</label>' +
+        '<label class="radio-row"><input type="radio" name="who" value="nets"' + (w.allow.length ? ' checked' : '') + lock + '> Only these networks</label>' +
+        '<label>Networks or addresses, one per line<textarea name="allow" rows="3" class="mono" placeholder="192.168.10.0/24&#10;10.0.0.25"' + lock + '>' +
+        esc(w.allow.join('\n')) + '</textarea><span class="hint">You are connecting from <span class="mono">' + esc(w.client) +
+        '</span>. A list without it is refused, so you cannot lock yourself out. Include other sites\u2019 boxes (Sites page) too.</span></label></div>',
+        null, 'web_access') +
+      card('teal', 'user', 'Sign-in', '<div class="card-body form-grid">' +
+        '<label>Sign out when idle for<select name="idle"' + lock + '>' + w.idle_choices.map(function (m) {
+          return '<option value="' + m + '"' + (m === w.idle_minutes ? ' selected' : '') + '>' + esc(mins(m)) + '</option>'; }).join('') +
+        '</select><span class="hint">An open page that refreshes itself (Dashboard, Activity) counts as in use.</span></label>' +
+        '<label>Sign out after at most<select name="hours"' + lock + '>' + w.session_choices.map(function (h) {
+          return '<option value="' + h + '"' + (h === w.session_hours ? ' selected' : '') + '>' + esc(h === 1 ? '1 hour' : h + ' hours') + '</option>'; }).join('') +
+        '</select><span class="hint">For new sign-ins.</span></label></div>', null, 'web_session') +
+      '</div>' + saveRow('st-web-save') + '</form><div class="grid one" id="cert-wrap"></div>';
+    const f = document.getElementById('st-web');
+    const sync2 = function () { f.allow.disabled = !admin || f.who.value !== 'nets'; };
+    f.querySelectorAll('[name=who]').forEach(function (r) { r.addEventListener('change', sync2); }); sync2();
+    certCard(document.getElementById('cert-wrap'));
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-web-save-msg');
+      const port = Number(f.port.value);
+      const allow = f.who.value === 'nets' ? f.allow.value.split(/[\s,]+/).filter(Boolean) : [];
+      if (f.who.value === 'nets' && !allow.length) { msg.className = 'save-msg bad'; msg.textContent = 'List at least one network, or choose Any address.'; return; }
+      const newUrl = location.protocol + '//' + location.hostname + ':' + port + '/#/settings?tab=web';
+      if (port !== w.configured_port && !confirm('Move the web interface to port ' + port + '?\n\nThis page will lose its connection. Open ' +
+        newUrl + ' and press Keep within 2 minutes, or it goes back to port ' + w.configured_port + ' by itself.')) return;
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        const r = await api('/api/settings/web', { method: 'PUT', body: { port: port, allow: allow, idle_minutes: Number(f.idle.value), session_hours: Number(f.hours.value) } });
+        if (r.port) {
+          body.innerHTML = '<section class="card accent-amber"><div class="card-body st-moving">' + icon('globe') +
+            '<div><h2>Moving to port ' + esc(r.port) + '…</h2><p>Open <a href="' + esc(newUrl) + '">' + esc(newUrl) + '</a> and press <b>Keep</b>. ' +
+            'Within 2 minutes, or it goes back by itself and this page works again.</p></div></div></section>';
+        } else { await drawWeb(body); const m2 = document.getElementById('st-web-save-msg'); m2.className = 'save-msg ok'; m2.textContent = 'Saved.'; }
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
-    if (tab === 'network') await drawNet(body); else await drawTime(body);
+    if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body); else await drawTime(body);
   }
   await draw();
 }
 // a network change waiting to be kept: a banner on every page with a countdown
 let NET_PENDING = null;
 async function netBanner() {
-  let n;
-  try { n = await api('/api/settings/network', { noRedirect: true }); } catch (e) { return; }
-  NET_PENDING = n.pending ? { until: Date.now() + n.pending.left * 1000, p: n.pending } : null;
+  let pend;
+  try { pend = await api('/api/settings/pending', { noRedirect: true }); } catch (e) { return; }
+  const p = pend.network || pend.web;
+  const kind = pend.network ? 'network' : 'web';
+  NET_PENDING = p ? { until: Date.now() + p.left * 1000 } : null;
   let el = document.getElementById('net-banner');
-  if (!NET_PENDING) { if (el) el.remove(); return; }
+  if (!NET_PENDING) { if (el) el.remove(); clearInterval(netBanner._t); return; }
   if (!el) {
     el = document.createElement('div');
     el.id = 'net-banner';
     el.className = 'net-banner';
     document.body.appendChild(el);
   }
-  const p = NET_PENDING.p, admin = ME.role === 'admin';
-  el.innerHTML = icon('alert') + '<span><b>New network settings are on trial.</b> ' + esc(p.iface) + ' is now ' +
-    esc(p.now || (p.new && p.new.address) || 'on DHCP') + '. Keep them, or the box goes back to ' + esc((p.before && p.before.address || '').split('/')[0] || 'the old settings') +
-    ' in <b id="net-left"></b>.</span>' + (admin ? '<button class="btn" id="net-keep">Keep</button><button class="btn ghost" id="net-undo">Undo now</button>' : '');
+  const admin = ME.role === 'admin';
+  const what = kind === 'network'
+    ? '<b>New network settings are on trial.</b> ' + esc(p.iface) + ' is now ' + esc(p.now || (p.new && p.new.address) || 'on DHCP') +
+      '. Keep them, or the box goes back to ' + esc((p.before && p.before.address || '').split('/')[0] || 'the old settings')
+    : '<b>The new web interface port is on trial.</b> It is now ' + esc(p.port) + '. Keep it, or it goes back to ' + esc(p.old);
+  el.innerHTML = icon('alert') + '<span>' + what + ' in <b id="net-left"></b>.</span>' +
+    (admin ? '<button class="btn" id="net-keep">Keep</button><button class="btn ghost" id="net-undo">Undo now</button>' : '');
   const tick = function () {
     const s = Math.max(0, Math.round((NET_PENDING.until - Date.now()) / 1000));
     const l = document.getElementById('net-left'); if (l) l.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   };
   tick(); clearInterval(netBanner._t); netBanner._t = setInterval(tick, 1000);
   if (admin) {
+    const base = kind === 'network' ? '/api/settings/network' : '/api/settings/web';
     document.getElementById('net-keep').addEventListener('click', async function () {
-      try { await api('/api/settings/network/keep', { method: 'POST' }); clearInterval(netBanner._t); el.remove(); NET_PENDING = null;
+      try { await api(base + '/keep', { method: 'POST' }); clearInterval(netBanner._t); el.remove(); NET_PENDING = null;
         if (location.hash.indexOf('#/settings') === 0) route(); } catch (e) { alert(e.message); }
     });
     document.getElementById('net-undo').addEventListener('click', async function () {
-      if (!confirm('Go back to the old network settings now? This page will lose its connection.')) return;
-      try { await api('/api/settings/network/undo', { method: 'POST' }); } catch (e) { alert(e.message); }
+      if (!confirm('Go back to the old settings now? This page will lose its connection.')) return;
+      try { await api(base + '/undo', { method: 'POST' }); } catch (e) { alert(e.message); }
     });
   }
 }
@@ -790,12 +846,13 @@ async function devicePage(main) {
         icon('refresh') + 'Identify</button>' : null, 'about_device') +
       '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
       card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
-      card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
-        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline') +
       card('blue', 'search', 'Why? Check a site for this device', '<form class="card-body why-form" id="why-form">' +
         '<input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
         '<button class="btn" type="submit">Check</button><p class="hint">Shows every step the filter takes for this ' +
-        'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why');
+        'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why') +
+      card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
+        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
+
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
@@ -1205,10 +1262,9 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
-    '<div class="grid one" id="cert-wrap"></div>' + (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
+    (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   await draw();
-  certCard(document.getElementById('cert-wrap'));
   if (ME.role === 'admin') reportCard(document.getElementById('rp-wrap'));
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });

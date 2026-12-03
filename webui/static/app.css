@@ -83,6 +83,7 @@ img.brand-mark { background: none; object-fit: contain; }
 .grid.stats { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); margin-bottom: 18px; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 18px; }
 .grid.one { margin-bottom: 18px; }
+.grid.three { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; margin-bottom: 18px; }
 a.unnamed { color: var(--muted); font-style: italic; }
 a.unnamed:hover { color: var(--link-hover); }
 .card {
@@ -632,3 +633,4 @@ a.btn.ghost:hover { color: var(--link); }
   border: 1px solid var(--amber); background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
 .net-banner > span { flex: 1 1 320px; }
 .net-banner svg.i { color: var(--amber); flex: none; }
+#st-web + #cert-wrap { margin-top: 18px; }

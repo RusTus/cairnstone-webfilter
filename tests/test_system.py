@@ -122,5 +122,21 @@ with tempfile.TemporaryDirectory() as root:
     rc, out, _ = tool("net-apply", "--mode", "dhcp")
     check("port managed by something else: left alone", rc == 2 and "managed by something else" in out, out)
 
+    # the web interface's port
+    w("/etc/wsa/web.env", "WSA_ASSISTANT=1\n")
+    check("block page port refused", tool("web-port", "443")[0] == 2 and tool("web-port", "80")[0] == 2)
+    check("low port refused", tool("web-port", "999")[0] == 2)
+    check("same port refused", tool("web-port", "8443")[0] == 2)
+    rc, out, cmds = tool("web-port", "9443")
+    check("port on trial: undo first, then restart", rc == 0 and "WSA_WEB_PORT=9443" in r("/etc/wsa/web.env")
+          and "WSA_ASSISTANT=1" in r("/etc/wsa/web.env") and cmds.index("--unit=wsa-web-revert") < cmds.index("restart wsa-web"), out + cmds)
+    check("a second port change waits", tool("web-port", "9444")[0] == 2)
+    rc, out, cmds = tool("web-revert")
+    check("port undone", rc == 0 and "WSA_WEB_PORT=8443" in r("/etc/wsa/web.env") and r("/etc/wsa/web-pending.json") is None
+          and "restart wsa-web.service" in cmds, out)
+    tool("web-port", "9443")
+    rc, _, cmds = tool("web-keep")
+    check("port kept", rc == 0 and "WSA_WEB_PORT=9443" in r("/etc/wsa/web.env") and r("/etc/wsa/web-pending.json") is None)
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

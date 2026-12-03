@@ -82,5 +82,30 @@ check("back to DHCP on trial, then undone", st == 200 and r["network"] and call(
       and "address 192.168.137.50/24" in rd("/etc/network/interfaces"), (st, r))
 _, log = call(ad, "GET", "/api/adminlog?action=settings")
 check("changes in the admin log", {x.get("what") for x in log.get("rows", [])} >= {"time", "network", "network kept", "network undone"}, log)
+
+# the web interface tab
+st, w = call(hd, "GET", "/api/settings/web")
+check("web: port, everyone, standard times", st == 200 and w["configured_port"] == 8443 and w["allow"] == []
+      and w["idle_minutes"] == 60 and w["session_hours"] == 8 and w["client"] == "127.0.0.1", w)
+wb = {"port": 8443, "allow": ["192.168.137.0/24"], "idle_minutes": 30, "session_hours": 4}
+check("help desk cannot change it", call(hd, "PUT", "/api/settings/web", wb)[0] == 403)
+check("odd times refused", call(ad, "PUT", "/api/settings/web", {**wb, "idle_minutes": 7})[0] == 422)
+check("not a network refused", call(ad, "PUT", "/api/settings/web", {**wb, "allow": ["nonsense"]})[0] == 422)
+st, r = call(ad, "PUT", "/api/settings/web", wb)
+check("saved (the box itself may always open it)", st == 200 and r["saved"] and r["port"] is None
+      and call(hd, "GET", "/api/settings/web")[1]["allow"] == ["192.168.137.0/24"], (st, r))
+st, e = call(ad, "PUT", "/api/settings/web", {**wb, "port": 443})
+check("block page port refused by the helper", st == 422 and "443" in e.get("detail", ""), (st, e))
+st, r = call(ad, "PUT", "/api/settings/web", {**wb, "port": 9443})
+check("new port on trial", st == 200 and r["port"] == 9443 and "WSA_WEB_PORT=9443" in rd("/etc/wsa/web.env")
+      and "restart wsa-web.service" in cmds(), (st, r))
+st, pd = call(hd, "GET", "/api/settings/pending")
+check("trial in the banner's list", st == 200 and pd["web"] and pd["web"]["port"] == 9443 and pd["network"] is None, pd)
+st, r = call(ad, "POST", "/api/settings/web/undo")
+check("port undone", st == 200 and "WSA_WEB_PORT=8443" in rd("/etc/wsa/web.env")
+      and call(hd, "GET", "/api/settings/pending")[1]["web"] is None, (st, r))
+call(ad, "PUT", "/api/settings/web", {**wb, "allow": []})
+_, log = call(ad, "GET", "/api/adminlog?action=settings")
+check("web changes in the admin log", {x.get("what") for x in log.get("rows", [])} >= {"web interface", "web port undone"}, log)
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
