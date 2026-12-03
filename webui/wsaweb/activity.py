@@ -1,0 +1,199 @@
+"""Activity: the filter's DNS log (dns.jsonl) and connection log (flows.jsonl), read as they grow.
+
+Recent events are kept in memory (newest last) for the dashboard and the activity search. This is the
+first version; a proper activity store (indexed, long retention) replaces it later.
+"""
+import json
+import os
+import threading
+import time
+from collections import Counter, deque
+from dataclasses import dataclass
+
+from fastapi import APIRouter, Depends, Query
+
+from .auth import current_user
+
+LOG_DIR = os.environ.get("WSA_LOG_DIR", "/var/log/wsa")
+MAX_EVENTS = int(os.environ.get("WSA_MAX_EVENTS", "200000"))
+FIRST_READ = 64 * 1024 * 1024  # on start, read at most the last 64 MB of each log
+
+router = APIRouter(prefix="/api/activity")
+
+
+@dataclass(slots=True)
+class Event:
+    t: int
+    kind: str  # "dns" (lookup), "conn" (connection seen), "end" (connection ended, with usage)
+    client: str
+    site: str
+    action: str  # pass / block / safesearch / ech-stripped / canary / allow / end
+    category: str | None
+    group: str | None
+    server: str | None
+    detail: str | None  # DNS: record type; connection: protocol
+    bytes_up: int = 0
+    bytes_down: int = 0
+    secs: int = 0
+
+    def as_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+
+def parse_line(kind: str, line: str) -> Event | None:
+    try:
+        d = json.loads(line)
+        if kind == "dns":
+            return Event(int(d["t"]), "dns", d["client"], d["name"], d["action"], d.get("category"),
+                         d.get("group"), d.get("server"), d.get("type"))
+        site = d.get("sni") or d.get("server") or "?"
+        if d.get("action") == "end":
+            return Event(int(d["t"]), "end", d["client"], site, "end", None, d.get("group"),
+                         d.get("server"), d.get("proto"), int(d.get("bytes_up", 0)),
+                         int(d.get("bytes_down", 0)), int(d.get("secs", 0)))
+        return Event(int(d["t"]), "conn", d["client"], site, d["action"], d.get("category"),
+                     d.get("group"), d.get("server"), d.get("proto"))
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+class Tail:
+    """Follows one log file across appends and rotation (new inode or shrunk file: start again)."""
+
+    def __init__(self, path: str, kind: str):
+        self.path, self.kind = path, kind
+        self.inode = None
+        self.pos = 0
+        self.rest = b""
+
+    def read_new(self) -> list[Event]:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return []
+        if st.st_ino != self.inode or st.st_size < self.pos:
+            first = self.inode is None
+            self.inode, self.rest = st.st_ino, b""
+            self.pos = max(0, st.st_size - FIRST_READ) if first else 0
+        if st.st_size == self.pos:
+            return []
+        with open(self.path, "rb") as f:
+            f.seek(self.pos)
+            data = f.read(st.st_size - self.pos)
+        self.pos += len(data)
+        data = self.rest + data
+        lines = data.split(b"\n")
+        self.rest = lines.pop()  # incomplete last line
+        out = []
+        for raw in lines:
+            if raw:
+                e = parse_line(self.kind, raw.decode("utf-8", "replace"))
+                if e:
+                    out.append(e)
+        return out
+
+
+class Store:
+    def __init__(self, log_dir: str = LOG_DIR, max_events: int = MAX_EVENTS):
+        self.tails = [Tail(os.path.join(log_dir, "dns.jsonl"), "dns"),
+                      Tail(os.path.join(log_dir, "flows.jsonl"), "conn")]
+        self.events: deque[Event] = deque(maxlen=max_events)
+        self.lock = threading.Lock()
+        self.last = 0.0
+
+    def refresh(self) -> None:
+        with self.lock:
+            if time.monotonic() - self.last < 1:
+                return
+            self.last = time.monotonic()
+            new = []
+            for t in self.tails:
+                new.extend(t.read_new())
+            new.sort(key=lambda e: e.t)
+            self.events.extend(new)
+
+    def snapshot(self) -> list[Event]:
+        self.refresh()
+        with self.lock:
+            return list(self.events)
+
+
+STORE = Store()
+
+
+def summary(events: list[Event], since: int, top: int = 8) -> dict:
+    lookups = blocks = 0
+    devices: set[str] = set()
+    up = down = 0
+    blocked_cat: Counter = Counter()
+    blocked_site: Counter = Counter()
+    by_device: Counter = Counter()
+    data_site: Counter = Counter()
+    data_device: Counter = Counter()
+    recent_blocks: list[dict] = []
+    for e in events:
+        if e.t < since:
+            continue
+        devices.add(e.client)
+        if e.kind == "dns":
+            lookups += 1
+            by_device[e.client] += 1
+        if e.action == "block":
+            blocks += 1
+            blocked_cat[e.category or "other"] += 1
+            blocked_site[e.site] += 1
+            recent_blocks.append(e.as_dict())
+        if e.kind == "end":
+            up += e.bytes_up
+            down += e.bytes_down
+            data_site[e.site] += e.bytes_up + e.bytes_down
+            data_device[e.client] += e.bytes_up + e.bytes_down
+    return {
+        "since": since,
+        "lookups": lookups,
+        "blocks": blocks,
+        "devices": len(devices),
+        "bytes_up": up,
+        "bytes_down": down,
+        "blocked_categories": blocked_cat.most_common(top),
+        "blocked_sites": blocked_site.most_common(top),
+        "busiest_devices": by_device.most_common(top),
+        "data_sites": data_site.most_common(top),
+        "data_devices": data_device.most_common(top),
+        "recent_blocks": recent_blocks[-top:][::-1],
+    }
+
+
+def search(events: list[Event], since: int, client: str = "", site: str = "", action: str = "",
+           kind: str = "", limit: int = 300) -> list[dict]:
+    site = site.lower()
+    out = []
+    for e in reversed(events):
+        if e.t < since:
+            break
+        if client and e.client != client:
+            continue
+        if site and site not in e.site:
+            continue
+        if action and e.action != action:
+            continue
+        if kind and e.kind != kind:
+            continue
+        out.append(e.as_dict())
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.get("/summary")
+def get_summary(hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(current_user)):
+    return summary(STORE.snapshot(), int(time.time()) - hours * 3600)
+
+
+@router.get("/events")
+def get_events(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("", max_length=64),
+               site: str = Query("", max_length=253), action: str = Query("", max_length=20),
+               kind: str = Query("", max_length=8), limit: int = Query(300, ge=1, le=2000),
+               user: str = Depends(current_user)):
+    return search(STORE.snapshot(), int(time.time()) - hours * 3600, client.strip(), site.strip(),
+                  action, kind, limit)

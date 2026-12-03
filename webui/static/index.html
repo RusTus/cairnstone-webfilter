@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Web filter</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form class="card accent-blue login-card" id="login-form" autocomplete="on">
+    <div class="login-head"><span class="brand-mark" data-icon="shield"></span><div>
+      <h1>Web filter</h1><p class="muted">Sign in with an administrator account of this box.</p></div></div>
+    <label>User name<input name="username" autocomplete="username" required autofocus></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="form-error" id="login-error" hidden></p>
+    <button class="btn" type="submit">Sign in</button>
+  </form>
+</div>
+
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <a class="brand" href="#/dashboard"><span class="brand-mark" data-icon="shield"></span>Web filter</a>
+    <div class="topbar-right">
+      <div class="seg" id="theme-switch" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="dark" title="Dark"><span data-icon="moon"></span></button>
+        <button type="button" data-theme-set="light" title="Light"><span data-icon="sun"></span></button>
+        <button type="button" data-theme-set="auto" title="Follow this computer"><span data-icon="monitor"></span></button>
+      </div>
+      <span class="user" id="user-name"></span>
+      <button class="icon-btn" id="logout" title="Sign out"><span data-icon="logout"></span></button>
+    </div>
+  </header>
+  <nav class="sidebar">
+    <a href="#/dashboard" data-page="dashboard"><span data-icon="dashboard"></span><span>Dashboard</span></a>
+    <a href="#/activity" data-page="activity"><span data-icon="activity"></span><span>Activity</span></a>
+    <a href="#/status" data-page="status"><span data-icon="server"></span><span>Status</span></a>
+  </nav>
+  <main class="main" id="main"></main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

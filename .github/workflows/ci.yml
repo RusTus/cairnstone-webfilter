@@ -17,6 +17,17 @@ jobs:
         run: bash tests/test_ports.sh
       - name: Block page compiles
         run: python3 -m py_compile blockpage/blockpage.py tools/wsa-loopcheck
+  webui:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the same packages the box uses
+        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn curl
+      - name: Compiles
+        run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
+      - name: API smoke test
+        run: bash tests/test_webui.sh
   guard:
     runs-on: ubuntu-24.04
     defaults:

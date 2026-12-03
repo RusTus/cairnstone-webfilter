@@ -1,0 +1,37 @@
+#!/bin/bash
+# Web UI smoke test: starts the API in dev mode (admin/admin) on sample logs and checks the main routes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d); port=${PORT:-18443}
+cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; rm -rf "$tmp"; }
+trap cleanup EXIT
+python3 webui/tests/sample_logs.py "$tmp/logs" 2 >/dev/null
+WSA_DEV=1 WSA_LOG_DIR="$tmp/logs" WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" \
+  python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
+pid=$!
+u="http://127.0.0.1:$port"
+for _ in $(seq 50); do curl -s --noproxy '*' -o /dev/null "$u/" && break; sleep 0.2; done
+fail=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fail=1; fi; }
+c() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -b "$tmp/jar" -c "$tmp/jar" "$@"; }
+check "page loads" "$(c "$u/")" 200
+check "api needs sign-in" "$(c "$u/api/activity/summary")" 401
+check "login without X-WSA header refused" \
+  "$(c -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin"}' "$u/api/auth/login")" 403
+check "wrong password refused" "$(c -H 'X-WSA: 1' -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"nope"}' "$u/api/auth/login")" 401
+check "login" "$(c -H 'X-WSA: 1' -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}' "$u/api/auth/login")" 200
+check "me" "$(c "$u/api/auth/me")" 200
+check "summary" "$(c "$u/api/activity/summary?hours=24")" 200
+check "events" "$(c "$u/api/activity/events?site=google")" 200
+check "status" "$(c "$u/api/status")" 200
+n=$(curl -s --noproxy '*' -b "$tmp/jar" "$u/api/activity/summary?hours=24" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["lookups"] > 0)')
+check "summary counts sample lookups" "$n" True
+hdr=$(curl -s --noproxy '*' -D - -o /dev/null "$u/")
+case "$hdr" in *"content-security-policy"*) check "security headers" yes yes ;; *) check "security headers" no yes ;; esac
+check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
+check "signed out" "$(c "$u/api/auth/me")" 401
+[ $fail = 0 ] || { echo "--- server log"; cat "$tmp/log"; exit 1; }
+echo "all web UI checks passed"

@@ -34,6 +34,11 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
   blocked per group (browsers fall back to TCP). DoH servers (built-in list) and DoT (853) blocked with
   `block_doh`. Firefox/iCloud canaries answered NXDOMAIN. Connection log /var/log/wsa/flows.jsonl. Only
   connections from the LAN port (`lan=` in /etc/wsa/bridge) are checked. e2e test covers all of it.
+- Usage per connection: conntrack destroy events -> "end" lines (bytes up/down, seconds) in flows.jsonl.
+- webui/ (wsa-web, FastAPI + vanilla JS, no build step): https://BOX:8443/, PAM sign-in for root, wsa-admin
+  or sudo members. Dashboard (lookups, devices, data, blocks; top lists), Activity (filterable table),
+  Status (services, bridge, guard, lists, system). Reads the JSONL logs in memory (200k newest events).
+  tests/test_webui.sh in CI on Debian trixie packages.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
@@ -42,8 +47,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 
 ## Next
 
-1. Owner tests `get.sh` on the VMware VM, then `wsa-bridge apply`; fix what breaks.
-2. Phase 3 rest: QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`;
-   bytes/duration per connection (conntrack events); categories source (see docs/PLAN.md).
-3. Web UI (FastAPI, docs/DESIGN.md look): dashboard, activity, policy, lists.
+1. Owner tries the web UI on the VM.
+2. Web UI: policy and list editing; device names; per-device timeline; indexed long-term activity store.
+3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

@@ -14,7 +14,7 @@ echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
-  python3 openssl logrotate
+  python3 openssl logrotate python3-fastapi python3-uvicorn
 
 echo "==> Installing files"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa
@@ -24,6 +24,11 @@ install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
 install -m 644 "$SRC/blockpage/blockpage.py" /usr/local/lib/wsa/blockpage.py
 install -m 644 "$SRC/systemd/wsa-dns.service" /etc/systemd/system/wsa-dns.service
 install -m 644 "$SRC/systemd/wsa-blockpage.service" /etc/systemd/system/wsa-blockpage.service
+rm -rf /usr/local/lib/wsa/web
+install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static
+install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
+install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
+install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
 install -m 644 "$SRC/systemd/etc/modules-load-wsa.conf" /etc/modules-load.d/wsa.conf
 install -m 644 "$SRC/systemd/etc/sysctl-wsa.conf" /etc/sysctl.d/90-wsa.conf
 install -m 644 "$SRC/systemd/etc/logrotate-wsa" /etc/logrotate.d/wsa
@@ -76,7 +81,7 @@ fi
 
 echo "==> Starting services"
 systemctl enable --now wsa-lists.timer >/dev/null 2>&1
-for u in wsa-dns wsa-blockpage wsa-guard; do
+for u in wsa-dns wsa-blockpage wsa-guard wsa-web; do
   systemctl enable "$u.service" >/dev/null 2>&1
   systemctl restart "$u.service" || die "$u failed to start - see: journalctl -u $u"
 done
@@ -95,5 +100,7 @@ $next
       wsa-bridge status
   Settings: /etc/wsa/filter.toml (lists: /etc/wsa/lists.conf); after changes: systemctl reload wsa-dns
   Activity: /var/log/wsa/dns.jsonl (lookups), /var/log/wsa/flows.jsonl (connections)
+  Web interface: https://${mgmt_ip:-this-box}:8443/  (sign in as root or a member of the sudo group;
+      the certificate is self-signed for now, so the browser warns once)
   Block page: http://${mgmt_ip:-this-box}/
 EOF

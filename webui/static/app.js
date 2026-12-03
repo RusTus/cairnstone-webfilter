@@ -1,0 +1,295 @@
+// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, status.
+'use strict';
+
+// ---- icons (Lucide style, ISC licence: 24x24, 2px strokes) ----
+const ICONS = {
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  shieldx: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m14.5 9.5-5 5"/><path d="m9.5 9.5 5 5"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  server: '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',
+  data: '<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  tag: '<path d="M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r="1"/>',
+  list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+  network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+};
+function icon(name) {
+  return '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+}
+function drawIcons(root) {
+  root.querySelectorAll('[data-icon]').forEach(function (el) { el.innerHTML = icon(el.dataset.icon); });
+}
+
+// ---- helpers ----
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function num(n) { return Number(n || 0).toLocaleString(); }
+function bytes(n) {
+  n = Number(n || 0);
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+}
+function when(t) {
+  const d = new Date(t * 1000);
+  const ago = Math.max(0, Date.now() / 1000 - t);
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (ago < 86400) return hm;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + hm;
+}
+function duration(s) {
+  s = Number(s || 0);
+  if (s < 60) return s + ' s';
+  if (s < 3600) return Math.round(s / 60) + ' min';
+  if (s < 86400) return (s / 3600).toFixed(1) + ' h';
+  return Math.floor(s / 86400) + ' d ' + Math.floor((s % 86400) / 3600) + ' h';
+}
+const CATEGORY_NAMES = {
+  malware: 'Malware', phishing: 'Phishing', cryptojacking: 'Crypto mining', gambling: 'Gambling',
+  games: 'Games', dating: 'Dating', social_networks: 'Social networks', warez: 'Piracy',
+  filehosting: 'File hosting', vpn: 'VPN', doh: 'Encrypted DNS', adult: 'Adult', threats: 'Security threat',
+  quic: 'QUIC (HTTP/3)', 'deny-list': 'Blocked by admin',
+};
+function catName(c) { return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other'); }
+const ACTIONS = {
+  block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
+  safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
+};
+function actionBadge(a) {
+  const x = ACTIONS[a] || [a, 'b-plain'];
+  return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>';
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  const r = await fetch(path, {
+    method: opts.method || 'GET', credentials: 'same-origin',
+    headers: Object.assign({ 'X-WSA': '1' }, opts.body ? { 'Content-Type': 'application/json' } : {}),
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (r.status === 401 && !opts.noRedirect) { showLogin(); throw new Error('signed out'); }
+  const data = await r.json().catch(function () { return {}; });
+  if (!r.ok) throw new Error(data.detail || ('Error ' + r.status));
+  return data;
+}
+
+// ---- theme ----
+function setTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  try { localStorage.setItem('wsa-theme', t); } catch (e) { /* storage blocked */ }
+  document.querySelectorAll('[data-theme-set]').forEach(function (b) {
+    b.classList.toggle('on', b.dataset.themeSet === t);
+  });
+}
+
+// ---- sign in / out ----
+function showLogin() {
+  stopTimer();
+  document.getElementById('app').hidden = true;
+  document.getElementById('login').hidden = false;
+}
+async function start() {
+  drawIcons(document);
+  setTheme(document.documentElement.getAttribute('data-theme') || 'dark');
+  document.querySelectorAll('[data-theme-set]').forEach(function (b) {
+    b.addEventListener('click', function () { setTheme(b.dataset.themeSet); });
+  });
+  document.getElementById('login-form').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    const f = ev.target, err = document.getElementById('login-error');
+    err.hidden = true;
+    try {
+      await api('/api/auth/login', { method: 'POST', noRedirect: true,
+        body: { username: f.username.value, password: f.password.value } });
+      f.password.value = '';
+      enter();
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+  });
+  document.getElementById('logout').addEventListener('click', async function () {
+    try { await api('/api/auth/logout', { method: 'POST', noRedirect: true }); } catch (e) { /* ignore */ }
+    showLogin();
+  });
+  window.addEventListener('hashchange', route);
+  try {
+    await api('/api/auth/me', { noRedirect: true });
+    enter();
+  } catch (e) { showLogin(); }
+}
+async function enter() {
+  const me = await api('/api/auth/me');
+  document.getElementById('user-name').textContent = me.user;
+  document.getElementById('login').hidden = true;
+  document.getElementById('app').hidden = false;
+  route();
+}
+
+// ---- pages ----
+let timer = null;
+function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+function route() {
+  stopTimer();
+  const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
+  const pages = { dashboard: dashboard, activity: activity, status: statusPage };
+  const fn = pages[page] || dashboard;
+  document.querySelectorAll('.sidebar a').forEach(function (a) {
+    a.classList.toggle('active', a.dataset.page === (pages[page] ? page : 'dashboard'));
+  });
+  fn(document.getElementById('main'));
+}
+function card(accent, iconName, title, body, right) {
+  return '<section class="card accent-' + accent + '"><div class="card-head">' + icon(iconName) +
+    '<h2>' + esc(title) + '</h2>' + (right ? '<span class="right">' + right + '</span>' : '') + '</div>' + body + '</section>';
+}
+function statCard(accent, iconName, value, label) {
+  return '<section class="card accent-' + accent + '"><div class="stat"><span class="stat-icon">' + icon(iconName) +
+    '</span><div><div class="stat-value">' + esc(value) + '</div><div class="stat-label">' + esc(label) +
+    '</div></div></div></section>';
+}
+function bars(items, fmt, nameFmt, link) {
+  if (!items.length) return '<p class="empty">Nothing yet.</p>';
+  const max = Math.max.apply(null, items.map(function (x) { return x[1]; })) || 1;
+  return '<ul class="bars">' + items.map(function (x) {
+    const name = nameFmt ? nameFmt(x[0]) : x[0];
+    const label = link ? '<button class="link-btn" data-' + link + '="' + esc(x[0]) + '">' + esc(name) + '</button>' : esc(name);
+    return '<li><div class="row"><span class="name" title="' + esc(x[0]) + '">' + label + '</span><span class="num">' +
+      esc(fmt(x[1])) + '</span></div><div class="track"><div class="fill" data-w="' + (100 * x[1] / max).toFixed(1) +
+      '"></div></div></li>';
+  }).join('') + '</ul>';
+}
+function sizeBars(root) { root.querySelectorAll('.fill[data-w]').forEach(function (el) { el.style.width = el.dataset.w + '%'; }); }
+function linkDevices(root) {
+  root.querySelectorAll('[data-device]').forEach(function (b) {
+    b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(b.dataset.device); });
+  });
+  root.querySelectorAll('[data-site]').forEach(function (b) {
+    b.addEventListener('click', function () { location.hash = '#/activity?site=' + encodeURIComponent(b.dataset.site); });
+  });
+}
+
+async function dashboard(main) {
+  async function draw() {
+    let s;
+    try { s = await api('/api/activity/summary?hours=24'); } catch (e) { return; }
+    const recent = s.recent_blocks.length ? '<div class="table-wrap"><table class="fixed"><thead><tr><th class="w-time">Time</th><th class="w-dev">Device</th>' +
+      '<th>Site</th></tr></thead><tbody>' + s.recent_blocks.map(function (e) {
+        return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) + '">' +
+          esc(e.client) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '<div class="sub">' + esc(catName(e.category)) + '</div></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">No blocks in the last 24 hours.</p>';
+    main.innerHTML = '<div class="page-head"><h1>Dashboard</h1><span class="muted">Last 24 hours</span></div>' +
+      '<div class="grid stats">' +
+      statCard('blue', 'globe', num(s.lookups), 'Lookups') +
+      statCard('green', 'monitor', num(s.devices), 'Devices') +
+      statCard('amber', 'data', bytes(s.bytes_up + s.bytes_down), 'Data (HTTPS)') +
+      statCard('red', 'shieldx', num(s.blocks), 'Blocked') +
+      '</div><div class="grid two">' +
+      card('purple', 'tag', 'Blocked by category', bars(s.blocked_categories, num, catName)) +
+      card('teal', 'shieldx', 'Most blocked sites', bars(s.blocked_sites, num, null, 'site')) +
+      card('blue', 'data', 'Most data by site', bars(s.data_sites, bytes, null, 'site')) +
+      card('green', 'monitor', 'Most data by device', bars(s.data_devices, bytes, null, 'device')) +
+      card('amber', 'activity', 'Busiest devices (lookups)', bars(s.busiest_devices, num, null, 'device')) +
+      card('red', 'clock', 'Recent blocks', '<div class="card-body flush">' + recent + '</div>') +
+      '</div>';
+    sizeBars(main);
+    linkDevices(main);
+  }
+  main.innerHTML = '<div class="page-head"><h1>Dashboard</h1></div><p class="muted">Loading…</p>';
+  await draw();
+  timer = setInterval(draw, 15000);
+}
+
+async function activity(main) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  main.innerHTML = '<div class="page-head"><h1>Activity</h1><span class="muted" id="act-count"></span></div>' +
+    '<section class="card accent-blue"><form class="filters" id="act-filters">' +
+    '<input type="search" name="client" placeholder="Device (address)" value="' + esc(q.get('client') || '') + '">' +
+    '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
+    '<select name="action"><option value="">Any result</option><option value="block">Blocked</option>' +
+    '<option value="pass">Allowed (lookups)</option><option value="allow">Allowed (connections)</option>' +
+    '<option value="end">Finished (with data)</option></select>' +
+    '<select name="kind"><option value="">Lookups and connections</option><option value="dns">Lookups</option>' +
+    '<option value="conn">Connections</option><option value="end">Data used</option></select>' +
+    '<select name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option>' +
+    '<option value="168">Last 7 days</option></select></form>' +
+    '<div class="table-wrap" id="act-table"></div></section>';
+  const form = document.getElementById('act-filters');
+  async function load() {
+    const p = new URLSearchParams(new FormData(form));
+    let rows;
+    try { rows = await api('/api/activity/events?limit=500&' + p.toString()); } catch (e) { return; }
+    document.getElementById('act-count').textContent = rows.length >= 500 ? 'Newest 500' : rows.length + ' events';
+    const t = document.getElementById('act-table');
+    if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
+    t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Site</th><th>What</th><th>Result</th>' +
+      '<th>Category</th><th>Policy</th><th class="num">Data</th></tr></thead><tbody>' + rows.map(function (e) {
+        const what = e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
+          : 'Connection ' + String(e.detail || '').toUpperCase();
+        const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
+        return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) + '">' +
+          esc(e.client) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '</td><td>' +
+          esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
+          '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    t.querySelectorAll('[data-device]').forEach(function (b) {
+      b.addEventListener('click', function () { form.client.value = b.dataset.device; load(); });
+    });
+  }
+  form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
+  form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
+  await load();
+  timer = setInterval(load, 15000);
+}
+
+async function statusPage(main) {
+  async function draw() {
+    let s;
+    try { s = await api('/api/status'); } catch (e) { return; }
+    const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI' };
+    const svc = '<dl class="kv">' + Object.keys(s.services).map(function (k) {
+      const st = s.services[k];
+      return '<dt>' + esc(svcNames[k] || k) + '</dt><dd><span class="badge ' + (st === 'active' ? 'b-ok' : 'b-bad') + '">' +
+        esc(st === 'active' ? 'Running' : st) + '</span></dd>';
+    }).join('') + '</dl>';
+    const b = s.bridge, g = s.guard || {};
+    const mode = g.mode === 'inline' ? '<span class="badge b-ok">Filtering (inline)</span>'
+      : g.mode === 'bypass' ? '<span class="badge b-warn">Bypass (traffic passes unfiltered)</span>'
+      : '<span class="badge b-plain">Unknown</span>';
+    const br = '<dl class="kv"><dt>Bridge</dt><dd>' + (b.up ? '<span class="badge b-ok">Up</span>' :
+      '<span class="badge b-bad">Not set up</span>') + '</dd>' +
+      (b.members && b.members.length ? '<dt>Ports</dt><dd>WAN ' + esc(b.wan || '?') + ' · LAN ' + esc(b.lan || '?') + '</dd>' : '') +
+      '<dt>Guard</dt><dd>' + mode + '</dd>' + (g.reason ? '<dt>Reason</dt><dd>' + esc(g.reason) + '</dd>' : '') + '</dl>';
+    const sys = s.system || {};
+    const sy = '<dl class="kv"><dt>Up for</dt><dd>' + esc(duration(sys.uptime)) + '</dd><dt>Load</dt><dd>' +
+      esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
+      esc(bytes(sys.mem_total)) + '</dd>' + (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' +
+      esc(sys.build.installed) + '</dd>' : '') + '</dl>';
+    const lists = s.lists.length ? '<div class="table-wrap"><table><thead><tr><th>Category</th><th class="num">Domains</th>' +
+      '<th>Updated</th></tr></thead><tbody>' + s.lists.map(function (l) {
+        return '<tr><td>' + esc(catName(l.category)) + '</td><td class="num">' + esc(num(l.domains)) + '</td><td>' +
+          esc(when(l.updated)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">No lists downloaded yet.</p>';
+    main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid two">' +
+      card('blue', 'server', 'Services', '<div class="card-body">' + svc + '</div>') +
+      card('green', 'network', 'Bridge and fail-open', '<div class="card-body">' + br + '</div>') +
+      card('amber', 'cpu', 'System', '<div class="card-body">' + sy + '</div>') +
+      card('purple', 'list', 'Category lists', '<div class="card-body flush">' + lists + '</div>',
+        esc(num(s.lists.reduce(function (a, l) { return a + l.domains; }, 0))) + ' domains') +
+      '</div>';
+  }
+  main.innerHTML = '<div class="page-head"><h1>Status</h1></div><p class="muted">Loading…</p>';
+  await draw();
+  timer = setInterval(draw, 15000);
+}
+
+start();

@@ -1,0 +1,103 @@
+"""Box status: services, bridge, fail-open guard, category lists, system."""
+import os
+import subprocess
+import time
+
+from fastapi import APIRouter, Depends
+
+from .auth import current_user
+
+SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
+GUARD_STATE = os.environ.get("WSA_GUARD_STATE", "/run/wsa/guard.state")
+LISTS_DIR = os.environ.get("WSA_LISTS_DIR", "/var/lib/wsa/lists")
+SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web")
+
+router = APIRouter(prefix="/api/status")
+_list_counts: dict[str, tuple[float, int]] = {}
+
+
+def _kv(path: str) -> dict[str, str]:
+    try:
+        with open(path) as f:
+            return dict(line.strip().split("=", 1) for line in f if "=" in line)
+    except OSError:
+        return {}
+
+
+def services() -> dict[str, str]:
+    try:
+        r = subprocess.run(["systemctl", "is-active", *SERVICES], capture_output=True, text=True, timeout=5)
+        states = r.stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        states = []
+    return {s: (states[i] if i < len(states) else "unknown") for i, s in enumerate(SERVICES)}
+
+
+def bridge() -> dict:
+    br = os.path.join(SYS_NET, "br0")
+    if not os.path.isdir(os.path.join(br, "bridge")):
+        return {"up": False, "members": []}
+    try:
+        members = sorted(os.listdir(os.path.join(br, "brif")))
+        with open(os.path.join(br, "operstate")) as f:
+            state = f.read().strip()
+    except OSError:
+        members, state = [], "unknown"
+    ports = _kv("/etc/wsa/bridge")
+    return {"up": state == "up", "state": state, "members": members, "wan": ports.get("wan"),
+            "lan": ports.get("lan"), "confirmed": ports.get("confirmed") == "yes"}
+
+
+def lists() -> list[dict]:
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(LISTS_DIR) if n.endswith(".txt"))
+    except OSError:
+        return out
+    for n in names:
+        p = os.path.join(LISTS_DIR, n)
+        try:
+            mtime = os.path.getmtime(p)
+        except OSError:
+            continue
+        cached = _list_counts.get(p)
+        if not cached or cached[0] != mtime:
+            with open(p, "rb") as f:
+                count = sum(1 for line in f if line.strip() and not line.startswith((b"#", b"!")))
+            cached = _list_counts[p] = (mtime, count)
+        out.append({"category": n[:-4], "domains": cached[1], "updated": int(mtime)})
+    return out
+
+
+def system() -> dict:
+    info: dict = {}
+    try:
+        with open("/proc/uptime") as f:
+            info["uptime"] = int(float(f.read().split()[0]))
+        info["load"] = os.getloadavg()[0]
+        mem = _kv_space("/proc/meminfo")
+        total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+        info["mem_total"], info["mem_used"] = total * 1024, (total - avail) * 1024
+    except OSError:
+        pass
+    info["build"] = _kv("/etc/wsa/build")
+    info["time"] = int(time.time())
+    return info
+
+
+def _kv_space(path: str) -> dict[str, int]:
+    out = {}
+    with open(path) as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            try:
+                out[k] = int(v.split()[0])
+            except (ValueError, IndexError):
+                pass
+    return out
+
+
+@router.get("")
+def get_status(user: str = Depends(current_user)):
+    return {"services": services(), "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
+            "system": system()}
