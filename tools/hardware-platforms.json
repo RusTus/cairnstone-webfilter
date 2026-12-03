@@ -1,0 +1,16 @@
+{
+ "_about": "Known hardware platforms, matched by wsa-report from read-only facts (DMI board names, CPU, the network chips' PCI IDs). Product names are only used to say which second-hand appliances this hardware matches. 'revisions' is filled in as units are identified: each revision lists the fingerprints seen for it.",
+ "platforms": [
+  {
+   "id": "msi-h110",
+   "name": "MSI H110 board platform (6th/7th-gen Intel, DDR4)",
+   "short": "MSI H110 platform",
+   "appliance": true,
+   "seen_in": ["410", "460"],
+   "match": {"board_name": "MS-7994|H110M ECO"},
+   "ports": {"chip": "Intel I210", "pci": ["8086:1533"], "count": 2},
+   "bypass": "relay board on the parallel port (pin mapping still to confirm on a real unit)",
+   "revisions": []
+  }
+ ]
+}

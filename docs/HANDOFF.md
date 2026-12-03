@@ -62,6 +62,23 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - docs/PLAN.md "Certificates": Let's Encrypt (DNS-01) for the box's name; own or company (AD CS) CA for
   HTTPS inspection, off by default.
 
+## Diagnostic report and hardware classification
+
+tools/wsa-report (installed to /usr/local/sbin; Status page card "Diagnostic report", GET /api/status/report, admins
+only, logged). Read-only: DMI strings (never serials or the UUID), /proc, /sys/class/net, /sys/block, the box's own
+settings and logs, `journalctl -p warning` for wsa-* units. Blanks MAC addresses, password/token/key values,
+bearer tokens and email addresses; `--private` also IP addresses. `--hardware` gives JSON for the Status page's
+System card (asked once per web process). Hardware is matched against tools/hardware-platforms.json (installed
+to /usr/local/lib/wsa): platform by board, then model/revision by fingerprint (sha256 of board, BIOS maker, CPU,
+NIC PCI IDs; first 10 hex). Owner identifies revisions; add the fingerprint to that platform's `revisions`.
+/etc/wsa/build now has the commit (get.sh asks GitHub's API for the branch's commit and downloads exactly it).
+Tests: tests/test_report.py (fake machines, tests/report_fixture.py), webui/tests/test_report_api.py,
+install checks.
+
+Install: webui/requirements-assistant.txt also pins httpcore 1.0.9, so the assistant library's newer h11 does not
+conflict with Debian's httpcore 1.0.7 (pip printed an ERROR line at install; harmless, now gone; install check
+runs `pip check`).
+
 ## Next
 
 1. Owner tests on the VM (docs/VM-TESTING.md), then on the bare-metal 410: the Getting started checklist, a

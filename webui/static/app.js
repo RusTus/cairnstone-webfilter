@@ -737,11 +737,14 @@ async function statusPage(main) {
       '<span class="badge b-bad">Not set up</span>') + '</dd>' +
       (b.members && b.members.length ? '<dt>Ports</dt><dd>WAN ' + esc(b.wan || '?') + ' · LAN ' + esc(b.lan || '?') + '</dd>' : '') +
       '<dt>Guard</dt><dd>' + mode + '</dd>' + (g.reason ? '<dt>Reason</dt><dd>' + esc(g.reason) + '</dd>' : '') + '</dl>';
-    const sys = s.system || {};
+    const sys = s.system || {}, hw = sys.hardware || {};
     const sy = '<dl class="kv"><dt>Up for</dt><dd>' + esc(duration(sys.uptime)) + '</dd><dt>Load</dt><dd>' +
       esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
-      esc(bytes(sys.mem_total)) + '</dd>' + (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' +
-      esc(sys.build.installed) + '</dd>' : '') + '</dl>';
+      esc(bytes(sys.mem_total)) + '</dd>' + (hw.kind ? '<dt>Hardware</dt><dd>' + esc(hw.short || hw.kind) +
+      (hw.revision ? '<div class="sub">Model and revision: ' + esc(hw.revision) + '</div>' : '') + '</dd>' : '') +
+      (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' + esc(new Date(sys.build.installed).toLocaleString([],
+        { dateStyle: 'medium', timeStyle: 'short' })) +
+      (sys.build.commit ? ' <span class="muted mono small">' + esc(sys.build.commit.slice(0, 7)) + '</span>' : '') + '</dd>' : '') + '</dl>';
     const lists = listsTable(L, sys);
     const body = document.getElementById('st-body');
     if (!body) return;
@@ -756,13 +759,51 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
-    '<div class="grid one" id="cert-wrap"></div>' +
+    '<div class="grid one" id="cert-wrap"></div>' + (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   await draw();
   certCard(document.getElementById('cert-wrap'));
+  if (ME.role === 'admin') reportCard(document.getElementById('rp-wrap'));
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
+}
+
+// The diagnostic report (wsa-report): everything about the box on one page, to copy into a support conversation.
+function reportCard(root) {
+  root.innerHTML = card('blue', 'clipboard', 'Diagnostic report', '<div class="card-body"><p>Everything about the box in ' +
+    'one text: version, what hardware it is, network ports, bridge, services, filtering, memory and disk, and warnings ' +
+    'from the last 24 hours. It only reads; MAC addresses, passwords and keys are blanked. Same as ' +
+    '<span class="mono">sudo wsa-report</span> on the box.</p><div class="btn-row"><button type="button" class="btn" id="rp-make">' +
+    icon('clipboard') + 'Make the report</button><label class="check"><input type="checkbox" id="rp-private"> Hide IP addresses</label>' +
+    '<span class="grow"></span><button type="button" class="btn ghost" id="rp-copy" hidden>' + icon('copy') + 'Copy</button>' +
+    '<button type="button" class="btn ghost" id="rp-save" hidden>' + icon('download') + 'Save as a file</button></div>' +
+    '<p class="form-error" id="rp-err" hidden></p><pre class="rp-text mono" id="rp-text" hidden></pre></div>', null, 'report');
+  const $ = function (id) { return document.getElementById(id); };
+  $('rp-make').addEventListener('click', async function () {
+    const b = this;
+    b.disabled = true; $('rp-err').hidden = true;
+    try {
+      const r = await api('/api/status/report' + ($('rp-private').checked ? '?private=true' : ''));
+      $('rp-text').textContent = r.text;
+      $('rp-text').hidden = $('rp-copy').hidden = $('rp-save').hidden = false;
+    } catch (e) { $('rp-err').textContent = e.message; $('rp-err').hidden = false; }
+    b.disabled = false;
+  });
+  $('rp-copy').addEventListener('click', function () {
+    const t = $('rp-text').textContent, b = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).catch(function () {
+      const range = document.createRange(); range.selectNodeContents($('rp-text'));
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); document.execCommand('copy');
+    }).then(function () { b.innerHTML = icon('check') + 'Copied'; setTimeout(function () { b.innerHTML = icon('copy') + 'Copy'; }, 2000); });
+  });
+  $('rp-save').addEventListener('click', function () {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([$('rp-text').textContent], { type: 'text/plain' }));
+    a.download = 'report-' + location.hostname + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '') + '.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
 }
 
 // ---- intrusion detection (Suricata) ----
@@ -2105,7 +2146,8 @@ async function accountsPage(main) {
 async function adminLogPage(main) {
   const LABELS = { 'sign-in': 'Sign-in', 'two-step sign-in': 'Two-step sign-in', policy: 'Policy', backup: 'Backup',
     request: 'Access request', alerts: 'Alerts', mode: 'Policy mode', 'device-name': 'Device name', assistant: 'Assistant',
-    certificate: 'Certificate', ids: 'Intrusion detection' };
+    certificate: 'Certificate', ids: 'Intrusion detection', report: 'Diagnostic report', 'summary report': 'Summary report',
+    siem: 'Syslog / SIEM', setup: 'Getting started' };
   function change(c) {  // one policy change
     if (c.change) return 'Group ' + c.group + ' ' + c.change;
     const a = c.from, b = c.to;

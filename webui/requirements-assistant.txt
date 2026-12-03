@@ -1,3 +1,6 @@
 # The assistant (webui/wsaweb/assistant.py): the model vendor's official client library, installed by install.sh into
 # the web UI's own Python environment (/usr/local/lib/wsa/venv). Pinned; tests use the same file.
 anthropic==2.16.0
+# The library above needs a newer h11 than Debian's httpcore 1.0.7 accepts. Debian's httpx (which the web UI does not
+# use) would then complain at install time; this httpcore takes the newer h11, so everything installed agrees.
+httpcore==1.0.9

@@ -19,6 +19,13 @@ check "wsa-lists.timer is on" "systemctl is-enabled -q wsa-lists.timer"
 check "intrusion detection installed but off (Debian's own suricata.service masked)" \
   "[ \"\$(systemctl is-enabled suricata.service 2>&1)\" = masked ] && ! systemctl is-active -q wsa-ids"
 check "hardware not probed or enabled (VM guard config)" "! grep -Eq '^ *enabled *= *true' /etc/wsa/guard.toml"
+check "the web UI's Python packages agree (no h11/httpcore conflict)" \
+  "! /usr/local/lib/wsa/venv/bin/pip check 2>&1 | grep -Eqi 'h11|httpcore|anthropic'"
+rep=$(wsa-report 2>&1)
+check "diagnostic report runs and has every section" "( for s in Version Hardware 'Network ports' Services Filtering \
+  'Memory and disk'; do printf '%s' \"\$rep\" | grep -q \"== \$s ==\" || exit 1; done )"
+check "diagnostic report: no MAC addresses" "! printf '%s' \"\$rep\" | grep -Eq '([0-9a-f]{2}:){5}[0-9a-f]{2}'"
+check "diagnostic report: says what hardware it is" "wsa-report --hardware | python3 -c 'import json,sys; assert json.load(sys.stdin)[\"kind\"]'"
 check "the block address is the management address" "[ -n '$block_ip' ] && ip -4 -o addr | grep -q ' $block_ip/'"
 
 if [ "$STAGE" = first ]; then

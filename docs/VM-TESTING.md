@@ -50,6 +50,9 @@ software bypass and health checks still work. Hardware fail-open is tested later
 
 After installing (or updating: run the get.sh command again), from a browser on the management network:
 
+0. Diagnostic report: Status page, "Make the report" (or `sudo wsa-report`). It should say "Virtual machine
+   (VMware, Inc. ...)", list the three ports with their roles, and show no MAC addresses. Paste it into the
+   conversation to start.
 1. Sign in as an administrator: the **Getting started** checklist opens. Block threats there and pick a mode.
 2. **Sign-in** page: turn on two-step sign-in with a phone app, sign out, sign in again with a code.
 3. On the filter VM, add a help desk account (`sudo adduser desk` and `sudo adduser desk wsa-viewer`); sign in as

@@ -41,7 +41,7 @@ SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem",
 # a previous version: the programs and their service files, plus the settings as they were then
 PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/sbin/wsa-bridge",
             "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",
-            "/usr/local/sbin/wsa-backup", "/usr/local/lib/wsa", "/etc/wsa"]
+            "/usr/local/sbin/wsa-backup", "/usr/local/sbin/wsa-report", "/usr/local/lib/wsa", "/etc/wsa"]
 UNITS = "/etc/systemd/system"  # only the box's own units (wsa-*)
 SKIP_IN_PROGRAMS = ("/usr/local/lib/wsa/venv",)  # big and rebuilt by the installer; keeps working across versions
 SERVICES = ["wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-sense", "wsa-identify", "wsa-web"]

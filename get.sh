@@ -30,8 +30,13 @@ command -v curl >/dev/null || { apt-get update -q && apt-get install -y -q curl 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "==> Downloading $REPO ($BRANCH)"
-curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" \
+# Which commit the branch is at now (shown in the report and on the Status page). If GitHub's API cannot be
+# reached, the branch itself is downloaded and the commit is left unknown.
+commit=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github.sha' \
+  "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null) || commit=""
+printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || commit=""
+echo "==> Downloading $REPO ($BRANCH${commit:+, ${commit:0:12}})"
+curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/${commit:-refs/heads/$BRANCH}" \
   | tar xz -C "$tmp" --strip-components=1 || die "download failed"
 
 echo "==> Downloading the programs (development build)"
@@ -44,4 +49,4 @@ for b in wsa-guard wsa-dns; do
 done
 
 echo "Note: this is a development build - not signed."
-WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" bash "$tmp/install.sh"
+WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" WSA_COMMIT="$commit" bash "$tmp/install.sh"

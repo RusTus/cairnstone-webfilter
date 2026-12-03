@@ -160,5 +160,10 @@ All on the **Alerts** page.
 | Lost the two-step phone | Use a recovery code, or ask another administrator to reset it (Sign-in page). |
 | No traffic in reports | Check the bridge ports and cables; `sudo wsa-bridge status`. |
 
+**Asking for help.** The **Diagnostic report** (Status page, administrators; or `sudo wsa-report` on the box) puts
+everything in one text to copy: version, what hardware this is, ports, bridge, services, filtering, memory and disk,
+and warnings from the last 24 hours. It only reads. MAC addresses, passwords, keys and email addresses are blanked
+(tick "Hide IP addresses" to blank those too); serial numbers are never read.
+
 Files on the box: settings in `/etc/wsa/`, logs in `/var/log/wsa/` (`dns.jsonl`, `flows.jsonl`, `admin.jsonl`),
 web interface data in `/var/lib/wsa/web/`, backups in `/var/lib/wsa/backups/`.

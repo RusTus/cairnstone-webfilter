@@ -1,18 +1,23 @@
 """Box status: services, bridge, fail-open guard, category lists, system."""
+import json
 import os
+import shlex
 import subprocess
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
-from .auth import current_user
+from .auth import admin_user, audit, current_user
 
 SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
 GUARD_STATE = os.environ.get("WSA_GUARD_STATE", "/run/wsa/guard.state")
 LISTS_DIR = os.environ.get("WSA_LISTS_DIR", "/var/lib/wsa/lists")
 SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web", "wsa-sense", "wsa-identify")
 
+REPORT = shlex.split(os.environ.get("WSA_REPORT_BIN", "/usr/local/sbin/wsa-report"))
+
 router = APIRouter(prefix="/api/status")
+_hardware: dict = {}
 _list_counts: dict[str, tuple[float, int]] = {}
 
 
@@ -81,9 +86,21 @@ def system() -> dict:
         info["mem_total"], info["mem_used"] = total * 1024, (total - avail) * 1024
     except OSError:
         pass
-    info["build"] = _kv("/etc/wsa/build")
+    info["build"] = _kv(os.environ.get("WSA_BUILD", "/etc/wsa/build"))
+    info["hardware"] = hardware()
     info["time"] = int(time.time())
     return info
+
+
+def hardware() -> dict:
+    """What hardware this is (wsa-report --hardware; read-only). Asked once: the hardware does not change."""
+    if not _hardware:
+        try:
+            r = subprocess.run([*REPORT, "--hardware"], capture_output=True, text=True, timeout=20)
+            _hardware.update(json.loads(r.stdout))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {}
+    return dict(_hardware)
 
 
 MEMINFO = os.environ.get("WSA_MEMINFO", "/proc/meminfo")
@@ -116,3 +133,16 @@ def _kv_space(path: str) -> dict[str, int]:
 def get_status(user: str = Depends(current_user)):
     return {"services": services(), "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
             "system": system()}
+
+
+@router.get("/report")
+def get_report(private: bool = False, user: str = Depends(admin_user)):
+    """The diagnostic report (wsa-report): read-only, with MAC addresses and secrets blanked."""
+    try:
+        r = subprocess.run([*REPORT, *(["--private"] if private else [])], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(502, f"Could not make the report: {e}")
+    if r.returncode or not r.stdout:
+        raise HTTPException(502, "Could not make the report: " + (r.stderr.strip()[-300:] or "no output"))
+    audit(user, "report", what="diagnostic report")
+    return {"text": r.stdout}

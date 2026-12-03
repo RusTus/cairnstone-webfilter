@@ -72,6 +72,8 @@ install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
 install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
 install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
+install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
+install -m 644 "$SRC/tools/hardware-platforms.json" /usr/local/lib/wsa/hardware-platforms.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
@@ -85,7 +87,9 @@ install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.se
 # (the health part of `check` fails until the bridge exists - only the config must be valid here)
 check_out=$(/usr/local/sbin/wsa-guard --config /etc/wsa/guard.toml check 2>&1 || true)
 case "$check_out" in *"config OK"*) ;; *) die "/etc/wsa/guard.toml is not valid: $check_out" ;; esac
+commit=${WSA_COMMIT:-$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)}
 printf 'branch=%s\ninstalled=%s\n' "${WSA_BRANCH:-local}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /etc/wsa/build
+[ -z "$commit" ] || printf 'commit=%s\n' "$commit" >> /etc/wsa/build
 
 echo "==> Detecting network ports"
 # shellcheck source=tools/wsa-common.sh

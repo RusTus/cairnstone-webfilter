@@ -181,6 +181,19 @@ const HELP = {
       'To see it again later, use the link at the bottom of the Status page.',
     ],
   },
+  report: {
+    title: 'Diagnostic report',
+    short: 'Everything about the box, to paste into a support conversation',
+    body: [
+      'One plain-text report: the version installed, what hardware this is, the network ports, the bridge and ' +
+      'fail-open guard, services, filtering, memory and disk, and warnings from the last 24 hours.',
+      'Hardware: a known appliance platform (with its model and revision once identified), a virtual machine, or a ' +
+      'generic machine with notes on how well it suits the job. The fingerprint is the same for units built alike; ' +
+      'send it with the model on the label to have a new revision added.',
+      'It only reads: no hardware is probed. Serial numbers are never read; MAC addresses, passwords, keys and email ' +
+      'addresses are blanked. Tick "Hide IP addresses" to blank those too. On the box: sudo wsa-report.',
+    ],
+  },
   summary: {
     title: 'Summary report by email',
     short: 'A daily or weekly digest, by email',

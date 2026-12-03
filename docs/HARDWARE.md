@@ -90,6 +90,29 @@ board's Super I/O hardware watchdog to reset a hung box (relays drop during the 
 label); photo of the relay board with cables moved aside (both sides); listen for relay clicks at power-on /
 BIOS / live-USB boot (no vendor software); power-off ping test; network details (below).
 
+## Generations and revisions
+
+The appliances were rebuilt every few years as boards went out of production, so one model number (310, 410, 610)
+can be several different builds. `wsa-report` (or the Status page's diagnostic report) sorts a unit into:
+
+- **a known appliance platform** - matched on the board (DMI strings) in `tools/hardware-platforms.json`, e.g. the
+  MSI H110 platform seen in 410 / 460 units; then, once identified, its **model and revision**;
+- **an appliance platform not known yet** (the maker string says so, the board is new to us);
+- **a virtual machine**;
+- **a generic machine** (someone's own PC), with notes on how well it suits the job (ports, network chips, memory,
+  no bypass hardware).
+
+It also prints a **fingerprint** (`hw-` and 10 hex digits) made from the board, BIOS maker, CPU model and the network
+chips' PCI IDs only - never serial numbers or MAC addresses - so every unit of the same build has the same one.
+To add a revision: the owner says which model and revision a unit is (from its label, or what they know of it),
+and the fingerprint goes into that platform's `revisions` list:
+
+```json
+"revisions": [{"name": "Barracuda 410, revision 1", "fingerprints": ["hw-0123456789"]}]
+```
+
+A new board gets its own platform entry (board match, expected network chips, bypass hardware).
+
 ## Models
 
 | Model | Units | CPU | RAM | Disk | NICs (chip / driver) | Bypass pair & control | Bypass switch time | Serial | Notes |

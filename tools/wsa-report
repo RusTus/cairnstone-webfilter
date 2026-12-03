@@ -1,0 +1,446 @@
+#!/usr/bin/python3 -I
+"""wsa-report - one read-only report of the box: version, what hardware it is, network ports, bridge, services,
+filtering, memory and disk, and recent problems. Made to be pasted into a support conversation.
+
+  wsa-report              the report
+  wsa-report --private    also hide IP addresses
+  wsa-report --hardware   only what hardware this is, as JSON (for the web interface)
+
+It only reads: no hardware is probed, no driver loaded, nothing changed. Serial numbers and hardware IDs that
+identify one unit are never read; MAC addresses, passwords, tokens and keys in log lines are blanked.
+
+The hardware is matched against hardware-platforms.json (next to this program, or WSA_PLATFORMS): a known
+appliance platform (and, once identified, its model and revision), a virtual machine, or a generic machine.
+The fingerprint is made from the board, CPU and network chips only, so units of the same build share it.
+"""
+import glob
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+
+E = os.environ.get
+DMI = E("WSA_DMI", "/sys/class/dmi/id")
+NET = E("WSA_SYSFS", "/sys/class/net")
+BLOCK = E("WSA_BLOCKDEV", "/sys/block")
+WATCHDOG = E("WSA_WATCHDOG", "/sys/class/watchdog")
+CPUINFO = E("WSA_CPUINFO", "/proc/cpuinfo")
+MEMINFO = E("WSA_MEMINFO", "/proc/meminfo")
+IOPORTS = E("WSA_IOPORTS", "/proc/ioports")
+ETC = E("WSA_ETC", "/etc/wsa")
+LOGS = E("WSA_LOG_DIR", "/var/log/wsa")
+LISTS = E("WSA_LISTS_DIR", "/var/lib/wsa/lists")
+GUARD_STATE = E("WSA_GUARD_STATE", "/run/wsa/guard.state")
+SYSTEMCTL = E("WSA_SYSTEMCTL", "systemctl")
+JOURNALCTL = E("WSA_JOURNALCTL", "journalctl")
+PLATFORMS = E("WSA_PLATFORMS") or next(
+    (p for p in (os.path.join(os.path.dirname(os.path.realpath(__file__)), "hardware-platforms.json"),
+                 "/usr/local/lib/wsa/hardware-platforms.json") if os.path.exists(p)), "")
+SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web", "wsa-sense", "wsa-identify", "wsa-ids")
+TIMERS = ("wsa-lists.timer", "wsa-backup.timer", "wsa-ids-update.timer")
+GOOD_DRIVERS = {"igb", "igc", "e1000e", "ixgbe", "i40e", "ice", "e1000"}
+VIRTUAL = re.compile(r"VMware|QEMU|VirtualBox|innotek|KVM|Xen|Bochs|Parallels|Virtual Machine|Hyper-V|BHYVE", re.I)
+
+
+def read(path: str, default: str = "") -> str:
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def kv(path: str) -> dict:
+    return dict(ln.split("=", 1) for ln in read(path).splitlines() if "=" in ln)
+
+
+def run(cmd: list[str], timeout: float = 10) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def mb(kb: int) -> str:
+    return f"{kb / 1048576:.1f} GB" if kb >= 1048576 else f"{kb // 1024} MB"
+
+
+# ---- hardware ----
+def dmi() -> dict:
+    # (never product_serial, board_serial, chassis_serial or product_uuid)
+    keys = ("sys_vendor", "product_name", "product_version", "board_vendor", "board_name", "board_version",
+            "bios_vendor", "bios_version", "bios_date", "chassis_type")
+    return {k: read(os.path.join(DMI, k)) for k in keys}
+
+
+def cpu() -> dict:
+    info = read(CPUINFO)
+    model = re.search(r"^model name\s*:\s*(.+)$", info, re.M)
+    flags = re.search(r"^flags\s*:\s*(.+)$", info, re.M)
+    return {"model": re.sub(r"\s+", " ", model.group(1)) if model else "unknown",
+            "threads": len(re.findall(r"^processor\s*:", info, re.M)),
+            "hypervisor": bool(flags and "hypervisor" in flags.group(1).split())}
+
+
+def meminfo() -> dict:
+    out = {}
+    for ln in read(MEMINFO).splitlines():
+        k, _, v = ln.partition(":")
+        try:
+            out[k] = int(v.split()[0])
+        except (ValueError, IndexError):
+            pass
+    return out
+
+
+def mgmt_port() -> str:
+    r = run(["ip", "-4", "route", "show", "default"])
+    m = re.search(r"\bdev (\S+)", r)
+    return E("WSA_MGMT") or (m.group(1) if m else "")
+
+
+def ports() -> list[dict]:
+    bridge = kv(os.path.join(ETC, "bridge"))
+    mgmt = mgmt_port()
+    out = []
+    for p in sorted(glob.glob(os.path.join(NET, "*"))):
+        n = os.path.basename(p)
+        if n == "lo" or not os.path.exists(os.path.join(p, "device")) or os.path.isdir(os.path.join(p, "wireless")) \
+                or os.path.isdir(os.path.join(p, "bridge")) or read(os.path.join(p, "type")) != "1":
+            continue
+        dev = os.path.join(p, "device")
+        pci = ":".join(read(os.path.join(dev, f))[2:] for f in ("vendor", "device"))
+        sub = ":".join(read(os.path.join(dev, f))[2:] for f in ("subsystem_vendor", "subsystem_device"))
+        speed = read(os.path.join(p, "speed"))
+        role = ("management" if n == mgmt else "WAN" if n == bridge.get("wan") else
+                "LAN" if n == bridge.get("lan") else "")
+        out.append({"name": n, "bus": os.path.basename(os.path.realpath(dev)), "pci": pci if pci != ":" else "",
+                    "sub": sub if sub != ":" else "",
+                    "driver": os.path.basename(os.path.realpath(os.path.join(dev, "driver"))) if os.path.exists(os.path.join(dev, "driver")) else "",
+                    "link": read(os.path.join(p, "operstate"), "?"),
+                    "speed": f"{speed} Mb/s" if speed.isdigit() and int(speed) > 0 else "",
+                    "role": role})
+    out.sort(key=lambda x: x["bus"])
+    return out
+
+
+def disks() -> list[str]:
+    out = []
+    for p in sorted(glob.glob(os.path.join(BLOCK, "*"))):
+        n = os.path.basename(p)
+        if re.match(r"(loop|ram|zram|dm-|sr|md)", n):
+            continue
+        try:
+            size = int(read(os.path.join(p, "size"), "0")) * 512
+        except ValueError:
+            size = 0
+        if not size:
+            continue
+        model = read(os.path.join(p, "device", "model")) or read(os.path.join(p, "device", "name")) or "?"
+        kind = "spinning disk" if read(os.path.join(p, "queue", "rotational")) == "1" else "SSD / flash"
+        out.append(f"{n}: {model}, {size / 1e9:.{0 if size >= 1e10 else 1}f} GB, {kind}")
+    return out
+
+
+def watchdogs() -> list[str]:
+    return [f"{os.path.basename(w)}: {read(os.path.join(w, 'identity'), '?')}"
+            for w in sorted(glob.glob(os.path.join(WATCHDOG, "watchdog*")))]
+
+
+def parallel_port() -> str:
+    io = read(IOPORTS)
+    if re.search(r"parport", io):
+        return "yes (driver loaded)"
+    if re.search(r"^\s*0378-", io, re.M):
+        return "an I/O range at 0x378 is in use (probably the parallel port)"
+    return "not seen (the driver may simply not be loaded; nothing is probed)"
+
+
+def fingerprint(d: dict, c: dict, ps: list[dict]) -> str:
+    nics = sorted(f"{p['pci']}/{p['sub']}" for p in ps if p["pci"])
+    s = "|".join([d["board_vendor"], d["board_name"], d["board_version"], c["model"], ",".join(nics)])
+    return "hw-" + hashlib.sha256(s.encode()).hexdigest()[:10]
+
+
+def load_platforms() -> list[dict]:
+    try:
+        with open(PLATFORMS) as f:
+            return json.load(f).get("platforms", [])
+    except (OSError, ValueError):
+        return []
+
+
+def classify(d: dict, c: dict, ps: list[dict], fp: str, mem_kb: int) -> tuple[str, list[str], str]:
+    """What this hardware is, notes (what to check, or what to tell us), and a short form for the web interface."""
+    notes = []
+    everything = " ".join(d.values())
+    for pf in load_platforms():
+        m = pf.get("match", {})
+        if not all(re.search(rx, d.get(k, ""), re.I) for k, rx in m.items()):
+            continue
+        name = f"{'Appliance hardware' if pf.get('appliance') else 'Known hardware'}: {pf['name']}"
+        short = f"{'Appliance' if pf.get('appliance') else 'Known hardware'}, {pf.get('short') or pf['name']}"
+        if pf.get("seen_in"):
+            name += f" - seen in Barracuda {' / '.join(pf['seen_in'])} units"
+            short += f" (as in Barracuda {' / '.join(pf['seen_in'])})"
+        rev = next((r for r in pf.get("revisions", []) if fp in r.get("fingerprints", [])), None)
+        if rev:
+            name += f"\n  Model and revision: {rev['name']}"
+        else:
+            name += "\n  Model and revision: not known yet"
+            notes.append(f"New unit of a known platform: tell us the model on the label (310 / 410 / 610 ...) and, if "
+                         f"known, its revision, with this report. Fingerprint {fp} is then added as that revision.")
+        want = pf.get("ports", {})
+        have = sum(p["pci"] in want.get("pci", []) for p in ps)
+        if want and have < want.get("count", 0):
+            notes.append(f"Expected {want['count']} x {want['chip']} ports for this platform, found {have}: this "
+                         "unit differs (another revision?) - worth telling us.")
+        if pf.get("bypass"):
+            notes.append(f"Bypass hardware on this platform: {pf['bypass']}.")
+        return name, notes, short
+    if re.search(r"barracuda", everything, re.I):
+        notes.append(f"Looks like a Barracuda appliance, but not one we know yet. Tell us the model on the label, "
+                     f"with this report (fingerprint {fp}).")
+        return "Appliance hardware: platform not known yet", notes, "Appliance, platform not known yet"
+    if c["hypervisor"] or VIRTUAL.search(everything):
+        what = " ".join(x for x in (d["sys_vendor"], d["product_name"]) if x) or run(["systemd-detect-virt"])
+        vm = "Virtual machine" + (f" ({what})" if what and what != "none" else "")
+        return vm, notes, vm
+    # A generic machine: say how well it suits the job.
+    n = len(ps)
+    if n < 2:
+        notes.append(f"Only {n} wired network port(s): the bridge needs two, plus one for managing the box.")
+    elif n == 2:
+        notes.append("2 wired ports: enough for the bridge, but none left for managing the box. Add a third "
+                     "port (a PCIe or USB network card) for management.")
+    other = sorted({p["driver"] or "unknown" for p in ps if p["driver"] not in GOOD_DRIVERS})
+    if other:
+        notes.append(f"Network drivers {', '.join(other)}: should work; Intel ports (igb, igc, e1000e, ixgbe) are "
+                     "the tested ones.")
+    if mem_kb and mem_kb < 3500000:
+        notes.append(f"{mb(mem_kb)} of memory: 4 GB or more recommended (large category lists and intrusion "
+                     "detection need it).")
+    notes.append("No bypass hardware is known for this machine: if it stops, the network stops too, unless the "
+                 "filter steps aside in software (it does when only the filter fails).")
+    return "Generic machine (not an appliance)", notes, "Generic machine (not an appliance)"
+
+
+# ---- the box ----
+def services() -> list[str]:
+    names = SERVICES + TIMERS
+    states = run([SYSTEMCTL, "is-active", *names]).split()
+    enabled = run([SYSTEMCTL, "is-enabled", *names]).split()
+    out = []
+    for i, s in enumerate(names):
+        st = states[i] if i < len(states) else "unknown"
+        en = enabled[i] if i < len(enabled) else "?"
+        if st == "active" or en in ("enabled", "static"):
+            out.append(f"{s:<22} {st:<10} ({en})")
+        else:
+            out.append(f"{s:<22} {st:<10} ({en}, off by choice)" if en in ("disabled", "masked") else
+                       f"{s:<22} {st:<10} ({en})")
+    failed = run([SYSTEMCTL, "--failed", "--plain", "--no-legend", "--no-pager"])
+    if failed:
+        out += ["", "Failed units:"] + ["  " + ln.split()[0] for ln in failed.splitlines() if ln.split()]
+    return out
+
+
+def filtering() -> list[str]:
+    out = []
+    try:
+        import tomllib
+        with open(os.path.join(ETC, "filter.toml"), "rb") as f:
+            cfg = tomllib.load(f)
+        mode = "Audit only" if cfg.get("audit") else "Warn" if cfg.get("warn") else "Block"
+        groups = cfg.get("group", [])
+        out.append(f"Mode: {mode}; {len(groups)} policy group(s)")
+        for g in groups[:8]:
+            out.append(f"  {g.get('name', '?')}: blocks {', '.join(g.get('block_categories', [])) or 'nothing'}")
+    except Exception as e:  # (a broken file is exactly what a report should show)
+        out.append(f"Policy: could not read filter.toml ({type(e).__name__})")
+    lists = []
+    for p in sorted(glob.glob(os.path.join(LISTS, "*.txt"))):
+        age = (time.time() - os.path.getmtime(p)) / 86400
+        lists.append(f"{os.path.basename(p)[:-4]} ({age:.0f} d old)" if age >= 1.5 else os.path.basename(p)[:-4])
+    out.append("Category lists: " + (", ".join(lists) if lists else "none downloaded"))
+    now = time.time()
+    for name, label in (("dns.jsonl", "lookups"), ("flows.jsonl", "connections")):
+        total = blocked = 0
+        p = os.path.join(LOGS, name)
+        try:
+            with open(p, "rb") as f:
+                f.seek(max(0, os.path.getsize(p) - (16 << 20)))
+                for ln in f:
+                    if b'"t"' not in ln:
+                        continue
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if r.get("t", 0) >= now - 3600 and r.get("action") != "end":
+                        total += 1
+                        blocked += r.get("action") == "block"
+            out.append(f"Last hour: {total:,} {label}, {blocked:,} blocked")
+        except OSError:
+            out.append(f"Last hour: no {label} log yet")
+    return out
+
+
+def settings() -> list[str]:
+    def j(name):
+        try:
+            with open(os.path.join(ETC, name)) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+    a, s, g, r = j("alerts.json"), j("summary.json"), j("siem.json"), j("requests.json")
+    on = lambda b: "on" if b else "off"
+    return [f"Email alerts {on(a.get('email', {}).get('enabled'))}, webhook {on(a.get('webhook', {}).get('enabled'))}, "
+            f"summary report {on(s.get('enabled'))}, syslog/SIEM {on(g.get('enabled'))}, "
+            f"access requests {on(r.get('enabled', True))}"]
+
+
+def problems() -> list[str]:
+    if not JOURNALCTL:
+        return []
+    units = []
+    for s in SERVICES + ("wsa-lists", "wsa-backup", "wsa-bridge-revert", "wsa-ids-update"):
+        units += ["-u", s]
+    out = run([JOURNALCTL, "-q", "--no-pager", "-o", "short-iso", "-p", "warning", "--since", "-24h", "-n", "40",
+               *units], timeout=20)
+    return out.splitlines()
+
+
+# ---- output ----
+MAC = re.compile(r"\b([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b")
+SECRET = re.compile(r"(?i)\b(password|passwd|passphrase|secret|token|api[_-]?key|key|authorization)"
+                    r"(\"?\s*[=:]\s*)(?!(?:bearer|basic)\s)(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
+BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b")
+IPV4 = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b")
+IPV6 = re.compile(r"\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b")
+
+
+def redact(text: str, private: bool) -> str:
+    text = MAC.sub("xx:xx:xx:xx:xx:xx", text)
+    text = SECRET.sub(lambda m: f"{m.group(1)}{m.group(2)}[hidden]", text)
+    text = BEARER.sub(lambda m: f"{m.group(1)} [hidden]", text)
+    text = EMAIL.sub("[email]", text)
+    if private:
+        text = IPV4.sub(r"\1.\2.x.x", text)
+        text = IPV6.sub("[IPv6]", text)
+    return text
+
+
+def report() -> str:
+    d, c, mem = dmi(), cpu(), meminfo()
+    ps = ports()
+    fp = fingerprint(d, c, ps)
+    kind, notes, _ = classify(d, c, ps, fp, mem.get("MemTotal", 0))
+    build = kv(os.path.join(ETC, "build"))
+    osr = kv("/etc/os-release")
+    up = read("/proc/uptime", "0").split()[0]
+    L = ["Web filter diagnostic report",
+         f"Made {time.strftime('%Y-%m-%d %H:%M %Z')} on {socket.gethostname()}", ""]
+
+    L += ["== Version ==",
+          f"Installed: {build.get('installed', '?')} from {build.get('branch', '?')}"
+          + (f", commit {build['commit'][:12]}" if build.get("commit") else ""),
+          f"System: {osr.get('PRETTY_NAME', '?').strip(chr(34))}, kernel {os.uname().release}, "
+          f"up {float(up) / 86400:.1f} days", ""]
+
+    L += ["== Hardware ==", kind, f"Fingerprint: {fp}"]
+    L += [f"Maker/model: {d['sys_vendor'] or '?'} {d['product_name']} {d['product_version']}".rstrip(),
+          f"Board: {d['board_vendor'] or '?'} {d['board_name']} {d['board_version']}".rstrip(),
+          f"BIOS: {d['bios_vendor'] or '?'} {d['bios_version']} ({d['bios_date'] or '?'})",
+          f"CPU: {c['model']}, {c['threads']} threads",
+          f"Memory: {mb(mem.get('MemTotal', 0))}"]
+    L += ["Disks: " + ("; ".join(disks()) or "?")]
+    L += [f"Parallel port: {parallel_port()}",
+          "Watchdog: " + ("; ".join(watchdogs()) or "none seen")]
+    for n in notes:
+        L += textwrap.wrap(n, 100, initial_indent="  - ", subsequent_indent="    ")
+    L += [""]
+
+    L += ["== Network ports =="]
+    L += [f"{'PORT':<12} {'ROLE':<11} {'LINK':<6} {'SPEED':<11} {'DRIVER':<11} {'CHIP (PCI)':<11} BUS"]
+    L += [f"{p['name']:<12} {p['role'] or '-':<11} {p['link']:<6} {p['speed'] or '-':<11} {p['driver'] or '?':<11} "
+          f"{p['pci'] or '?':<11} {p['bus']}" for p in ps] or ["(no wired ports found)"]
+    L += [""]
+
+    br = kv(os.path.join(ETC, "bridge"))
+    L += ["== Bridge and fail-open =="]
+    if os.path.isdir(os.path.join(NET, "br0", "bridge")):
+        members = sorted(os.listdir(os.path.join(NET, "br0", "brif")))
+        L.append(f"br0: {read(os.path.join(NET, 'br0', 'operstate'))}, ports {', '.join(members) or 'none'}")
+    else:
+        L.append("br0: not set up")
+    L.append(f"Configured: WAN {br.get('wan', '-')}, LAN {br.get('lan', '-')}, "
+             f"{'confirmed' if br.get('confirmed') == 'yes' else 'NOT confirmed (removed again after 2 minutes)' if br else 'not chosen yet'}")
+    g = kv(GUARD_STATE)
+    L.append("Guard: " + (", ".join(f"{k}={v}" for k, v in g.items()) if g else "no state (not running?)"))
+    gc = read(os.path.join(ETC, "guard.toml"))
+    relay = re.search(r"(?ms)^\[relay\].*?^kind\s*=\s*\"(\w+)\"", gc)
+    wd = re.search(r"(?ms)^\[watchdog\].*?^kind\s*=\s*\"(\w+)\"", gc)
+    L.append(f"Bypass relay: {relay.group(1) if relay else '?'}; hardware watchdog: {wd.group(1) if wd else '?'}"
+             " (both stay off until turned on by hand)")
+    L += [""]
+
+    L += ["== Services =="] + services() + [""]
+    L += ["== Filtering =="] + filtering() + settings() + [""]
+
+    total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+    L += ["== Memory and disk ==",
+          f"Memory: {mb(avail)} free of {mb(total)}" + (" - LOW" if total and avail < max(250 * 1024, total // 10) else ""),
+          f"Load: {', '.join(f'{x:.2f}' for x in os.getloadavg())}"]
+    seen = set()
+    for path in ("/", "/var"):
+        try:
+            if os.stat(path).st_dev in seen:
+                continue
+            seen.add(os.stat(path).st_dev)
+            st = os.statvfs(path)
+            free, size = st.f_bavail * st.f_frsize, st.f_blocks * st.f_frsize
+            L.append(f"Disk {path}: {free / 1e9:.1f} GB free of {size / 1e9:.1f} GB"
+                     + (" - LOW" if size and free < max(1e9, size * 0.05) else ""))
+        except OSError:
+            pass
+    L += [""]
+
+    pr = problems()
+    L += ["== Warnings and errors, last 24 hours =="] + (pr[-40:] if pr else ["none"])
+    return "\n".join(L) + "\n"
+
+
+def hardware() -> dict:
+    d, c, mem = dmi(), cpu(), meminfo()
+    ps = ports()
+    fp = fingerprint(d, c, ps)
+    kind, notes, short = classify(d, c, ps, fp, mem.get("MemTotal", 0))
+    first, _, rest = kind.partition("\n")
+    return {"kind": first, "short": short, "revision": rest.strip().removeprefix("Model and revision: ") or None,
+            "fingerprint": fp, "notes": notes, "board": f"{d['board_vendor']} {d['board_name']}".strip(),
+            "cpu": c["model"]}
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if args == ["--hardware"]:
+        print(json.dumps(hardware()))
+        return 0
+    if any(a in ("-h", "--help") for a in args) or any(a not in ("--private",) for a in args):
+        print(__doc__.strip())
+        return 0 if any(a in ("-h", "--help") for a in args) else 2
+    if os.geteuid() != 0 and not E("WSA_REPORT_ANYUSER"):
+        print("Run as root for the full report:  sudo wsa-report", file=sys.stderr)
+    sys.stdout.write(redact(report(), "--private" in args))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
