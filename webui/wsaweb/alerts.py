@@ -95,6 +95,10 @@ def _audit(user: str, what: str, **extra) -> None:
 
 
 # ---- what an alert says ----
+def _every(secs: int) -> str:
+    return f"{round(secs / 60)} minutes" if secs >= 90 else f"{secs} seconds"
+
+
 def describe(a: dict) -> str:
     who = a.get("name") or a.get("device") or "a device"
     if a.get("device") and a.get("name") and a["name"] != a["device"]:
@@ -117,6 +121,19 @@ def describe(a: dict) -> str:
         verb = ("blocked" if a.get("blocked") else "would have been blocked (audit mode)" if a.get("audit")
                 else "in use")
         return f"Remote-control program {a.get('app_name')} {verb}: {who}{n}"
+    if k == "dns_tunnel":
+        return (f"Possible data hidden in DNS: {who} looked up {a.get('count')} long random names under "
+                f"{a.get('site')} (like {a.get('example')})")
+    if k == "beacon":
+        return (f"Regular check-ins: {who} contacted {a.get('site')} every {_every(a.get('every') or 0)} for "
+                f"{a.get('hours')} hours ({a.get('count')} times)")
+    if k == "lookalike":
+        return f"Look-alike site: {who} → {a.get('site')} ({a.get('why')})"
+    if k == "big_upload":
+        gb = (a.get("bytes") or 0) / 1e9
+        return f"Big upload: {who} sent {gb:.1f} GB to {a.get('site')}" + (" mostly at night" if a.get("night") else "")
+    if k == "first_vpn":
+        return f"First use of {a.get('app_name')} on this device: {who}"
     if k == "ids":
         return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
     if k == "request":

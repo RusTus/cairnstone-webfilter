@@ -712,3 +712,7 @@ a.btn.ghost:hover { color: var(--link); }
 .st-builtin p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .form-warn { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--warn-ink); }
 .form-warn svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+/* Threat detection settings (Wall screen page) */
+.inline-num { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.inline-num input { width: 90px; }

@@ -247,6 +247,25 @@ a wall-screen and email alert at the level set under Alerts (self-harm is Critic
 that a worrying search happened and on which device, but never the words unless the viewer is signed in. A match is a
 reason to look, not proof.
 
+## 7b. Threat detection
+
+**Wall screen** page, "Threat detection" card, and the "Threat detection" levels under What raises an alert. Five
+checks over the last day of traffic; none of them blocks anything:
+
+- **Data hidden in DNS**: a device makes 150+ long, random-looking lookups under one domain in a day (malware and
+  data-theft tools hide data in DNS). Block-list and antivirus lookups that look like this are left out.
+- **Regular check-ins**: a device contacts a server that at most two devices use, at a steady interval (1 minute to
+  2 hours), for 6 hours or more. Malware calls home like this; so do some update and monitoring tools (add them under
+  Ignore).
+- **Look-alike site**: a name imitating one of **Your domains and brands** (examp1e.com, exarnple.com, example.co,
+  example-login.com), or mixing alphabets (a Cyrillic letter in a Latin name; always on). List distinctive names: a
+  brand that is an ordinary word matches many unrelated sites.
+- **Big upload**: one device sends more than the limit (1 GB by default) to one site in a day; protected apps
+  (OneDrive, Google Drive...) are left out.
+- **First VPN use**: a device uses a VPN, proxy, Tor or tunnel app for the first time in 30 days.
+
+A handled detection stays quiet for a day. The checks run every few minutes.
+
 ## 8. Alerts, reports and logs elsewhere
 
 All on the **Alerts** page.

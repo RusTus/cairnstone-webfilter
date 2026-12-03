@@ -64,6 +64,17 @@ function describe1(a) {
       (a.blocked ? ' (blocked)' : a.audit ? ' (would be blocked)' : ''),
       why: 'Scammers ask people to install programs like this to take over their computer. If nobody here expected ' +
         'a support session on this device, check on it now.', what: true };
+    case 'dns_tunnel': return { icon: 'bug', title: 'Possible data hidden in DNS',
+      why: num(a.count) + ' long random lookups under ' + a.site + ' in a day. Malware and data-theft tools can hide data this way.', what: true };
+    case 'beacon': return { icon: 'clock', title: 'Regular check-ins to a rare server',
+      why: 'Every ' + (a.every >= 90 ? Math.round(a.every / 60) + ' minutes' : a.every + ' seconds') + ' for ' + a.hours +
+        ' hours. Malware often calls home like this; so do some update and monitoring tools.', what: true };
+    case 'lookalike': return { icon: 'alert', title: 'Look-alike site',
+      why: 'The name ' + a.why + '. Often a phishing link in an email or text.', what: true };
+    case 'big_upload': return { icon: 'upload', title: 'Big upload',
+      why: (a.bytes / 1e9).toFixed(1) + ' GB sent in a day' + (a.night ? ', mostly at night' : '') + '.', what: true };
+    case 'first_vpn': return { icon: 'lock', title: 'First use of ' + a.app_name,
+      why: 'Not seen on this device in the last 30 days. Someone may be trying to get around the filter.', what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

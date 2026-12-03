@@ -408,4 +408,8 @@ added: VNC (the viewer's 12-byte "RFB 003.00x\n" answer, RFC 6143), Stratum mini
 authorize / login+agent), NetSupport (plain HTTP User-Agent "NetSupport Manager"). Group app_except: string list
 "<app>=<site or address>" (AppExcept: names per app in decide(); nets + ExceptIps from DNS answers in app_decision).
 wall.py "remote" alerts (level remote_tool, quiet a day after handled); /api/apps/seen (per-app 7-day counts).
+Threat detection: webui/wsaweb/detect.py (checks over the wall store's last 24 h, cached 5 min, run from
+wall.feed as extra groups; kinds dns_tunnel, beacon, lookalike, big_upload, first_vpn; levels in wall DEFAULT_LEVELS;
+settings /etc/wsa/detect.json via /api/detect/settings; first_vpn asks history.apps_seen for the 30 days before).
+About 1 s per run on 200k events. Tests: webui/tests/test_detect.py.
 Next: ask the owner.

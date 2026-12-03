@@ -72,6 +72,24 @@ def main() -> None:
         flows.append({"t": now - 800 - i * 600, "client": "192.0.2.30", "server": "52.112.0.10", "port": 443,
                       "proto": "tls", "sni": "teams.microsoft.com", "alpn": ["h2"], "ech": False, "group": "Everyone",
                       "action": "allow", "category": None, "app": "teams", "how": "name"})
+    # threat detection examples: data hidden in DNS, regular check-ins, a look-alike name, a big upload, first Tor use
+    for i in range(160):
+        label = "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(44))
+        dns.append({"t": now - 3000 + i * 10, "client": "192.0.2.60", "server": "192.0.2.1", "group": "Everyone",
+                    "name": f"{label}.t.tunnel-example.net", "type": "TXT", "action": "pass", "category": None,
+                    "answers": []})
+    for i in range(min(hours, 12) * 12):
+        flows.append({"t": now - 120 - i * 300, "client": "192.0.2.44", "server": "198.51.100.66", "port": 443,
+                      "proto": "tls", "sni": "cdn-sync.checkin-example.org", "alpn": ["http/1.1"], "ech": False,
+                      "group": "Everyone", "action": "allow", "category": None})
+    dns.append({"t": now - 900, "client": "192.0.2.12", "server": "192.0.2.1", "group": "Everyone",
+                "name": "xn--pple-43d.com", "type": "A", "action": "pass", "category": None, "answers": ["203.0.113.66"]})
+    flows.append({"t": now - 1800, "client": "192.0.2.15", "server": "203.0.113.70", "port": 443, "proto": "tls",
+                  "sni": "files.share-example.org", "group": "Everyone", "action": "end", "bytes_up": 2_400_000_000,
+                  "bytes_down": 3_000_000, "secs": 1500})
+    dns.append({"t": now - 400, "client": "192.0.2.22", "server": "192.0.2.1", "group": "Everyone",
+                "name": "www.torproject.org", "type": "A", "action": "pass", "category": None,
+                "answers": ["203.0.113.80"], "app": "tor"})
     for name, rows in (("dns.jsonl", dns), ("flows.jsonl", flows)):
         rows.sort(key=lambda r: r["t"])
         with open(os.path.join(out, name), "w") as f:

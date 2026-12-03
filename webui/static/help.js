@@ -645,6 +645,23 @@ const HELP = {
       'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
     ],
   },
+  detect: {
+    title: 'Threat detection',
+    short: 'Signs of trouble in the traffic, as alerts',
+    body: [
+      'Five checks over the last day of traffic. None of them blocks anything; each raises an alert (set how loud ' +
+      'under What raises an alert, or turn it off).',
+      'Data hidden in DNS: one device makes many long, random-looking lookups under one domain. Malware and data-theft ' +
+      'tools can smuggle data out this way, because DNS is rarely blocked.',
+      'Regular check-ins: one device contacts a server that hardly any other device uses, at a steady interval, for ' +
+      'hours. Malware often calls home like this. Some update or monitoring tools do too: add them under Ignore.',
+      'Look-alike site: a site name that imitates one of your domains or brands (examp1e.com, example-login.com), or ' +
+      'mixes alphabets (a Cyrillic letter in a Latin name). Usually a phishing link.',
+      'Big upload: one device sends more than the limit to one site in a day. Protected apps (OneDrive, Google ' +
+      'Drive...) are left out.',
+      'First VPN use: a device uses a VPN, proxy, Tor or tunnel for the first time in 30 days.',
+    ],
+  },
   apps: {
     title: 'Apps',
     short: 'Programs and services this group cannot use',

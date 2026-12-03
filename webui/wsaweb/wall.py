@@ -32,7 +32,8 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical",
                   "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
                   "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",
-                  "remote_tool": "serious"}
+                  "remote_tool": "serious", "dns_tunnel": "serious", "beacon": "warning", "lookalike": "serious",
+                  "big_upload": "warning", "first_vpn": "warning"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -268,7 +269,9 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
                "bridge": status.bridge(), "mode": policy.mode(), "memory": status.memory()}
     from . import ids
     from . import requests
-    extra = ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
+    from . import detect
+    extra = (ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
+             + detect.wall_groups(events, now, d["levels"], d["handled"]))
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
     al = sorted(al + ids.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)

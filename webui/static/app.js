@@ -2580,6 +2580,7 @@ function modeTitle(a, t) {
   if (a.audit) return t.replace(/ blocked$/, ' (would be blocked)');
   return t;
 }
+function everyText(secs) { return secs >= 90 ? Math.round(secs / 60) + ' min' : secs + ' s'; }
 const ALERT_TITLES = {
   security: function (a) { return catName(a.category) + ' site blocked'; },
   adult: function () { return 'Adult site blocked'; },
@@ -2590,6 +2591,12 @@ const ALERT_TITLES = {
   ids: function (a) { return 'Intrusion alert: ' + a.signature; },
   search: function (a) { return 'Worrying search (' + (a.topic_label || a.topic) + ')' +
     (a.terms && a.terms.length ? ': \u201c' + a.terms[0] + '\u201d' : ''); },
+  remote: function (a) { return 'Remote-control program: ' + (a.app_name || a.app) + (a.blocked ? ' (blocked)' : ''); },
+  dns_tunnel: function (a) { return 'Possible data hidden in DNS (' + num(a.count) + ' random names)'; },
+  beacon: function (a) { return 'Regular check-ins every ' + everyText(a.every) + ' for ' + a.hours + ' h'; },
+  lookalike: function (a) { return 'Look-alike site (' + a.why + ')'; },
+  big_upload: function (a) { return 'Big upload: ' + bytes(a.bytes) + (a.night ? ', mostly at night' : ''); },
+  first_vpn: function (a) { return 'First use of ' + a.app_name + ' on this device'; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
@@ -2678,7 +2685,12 @@ async function wallPage(main) {
       search_self_harm: 'Self-harm or suicide', search_violence: 'Violence or weapons', search_extremism: 'Extremism',
       search_drugs: 'Drugs', search_own: 'Your watch words (Reports, Searches)',
       ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)',
-      remote_tool: 'Remote-control program in use (AnyDesk, ScreenConnect...: often used in scams)' };
+      remote_tool: 'Remote-control program in use (AnyDesk, ScreenConnect...: often used in scams)',
+      dns_tunnel: 'Data hidden in DNS (many long random lookups under one domain)',
+      beacon: 'Regular check-ins to a rarely used server (malware calling home)',
+      lookalike: 'Look-alike site (imitates your domains, or mixes alphabets)',
+      big_upload: 'Big upload to one site', first_vpn: 'First use of a VPN, proxy, Tor or tunnel on a device' };
+    const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn'];
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
         '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
@@ -2688,14 +2700,16 @@ async function wallPage(main) {
     }
     const keys = Object.keys(lv);
     const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool'; });
+    const thr = keys.filter(function (c) { return THREATS.indexOf(c) >= 0; });
     const srch = keys.filter(function (c) { return c.indexOf('search_') === 0; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' &&
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' && THREATS.indexOf(c) < 0 &&
       c.indexOf('search_') !== 0; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +
       '<div class="levels"><div><h3 class="sub-head">Security</h3>' + sec.map(row).join('') + '<h3 class="sub-head">Devices</h3>' +
       row('new_device') + row('request') + '<h3 class="sub-head">Worrying searches <small class="muted">(with HTTPS inspection)</small></h3>' +
-      srch.map(row).join('') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
+      srch.map(row).join('') + '</div><div><h3 class="sub-head">Threat detection <small class="muted">(nothing is blocked)</small></h3>' +
+      thr.map(row).join('') + '<h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
       '<p class="save-msg" id="lv-msg"></p></div>';
     el.querySelectorAll('[data-level]').forEach(function (sel) {
       sel.addEventListener('change', async function () {
@@ -2716,6 +2730,7 @@ async function wallPage(main) {
       '<span id="wall-count"></span><button type="button" class="btn ghost small-btn" id="wall-all" hidden>' + icon('check') +
       'Mark all handled</button>', 'wall_alerts') +
     card('purple', 'sliders', 'What raises an alert', '<div id="wall-levels"><p class="empty">Loading…</p></div>', null, 'alert_levels') +
+    card('red', 'bug', 'Threat detection', '<div id="detect-set"><p class="empty">Loading…</p></div>', null, 'detect') +
     '</div>';
   document.getElementById('wall-all').addEventListener('click', async function () {
     if (!confirm('Mark everything shown as handled? Anything new still shows up.')) return;
@@ -2724,6 +2739,38 @@ async function wallPage(main) {
   });
   await Promise.all([drawSettings(), drawAlerts()]);
   if (set) drawLevels();
+  drawDetect();
+  async function drawDetect() {
+    const el = document.getElementById('detect-set');
+    let d;
+    try { d = await api('/api/detect/settings'); } catch (e) { el.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const ro = ME.role === 'admin' ? '' : ' disabled';
+    el.innerHTML = '<div class="card-body form-grid detect-form"><p class="muted">Signs of trouble in the traffic the filter already ' +
+      'sees. Nothing is blocked; set how loud each one is above.</p>' +
+      '<label>Your domains and brands to protect<textarea id="dt-domains" rows="3" spellcheck="false" placeholder="example.com&#10;examplebank.com"' + ro + '>' +
+      esc(d.domains.join('\n')) + '</textarea><span class="hint">Sites whose names imitate these raise a Look-alike alert (examp1e.com, ' +
+      'example-login.com, example.co). Your own domains and the bank or suppliers your staff use. Names mixing alphabets ' +
+      '(a Cyrillic "а" in a Latin name) are always reported.</span></label>' +
+      '<label>Big upload: alert above<span class="inline-num"><input id="dt-gb" type="number" min="0.1" max="1000" step="0.1" value="' +
+      esc(d.upload_gb) + '"' + ro + '> GB sent by one device to one site in a day</span><span class="hint">Microsoft 365, Google ' +
+      'Workspace and the other protected apps are left out (backups to OneDrive are normal).</span></label>' +
+      '<label>Ignore these sites<textarea id="dt-ignore" rows="3" spellcheck="false" placeholder="backup.example.com"' + ro + '>' +
+      esc(d.ignore.join('\n')) + '</textarea><span class="hint">For any of the checks: your own backup service, a monitoring ' +
+      'tool that checks in every minute, an antivirus that makes long lookups.</span></label>' +
+      '<p class="form-error" id="dt-err" hidden></p>' + (ro ? '' : '<div class="btn-row"><button type="button" class="btn" id="dt-save">' +
+      icon('check') + 'Save</button><span class="save-msg" id="dt-msg"></span></div>') + '</div>';
+    const b = document.getElementById('dt-save');
+    if (b) b.addEventListener('click', async function () {
+      const er = document.getElementById('dt-err'); er.hidden = true;
+      const lines = function (id) { return document.getElementById(id).value.split(/[\s,]+/).filter(Boolean); };
+      try {
+        await api('/api/detect/settings', { method: 'PUT', body: { domains: lines('dt-domains'), ignore: lines('dt-ignore'),
+          upload_gb: Number(document.getElementById('dt-gb').value) } });
+        const m = document.getElementById('dt-msg'); m.textContent = 'Saved.'; m.className = 'save-msg ok';
+        drawAlerts();
+      } catch (e) { er.textContent = e.message; er.hidden = false; }
+    });
+  }
   timer = setInterval(drawAlerts, 15000);
 }
 
