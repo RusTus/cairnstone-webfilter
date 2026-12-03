@@ -46,6 +46,55 @@ NAME_SOURCES = ("NetBIOS", "SMB", "DHCP", "DHCPv6", "DNS", "mDNS", "UPnP", "SNMP
 IDENTIFY_FILE = os.environ.get("WSA_IDENTIFY_STATE", os.path.join(os.path.dirname(SENSE_FILE), "identify.json"))
 IDENTIFY_CONF = os.environ.get("WSA_IDENTIFY_CONF", "/etc/wsa/identify.conf")
 IDENTIFY_AGAIN = os.environ.get("WSA_IDENTIFY_AGAIN", "/etc/wsa/identify-again")
+PROC_ROUTE = os.environ.get("WSA_PROC_ROUTE", "/proc/net/route")
+SYS_NET = os.environ.get("WSA_SYS_NET", "/sys/class/net")
+
+
+def gateways() -> set[str]:
+    """This box's default gateways (IPv4), from the kernel's routing table."""
+    out = set()
+    try:
+        with open(PROC_ROUTE) as f:
+            for line in list(f)[1:]:
+                p = line.split()
+                if len(p) > 2 and p[1] == "00000000" and p[2] != "00000000":
+                    out.add(str(ipaddress.IPv4Address(bytes.fromhex(p[2])[::-1])))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def own_macs() -> set[str]:
+    """The hardware addresses of this box's own ports."""
+    out = set()
+    try:
+        for n in os.listdir(SYS_NET):
+            try:
+                with open(os.path.join(SYS_NET, n, "address")) as f:
+                    out.add(f.read().strip().lower())
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return out - {"00:00:00:00:00:00", ""}
+
+
+def unnamed_why(d: dict, rec: dict, gw: set[str], mine: set[str], identify: bool) -> list[str]:
+    """Likely reasons a device has no name (codes the web page explains), most telling first."""
+    why = []
+    if d.get("mac") and d["mac"].lower() in mine:
+        why.append("this_box")
+    if d["ip"] in gw:
+        why.append("gateway")
+    if rec.get("private_mac"):
+        why.append("private")
+    if not d.get("lookups"):
+        why.append("quiet")
+    if not d.get("mac"):
+        why.append("no_mac")
+    elif not identify:
+        why.append("identify_off")
+    return why or ["silent"]
 _identify_cache: list = [None, None, {}]  # [sense mtime, identify mtime, merged devices]
 
 
@@ -342,6 +391,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
             devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
                         "group": None, "sites": set()}
     out = []
+    gw, mine, identify = gateways(), own_macs(), identify_enabled()
     for d in devs.values():
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
@@ -350,6 +400,9 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         rec = ident.record(d["ip"]) or {}
         d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os")})
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
+        d["this_box"] = bool(d["mac"] and d["mac"].lower() in mine)
+        if not d["name"] and not d["auto_name"]:
+            d["unnamed_why"] = unnamed_why(d, rec, gw, mine, identify)
         d["first_seen"] = rec.get("first") or d["first"]
         out.append(d)
     out.sort(key=lambda d: -(d["last"] or 0))

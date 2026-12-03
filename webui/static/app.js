@@ -417,6 +417,19 @@ function editName(ip, after) {
     .catch(function (e) { alert(e.message); });
 }
 
+const UNNAMED_WHY = {
+  this_box: 'The filter box itself',
+  gateway: 'This network\u2019s gateway (router); routers rarely announce a name',
+  private: 'Uses a private (random) hardware address, like phones do; they often keep their name private too',
+  quiet: 'Has not used the internet through the filter: likely network equipment (router, DHCP server, switch, access point)',
+  identify_off: 'Not asked: Identify new devices is off',
+  no_mac: 'Known only by its address: it is behind another router, or the device detector has not heard it yet',
+  silent: 'Has not announced a name yet',
+};
+function unnamedWhy(d) {
+  const w = (d.unnamed_why || []).map(function (c) { return UNNAMED_WHY[c]; }).filter(Boolean);
+  return w.length ? '<div class="sub" title="' + esc(w.join('. ') + '.') + '">' + esc(w[0]) + '</div>' : '';
+}
 const DEVICE_VIEWS = [
   ['within=1', 'Seen in the last day'], ['within=7', 'Seen in the last 7 days'], ['within=30', 'Seen in the last 30 days'],
   ['away=30', 'Not seen for 30 days'], ['away=90', 'Not seen for 90 days'], ['away=365', 'Not seen for a year'],
@@ -434,10 +447,11 @@ async function devicesPage(main) {
       const href = '#/device?ip=' + encodeURIComponent(d.ip);
       const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
         : d.auto_name ? '<a href="' + href + '">' + esc(d.auto_name) + '</a> <span class="muted small">detected</span>' + helpTip('detected')
-        : '<a class="unnamed" href="' + href + '">Unnamed</a>';
+        : '<a class="unnamed" href="' + href + '">Unnamed</a>' + helpTip('unnamed') + unnamedWhy(d);
+      const self = d.this_box ? ' <span class="badge b-info" title="The filter box\u2019s own management address">This box</span>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
+      return '<tr><td>' + name + self + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +

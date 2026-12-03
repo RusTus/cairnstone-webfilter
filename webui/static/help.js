@@ -61,6 +61,20 @@ const HELP = {
       'device a name yourself, yours is shown instead.',
     ],
   },
+  unnamed: {
+    title: 'Unnamed devices',
+    short: 'Nothing is wrong: the device just has not said its name',
+    body: [
+      'The filter learns names by listening to what devices announce when they connect. Some never announce one, ' +
+      'and that is normal. The line under "Unnamed" gives the most likely reason (hover it for all of them).',
+      'Common ones: network equipment - the router or gateway, the DHCP server, switches, access points, and in a ' +
+      'virtual machine setup the virtualisation software\'s own gateway (VMware uses .2 and .254); printers and cameras ' +
+      'that stay quiet; phones using a private (random) hardware address, which hide their name too.',
+      'The maker in "What it is" (from the hardware address) usually tells you what it is. To ask devices their name, ' +
+      'turn on Identify new devices; or click the pencil and name it yourself. An unnamed device is still filtered ' +
+      'like any other.',
+    ],
+  },
   about_device: {
     title: 'About this device',
     short: 'What the filter worked out about this device by listening',

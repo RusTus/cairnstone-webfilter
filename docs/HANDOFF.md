@@ -298,3 +298,8 @@ the logged row; panel notes when today's result differs), "Check a site" card on
 webui/tests/test_explain.py against webui/tests/fake_dns_socket.py (FAKE_DNS_REAL=path runs the real binary).
 
 Policy page, address groups: "N of M devices seen this week: X signed in, Y not signed in".
+
+Devices page, Unnamed: a help icon and the likely reason under it (devices.unnamed_why: this box's own port MAC from
+/sys/class/net, the default gateway from /proc/net/route, private MAC, no lookups through the filter = network
+equipment, known only by address, Identify off). Named devices on the box's own ports get a "This box" badge.
+Tests: webui/tests/test_unnamed.py.
