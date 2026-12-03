@@ -191,7 +191,10 @@ def save_policy(body: Save, user: str = Depends(current_user)):
                         for g in groups]
         text = dumps(cfg)
         d = os.path.dirname(os.path.abspath(FILTER))
-        fd, tmp = tempfile.mkstemp(prefix=".filter-", suffix=".toml", dir=d)
+        try:
+            fd, tmp = tempfile.mkstemp(prefix=".filter-", suffix=".toml", dir=d)
+        except OSError as e:
+            raise HTTPException(500, f"Cannot write the settings in {d}: {e.strerror}.")
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(text)
