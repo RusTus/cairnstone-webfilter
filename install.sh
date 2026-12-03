@@ -144,7 +144,9 @@ for u in $SERVICES; do
   case " $failed " in *" $u "*) ;; *) systemctl is-active -q "$u.service" || failed="$failed $u" ;; esac
 done
 web_up=""
-web_port=$(sed -n 's/^WSA_WEB_PORT=\([0-9]*\).*/\1/p' /etc/wsa/web.env 2>/dev/null | tail -1); web_port=${web_port:-8443}
+web_port=""  # Settings, Web interface can move it (wsa-system web-port); no file on a fresh install
+[ -f /etc/wsa/web.env ] && web_port=$(sed -n 's/^WSA_WEB_PORT=\([0-9]*\).*/\1/p' /etc/wsa/web.env | tail -1)
+web_port=${web_port:-8443}
 for _ in $(seq 1 20); do
   if (exec 3<>"/dev/tcp/127.0.0.1/$web_port") 2>/dev/null; then web_up=1; break; fi
   sleep 1
