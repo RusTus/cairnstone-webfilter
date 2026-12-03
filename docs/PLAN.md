@@ -99,6 +99,26 @@ attribution, layered fail-open, agentless identity, security gateway features, A
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
   Later: our own classifier for unknown domains.
 
+## Certificates
+
+Two different jobs, two different answers:
+
+- **The box's own name** (web UI, block page, captive login; e.g. `filter.example.com`): one click in the UI
+  gets a **Let's Encrypt** certificate. Use the DNS-01 challenge (the box is usually not reachable from the
+  internet), with DNS provider API plugins (Cloudflare, Route 53, ...), and renew automatically. Fallback:
+  self-signed, or upload your own.
+- **HTTPS inspection** needs a **CA** that can sign for any site. No public CA (Let's Encrypt included)
+  issues one, so devices must trust a CA we control. Make that as easy as possible:
+  1. **Subordinate CA from the company's own CA** (AD CS): the box makes a CSR, the admin signs it, and
+     domain-joined PCs already trust it. Best option for AD sites; no deployment.
+  2. **Own CA + deploy kit** in the UI: .cer download, GPO guide, Intune/MDM profile, Apple
+     .mobileconfig, Firefox `ImportEnterpriseRoots` policy.
+  3. **"Install certificate" page** for BYOD, per operating system.
+- Inspection is **off by default** and selective: never decrypt banking, health or pinned apps; per-group
+  and per-category rules. Most filtering (DNS, TLS SNI) works without it; inspection only adds page-level
+  detail (single videos, downloads, safe search enforcement on the page).
+- The CA private key never leaves the box, is never in backups unencrypted, and is never committed.
+
 ## Reused from Cynthology
 
 Same author, same licence: we can copy (never change) these from RusTus/cynthology:

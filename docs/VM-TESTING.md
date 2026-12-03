@@ -24,6 +24,12 @@ adapters on the filter VM, plus one small client VM behind it.
 Adapter order matters: Debian names them in this order (e.g. `ens33`, `ens36`, `ens37`). The installer shows
 each interface with its MAC address; compare with VM Settings > Network Adapter > Advanced to be sure.
 
+**Adapter type:** use **E1000** (Intel 82545EM, Linux `e1000` driver), the VMware default. The real
+appliances use Intel I210 (`igb`). Nothing in the filter depends on the driver: the bridge, nftables and
+NFQUEUE work the same on both. Later XDP features fall back to generic (slower) mode on E1000, which is
+fine for testing; performance numbers only count on the real hardware. The same applies when a bare-metal
+appliance is converted into a VM.
+
 ## VMware ESXi / vSphere
 
 Same three networks as port groups (management, a WAN port group with a route to the internet, an isolated

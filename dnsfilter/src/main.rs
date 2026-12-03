@@ -130,6 +130,11 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>) {
             return;
         }
     };
+    // anyone local may ask "why is X blocked" (the block page runs unprivileged)
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o666));
+    }
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let policy = Arc::clone(&policy);
