@@ -695,6 +695,22 @@ const HELP = {
       'shows the block page with the file name, also in Warn mode. In Audit mode it shows as "Would block" in Activity.',
     ],
   },
+  scan: {
+    title: 'Virus scanning',
+    short: 'Files checked for viruses before they are delivered',
+    body: [
+      'ClamAV, the free open-source virus scanner, checks files as people download them. Its virus database downloads ' +
+      'when you turn it on (a few minutes) and updates itself every few hours.',
+      'Only files the box can see are scanned: HTTPS from groups with HTTPS inspection on, and plain HTTP through the ' +
+      'proxy. Pictures, pages and a page\'s own scripts are not scanned.',
+      'Files up to 25 MB are held until scanned, then delivered or blocked. Bigger files pass straight through, and so ' +
+      'do files from trusted download sites (Policy, Downloads), so a big Windows or Linux image never waits.',
+      'It never stops traffic by failing: if the scanner is down, busy or slow, files pass unscanned, and the wall ' +
+      'screen shows that it is not running. In Audit mode files with a virus are delivered and reported.',
+      'Test it with the EICAR test file (a harmless file every virus scanner reports) from a device that goes through ' +
+      'the box.',
+    ],
+  },
   enforce: {
     title: 'Mode: audit, warn or block',
     short: 'The main switch for the whole policy',

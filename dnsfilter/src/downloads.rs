@@ -107,7 +107,7 @@ fn by_type(ct: &str) -> Option<Kind> {
 }
 
 /// Parts of web pages, never counted as downloads by their address alone.
-fn web_part(ct: &str) -> bool {
+pub(crate) fn web_part(ct: &str) -> bool {
     ct.starts_with("text/")
         || ct.starts_with("image/")
         || ct.starts_with("font/")

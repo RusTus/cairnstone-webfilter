@@ -42,6 +42,7 @@ class Event:
     app: str | None = None  # the app recognised (apps.json id)
     how: str | None = None  # how: "name" (site name), "greeting" (protocol), "port" (rough)
     file: str | None = None  # a download a rule caught: its file name
+    virus: str | None = None  # a file the virus scanner caught: the virus's name
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
@@ -66,7 +67,8 @@ def parse_line(kind: str, line: str) -> Event | None:
                      search=q[:200] if isinstance(q, str) and q.strip() else None,
                      app=d.get("app") if isinstance(d.get("app"), str) else None,
                      how=d.get("how") if isinstance(d.get("how"), str) else None,
-                     file=d["file"][:200] if isinstance(d.get("file"), str) else None)
+                     file=d["file"][:200] if isinstance(d.get("file"), str) else None,
+                     virus=d["virus"][:120] if isinstance(d.get("virus"), str) else None)
     except (ValueError, KeyError, TypeError):
         return None
 

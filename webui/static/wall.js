@@ -67,6 +67,10 @@ function describe1(a) {
     case 'download': return { icon: 'download', title: cat + (a.audit ? ' (would be blocked)' : ' blocked'),
       why: (a.files && a.files.length ? a.files.join(', ') + ' from ' + a.site + '. ' : '') +
         'Files like this can run on the computer. Check it was expected.', what: true };
+    case 'virus': return { icon: 'bug', title: 'Virus ' + (a.audit ? 'found (would be blocked)' : 'blocked'),
+      why: (a.viruses && a.viruses.length ? a.viruses.join(', ') + ' in ' : 'A virus in ') +
+        (a.files && a.files.length ? a.files.join(', ') : 'a file') + ' from ' + a.site + '. ' +
+        (a.audit ? 'The file was delivered (audit mode): check the computer.' : 'The file was not delivered.'), what: true };
     case 'dns_tunnel': return { icon: 'bug', title: 'Possible data hidden in DNS',
       why: num(a.count) + ' long random lookups under ' + a.site + ' in a day. Malware and data-theft tools can hide data this way.', what: true };
     case 'beacon': return { icon: 'clock', title: 'Regular check-ins to a rare server',

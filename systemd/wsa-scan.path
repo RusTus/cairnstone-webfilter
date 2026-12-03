@@ -1,0 +1,11 @@
+# Virus scanning (turned on in the web UI): starts clamd once freshclam has downloaded the virus database
+# (Debian's clamav-daemon.service does not start without one). Off with virus scanning.
+[Unit]
+Description=Start the virus scanner when its database is in
+
+[Path]
+PathExistsGlob=/var/lib/clamav/daily.c[lv]d
+Unit=clamav-daemon.service
+
+[Install]
+WantedBy=multi-user.target

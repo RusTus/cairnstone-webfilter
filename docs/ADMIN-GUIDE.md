@@ -159,6 +159,18 @@ sites where anyone can upload files (GitHub, OneDrive, SharePoint, Google Drive,
 files there because the names look safe, and the box asks twice before adding one. To let one site's downloads through
 for one group only, put the site on that group's Always allow list.
 
+**Virus scanning** (Intrusions page, "Virus scanning" card; for everyone; off by default): ClamAV, the free
+open-source virus scanner, checks files as they are downloaded, where the box can see them (HTTPS from groups with
+HTTPS inspection on, and plain HTTP through the proxy). Turning it on downloads the virus database (a few minutes);
+it then updates itself every few hours. It needs about 2 GB of memory (the box asks first if it has less). Files up
+to 25 MB are held until scanned and then delivered, or replaced by the block page naming the file and the virus;
+bigger files and files from trusted download sites pass straight through, so a large Windows or Linux image never
+waits. Pictures, pages and a page's own scripts are not scanned. It never stops traffic by failing: when the scanner
+is down, busy or slow, files pass unscanned and the wall shows "Virus scanning is not running". In Audit mode files
+with a virus are delivered and reported. Files caught show on the card (last 7 days), in Activity and on the wall
+(critical; change the level under What raises an alert). To test it, download the EICAR test file (a harmless file
+every scanner reports) from a device that goes through the box.
+
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats, newly registered) need a few hundred MB of memory; the box refuses one when memory is short and
 says why.

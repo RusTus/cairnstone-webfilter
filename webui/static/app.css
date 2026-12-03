@@ -314,7 +314,7 @@ td .sub { color: var(--muted); font-size: 12px; }
 .trusted-list { list-style: none; margin: 8px 0 12px; padding: 0; }
 .trusted-list li { padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 2px; }
 .trusted-list .check-row { font-family: var(--mono, monospace); font-size: 13px; }
-.dl-file { display: inline-flex; gap: 4px; align-items: center; }
+.dl-file { display: flex; gap: 4px; align-items: center; }
 .dl-file svg.i { width: 12px; height: 12px; }
 .prot-badge { font-size: 11px; margin-left: 4px; vertical-align: 1px; }
 .prot-badge svg.i { width: 11px; height: 11px; }
@@ -727,3 +727,4 @@ a.btn.ghost:hover { color: var(--link); }
 /* Threat detection settings (Wall screen page) */
 .inline-num { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .inline-num input { width: 90px; }
+#scan-root { margin-top: 16px; }

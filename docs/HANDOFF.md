@@ -423,6 +423,18 @@ trusted panel, wall kind "download" (level "download"), Activity "Download" rows
 download_of() and dl_title/dl_text/file texts. Not covered: plain HTTP on the bridge without the proxy (only the first
 packet is seen). Tests: downloads.rs, policy.rs downloads(), inspect.rs inspected_https (a .exe), test_blockpage.py,
 webui/tests/test_downloads.py.
+Virus scanning: dnsfilter/src/scan.rs (clamd INSTREAM over /var/run/clamav/clamd.ctl; settings /etc/wsa/scan.json
+{"on", "max_mb"} as Config scan_file, read at reload). proxy::virus_check runs after the download check in
+proxy::http and inspect::forward: 2xx answers with a Content-Length up to max_mb (25, clamd's StreamMaxLength), not a
+web part, not a trusted download site, are read whole, then scanned; chunked/bigger/trusted pass unheld. Fail-open:
+clamd down/slow (30 s)/odd answer, or over 256 MB held at once (all connections), and the file goes through (journal
+line at most once a minute). Found: category "virus", "virus" in the log line, block page via X-WSA-Download
+"category=virus; file=..; virus=..", audit mode delivers. webui/wsaweb/scan.py (/api/scan; PUT enables
+clamav-freshclam + clamav-daemon + wsa-scan.path, which starts clamd when daily.cvd/cld arrives; asks under 2 GB RAM;
+status from clamd VERSION; box alert "Virus scanning" when on and not answering 30 min after turning on), card on the
+Intrusions page, wall kind "virus" (critical). install.sh installs ClamAV with policy-rc.d (no start, no download) and
+keeps it off unless scan.json says on. Tests: scan.rs (stand-in clamd), proxy.rs end_to_end and inspect.rs
+inspected_https (EICAR), test_blockpage.py, webui/tests/test_scan.py. Not yet tried with real clamd.
 Threat detection: webui/wsaweb/detect.py (checks over the wall store's last 24 h, cached 5 min, run from
 wall.feed as extra groups; kinds dns_tunnel, beacon, lookalike, big_upload, first_vpn; levels in wall DEFAULT_LEVELS;
 settings /etc/wsa/detect.json via /api/detect/settings; first_vpn asks history.apps_seen for the 30 days before).

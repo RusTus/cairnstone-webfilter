@@ -253,12 +253,12 @@ async function activity(main) {
     if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
     t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Site</th><th>What</th><th>Result</th>' +
       '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
-        const what = e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
+        const what = e.virus ? 'Virus' : e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
         return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
           '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) +
-          (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + '</div>' : '') + '</td><td>' +
+          (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
           (e.site ? whyBtn(e.client, e.site, e) : '') + '</td></tr>';
@@ -2280,9 +2280,54 @@ async function idsPage(main) {
       b.addEventListener('click', function () { f.device = b.dataset.dev; draw(); });
     });
   }
-  main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>';
-  await draw();
-  timer = setInterval(draw, 20000);
+  // virus scanning (ClamAV): its own card under intrusion detection
+  async function drawScan() {
+    let v;
+    try { v = await api('/api/scan'); } catch (e) { return; }
+    const root = document.getElementById('scan-root');
+    if (!root) return;
+    const db = v.version && v.version.database ? 'Version ' + esc(v.version.database) +
+      (v.version.database_date ? ' · ' + esc(ago(v.version.database_date).toLowerCase()) : '') : '';
+    const state = !v.enabled ? '<span class="badge b-plain">Off</span>' : v.running ? '<span class="badge b-ok">Scanning</span>'
+      : v.updater === 'active' ? '<span class="badge b-info">Downloading the virus database…</span>'
+      : '<span class="badge b-bad">Not running (files pass unscanned)</span>';
+    const low = v.memory_mb && v.memory_mb < v.need_mb;
+    const about = '<p>Scans files people download with ClamAV, the free open-source virus scanner, and blocks the ones ' +
+      'with a virus (in audit mode they are only reported). It sees plain HTTP through the proxy and HTTPS in groups with ' +
+      'HTTPS inspection.</p><p class="muted">Files up to ' + esc(v.max_mb) + ' MB are held and scanned before they are ' +
+      'delivered; bigger files, and files from trusted download sites (Policy, Downloads), pass straight through. If the ' +
+      'scanner stops, files pass unscanned and the wall screen says so.</p>';
+    const kv = '<dl class="kv"><dt>State</dt><dd>' + state + '</dd>' + (v.enabled ? '<dt>Virus database</dt><dd>' +
+      (db || '<span class="muted">Not loaded yet</span>') + '</dd><dt>Engine</dt><dd>' + esc(v.version ? 'ClamAV ' + v.version.engine : '-') +
+      '</dd>' : '') + '<dt>Memory</dt><dd>About ' + esc(v.need_mb / 1024) + ' GB' + (v.memory_mb ? ' (this box has ' +
+      esc((v.memory_mb / 1024).toFixed(1)) + ' GB)' : '') + (low ? ' <span class="badge b-warn">Low</span>' : '') + '</dd></dl>';
+    const btn = v.enabled ? '<button type="button" class="btn ghost" id="scan-off">Turn off virus scanning</button>'
+      : '<button type="button" class="btn" id="scan-on">' + icon('shield') + 'Turn on virus scanning</button>';
+    const found = v.recent.length ? '<div class="table-wrap"><table><thead><tr><th>Time</th><th>Device</th><th>File</th>' +
+      '<th>Virus</th></tr></thead><tbody>' + v.recent.map(function (x) {
+        return '<tr><td class="nowrap">' + esc(timeShort(x.t)) + '</td><td><a href="#/device?ip=' + encodeURIComponent(x.client) + '">' +
+          esc(x.name || x.client) + '</a></td><td><b>' + esc(x.file || '-') + '</b><div class="sub">' + esc(x.site) + '</div></td><td class="mono small">' +
+          esc(x.virus) + '<div class="sub">' + actionBadge(x.action) + '</div></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">' + (v.enabled ? 'No viruses found in the last 7 days.' : 'Off.') + '</p>';
+    root.innerHTML = '<div class="grid two">' + card('green', 'shield', 'Virus scanning', '<div class="card-body">' + about + kv +
+      '<div class="btn-row">' + btn + '</div></div>', null, 'scan') +
+      card('red', 'bug', 'Viruses found', '<div class="card-body flush">' + found + '</div>',
+        '<span class="muted small">Last 7 days</span>') + '</div>';
+    async function put(on, force) {
+      try { await api('/api/scan', { method: 'PUT', body: { enabled: on, force: !!force } }); } catch (e) {
+        if (e.status === 409 && confirm(e.message)) return put(on, true);
+        if (e.status !== 409) alert(e.message);
+      }
+      drawScan();
+    }
+    const b1 = document.getElementById('scan-on'), b2 = document.getElementById('scan-off');
+    if (b1) b1.addEventListener('click', function () { put(true); });
+    if (b2) b2.addEventListener('click', function () { if (confirm('Turn off virus scanning?')) put(false); });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>' +
+    '<div id="scan-root"></div>';
+  await Promise.all([draw(), drawScan()]);
+  timer = setInterval(function () { draw(); drawScan(); }, 20000);
 }
 
 // ---- assistant: questions in plain language, answered from this box's own lookups ----
@@ -2685,6 +2730,8 @@ const ALERT_TITLES = {
   big_upload: function (a) { return 'Big upload: ' + bytes(a.bytes) + (a.night ? ', mostly at night' : ''); },
   first_vpn: function (a) { return 'First use of ' + a.app_name + ' on this device'; },
   download: function (a) { return catName(a.category) + ' blocked' + (a.files && a.files.length ? ': ' + a.files[0] : ''); },
+  virus: function (a) { return 'Virus ' + (a.audit ? 'found' : 'blocked') + (a.viruses && a.viruses.length ? ': ' + a.viruses[0] : '') +
+    (a.files && a.files.length ? ' in ' + a.files[0] : ''); },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
@@ -2778,7 +2825,8 @@ async function wallPage(main) {
       beacon: 'Regular check-ins to a rarely used server (malware calling home)',
       lookalike: 'Look-alike site (imitates your domains, or mixes alphabets)',
       big_upload: 'Big upload to one site', first_vpn: 'First use of a VPN, proxy, Tor or tunnel on a device',
-      download: 'A download stopped by the download rules (Policy, Downloads)' };
+      download: 'A download stopped by the download rules (Policy, Downloads)',
+      virus: 'A file with a virus (virus scanning, Intrusions page)' };
     const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn'];
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
@@ -2788,10 +2836,10 @@ async function wallPage(main) {
         }).join('') + '</select></div>';
     }
     const keys = Object.keys(lv);
-    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool' || c === 'download'; });
+    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool' || c === 'download' || c === 'virus'; });
     const thr = keys.filter(function (c) { return THREATS.indexOf(c) >= 0; });
     const srch = keys.filter(function (c) { return c.indexOf('search_') === 0; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' && c !== 'download' && THREATS.indexOf(c) < 0 &&
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' && c !== 'download' && c !== 'virus' && THREATS.indexOf(c) < 0 &&
       c.indexOf('search_') !== 0; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +

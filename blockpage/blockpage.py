@@ -349,9 +349,12 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
     x = texts(b, t)
     v = values(site, client_ip, info, label, b, t)
     file = info.get("file")
-    title = fill_line(t["dl_title"] if file else x["block_title"], v)
-    text = e(t["dl_text"]) if file else fill(x["block_text"], v)
+    virus = info.get("virus")
+    title = fill_line(t["virus_title"] if virus else t["dl_title"] if file else x["block_title"], v)
+    text = e(t["virus_text"]) if virus else e(t["dl_text"]) if file else fill(x["block_text"], v)
     file_row = f'<dt>{e(t["file"])}</dt><dd class="file">{e(file)}</dd>\n' if file else ""
+    if virus:
+        file_row += f'<dt>{e(t["virus"])}</dt><dd class="file">{e(virus)}</dd>\n'
     return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(t["page_blocked"])}</title><style>{css(theme)}</style></head><body>
@@ -465,11 +468,12 @@ def client_of(peer: str, forwarded: str | None) -> str:
     return peer
 
 
-DL_CATEGORIES = {"dl:programs", "dl:scripts", "dl:disk_images", "dl:encrypted"}
+DL_CATEGORIES = {"dl:programs", "dl:scripts", "dl:disk_images", "dl:encrypted", "virus"}
 
 
 def download_of(peer: str, header: str | None) -> dict | None:
-    """A download the filter blocked (X-WSA-Download from the proxy on this box only): its category and file."""
+    """A download the filter blocked (X-WSA-Download from the proxy on this box only): its category and file, and
+    for a file with a virus the virus scanner's name for it."""
     if not header or peer.removeprefix("::ffff:") not in ("127.0.0.1", "::1"):
         return None
     parts = dict(p.strip().split("=", 1) for p in header.split(";") if "=" in p)
@@ -477,7 +481,10 @@ def download_of(peer: str, header: str | None) -> dict | None:
     if cat not in DL_CATEGORIES:
         return None
     file = " ".join(urllib.parse.unquote(parts.get("file", "")).split())[:200]
-    return {"category": cat, "file": file or "-"}
+    out = {"category": cat, "file": file or "-"}
+    if cat == "virus":
+        out["virus"] = " ".join(urllib.parse.unquote(parts.get("virus", "")).split())[:120] or "-"
+    return out
 
 
 def is_ip(host: str) -> bool:

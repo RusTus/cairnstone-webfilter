@@ -26,12 +26,14 @@
   "sent": "Request sent", "sent_text": "Your administrator will look at it. If it is allowed, the site opens within a minute or two.",
   "this_org": "this organisation", "your_admin": "your administrator", "this_site": "this site", "filtered": "Filtered",
   "dl_title": "This download is blocked", "file": "File",
+  "virus_title": "This file holds a virus", "virus": "Virus",
+  "virus_text": "The virus scanner found a virus in this file, so it was not delivered. If you think this is a mistake, ask your administrator.",
   "dl_text": "This network does not allow downloading this kind of file from this site.",
   "cats": {"adult": "Adult content", "gambling": "Gambling", "malware": "Malware", "phishing": "Phishing",
            "threats": "Security threat", "cryptojacking": "Crypto mining", "dating": "Dating", "games": "Games",
            "social_networks": "Social networks", "warez": "Piracy", "filehosting": "File sharing", "vpn": "VPN",
            "doh": "Encrypted DNS", "ads": "Advertising", "deny-list": "Blocked by your administrator",
-           "dl:programs": "Programs", "dl:scripts": "Scripts", "dl:disk_images": "Disk images", "dl:encrypted": "Password-protected archives"}
+           "dl:programs": "Programs", "dl:scripts": "Scripts", "dl:disk_images": "Disk images", "dl:encrypted": "Password-protected archives", "virus": "Virus"}
  },
  "es": {
   "language": "Español",
@@ -59,12 +61,14 @@
   "sent": "Solicitud enviada", "sent_text": "Su administrador la revisará. Si la aprueba, el sitio se abrirá en uno o dos minutos.",
   "this_org": "esta organización", "your_admin": "su administrador", "this_site": "este sitio", "filtered": "Filtrado",
   "dl_title": "Esta descarga está bloqueada", "file": "Archivo",
+  "virus_title": "Este archivo contiene un virus", "virus": "Virus",
+  "virus_text": "El antivirus encontró un virus en este archivo, por eso no se entregó. Si cree que es un error, consulte a su administrador.",
   "dl_text": "Esta red no permite descargar este tipo de archivo desde este sitio.",
   "cats": {"adult": "Contenido para adultos", "gambling": "Juegos de azar", "malware": "Software malicioso", "phishing": "Suplantación (phishing)",
            "threats": "Amenaza de seguridad", "cryptojacking": "Minería de criptomonedas", "dating": "Citas", "games": "Juegos",
            "social_networks": "Redes sociales", "warez": "Piratería", "filehosting": "Compartir archivos", "vpn": "VPN",
            "doh": "DNS cifrado", "ads": "Publicidad", "deny-list": "Bloqueado por su administrador",
-           "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imágenes de disco", "dl:encrypted": "Archivos comprimidos con contraseña"}
+           "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imágenes de disco", "dl:encrypted": "Archivos comprimidos con contraseña", "virus": "Virus"}
  },
  "fr": {
   "language": "Français",
@@ -92,12 +96,14 @@
   "sent": "Demande envoyée", "sent_text": "Votre administrateur va l'examiner. Si elle est acceptée, le site s'ouvrira d'ici une ou deux minutes.",
   "this_org": "cette organisation", "your_admin": "votre administrateur", "this_site": "ce site", "filtered": "Filtré",
   "dl_title": "Ce téléchargement est bloqué", "file": "Fichier",
+  "virus_title": "Ce fichier contient un virus", "virus": "Virus",
+  "virus_text": "L'antivirus a trouvé un virus dans ce fichier, il n'a donc pas été transmis. Si vous pensez qu'il s'agit d'une erreur, contactez votre administrateur.",
   "dl_text": "Ce réseau n'autorise pas le téléchargement de ce type de fichier depuis ce site.",
   "cats": {"adult": "Contenu pour adultes", "gambling": "Jeux d'argent", "malware": "Logiciels malveillants", "phishing": "Hameçonnage",
            "threats": "Menace de sécurité", "cryptojacking": "Minage de cryptomonnaies", "dating": "Rencontres", "games": "Jeux",
            "social_networks": "Réseaux sociaux", "warez": "Piratage", "filehosting": "Partage de fichiers", "vpn": "VPN",
            "doh": "DNS chiffré", "ads": "Publicité", "deny-list": "Bloqué par votre administrateur",
-           "dl:programs": "Programmes", "dl:scripts": "Scripts", "dl:disk_images": "Images disque", "dl:encrypted": "Archives protégées par mot de passe"}
+           "dl:programs": "Programmes", "dl:scripts": "Scripts", "dl:disk_images": "Images disque", "dl:encrypted": "Archives protégées par mot de passe", "virus": "Virus"}
  },
  "de": {
   "language": "Deutsch",
@@ -125,12 +131,14 @@
   "sent": "Antrag gesendet", "sent_text": "Ihr Administrator prüft ihn. Wird er genehmigt, öffnet sich die Website innerhalb von ein, zwei Minuten.",
   "this_org": "diese Organisation", "your_admin": "Ihren Administrator", "this_site": "diese Website", "filtered": "Gefiltert",
   "dl_title": "Dieser Download ist gesperrt", "file": "Datei",
+  "virus_title": "Diese Datei enthält einen Virus", "virus": "Virus",
+  "virus_text": "Der Virenscanner hat in dieser Datei einen Virus gefunden, deshalb wurde sie nicht übertragen. Wenn Sie das für einen Fehler halten, wenden Sie sich an Ihren Administrator.",
   "dl_text": "Dieses Netzwerk erlaubt das Herunterladen dieser Art von Datei von dieser Website nicht.",
   "cats": {"adult": "Inhalte für Erwachsene", "gambling": "Glücksspiel", "malware": "Schadsoftware", "phishing": "Phishing",
            "threats": "Sicherheitsbedrohung", "cryptojacking": "Krypto-Mining", "dating": "Partnersuche", "games": "Spiele",
            "social_networks": "Soziale Netzwerke", "warez": "Raubkopien", "filehosting": "Dateifreigabe", "vpn": "VPN",
            "doh": "Verschlüsseltes DNS", "ads": "Werbung", "deny-list": "Von Ihrem Administrator gesperrt",
-           "dl:programs": "Programme", "dl:scripts": "Skripte", "dl:disk_images": "Datenträgerabbilder", "dl:encrypted": "Passwortgeschützte Archive"}
+           "dl:programs": "Programme", "dl:scripts": "Skripte", "dl:disk_images": "Datenträgerabbilder", "dl:encrypted": "Passwortgeschützte Archive", "virus": "Virus"}
  },
  "nl": {
   "language": "Nederlands",
@@ -158,12 +166,14 @@
   "sent": "Aanvraag verstuurd", "sent_text": "Uw beheerder bekijkt hem. Wordt hij toegestaan, dan opent de site binnen een paar minuten.",
   "this_org": "deze organisatie", "your_admin": "uw beheerder", "this_site": "deze site", "filtered": "Gefilterd",
   "dl_title": "Deze download is geblokkeerd", "file": "Bestand",
+  "virus_title": "Dit bestand bevat een virus", "virus": "Virus",
+  "virus_text": "De virusscanner heeft een virus in dit bestand gevonden, daarom is het niet doorgegeven. Denkt u dat dit een vergissing is, vraag het dan aan uw beheerder.",
   "dl_text": "Dit netwerk staat het downloaden van dit soort bestand van deze site niet toe.",
   "cats": {"adult": "Inhoud voor volwassenen", "gambling": "Gokken", "malware": "Malware", "phishing": "Phishing",
            "threats": "Beveiligingsdreiging", "cryptojacking": "Cryptomining", "dating": "Daten", "games": "Games",
            "social_networks": "Sociale netwerken", "warez": "Piraterij", "filehosting": "Bestanden delen", "vpn": "VPN",
            "doh": "Versleutelde DNS", "ads": "Advertenties", "deny-list": "Geblokkeerd door uw beheerder",
-           "dl:programs": "Programma's", "dl:scripts": "Scripts", "dl:disk_images": "Schijfkopieën", "dl:encrypted": "Met wachtwoord beveiligde archieven"}
+           "dl:programs": "Programma's", "dl:scripts": "Scripts", "dl:disk_images": "Schijfkopieën", "dl:encrypted": "Met wachtwoord beveiligde archieven", "virus": "Virus"}
  },
  "pt": {
   "language": "Português",
@@ -191,12 +201,14 @@
   "sent": "Pedido enviado", "sent_text": "Seu administrador vai analisá-lo. Se for liberado, o site abre em um ou dois minutos.",
   "this_org": "esta organização", "your_admin": "o seu administrador", "this_site": "este site", "filtered": "Filtrado",
   "dl_title": "Este download está bloqueado", "file": "Arquivo",
+  "virus_title": "Este arquivo contém um vírus", "virus": "Vírus",
+  "virus_text": "O antivírus encontrou um vírus neste arquivo, por isso ele não foi entregue. Se achar que é um engano, fale com o seu administrador.",
   "dl_text": "Esta rede não permite baixar este tipo de arquivo deste site.",
   "cats": {"adult": "Conteúdo adulto", "gambling": "Jogos de azar", "malware": "Malware", "phishing": "Phishing",
            "threats": "Ameaça de segurança", "cryptojacking": "Mineração de criptomoedas", "dating": "Namoro", "games": "Jogos",
            "social_networks": "Redes sociais", "warez": "Pirataria", "filehosting": "Compartilhamento de arquivos", "vpn": "VPN",
            "doh": "DNS criptografado", "ads": "Publicidade", "deny-list": "Bloqueado pelo seu administrador",
-           "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imagens de disco", "dl:encrypted": "Arquivos compactados com senha"}
+           "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imagens de disco", "dl:encrypted": "Arquivos compactados com senha", "virus": "Vírus"}
  },
  "it": {
   "language": "Italiano",
@@ -224,11 +236,13 @@
   "sent": "Richiesta inviata", "sent_text": "Il tuo amministratore la esaminerà. Se viene approvata, il sito si apre entro un paio di minuti.",
   "this_org": "questa organizzazione", "your_admin": "il tuo amministratore", "this_site": "questo sito", "filtered": "Filtrato",
   "dl_title": "Questo download è bloccato", "file": "File",
+  "virus_title": "Questo file contiene un virus", "virus": "Virus",
+  "virus_text": "L'antivirus ha trovato un virus in questo file, quindi non è stato consegnato. Se pensi che sia un errore, rivolgiti al tuo amministratore.",
   "dl_text": "Questa rete non consente di scaricare questo tipo di file da questo sito.",
   "cats": {"adult": "Contenuti per adulti", "gambling": "Gioco d'azzardo", "malware": "Malware", "phishing": "Phishing",
            "threats": "Minaccia alla sicurezza", "cryptojacking": "Mining di criptovalute", "dating": "Incontri", "games": "Giochi",
            "social_networks": "Social network", "warez": "Pirateria", "filehosting": "Condivisione di file", "vpn": "VPN",
            "doh": "DNS cifrato", "ads": "Pubblicità", "deny-list": "Bloccato dal tuo amministratore",
-           "dl:programs": "Programmi", "dl:scripts": "Script", "dl:disk_images": "Immagini disco", "dl:encrypted": "Archivi protetti da password"}
+           "dl:programs": "Programmi", "dl:scripts": "Script", "dl:disk_images": "Immagini disco", "dl:encrypted": "Archivi protetti da password", "virus": "Virus"}
  }
 }

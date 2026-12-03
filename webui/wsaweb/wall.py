@@ -34,7 +34,8 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
                   "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",
                   "remote_tool": "serious", "dns_tunnel": "serious", "beacon": "warning", "lookalike": "serious",
-                  "big_upload": "warning", "first_vpn": "warning", "download": "warning"}
+                  "big_upload": "warning", "first_vpn": "warning", "download": "warning",
+                  "virus": "critical"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -91,6 +92,8 @@ def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
         return None
     if dl:
         return "download", level
+    if e.category == "virus":
+        return "virus", level
     kind = ("security" if e.category in SECURITY else "adult" if e.category == "adult"
             else "bypass" if e.category in ("vpn", "doh") else "blocked")
     return kind, level
@@ -124,6 +127,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         a["hosts"][e.site] += 1
         if e.file and e.file not in a.setdefault("files", []) and len(a["files"]) < 5:
             a["files"].append(e.file)
+        if e.virus and e.virus not in a.setdefault("viruses", []) and len(a["viruses"]) < 5:
+            a["viruses"].append(e.virus)
     # worrying searches (inspected HTTPS): one alert per device and topic, with the latest words
     from . import searches
     for e in events:
@@ -279,7 +284,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     extra = (ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
              + detect.wall_groups(events, now, d["levels"], d["handled"]))
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
-    al = sorted(al + ids.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
+    from . import scan
+    al = sorted(al + ids.box_alert(now) + scan.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
     names = {}
     for r in s["recent"]:

@@ -681,6 +681,95 @@ pub(crate) fn download_check(
     Some((o, kind, file))
 }
 
+/// What virus scanning made of an answer's body.
+pub(crate) enum Scanned {
+    /// Not scanned (off, not a file, too big, a trusted site, clamd busy): the body is still to be read.
+    Skip,
+    /// The body could not be read whole (the connection is to be closed).
+    Broken,
+    /// The body, read whole, and what was found in it: the outcome, file name and virus name.
+    Done(Vec<u8>, Option<(Outcome, String, String)>),
+}
+
+/// Scan a file coming in (scan.rs). The body is read whole first (it is within the size limit), then handed to
+/// clamd; when clamd cannot answer, the file goes through unscanned (fail-open).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn virus_check(
+    sh: &Shared,
+    ip: IpAddr,
+    site: &str,
+    method: &str,
+    path: &str,
+    status: &str,
+    headers: &[(String, String)],
+    r: &mut impl BufRead,
+) -> Scanned {
+    let code: u16 = status
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
+        return Scanned::Skip;
+    }
+    let (scan, n) = {
+        let Ok(p) = sh.policy.read() else {
+            return Scanned::Skip;
+        };
+        if !p.scan.on || p.trusted_downloads.has(site) {
+            return Scanned::Skip;
+        }
+        match crate::scan::wanted(&p.scan, headers) {
+            Some(n) => (p.scan.clone(), n),
+            None => return Scanned::Skip,
+        }
+    };
+    let Some(_held) = crate::scan::hold(n) else {
+        scan_trouble("too many files being scanned at once; some pass unscanned");
+        return Scanned::Skip;
+    };
+    let mut body = Vec::with_capacity(n as usize);
+    if r.take(n).read_to_end(&mut body).is_err() || body.len() as u64 != n {
+        return Scanned::Broken;
+    }
+    let hit = match crate::scan::clamd(&scan.socket, &body, scan.timeout) {
+        crate::scan::Found::Clean => None,
+        crate::scan::Found::Failed(e) => {
+            scan_trouble(&format!("{e}; files pass unscanned"));
+            None
+        }
+        crate::scan::Found::Virus(name) => {
+            let p = sh.policy.read().ok();
+            let group = p
+                .as_ref()
+                .and_then(|p| p.group_for(ip))
+                .map(|g| g.name.clone());
+            let audit = p.as_ref().is_none_or(|p| p.audit);
+            let o: Outcome = if audit {
+                (true, "audit", Some("virus".into()), group)
+            } else {
+                (false, "block", Some("virus".into()), group)
+            };
+            Some((o, crate::scan::file_name(path, headers), name))
+        }
+    };
+    Scanned::Done(body, hit)
+}
+
+/// A scanning problem, written to the journal at most once a minute.
+fn scan_trouble(msg: &str) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = now_secs();
+    let last = LAST.load(Ordering::Relaxed);
+    if now >= last + 60
+        && LAST
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    {
+        eprintln!("wsa-dns: virus scanning: {msg}");
+    }
+}
+
 /// The first bytes of a body already read into the buffer (one read if none yet); a chunk size line skipped.
 fn peek(r: &mut impl BufRead, chunked: bool) -> Vec<u8> {
     let Ok(b) = r.fill_buf() else {
@@ -720,10 +809,14 @@ pub(crate) fn download_page(
     scheme: &str,
     category: &str,
     file: &str,
+    virus: Option<&str>,
     lang: Option<&str>,
 ) -> Vec<u8> {
     let fallback = || {
-        let text = format!("Downloading {file} is blocked here.");
+        let text = match virus {
+            Some(v) => format!("{file} holds a virus ({v}) and is blocked here."),
+            None => format!("Downloading {file} is blocked here."),
+        };
         format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
              Connection: close\r\nContent-Length: {}\r\n\r\n{text}",
@@ -746,8 +839,11 @@ pub(crate) fn download_page(
         .unwrap_or_default();
     let head = format!(
         "GET {path} HTTP/1.1\r\nHost: {site}\r\n{lang}X-WSA-Client: {ip}\r\nX-WSA-Scheme: {scheme}\r\n\
-         X-WSA-Download: category={category}; file={}\r\nConnection: close\r\n\r\n",
-        header_safe(file)
+         X-WSA-Download: category={category}; file={}{}\r\nConnection: close\r\n\r\n",
+        header_safe(file),
+        virus
+            .map(|v| format!("; virus={}", header_safe(v)))
+            .unwrap_or_default()
     );
     let mut answer = Vec::new();
     if bp.write_all(head.as_bytes()).is_err()
@@ -759,7 +855,7 @@ pub(crate) fn download_page(
     answer
 }
 
-/// A download a rule caught (blocked, or "audit" in audit mode), with its file name.
+/// A download a rule caught or a file with a virus (blocked, or "audit" in audit mode), with its file name.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn log_download(
     sh: &Shared,
@@ -770,12 +866,17 @@ pub(crate) fn log_download(
     site: &str,
     o: &Outcome,
     file: &str,
+    virus: Option<&str>,
 ) {
-    sh.write_log(serde_json::json!({
+    let mut line = serde_json::json!({
         "t": now_secs(), "client": client.to_string(), "server": server.map(|s| s.ip().to_string()),
         "port": port, "proto": proto, "sni": site, "alpn": [], "ech": false,
         "group": o.3, "action": o.1, "category": o.2, "file": file,
-    }));
+    });
+    if let Some(v) = virus {
+        line["virus"] = v.into();
+    }
+    sh.write_log(line);
 }
 
 /// HTTPS: CONNECT host:port.
@@ -1189,7 +1290,7 @@ fn http(
             &mut ur,
         )
     {
-        log_download(sh, ip, Some(server), port, "http", &host, &o, &file);
+        log_download(sh, ip, Some(server), port, "http", &host, &o, &file, None);
         if !o.0 {
             let page = download_page(
                 conf.blockpage,
@@ -1199,11 +1300,64 @@ fn http(
                 "http",
                 o.2.as_deref().unwrap_or(""),
                 &file,
+                None,
                 req.header("accept-language"),
             );
             let _ = client.write_all(&page);
             let _ = client.shutdown(Shutdown::Both);
             return;
+        }
+    }
+    // virus scanning: the file read whole and scanned first
+    let mut scanned = None;
+    if !blocked {
+        match virus_check(
+            sh,
+            ip,
+            &host,
+            &req.method,
+            &path,
+            &status,
+            &headers,
+            &mut ur,
+        ) {
+            Scanned::Skip => {}
+            Scanned::Broken => {
+                let _ = client.shutdown(Shutdown::Both);
+                return;
+            }
+            Scanned::Done(body, hit) => {
+                if let Some((o, file, virus)) = hit {
+                    log_download(
+                        sh,
+                        ip,
+                        Some(server),
+                        port,
+                        "http",
+                        &host,
+                        &o,
+                        &file,
+                        Some(&virus),
+                    );
+                    if !o.0 {
+                        let page = download_page(
+                            conf.blockpage,
+                            ip,
+                            &host,
+                            &path,
+                            "http",
+                            "virus",
+                            &file,
+                            Some(&virus),
+                            req.header("accept-language"),
+                        );
+                        let _ = client.write_all(&page);
+                        let _ = client.shutdown(Shutdown::Both);
+                        return;
+                    }
+                }
+                scanned = Some(body);
+            }
         }
     }
     let mut out = format!("{status}\r\n");
@@ -1221,7 +1375,14 @@ fn http(
     if client.write_all(out.as_bytes()).is_err() {
         return;
     }
-    let got = io::copy(&mut ur, &mut client).unwrap_or(0);
+    let mut got = 0;
+    if let Some(b) = scanned {
+        if client.write_all(&b).is_err() {
+            return;
+        }
+        got = b.len() as u64;
+    }
+    got += io::copy(&mut ur, &mut client).unwrap_or(0);
     let _ = client.shutdown(Shutdown::Both);
     if !blocked {
         log_end(
@@ -1489,6 +1650,19 @@ mod tests {
         .unwrap();
         let mut p = c.build(&mut |_| {});
         p.lists.add_domain("gambling", "casino.example");
+        // virus scanning on (a stand-in clamd): the answers below are files to it, scanned and found clean
+        p.scan = crate::scan::Scan {
+            on: true,
+            socket: crate::scan::tests::fake_clamd(dir.path()),
+            ..Default::default()
+        };
+        let mut eicar = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\n\r\n",
+            crate::scan::tests::EICAR.len()
+        )
+        .into_bytes();
+        eicar.extend_from_slice(crate::scan::tests::EICAR);
+        let (bad, _bad_rx) = stub(Box::leak(eicar.into_boxed_slice()));
         let (site, site_rx) = stub(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nKeep-Alive: timeout=5\r\nConnection: keep-alive\r\n\r\nok");
         let (bp, bp_rx) = stub(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\n\r\nblocked");
         let port = TcpListener::bind("127.0.0.1:0")
@@ -1580,6 +1754,24 @@ mod tests {
             "{up}"
         );
 
+        // plain HTTP, a file with a virus: the block page naming the file and the virus, logged
+        let r = ask(
+            port,
+            format!(
+                "GET http://127.0.0.1:{}/get/report.zip HTTP/1.1\r\n\r\n",
+                bad.port()
+            )
+            .as_bytes(),
+        );
+        assert!(r.ends_with("blocked"), "{r}");
+        let up = String::from_utf8(bp_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(
+            up.contains(
+                "X-WSA-Download: category=virus; file=report.zip; virus=Eicar-Test-Signature\r\n"
+            ),
+            "{up}"
+        );
+
         // HTTPS: a blocked name is refused; a port outside the list too
         assert!(
             ask(port, b"CONNECT casino.example:443 HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 403")
@@ -1636,6 +1828,10 @@ mod tests {
         };
         assert!(has("http", "127.0.0.1", "allow") && has("http", "127.0.0.1", "end"));
         assert!(has("http", "www.casino.example", "block"));
+        assert!(lines.iter().any(|l| l["category"] == "virus"
+            && l["virus"] == "Eicar-Test-Signature"
+            && l["file"] == "report.zip"
+            && l["action"] == "block"));
         assert!(has("proxy", "casino.example", "block"));
         assert!(has("proxy", "www.casino.example", "block"));
         assert!(has("proxy", "fine.example", "allow"));

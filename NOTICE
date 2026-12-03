@@ -9,6 +9,8 @@ Third-party data used by this project (downloaded at run time, not stored in thi
 - Optional: newly registered domains by WhoisDS (https://www.whoisds.com/newly-registered-domains, free list:
   "may be reused, including for commercial purposes, without a license"), via https://github.com/cenk/nrd (MIT).
 - Optional: HaGeZi DNS blocklists - https://github.com/hagezi/dns-blocklists (GPL-3.0).
+- Optional: ClamAV virus database (freshclam, from the ClamAV project's servers) - https://www.clamav.net/
+  ClamAV itself is a Debian package (GPL-2.0), installed by install.sh and used through its socket.
 - IEEE Registration Authority MAC address block assignments (MA-L, public listing) -
   https://standards-oui.ieee.org/ - used to show the maker of a device.
 

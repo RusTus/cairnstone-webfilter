@@ -20,6 +20,7 @@ mod packet;
 mod policy;
 mod proxy;
 mod quic;
+mod scan;
 mod tls;
 
 use dnsrw::{Action, SafeTargets};

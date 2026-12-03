@@ -30,7 +30,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_REQUESTS_DIR="$tmp/requests" WSA_REQUESTS_CONF="$tmp/requests.json" WSA_MEMINFO="$tmp/meminfo" \
   WSA_REPORT_BIN="python3 $PWD/webui/tests/fake_report.py" FAKE_REPORT_DIR="$tmp/hw" \
   WSA_BRANDING="$tmp/branding.json" WSA_BRANDING_LOGO="$tmp/branding-logo" WSA_WEB_CONF="$tmp/web.json" \
-  WSA_DIRECTORY_CONF="$tmp/directory.json" WSA_LANGUAGE="$tmp/language.json" WSA_PROXY_CONF="$tmp/proxy.json" WSA_PROXY_PAC="$tmp/proxy.pac" WSA_BLOCKPAGE_ENV="$tmp/blockpage.env" WSA_INSPECT_CONF="$tmp/inspect.json" WSA_SEARCHES_CONF="$tmp/searches.json" WSA_APPS_LOCAL="$tmp/apps-local.json" WSA_DOWNLOADS_LOCAL="$tmp/downloads.json" WSA_DETECT_CONF="$tmp/detect.json" WSA_INSPECT_CA="$tmp/inspect-ca.pem" WSA_INSPECT_KEY="$tmp/inspect-ca.key" WSA_BANKING_LIST="$tmp/lists/banking.txt" WSA_LDAP_MOCK="$PWD/webui/tests/ldap_mock.json"
+  WSA_DIRECTORY_CONF="$tmp/directory.json" WSA_LANGUAGE="$tmp/language.json" WSA_PROXY_CONF="$tmp/proxy.json" WSA_PROXY_PAC="$tmp/proxy.pac" WSA_BLOCKPAGE_ENV="$tmp/blockpage.env" WSA_INSPECT_CONF="$tmp/inspect.json" WSA_SEARCHES_CONF="$tmp/searches.json" WSA_APPS_LOCAL="$tmp/apps-local.json" WSA_DOWNLOADS_LOCAL="$tmp/downloads.json" WSA_SCAN_CONF="$tmp/scan.json" WSA_CLAMD_SOCKET="$tmp/clamd.sock" WSA_DETECT_CONF="$tmp/detect.json" WSA_INSPECT_CA="$tmp/inspect-ca.pem" WSA_INSPECT_KEY="$tmp/inspect-ca.key" WSA_BANKING_LIST="$tmp/lists/banking.txt" WSA_LDAP_MOCK="$PWD/webui/tests/ldap_mock.json"
 # a fake root for the Settings page's helper (wsa-system): Debian's network and time files
 mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"
 printf 'auto lo\niface lo inet loopback\n\nallow-hotplug ens33\niface ens33 inet dhcp\n' > "$tmp/root/etc/network/interfaces"
@@ -120,6 +120,8 @@ echo "--- apps"
 python3 webui/tests/test_apps.py "$u" "$tmp/apps-local.json" || fail=1
 echo "--- downloads"
 python3 webui/tests/test_downloads.py "$u" "$tmp/downloads.json" "$tmp/logs" || fail=1
+echo "--- virus scanning"
+python3 webui/tests/test_scan.py "$u" "$tmp" || fail=1
 echo "--- backup"
 python3 webui/tests/test_backup_api.py "$u" "$tmp/root" "$tmp/logs" || fail=1
 echo "--- access requests"

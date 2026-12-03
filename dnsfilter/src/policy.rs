@@ -64,6 +64,9 @@ pub struct Config {
     pub downloads_file: PathBuf,
     #[serde(default = "d_downloads_local")]
     pub downloads_local: PathBuf,
+    /// Virus scanning settings (scan.rs; written by the web UI). Missing: off.
+    #[serde(default = "d_scan")]
+    pub scan_file: PathBuf,
     /// The bridge port facing the users. Only connections started from this side are checked.
     /// Default: the `lan=` port in /etc/wsa/bridge (written by wsa-bridge).
     pub lan_port: Option<String>,
@@ -205,6 +208,9 @@ fn d_downloads() -> PathBuf {
 fn d_downloads_local() -> PathBuf {
     PathBuf::from("/etc/wsa/downloads.json")
 }
+fn d_scan() -> PathBuf {
+    PathBuf::from("/etc/wsa/scan.json")
+}
 fn d_true() -> bool {
     true
 }
@@ -250,6 +256,8 @@ pub struct Policy {
     pub except_ips: crate::apps::ExceptIps,
     /// Trusted download sites: never checked by the download type rules.
     pub trusted_downloads: crate::downloads::Trusted,
+    /// Virus scanning (off unless turned on).
+    pub scan: crate::scan::Scan,
 }
 
 #[derive(Clone, Default)]
@@ -491,6 +499,7 @@ impl Config {
                 &self.downloads_local,
                 warn,
             ),
+            scan: crate::scan::Scan::load(&self.scan_file, warn),
         }
     }
 }

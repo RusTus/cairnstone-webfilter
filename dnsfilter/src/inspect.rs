@@ -769,7 +769,7 @@ fn forward(
                 sr,
             )
         {
-            proxy::log_download(who.sh, who.ip, server, 443, "https", site, &o, &file);
+            proxy::log_download(who.sh, who.ip, server, 443, "https", site, &o, &file, None);
             if !o.0 {
                 let page = proxy::download_page(
                     who.blockpage,
@@ -779,12 +779,63 @@ fn forward(
                     "https",
                     o.2.as_deref().unwrap_or(""),
                     &file,
+                    None,
                     req.header("accept-language"),
                 );
                 let c = cr.get_mut();
                 let _ = c.write_all(&page);
                 let _ = c.flush();
                 return Forwarded::Close(up, page.len() as u64);
+            }
+        }
+        // virus scanning: the file read whole and scanned first
+        let mut scanned = None;
+        if !no_body {
+            match proxy::virus_check(
+                who.sh,
+                who.ip,
+                site,
+                &req.method,
+                path,
+                &status,
+                &headers,
+                sr,
+            ) {
+                proxy::Scanned::Skip => {}
+                proxy::Scanned::Broken => return Forwarded::Close(up, 0),
+                proxy::Scanned::Done(body, hit) => {
+                    if let Some((o, file, virus)) = hit {
+                        proxy::log_download(
+                            who.sh,
+                            who.ip,
+                            server,
+                            443,
+                            "https",
+                            site,
+                            &o,
+                            &file,
+                            Some(&virus),
+                        );
+                        if !o.0 {
+                            let page = proxy::download_page(
+                                who.blockpage,
+                                who.ip,
+                                site,
+                                path,
+                                "https",
+                                "virus",
+                                &file,
+                                Some(&virus),
+                                req.header("accept-language"),
+                            );
+                            let c = cr.get_mut();
+                            let _ = c.write_all(&page);
+                            let _ = c.flush();
+                            return Forwarded::Close(up, page.len() as u64);
+                        }
+                    }
+                    scanned = Some(body);
+                }
             }
         }
         let until_close = !no_body && !chunked && rlen.is_none();
@@ -822,6 +873,8 @@ fn forward(
         }
         let body = if no_body {
             Some(0)
+        } else if let Some(b) = scanned {
+            c.write_all(&b).ok().map(|_| b.len() as u64)
         } else if chunked {
             proxy::copy_chunked(sr, c).ok()
         } else if let Some(n) = rlen {
@@ -1002,7 +1055,11 @@ mod tests {
                             }
                             return;
                         }
-                        let text = format!("page {}", req.target);
+                        let text = if req.target.starts_with("/eicar") {
+                            String::from_utf8_lossy(crate::scan::tests::EICAR).into_owned()
+                        } else {
+                            format!("page {}", req.target)
+                        };
                         let _ = write!(
                             r.get_mut(),
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nKeep-Alive: timeout=5\r\n\r\n{text}",
@@ -1107,6 +1164,12 @@ mod tests {
         .unwrap();
         let mut p = c.build(&mut |_| {});
         p.lists.add_domain("gambling", "casino.example");
+        // virus scanning on, with a stand-in clamd (every answer below is a file to it, so scanned)
+        p.scan = crate::scan::Scan {
+            on: true,
+            socket: crate::scan::tests::fake_clamd(dir.path()),
+            ..Default::default()
+        };
         let bp = TcpListener::bind("127.0.0.1:0").unwrap();
         let bp_addr = bp.local_addr().unwrap();
         let (bp_tx, bp_rx) = mpsc::channel();
@@ -1236,6 +1299,24 @@ mod tests {
                 .any(|l| l.contains(r#""category":"dl:programs""#)
                     && l.contains(r#""file":"Setup Tool.exe""#)
                     && l.contains(r#""action":"block""#)),
+            "{logged}"
+        );
+
+        // a file with a virus: the block page naming it, and logged
+        let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
+        let a = get(&mut t, "GET /eicar.txt HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(a.ends_with("block page!\n"), "{a}");
+        assert_eq!(
+            bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "GET /eicar.txt host=localhost client=127.0.0.1 scheme=https \
+             dl=category=virus; file=eicar.txt; virus=Eicar-Test-Signature"
+        );
+        let _ = good_rx.recv_timeout(Duration::from_secs(5));
+        let logged = fs::read_to_string(&log).unwrap();
+        assert!(
+            logged.lines().any(|l| l.contains(r#""category":"virus""#)
+                && l.contains(r#""virus":"Eicar-Test-Signature""#)
+                && l.contains(r#""file":"eicar.txt""#)),
             "{logged}"
         );
 

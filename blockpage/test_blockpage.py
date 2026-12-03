@@ -218,5 +218,12 @@ check("download: header only from this box", bp.download_of("10.0.0.5", "categor
 lang_conf(people="fr", fallback="en")
 check("download page translated", "Ce téléchargement est bloqué" in req("GET", "files.example", headers={
       "X-WSA-Download": "category=dl:disk_images; file=a.iso"})[1])
+check("virus page translated", "Ce fichier contient un virus" in req("GET", "files.example", headers={
+      "X-WSA-Download": "category=virus; file=a.zip; virus=Win.Test.EICAR_HDB-1"})[1])
+lang_conf(people="en", fallback="en")
+st, text = req("GET", "files.example", "/r.zip", headers={"X-WSA-Download": "category=virus; file=report.zip; virus=Eicar-Test-Signature"})
+check("virus: its own page with the file and the virus", st == 403 and "This file holds a virus" in text
+      and "report.zip" in text and "Eicar-Test-Signature" in text and "/__request" not in text, text[:1200])
+check("virus: name from the header", bp.download_of("127.0.0.1", "category=virus; file=a; virus=X%20Y")["virus"] == "X Y")
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

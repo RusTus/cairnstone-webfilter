@@ -68,6 +68,24 @@ install -m 644 "$SRC/systemd/etc/ids.yaml" /etc/wsa/ids.yaml
 for u in wsa-ids.service wsa-ids-update.service wsa-ids-update.timer; do
   install -m 644 "$SRC/systemd/$u" "/etc/systemd/system/$u"
 done
+# Virus scanning (off until turned on in the web UI). ClamAV is installed without starting it (Debian would start
+# it and download its database at once); it stays off, and the filter hands files to clamd only while
+# /etc/wsa/scan.json says so. An update leaves it as the admin set it.
+if ! dpkg -s clamav-daemon >/dev/null 2>&1 || ! dpkg -s clamav-freshclam >/dev/null 2>&1; then
+  norc=""
+  if [ ! -e /usr/sbin/policy-rc.d ]; then
+    printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && norc=1
+  fi
+  apt-get install -y -q -o Acquire::Retries=3 clamav-daemon clamav-freshclam \
+    || echo "Warning: could not install ClamAV (virus scanning cannot be turned on; the rest works)." >&2
+  [ -z "$norc" ] || rm -f /usr/sbin/policy-rc.d
+fi
+install -m 644 "$SRC/systemd/wsa-scan.path" /etc/systemd/system/wsa-scan.path
+if ! grep -Eq '"on": *true' /etc/wsa/scan.json 2>/dev/null; then
+  for u in wsa-scan.path clamav-daemon.socket clamav-daemon.service clamav-freshclam.service; do
+    systemctl disable --now "$u" >/dev/null 2>&1 || true
+  done
+fi
 install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
 install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
 install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.timer
