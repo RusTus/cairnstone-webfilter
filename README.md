@@ -7,7 +7,8 @@ any x86 machine with two or more Intel network ports.
 Not affiliated with or endorsed by Barracuda Networks. Contains none of their software, data or branding;
 their product names are used only to identify compatible hardware.
 
-**Status: just started - surveying the hardware.**
+**Status: in development.** Filtering, the web UI, reports, Active Directory users, multi-site sync, intrusion
+detection and the assistant are written and tested in CI; not yet run on the real hardware.
 
 - [Vision](docs/VISION.md) - how it should work on today's web: the big ideas
 - [Identity model](docs/IDENTITY.md) - authenticated people vs unauthenticated devices
@@ -16,5 +17,11 @@ their product names are used only to identify compatible hardware.
 - [Project plan](docs/PLAN.md) - goals, clean-room rules, architecture, phases
 - [Hardware](docs/HARDWARE.md) - supported models and how to survey a unit
 - [`tools/survey.sh`](tools/survey.sh) - read-only hardware survey to run from a Debian live USB
+
+## How it's made
+
+Designed, directed and tested by the project's owner. Most of the code, tests and documentation are written by
+Claude (Anthropic's AI model) through Claude Code, working from the owner's plans and rules ([CLAUDE.md](CLAUDE.md)).
+Commits it wrote say so in their `Co-Authored-By` line. Every change runs through the automated tests before release.
 
 License: to be decided (GPL-3.0 to match Cynthology, so code can be shared between the two).

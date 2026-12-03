@@ -24,7 +24,8 @@ before any release; never put the codename in the product UI, installer output o
 - Never disable TLS verification (certificate pinning is fine).
 - No personal details in test data, docs or commits; keep the owner's contact details private.
 - Never share or commit signing key secrets.
-- No AI model names in commits, PRs or code.
+- Credit Claude openly: commits keep the `Co-Authored-By` line with the model name (owner's choice, for transparency).
+  No model name hard-coded in the product (the Assistant's model is a setting).
 - Never copy or use credentials that appear in screenshots or logs (VPN credentials have appeared before).
 - The repository is public: blank serial numbers and MAC addresses in hardware surveys before committing.
 
