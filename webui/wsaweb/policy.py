@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/policy")
 _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
-              "bypass_canaries", "block_doh", "quic", "ad_groups")
+              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names")
 HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
 HEADER = ("# Filter settings. Managed by the web interface: comments here are not kept when it saves.\n"
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
@@ -89,6 +89,7 @@ class Group(BaseModel):
     block_doh: bool = True
     quic: str = "block"
     ad_groups: list[str] = Field(default=[], max_length=100)
+    device_names: list[str] = Field(default=[], max_length=100)
 
 
 class Save(BaseModel):
@@ -124,9 +125,14 @@ def _clean(g: Group, categories: set[str]) -> dict:
     ad = [" ".join(x.split()) for x in g.ad_groups if x.strip()]
     if any(len(x) > 256 or any(c in x for c in '"\\') for x in ad):
         raise HTTPException(422, f'Group "{name}": an Active Directory group name is too long or has " or \\ in it.')
+    dev = [x.strip() for x in g.device_names if x.strip()]
+    if any(len(x) > 64 or not re.fullmatch(r"[A-Za-z0-9_.*?-]+", x) or x.strip("*?") == "" for x in dev):
+        raise HTTPException(422, f'Group "{name}": a device name can have letters, numbers, - _ . and * (any '
+                                 'characters) or ? (one character), like KIOSK-*.')
     from . import sync
-    if not subnets and not ad and not sync.joined():   # with sites: a shared group may apply to nobody here
-        raise HTTPException(422, f'Group "{name}": give it addresses or subnets, Active Directory groups, or both.')
+    if not subnets and not ad and not dev and not sync.joined():   # with sites: a shared group may apply to nobody here
+        raise HTTPException(422, f'Group "{name}": give it Active Directory groups or device names (who it is for), '
+                                 'or addresses (which devices).')
     if g.quic not in ("block", "allow"):
         raise HTTPException(422, "QUIC must be block or allow.")
     dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731 - keep order, drop repeats
@@ -134,7 +140,8 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "allow": dedupe(_domain(d) for d in g.allow if d.strip()),
             "deny": dedupe(_domain(d) for d in g.deny if d.strip()),
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
-            "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad))}
+            "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
+            "device_names": list(dict.fromkeys(dev))}
 
 
 def _audit(user: str, before: list[dict], after: list[dict]) -> None:

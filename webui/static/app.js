@@ -530,18 +530,41 @@ async function policyPage(main) {
   let sy = null;
   try { sy = await api('/api/sync'); } catch (e) { /* the policy page works without it */ }
   try {
-    SEEN = (await api('/api/devices?within=7')).map(function (d) { return d.ip; }).filter(function (a) { return ip4(a) !== null; });
+    const devs = await api('/api/devices?within=7');
+    SEEN = devs.map(function (d) { return d.ip; }).filter(function (a) { return ip4(a) !== null; });
+    SEEN_NAMES = {};
+    devs.forEach(function (d) { const n = [d.name, d.auto_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
   } catch (e) { SEEN = []; }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
-  // how many of the devices seen this group gets now (IPv4; signed-in users and their AD groups can change it)
+  function isByWho(x) { return (x.ad_groups || []).length > 0 || (x.device_names || []).length > 0; }
+  function addrHint(x) {
+    return isByWho(x)
+      ? 'Leave empty, or 0.0.0.0/0 and ::/0, for the whole network. Or list subnets to use this group only there (one site or building).'
+      : 'A device gets the group with the most specific match. 0.0.0.0/0 and ::/0 match every device.' +
+        (!x.subnets.length ? ' <b>Applies to nobody at this site yet.</b>' : '');
+  }
+  // what this group gets now, from the devices seen this week (IPv4)
   function coverText(i) {
-    const all = seenIPs();
+    const all = seenIPs(), x = groups[i];
     if (!all.length) return '';
-    const n = all.filter(function (a) { return groupOf(groups, a) === i; }).length;
-    if (groups.length > 1 && n === all.length)
-      return '<span class="warn-text">' + icon('alert') + 'Every device seen this week (' + esc(num(n)) + ') gets this group. Narrow it ' +
-        'to this group\'s devices: single addresses like ' + esc(all[0]) + ', or a smaller range like /26 or /28.</span>';
+    if (isByWho(x)) {
+      const pats = (x.device_names || []).map(function (p) {
+        return new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+      });
+      const scoped = x.subnets.length ? all.filter(function (a) { return groupOf([{ subnets: x.subnets }], a) === 0; }) : all;
+      const hit = scoped.filter(function (a) {
+        return (SEEN_NAMES[a] || []).some(function (n) { return pats.some(function (re) { return re.test(n); }); });
+      });
+      return (pats.length ? 'Device names match ' + esc(num(hit.length)) + ' of the devices seen this week' +
+        (hit.length ? ' (' + esc(hit.slice(0, 4).map(function (a) { return SEEN_NAMES[a][0]; }).join(', ') + (hit.length > 4 ? '…' : '') + ')') : '') + '. ' : '') +
+        ((x.ad_groups || []).length ? 'Signed-in members of the AD groups get it too (the Users page shows who is where).' : '');
+    }
+    const byAddr = groups.filter(function (y) { return !isByWho(y); });
+    const n = all.filter(function (a) { return groupOf(byAddr, a) === byAddr.indexOf(x); }).length;
+    if (byAddr.length > 1 && n === all.length)
+      return '<span class="warn-text">' + icon('alert') + 'Every device seen this week (' + esc(num(n)) + ') gets this group. Say who it ' +
+        'is for above (AD groups or device names), or narrow the addresses to this group\'s devices, like 172.16.1.0/24.</span>';
     return 'This group gets ' + esc(num(n)) + ' of the ' + esc(num(all.length)) + ' devices seen this week.';
   }
   const cats = p.categories.filter(function (c) { return c.category !== 'doh'; });
@@ -582,15 +605,27 @@ async function policyPage(main) {
       esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories.</p></div>';
     const deny = '<div class="card-body"><textarea data-list="deny" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site.</p></div>';
+    const byWho = isByWho(g);
     const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
-      '" maxlength="64"></label><label>Devices (addresses or subnets)<textarea data-f="subnets" rows="3" spellcheck="false">' +
-      esc(lines(g.subnets)) + '</textarea></label><p class="hint" id="who-count">' + coverText(sel) + '</p><p class="hint">A device gets the group with the most specific match. ' +
-      '0.0.0.0/0 and ::/0 match every device.' + (!g.subnets.length && !(g.ad_groups || []).length ?
-      ' <b>Applies to nobody at this site yet.</b>' : '') + '</p><label><span>Active Directory groups' + helpTip('ad_groups') + '</span>' +
-      '<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Staff">' + esc(lines(g.ad_groups || [])) +
-      '</textarea></label><p class="hint">Signed-in members of these groups get this policy wherever they sit; ' +
-      'it wins over addresses. Needs the domain controller script (Users page).</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
-      '<div><button type="button" class="btn btn-danger" id="del-group">Remove this group</button></div>' : '') + '</div>';
+      '" maxlength="64"></label>' +
+      '<h3 class="sub-head">Who it is for' + helpTip('ad_groups') + '</h3>' +
+      '<label>Active Directory groups<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Mechanical Engineers">' +
+      esc(lines(g.ad_groups || [])) + '</textarea></label>' +
+      '<label>Device names<textarea data-f="device_names" rows="2" spellcheck="false" placeholder="KIOSK-*">' +
+      esc(lines(g.device_names || [])) + '</textarea></label>' +
+      '<p class="hint">Signed-in members of these groups (needs the domain controller script, Users page), or devices whose ' +
+      'name matches: * is any characters, so KIOSK-* is every kiosk. Leave both empty to choose devices by address only, ' +
+      'like printers or phones on their own subnet.</p>' +
+      '<h3 class="sub-head" id="addr-head">' + (byWho ? 'Where it applies' : 'Which devices') + '</h3>' +
+      '<label><span id="addr-label">' + (byWho ? 'Only on these networks' : 'Addresses or subnets') + '</span>' +
+      '<textarea data-f="subnets" rows="3" spellcheck="false" placeholder="' + (byWho ? 'Everywhere' : '172.16.1.0/24') + '">' +
+      esc(lines(g.subnets)) + '</textarea></label><p class="hint" id="addr-hint">' + addrHint(g) + '</p>' +
+      '<p class="hint" id="who-count">' + coverText(sel) + '</p>' +
+      (groups.length > 1 ? '<p class="hint">When a device fits more than one group: groups chosen by who come first, in ' +
+        'order from the left; then the most specific address.</p>' : '') +
+      '<div class="btn-row">' + (sel > 0 ? '<button type="button" class="btn ghost" id="move-left">' + icon('back') + 'Move left</button>' : '') +
+      (groups.length > 1 && (sel > 0 || g.subnets.indexOf('0.0.0.0/0') < 0) ?
+        '<button type="button" class="btn btn-danger" id="del-group">Remove this group</button>' : '') + '</div></div>';
     main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions">' +
       '<div class="mode-pick"><span class="muted">Mode' + helpTip('enforce') + '</span><div class="seg text mode-seg" id="mode-seg">' +
       MODES.map(function (m) {
@@ -635,8 +670,8 @@ async function policyPage(main) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
     document.getElementById('add-group').addEventListener('click', function () {
-      const net = commonNet();  // filled in with this network's own subnet, to narrow down
-      groups.push({ name: 'New group', subnets: net ? [net] : [], ad_groups: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
+      // the whole network to start with: say who it is for (AD groups, device names), or narrow the addresses
+      groups.push({ name: 'New group', subnets: ['0.0.0.0/0', '::/0'], ad_groups: [], device_names: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
         quic: g.quic });
       sel = groups.length - 1; dirty = true; draw();
@@ -670,9 +705,23 @@ async function policyPage(main) {
     });
     main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) {
       g.subnets = unlines(ev.target.value); changed();
-      const c = document.getElementById('who-count'); if (c) c.innerHTML = coverText(sel);
+      document.getElementById('addr-hint').innerHTML = addrHint(g);
+      document.getElementById('who-count').innerHTML = coverText(sel);
     });
-    main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); });
+    function whoChanged() {
+      const by = isByWho(g);
+      document.getElementById('addr-head').textContent = by ? 'Where it applies' : 'Which devices';
+      document.getElementById('addr-label').textContent = by ? 'Only on these networks' : 'Addresses or subnets';
+      main.querySelector('[data-f="subnets"]').placeholder = by ? 'Everywhere' : '172.16.1.0/24';
+      document.getElementById('addr-hint').innerHTML = addrHint(g);
+      document.getElementById('who-count').innerHTML = coverText(sel);
+    }
+    main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); whoChanged(); });
+    main.querySelector('[data-f="device_names"]').addEventListener('input', function (ev) { g.device_names = unlines(ev.target.value); changed(); whoChanged(); });
+    const ml = document.getElementById('move-left');
+    if (ml) ml.addEventListener('click', function () {
+      const x = groups.splice(sel, 1)[0]; groups.splice(sel - 1, 0, x); sel -= 1; dirty = true; draw();
+    });
     document.getElementById('save').addEventListener('click', save);
   }
   async function save() {
@@ -766,7 +815,7 @@ function net4(n) {  // "10.0.0.0/24" or "10.0.0.5" -> [base, bits]
   const mask = bits ? (0xFFFFFFFF << (32 - bits)) >>> 0 : 0;
   return [(base & mask) >>> 0, bits, mask];
 }
-let SEEN = [];  // addresses of the devices seen in the last week (Policy page)
+let SEEN = [], SEEN_NAMES = {};  // addresses of the devices seen in the last week, and their names (Policy page)
 function seenIPs() { return SEEN; }
 function groupOf(groups, ip) {
   const x = ip4(ip); let best = -1, bits = -1;
@@ -777,12 +826,6 @@ function groupOf(groups, ip) {
     });
   });
   return best;
-}
-// The /24 most devices seen are in: a starting point for a new group's addresses.
-function commonNet() {
-  const n = {};
-  seenIPs().forEach(function (a) { const k = a.split('.').slice(0, 3).join('.') + '.0/24'; n[k] = (n[k] || 0) + 1; });
-  return Object.keys(n).sort(function (a, b) { return n[b] - n[a]; })[0] || '';
 }
 async function statusPage(main) {
   async function draw() {

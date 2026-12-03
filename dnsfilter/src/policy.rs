@@ -88,10 +88,15 @@ pub struct GroupCfg {
     /// QUIC (HTTP/3): "block" makes browsers fall back to HTTPS over TCP, where the site name is checked.
     #[serde(default)]
     pub quic: Quic,
-    /// Active Directory groups: a device whose signed-in user is in one gets this group, whatever its
-    /// address (the web UI works out who is where and writes `assign_file`).
+    /// Active Directory groups: a device whose signed-in user is in one gets this group (the web UI works
+    /// out who is where and writes `assign_file`).
     #[serde(default)]
     pub ad_groups: Vec<String>,
+    /// Device names (patterns like "KIOSK-*"): a device with a matching name gets this group (also through
+    /// `assign_file`). A group with AD groups or device names is chosen by who/what the device is; its
+    /// subnets then only limit where it applies (the web UI checks them) and match nobody on their own.
+    #[serde(default)]
+    pub device_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -170,6 +175,8 @@ fn d_true() -> bool {
 pub struct Group {
     pub name: String,
     pub subnets: Vec<IpNet>,
+    /// Chosen by AD groups or device names (through the assignment file), not by its subnets.
+    pub by_members: bool,
     pub block: HashSet<String>,
     pub allow: DomainLists,
     pub deny: DomainLists,
@@ -308,9 +315,9 @@ impl Config {
         // has no subnets here yet), but at least one group must apply to someone.
         if c.groups
             .iter()
-            .all(|g| g.subnets.is_empty() && g.ad_groups.is_empty())
+            .all(|g| g.subnets.is_empty() && g.ad_groups.is_empty() && g.device_names.is_empty())
         {
-            return Err("no group has subnets or AD groups".into());
+            return Err("no group has subnets, AD groups or device names".into());
         }
         Ok(c)
     }
@@ -347,6 +354,7 @@ impl Config {
                 Group {
                     name: g.name.clone(),
                     subnets: g.subnets.clone(),
+                    by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
                     block: g.block_categories.iter().cloned().collect(),
                     allow,
                     deny,
@@ -385,7 +393,8 @@ impl Policy {
         }
     }
 
-    /// The group with the most specific subnet containing `ip`.
+    /// The group assigned to `ip` (AD groups, device names), else the group with the most specific subnet
+    /// containing `ip` among the groups chosen by address (on a tie, the later group).
     pub fn group_for(&self, ip: IpAddr) -> Option<&Group> {
         let assigned = self.assign.0.read().ok().and_then(|m| m.get(&ip).cloned());
         if let Some(name) = assigned
@@ -395,6 +404,7 @@ impl Policy {
         }
         self.groups
             .iter()
+            .filter(|g| !g.by_members)
             .flat_map(|g| {
                 g.subnets
                     .iter()
@@ -500,6 +510,33 @@ mod tests {
     }
 
     #[test]
+    fn member_groups_do_not_match_by_address() {
+        // "Kiosks" covers the whole network but is chosen by device name: on its own it takes nobody
+        let c = Config::parse(&format!(
+            "{CFG}\n[[group]]\nname = \"Kiosks\"\nsubnets = [\"0.0.0.0/0\", \"::/0\"]\ndevice_names = [\"KIOSK-*\"]\n\
+             [[group]]\nname = \"Engineers\"\nsubnets = [\"10.1.5.7/32\"]\nad_groups = [\"Mech\"]"
+        ))
+        .unwrap();
+        let p = c.build(&mut |_| {});
+        assert_eq!(
+            p.group_for("192.168.1.2".parse().unwrap()).unwrap().name,
+            "Default"
+        );
+        assert_eq!(
+            p.group_for("10.1.5.7".parse().unwrap()).unwrap().name,
+            "Staff"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("assign.json");
+        std::fs::write(&f, r#"{"192.168.1.2": "Kiosks"}"#).unwrap();
+        p.assign.load(&f);
+        assert_eq!(
+            p.group_for("192.168.1.2".parse().unwrap()).unwrap().name,
+            "Kiosks"
+        );
+    }
+
+    #[test]
     fn ad_group_assignment_wins_over_subnets() {
         let p = policy();
         let ip: IpAddr = "192.168.1.2".parse().unwrap();
@@ -526,6 +563,11 @@ mod tests {
             Config::parse("[[group]]\nname = \"A\"\nsubnets = []\nad_groups = [\"Staff\"]").is_ok()
         );
         assert!(Config::parse("[[group]]\nname = \"A\"\nsubnets = []").is_err());
+        // ...or device names only
+        assert!(
+            Config::parse("[[group]]\nname = \"A\"\nsubnets = []\ndevice_names = [\"KIOSK-*\"]")
+                .is_ok()
+        );
         // a group for nobody (shared from another site) is fine next to one that applies to someone
         assert!(
             Config::parse("[[group]]\nname = \"A\"\nsubnets = [\"0.0.0.0/0\"]\n[[group]]\nname = \"B\"\nsubnets = []")

@@ -35,6 +35,8 @@ SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\
 router = APIRouter(prefix="/api/users")
 logons = APIRouter()
 _LOCK = threading.Lock()
+_ASSIGN_LOCK = threading.Lock()
+ASSIGN_EVERY = float(os.environ.get("WSA_ASSIGN_EVERY", "30"))
 _state: dict = {}
 
 
@@ -69,8 +71,9 @@ def bindings() -> dict[str, dict]:
         return dict(_load()["bindings"])
 
 
-def _policy_groups() -> list[tuple[str, set[str]]]:
-    """(policy group, its AD groups lower-cased) in file order, for groups that have AD groups."""
+def _policy_groups() -> list[dict]:
+    """Policy groups chosen by who (AD groups) or what (device names), in file order:
+    {name, ad: lower-cased AD groups, dev: lower-cased name patterns, nets: where it applies (empty: anywhere)}."""
     import tomllib
     from .policy import FILTER
     try:
@@ -78,32 +81,78 @@ def _policy_groups() -> list[tuple[str, set[str]]]:
             cfg = tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError):
         return []
-    return [(g["name"], {x.lower() for x in g.get("ad_groups", [])}) for g in cfg.get("group", []) if g.get("ad_groups")]
+    out = []
+    for g in cfg.get("group", []):
+        if not g.get("ad_groups") and not g.get("device_names"):
+            continue
+        nets = []
+        for n in g.get("subnets", []):
+            try:
+                nets.append(ipaddress.ip_network(n, strict=False))
+            except ValueError:
+                pass
+        # no addresses: anywhere; 0.0.0.0/0 or ::/0: anywhere for that address family
+        anywhere = {n.version for n in nets if n.prefixlen == 0} if nets else {4, 6}
+        nets = [n for n in nets if n.prefixlen]
+        out.append({"name": g["name"], "ad": {x.lower() for x in g.get("ad_groups", [])},
+                    "dev": [x.lower() for x in g.get("device_names", [])], "nets": nets, "anywhere": anywhere})
+    return out
 
 
-def assignments(binds: dict, now: int | None = None) -> dict[str, str]:
-    """Address -> policy group: the first policy group (in order) with one of the signed-in user's AD groups."""
+def _within(ip: str, g: dict) -> bool:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return a.version in g["anywhere"] or any(a in n for n in g["nets"] if n.version == a.version)
+
+
+def device_names(ident) -> dict[str, set[str]]:
+    """address -> every name the box knows for the device (given by an admin, DHCP, NetBIOS, mDNS...), lower-cased."""
+    out: dict[str, set[str]] = {}
+    admin, auto = ident.name_maps()
+    for m in (admin, auto):
+        for ip, n in m.items():
+            out.setdefault(ip, set()).add(n.lower())
+    for ip, mac in ident.mac_of.items():
+        for n in (ident.sense.get(mac) or {}).get("names") or {}:
+            out.setdefault(ip, set()).add(str(n).lower())
+    return out
+
+
+def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] | None = None) -> dict[str, str]:
+    """Address -> policy group: the first policy group (in order) whose AD groups include the signed-in user's, or
+    whose device names match the device's - and whose addresses (if any) contain the device's address."""
+    import fnmatch
     now = now or int(time.time())
     pg = _policy_groups()
     out = {}
     if not pg:
         return out
-    for ip, b in binds.items():
-        if now - b["t"] > USER_TTL or not b.get("groups"):
-            continue
-        mine = {g.lower() for g in b["groups"]}
-        for name, ad in pg:
-            if mine & ad:
-                out[ip] = name
+    if names is None and any(g["dev"] for g in pg):
+        from .devices import Ident  # (devices imports this module)
+        names = device_names(Ident())
+    names = names or {}
+    users = {ip: {x.lower() for x in b.get("groups") or []} for ip, b in binds.items() if now - b["t"] <= USER_TTL}
+    for ip in set(users) | set(names):
+        mine, mynames = users.get(ip, set()), names.get(ip, set())
+        for g in pg:
+            if ((mine & g["ad"]) or any(fnmatch.fnmatchcase(n, p) for p in g["dev"] for n in mynames)) and _within(ip, g):
+                out[ip] = g["name"]
                 break
     return out
 
 
 def write_assign() -> None:
     """Rewrite the filter's assignment file when it changes."""
+    with _ASSIGN_LOCK:
+        _write_assign()
+
+
+def _write_assign() -> None:
     with _LOCK:
-        a = assignments(dict(_load()["bindings"]))
-    text = json.dumps(a, sort_keys=True)
+        binds = dict(_load()["bindings"])
+    text = json.dumps(assignments(binds), sort_keys=True)
     try:
         with open(ASSIGN_FILE) as f:
             if f.read() == text:
@@ -120,6 +169,20 @@ def write_assign() -> None:
         os.replace(tmp, ASSIGN_FILE)
     except OSError:
         pass
+
+
+def _assign_loop() -> None:
+    while True:
+        time.sleep(ASSIGN_EVERY)
+        try:
+            write_assign()  # device names and addresses change on their own: keep the filter's file current
+        except Exception as e:  # never let one bad round stop it for good
+            print(f"assign: {e}", flush=True)
+
+
+def start() -> None:
+    if ASSIGN_EVERY > 0:
+        threading.Thread(target=_assign_loop, daemon=True, name="assign").start()
 
 
 def user_at(b: dict | None, now: int | None = None) -> str | None:

@@ -92,10 +92,19 @@ Press **Finish** when done (you can finish early). It can be opened again from t
 
 ## 5. The policy
 
-**Policy** page. A new group starts with this network's own subnet in its addresses; narrow it to the group's
-devices (single addresses or a smaller range): under the box it says how many of the devices seen this week the group
-gets, and warns when that is all of them. One or more groups; each device belongs to the first group whose addresses (or Active Directory
-groups, with the domain controller script: Users page) match it. Per group: categories to block, Always allow and
+**Policy** page. One or more groups; a device can be put in a group two ways ("Applies to"):
+
+- **By who**: Active Directory groups (signed-in users, with the domain controller script: Users page) or device
+  names with `*` patterns (`KIOSK-*` is every kiosk). The group follows them anywhere on the network; its addresses
+  then only limit where it applies (empty, or 0.0.0.0/0 and ::/0, means everywhere; a site's subnet means only
+  there). Example: Kiosks (`KIOSK-*`), Mechanical engineers (AD group).
+- **By address**: no AD groups or names, only addresses or subnets. Example: Printers 172.16.1.0/24, Phones
+  172.16.2.0/24. The most specific match wins.
+
+Groups chosen by who come first, in order from the left (**Move left** changes the order); then the addresses; a
+device that fits nothing gets the catch-all group (Everyone, 0.0.0.0/0). A new group starts with the whole network;
+under the boxes it says how many of the devices seen this week the group gets, and warns when that is all of them.
+Per group: categories to block, Always allow and
 Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
 the top (Audit only / Warn / Block) applies to the whole box.
 

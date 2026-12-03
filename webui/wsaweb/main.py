@@ -37,6 +37,7 @@ sync.start()
 alerts.start()
 summary.start()
 siem.start()
+users.start()
 
 
 @app.middleware("http")

@@ -72,8 +72,8 @@ preview, so the preview is the real page. Preview is the one response allowed in
 own CSP: sandbox, no scripts, no forms. Emails: alerts.send_email adds the sender name and footer; subjects
 through branding.email_subject (alerts, test, summary). In backups.
 
-Policy page: Always allow and Always block stacked in the third column. A new group starts with the most common
-/24 of the devices seen this week; under its addresses, how many of those devices it gets (the filter's rule:
+Policy page: Always allow and Always block stacked in the third column. A new group starts with 0.0.0.0/0 and ::/0;
+under its boxes, how many of the devices seen this week it gets (by-name matches, or the filter's address rule:
 most specific match, the later group on a tie), with a warning when it is all of them.
 
 ## Diagnostic report and hardware classification
@@ -119,9 +119,13 @@ address wins; it counts as current for 12 hours. State: STATE_DIR/users.json. Th
 device page and in wall alerts.
 
 AD groups: the script also sends each user's groups (nested included, LDAP_MATCHING_RULE_IN_CHAIN, cached an hour
-per user). A policy group can list `ad_groups` (Policy page, "Applies to"); subnets are then optional. The web UI
-writes address -> policy group for current users to STATE_DIR/assign.json (first matching policy group wins); the
-filter re-reads it within 5 s and it wins over subnets (`assign_file` in filter.toml).
+per user). A policy group can list `ad_groups` and/or `device_names`
+(fnmatch patterns, case-insensitive, against admin/auto/sense names). Such a group is "by who": the filter never
+matches it by subnet (`by_members` in policy.rs); its subnets only limit where it applies (none or /0 = everywhere).
+The web UI (users.write_assign, every WSA_ASSIGN_EVERY=30 s and on sign-ins) writes address -> policy group to
+STATE_DIR/assign.json (first matching group in file order wins); the filter re-reads it within 5 s and it wins over
+subnets (`assign_file` in filter.toml). Behaviour change: a group with AD groups and subnets no longer catches
+devices that are not signed in by address. Tests: webui/tests/test_assign.py.
 
 ## Mode: audit, warn or block
 

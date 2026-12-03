@@ -97,14 +97,17 @@ const HELP = {
     ],
   },
   ad_groups: {
-    title: 'Policy by Active Directory group',
-    short: 'Give signed-in members of an AD group their own policy',
+    title: 'Who a group is for',
+    short: 'People by Active Directory group, devices by name',
     body: [
-      'On the Policy page, list Active Directory groups under "Applies to" for a group. When a member of one of them ' +
-      'is signed in at a device (as reported by the domain controller script), that device gets this policy, whatever ' +
-      'its address. Nested groups count. Addresses decide for everyone else.',
-      'If a user is in groups for several policies, the first policy group in the tabs wins. Group names are matched ' +
-      'without regard to case. The script looks up each user\'s groups at most once an hour.',
+      'Active Directory groups: when a member is signed in at a device (as reported by the domain controller script), ' +
+      'that device gets this group. Nested groups count; names are matched without regard to case.',
+      'Device names: devices whose name matches get this group - the name you gave it on the Devices page, or the one ' +
+      'it gave itself (DHCP, Windows, Bonjour). * is any characters and ? one character: KIOSK-* is every kiosk.',
+      'A group with either is chosen by who or what the device is, wherever it is. Its addresses then only limit where ' +
+      'it applies: leave them as the whole network, or list one site\'s subnets.',
+      'A device that fits several such groups gets the first one from the left (use Move left to change the order). ' +
+      'These groups come before groups chosen by address.',
     ],
   },
   ids: {
@@ -474,13 +477,15 @@ const HELP = {
   },
   groups: {
     title: 'Groups',
-    short: 'Different rules for different devices',
+    short: 'Different rules for different people and devices',
     body: [
-      'A group is a set of rules for some of your devices, picked by their addresses - for example a guest Wi-Fi ' +
-      'range (10.0.50.0/24) or one computer (10.0.5.23).',
-      'When a device matches several groups, the most specific one wins: a single address beats a range, and a ' +
-      'small range beats a big one. "Everyone" (0.0.0.0/0) catches every device no other group matches.',
-      'Later you will also be able to pick people by their sign-in (Active Directory).',
+      'A group is a set of rules for some of your devices. Pick them in one of two ways:',
+      'By who: Active Directory groups (for example Mechanical Engineers) or device names (KIOSK-*). The group follows ' +
+      'those people and devices across the whole network, or only the subnets you list.',
+      'By address: leave "Who it is for" empty and list addresses or subnets - for example printers on 172.16.1.0/24, ' +
+      'phones on 172.16.2.0/24, guest Wi-Fi, or one computer (10.0.5.23). When a device matches several, the most ' +
+      'specific wins: a single address beats a range, and a small range beats a big one.',
+      '"Everyone" (0.0.0.0/0) catches every device no other group takes. Groups chosen by who come first.',
     ],
   },
   services: {
