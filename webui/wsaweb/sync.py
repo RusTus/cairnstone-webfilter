@@ -353,6 +353,10 @@ def _box_auth(authorization: str | None, box: str | None) -> dict:
     good = hmac.compare_digest(tok, doc["token"]) or (
         prev.get("until", 0) > time.time() and hmac.compare_digest(tok, prev.get("token", "")))
     if not good:
+        # a box removed while it was away still holds an old token: tell it it was removed, so it stops trying
+        if box not in {m["id"] for m in doc["members"]} and any(
+                hmac.compare_digest(tok, t) for t in s["old_tokens"]):
+            raise HTTPException(403, "not a member")
         raise HTTPException(401, "wrong token")
     if box not in {m["id"] for m in doc["members"]}:
         raise HTTPException(403, "not a member")

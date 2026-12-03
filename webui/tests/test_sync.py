@@ -166,6 +166,7 @@ check("and A keeps it", A.groups()["Staff"]["allow"] == ["latest.example"])
 
 cid = next(m["id"] for m in s["members"] if m["name"] == "site-c")
 stop(B)            # B is offline while the token changes, and stays away longer than the 7-day grace
+stop(C)            # so is C, which is removed meanwhile
 st, r = A.call("DELETE", f"/api/sync/members/{cid}")
 check("A removes C", st == 200 and len(r["members"]) == 2, r)
 
@@ -186,7 +187,8 @@ def expire_grace():
 
 
 check("(the old token's 7 days are over on A)", expire_grace())
-check("C finds out it was removed", soon(lambda: not C.call("GET", "/api/sync")[1]["joined"]))
+start(C)
+check("C, back after the 7 days, finds out it was removed", soon(lambda: not C.call("GET", "/api/sync")[1]["joined"]))
 st, r = A.save(lambda gs: [dict(x, allow=["example.net"]) if x["name"] == "Staff" else x for x in gs])
 start(B)
 check("B, offline through the token change, still gets the change when back",
