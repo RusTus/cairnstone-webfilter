@@ -5,7 +5,7 @@ import os
 import tempfile
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from .auth import STATE_DIR, audit, current_user
@@ -38,7 +38,10 @@ def _backup_downloaded() -> bool:
 def get_setup(user: str = Depends(current_user)):
     from . import alerts, lists, policy, requests, status, totp
     br = status.bridge()
-    on = {c for c, x in lists.parse(lists._read()).items() if x["enabled"]}
+    try:
+        on = {c for c, x in lists.parse(lists._read()).items() if x["enabled"]}
+    except HTTPException:  # no list settings (yet): nothing turned on
+        on = set()
     have = {x["category"] for x in status.lists()}
     cfg, _ = policy._read()
     groups = cfg.get("group", [])

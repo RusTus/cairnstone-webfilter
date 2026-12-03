@@ -192,6 +192,20 @@ const HELP = {
       'Preview shows the report for the period up to now; Send one now emails it.',
     ],
   },
+  siem: {
+    title: 'Syslog / SIEM',
+    short: 'Send the filter\'s events to a log server as they happen',
+    body: [
+      'Each event goes out as one syslog message: blocked (or all) lookups and connections, intrusion alerts and the ' +
+      'admin log (changes and sign-ins). Facility local0; blocked events, intrusion alerts and failed sign-ins are ' +
+      'warnings, admin changes notices, the rest info.',
+      'Syslog (RFC 5424) carries the event as JSON, which Graylog, Wazuh, Splunk and Elastic read directly. CEF suits ' +
+      'ArcSight, QRadar and others that expect it.',
+      'UDP is the simplest but messages can be lost; TCP does not lose them; TLS also encrypts them and checks the ' +
+      'server\'s certificate. Give a CA certificate to trust only that authority (for a server with its own CA).',
+      'Sending starts with new events; after a restart it carries on where it stopped.',
+    ],
+  },
   requests: {
     title: 'Access requests',
     short: 'People ask for a blocked site from the block page',

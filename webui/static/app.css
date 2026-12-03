@@ -558,3 +558,6 @@ a.btn.ghost:hover { color: var(--link); }
 .sm-at { display: flex; gap: 12px; } .sm-at label { flex: 1; }
 .sm-preview { margin: 4px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
   font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-x: auto; max-height: 420px; }
+.sg-src { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 12px; align-items: end; }
+.sg-src label.check { display: inline-flex; gap: 8px; align-items: center; padding-bottom: 10px; white-space: nowrap; }
+@media (max-width: 720px) { .sg-src { grid-template-columns: 1fr 1fr; } }

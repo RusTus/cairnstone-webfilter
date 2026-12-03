@@ -1786,10 +1786,69 @@ async function alertsPage(main) {
     });
   }
   main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>' +
-    '<div id="sm-root" class="sm-root"></div>';
+    '<div id="sm-root" class="sm-root"></div><div id="sg-root" class="sm-root"></div>';
   try { s = await api('/api/alerts'); } catch (e) { return; }
   draw();
   summaryCard(document.getElementById('sm-root'));
+  siemCard(document.getElementById('sg-root'));
+}
+
+// sending events to a syslog server / SIEM (also on the Alerts page)
+async function siemCard(root) {
+  let s;
+  function opts(list, cur) {
+    return list.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === cur ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('');
+  }
+  const WHICH = [['off', 'Off'], ['blocked', 'Blocked only'], ['all', 'All']];
+  function draw(note) {
+    if (!root.isConnected) return;
+    const st = s.status || {};
+    const badge = !s.enabled ? '<span class="badge b-plain">Off</span>' : st.time && !st.ok
+      ? '<span class="badge b-bad" title="' + esc(st.error || '') + '">Not reaching the server</span>'
+      : '<span class="badge b-ok">' + (st.sent ? esc(num(st.sent)) + ' sent' : 'On') + '</span>';
+    root.innerHTML = card('purple', 'server', 'Syslog / SIEM', '<div class="card-body form-grid">' +
+      '<p>Send the filter\'s events to a syslog server or SIEM as they happen (Graylog, Wazuh, Splunk, Elastic, QRadar…).</p>' +
+      '<label class="switch-row"><span><b>Send events</b></span><input type="checkbox" class="switch" id="sg-on"' + (s.enabled ? ' checked' : '') + '></label>' +
+      '<div class="form-row"><label>Server<input id="sg-host" value="' + esc(s.host) + '" placeholder="siem.example.org" spellcheck="false"></label>' +
+      '<div class="sm-at"><label>Port<input id="sg-port" type="number" min="1" max="65535" value="' + esc(s.port) + '"></label>' +
+      '<label>Over<select id="sg-tr">' + opts([['udp', 'UDP'], ['tcp', 'TCP'], ['tls', 'TLS']], s.transport) + '</select></label></div></div>' +
+      '<label>Format<select id="sg-fmt">' + opts([['rfc5424', 'Syslog (RFC 5424) with the event as JSON'], ['cef', 'CEF (ArcSight, QRadar…)']], s.format) + '</select></label>' +
+      '<label id="sg-ca-l"' + (s.transport === 'tls' ? '' : ' hidden') + '>CA certificate (optional)<textarea id="sg-ca" rows="3" class="mono" spellcheck="false" ' +
+        'placeholder="-----BEGIN CERTIFICATE----- … (empty: the usual trusted authorities)">' + esc(s.ca) + '</textarea></label>' +
+      '<div class="sg-src"><label>Lookups<select id="sg-dns">' + opts(WHICH, s.dns) + '</select></label>' +
+      '<label>Connections<select id="sg-flows">' + opts(WHICH, s.flows) + '</select></label>' +
+      '<label class="check"><input type="checkbox" id="sg-ids"' + (s.ids ? ' checked' : '') + '> Intrusion alerts</label>' +
+      '<label class="check"><input type="checkbox" id="sg-admin"' + (s.admin ? ' checked' : '') + '> Admin log</label></div>' +
+      '<p class="hint">Sending starts with new events. With TLS the server\'s certificate is always checked. "All" lookups can be ' +
+        'many messages a second on a busy network.</p>' +
+      '<div class="btn-row"><button type="button" class="btn" id="sg-save">' + icon('check') + 'Save</button>' +
+      (s.host ? '<button type="button" class="btn ghost" id="sg-test">' + icon('send') + 'Send a test</button>' : '') + '</div>' +
+      '<p class="form-error" id="sg-err" hidden></p><p class="form-ok" id="sg-ok"' + (note ? '' : ' hidden') + '>' + esc(note || '') + '</p></div>',
+      badge, 'siem');
+    const $ = function (id) { return document.getElementById(id); };
+    function msg(ok, err) { $('sg-ok').textContent = ok || ''; $('sg-ok').hidden = !ok; $('sg-err').textContent = err || ''; $('sg-err').hidden = !err; }
+    $('sg-tr').addEventListener('change', function () {
+      $('sg-ca-l').hidden = this.value !== 'tls';
+      $('sg-port').value = { udp: 514, tcp: 514, tls: 6514 }[this.value];
+    });
+    $('sg-save').addEventListener('click', async function () {
+      try {
+        s = await api('/api/siem', { method: 'PUT', body: { enabled: $('sg-on').checked, host: $('sg-host').value.trim(),
+          port: Number($('sg-port').value) || 514, transport: $('sg-tr').value, format: $('sg-fmt').value, ca: $('sg-ca').value,
+          dns: $('sg-dns').value, flows: $('sg-flows').value, ids: $('sg-ids').checked, admin: $('sg-admin').checked } });
+        draw('Saved.');
+      } catch (e) { msg('', e.message); }
+    });
+    if ($('sg-test')) $('sg-test').addEventListener('click', async function () {
+      msg('Sending…');
+      try {
+        const r = await api('/api/siem/test', { method: 'POST' });
+        msg(r.udp ? 'Sent over UDP (no answer comes back): check that it arrived.' : 'Sent. Check that it arrived.');
+      } catch (e) { msg('', e.message); }
+    });
+  }
+  try { s = await api('/api/siem'); } catch (e) { return; }
+  draw();
 }
 
 // the summary report by email (on the Alerts page: it uses the same mail server)
