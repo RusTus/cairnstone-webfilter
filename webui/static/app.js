@@ -296,10 +296,18 @@ function ago(t) {
   return Math.round(s / 86400) + ' d ago';
 }
 
+const DEVICE_VIEWS = [
+  ['within=1', 'Seen in the last day'], ['within=7', 'Seen in the last 7 days'], ['within=30', 'Seen in the last 30 days'],
+  ['away=30', 'Not seen for 30 days'], ['away=90', 'Not seen for 90 days'], ['away=365', 'Not seen for a year'],
+  ['', 'All devices'],
+];
 async function devicesPage(main) {
+  let view = new URLSearchParams(location.hash.split('?')[1] || '').get('show');
+  if (view === null) { try { view = localStorage.getItem('wsa-devices-view'); } catch (e) { /* ignore */ } }
+  if (view === null || !DEVICE_VIEWS.some(function (v) { return v[0] === view; })) view = 'within=7';
   async function draw() {
     let list;
-    try { list = await api('/api/devices?hours=168'); } catch (e) { return; }
+    try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
     const rows = list.map(function (d) {
       const href = '#/device?ip=' + encodeURIComponent(d.ip);
       const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
@@ -314,11 +322,22 @@ async function devicesPage(main) {
         esc(bytes(d.bytes)) + '</td><td class="num"><button class="icon-btn small" data-name="' + esc(d.ip) +
         '" title="Name this device">' + icon('pencil') + '</button></td></tr>';
     }).join('');
-    main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><span class="muted">Seen in the last 7 days</span></div>' +
+    const sel = '<label class="view-pick"><span class="muted">Show</span><select id="dev-view">' + DEVICE_VIEWS.map(function (v) {
+      return '<option value="' + v[0] + '"' + (v[0] === view ? ' selected' : '') + '>' + esc(v[1]) + '</option>';
+    }).join('') + '</select></label>';
+    main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><div class="head-actions">' +
+      '<span class="muted">' + esc(num(list.length)) + (list.length === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
       '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
       '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
       '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<p class="empty">No devices seen yet.</p>') + '</section>';
+      : '<p class="empty">No devices match.</p>') + '</section>' +
+      '<p class="hint">Lookups, blocked and data cover the last 7 days. Last seen also counts what the device ' +
+      'detector heard (devices it has learned about are remembered for good).</p>';
+    document.getElementById('dev-view').addEventListener('change', function (ev) {
+      view = ev.target.value;
+      try { localStorage.setItem('wsa-devices-view', view); } catch (e) { /* ignore */ }
+      draw();
+    });
     main.querySelectorAll('[data-name]').forEach(function (b) {
       b.addEventListener('click', function () { editName(b.dataset.name, draw); });
     });
@@ -378,6 +397,7 @@ function aboutHtml(d) {
     row('Product', esc((a.ssdp || []).join('; ')));
     row('Addresses', esc(Object.keys(a.ips || {}).join(', ')));
     row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString() : ''));
+    row('Last seen', esc(a.last ? new Date(a.last * 1000).toLocaleString() + ' (' + ago(a.last).toLowerCase() + ')' : ''));
   }
   let html = '<div class="card-body">' + (rows.length ? '<dl class="kv about">' + rows.join('') + '</dl>' :
     '<p class="muted">Not identified yet. The device detector learns about a device when it joins the network or ' +

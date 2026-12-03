@@ -72,6 +72,20 @@ st, devs = call("GET", "/api/devices?hours=24")
 pc = next(d for d in devs if d["ip"] == "192.0.2.10")
 check("device list has what the detector learned", pc["mac"] == "00:00:5e:00:53:10" and pc["kind"] == "Computer"
       and pc["auto_name"] == "ACCT-PC-07", pc)
+# filter by last seen: the detector record (last seen long ago) of a device with no recent activity
+with open(sense_path) as f:
+    sense = json.load(f)
+sense["devices"]["00:00:5e:00:53:77"] = {"mac": "00:00:5e:00:53:77", "first": 1, "last": int(time.time()) - 100 * 86400,
+                                         "ips": {"192.0.2.177": 1}, "names": {"OLD-PC": ["DHCP"]}, "private_mac": False}
+with open(sense_path, "w") as f:
+    json.dump(sense, f)
+os.utime(sense_path, (time.time() + 2, time.time() + 2))
+_, recent = call("GET", "/api/devices?hours=168&within=7")
+_, gone = call("GET", "/api/devices?hours=168&away=90")
+_, everything = call("GET", "/api/devices?hours=168")
+check("filter: seen recently / not seen for 90 days / all",
+      "192.0.2.177" not in [x["ip"] for x in recent] and [x["ip"] for x in gone] == ["192.0.2.177"]
+      and "192.0.2.177" in [x["ip"] for x in everything], (len(recent), gone))
 st, d = call("GET", "/api/devices/192.0.2.10?hours=24")
 check("device page has the detector record", d["about"]["dhcp_vendor"] == "MSFT 5.0", d.get("about"))
 # a name given to a device the detector knows follows its MAC address to a new IP address

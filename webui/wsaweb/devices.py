@@ -204,6 +204,11 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         if ip not in devs:
             devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
                         "group": None, "sites": set()}
+    # devices the detector remembers (kept for good), also when they have not been active lately
+    for ip, mac in ident.mac_of.items():
+        if ip not in devs:
+            devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
+                        "group": None, "sites": set()}
     out = []
     for d in devs.values():
         d["sites"] = len(d["sites"])
@@ -211,14 +216,25 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["auto_name"] = ident.auto_name(d["ip"])
         rec = ident.record(d["ip"]) or {}
         d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os")})
+        d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
+        d["first_seen"] = rec.get("first") or d["first"]
         out.append(d)
     out.sort(key=lambda d: -(d["last"] or 0))
     return out
 
 
 @router.get("")
-def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), user: str = Depends(current_user)):
-    return device_list(STORE.snapshot(), int(time.time()) - hours * 3600, Ident())
+def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), within: int = Query(0, ge=0, le=3650),
+                away: int = Query(0, ge=0, le=3650), user: str = Depends(current_user)):
+    """Activity totals cover the last `hours`. Show: seen within `within` days, or not seen for `away` days
+    (both 0: everything known)."""
+    now = int(time.time())
+    out = device_list(STORE.snapshot(), now - hours * 3600, Ident())
+    if within:
+        out = [d for d in out if d["last"] and d["last"] >= now - within * 86400]
+    if away:
+        out = [d for d in out if not d["last"] or d["last"] < now - away * 86400]
+    return out
 
 
 # ---- clues from what a device looks up (operating systems check these when they join a network) ----
