@@ -1,0 +1,18 @@
+Barracuda Web Security Gateway hardware, "version 3" (owner's unit, running this project's Debian 13 install).
+Survey run 2026-12-03 on the installed system (not a live USB). Serial numbers, MAC addresses and UUIDs blanked.
+
+- Board: MSI H110M ECO (MS-7994) v1.0, BIOS AMI 2.B2 (2016-10-11), "Desktop" chassis type.
+- CPU: Intel Pentium G4400 (2 cores, 3.3 GHz, AES-NI).
+- Memory: 4 GB DDR4-2133 in one of 4 slots (max 64 GB). Adding a stick is the cheapest upgrade
+  (virus scanning ~1.2 GB + intrusion detection ~600 MB).
+- Disk: Samsung 870 EVO 500 GB SSD (replaced at some point), SMART passed, ~8,000 h, 14 reallocated sectors.
+- Ports: Intel I219-V (e1000e, onboard, enp0s31f6, had link: management), 2 x Intel I210 (igb, enp1s0 and
+  enp2s0, each on its own PCIe x1 link; no link at survey time).
+- Parallel port present (parport0 at 0x378): matches the platform's bypass relay board on the parallel port.
+- Watchdog: Intel iTCO_wdt (chipset, reboots on hang; not the bypass). Super I/O: Nuvoton NCT6793D.
+- Serial ports: ttyS0 0x3f8, ttyS1 0x2f8.
+
+Still to fill in by hand:
+- Model number on the label (310 / 410 / 610 ...):
+- Port labels, left to right, and which interface each is:
+- With power OFF, do WAN and LAN pass traffic to each other (laptop each side, ping)? yes/no:

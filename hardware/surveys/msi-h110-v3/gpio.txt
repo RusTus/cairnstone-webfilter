@@ -1,0 +1,2 @@
+$ cat /sys/kernel/debug/gpio
+gpiochip0: GPIOs 512-714, parent: platform/INT345D:00, INT345D:00:

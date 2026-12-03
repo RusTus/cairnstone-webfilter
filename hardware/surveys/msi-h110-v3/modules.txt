@@ -1,0 +1,115 @@
+$ lsmod
+Module                  Size  Used by
+nfnetlink_queue        36864  2
+nft_queue              12288  5
+nft_ct                 28672  10
+nf_tables             372736  50 nft_queue,nft_ct
+nf_conntrack_netlink    61440  0
+nf_conntrack          204800  2 nft_ct,nf_conntrack_netlink
+nf_defrag_ipv6         24576  1 nf_conntrack
+nf_defrag_ipv4         12288  1 nf_conntrack
+libcrc32c              12288  2 nf_conntrack,nf_tables
+br_netfilter           36864  0
+bridge                393216  1 br_netfilter
+cfg80211             1404928  0
+rfkill                 40960  2 cfg80211
+8021q                  53248  0
+garp                   16384  1 8021q
+stp                    12288  2 bridge,garp
+mrp                    20480  1 8021q
+llc                    16384  3 bridge,stp,garp
+intel_rapl_msr         20480  0
+intel_rapl_common      53248  1 intel_rapl_msr
+x86_pkg_temp_thermal    16384  0
+intel_powerclamp       16384  0
+coretemp               16384  0
+binfmt_misc            28672  1
+kvm_intel             417792  0
+i915                 4386816  1
+kvm                  1409024  1 kvm_intel
+irqbypass              12288  1 kvm
+crct10dif_pclmul       12288  1
+ghash_clmulni_intel    16384  0
+sha512_ssse3           53248  0
+sha256_ssse3           32768  0
+sha1_ssse3             32768  0
+aesni_intel           122880  0
+gf128mul               16384  1 aesni_intel
+crypto_simd            16384  1 aesni_intel
+cryptd                 28672  2 crypto_simd,ghash_clmulni_intel
+rapl                   20480  0
+intel_cstate           20480  0
+ppdev                  24576  0
+mei_me                 57344  0
+intel_uncore          262144  0
+vga16fb                28672  0
+mei                   188416  1 mei_me
+drm_buddy              12288  1 i915
+ee1004                 16384  0
+pcspkr                 12288  0
+vgastate               16384  1 vga16fb
+mxm_wmi                12288  0
+drm_display_helper    274432  1 i915
+intel_pch_thermal      16384  0
+cec                    69632  2 drm_display_helper,i915
+rc_core                73728  1 cec
+ttm                   102400  1 i915
+intel_pmc_core        122880  0
+parport_pc             40960  0
+parport                81920  2 parport_pc,ppdev
+drm_kms_helper        253952  2 drm_display_helper,i915
+intel_vsec             20480  1 intel_pmc_core
+pmt_telemetry          16384  1 intel_pmc_core
+joydev                 24576  0
+evdev                  28672  4
+acpi_pad              184320  0
+pmt_class              16384  1 pmt_telemetry
+button                 24576  0
+sg                     45056  0
+drm                   774144  6 drm_kms_helper,drm_display_helper,drm_buddy,i915,ttm
+efi_pstore             12288  0
+configfs               69632  1
+nfnetlink              20480  6 nfnetlink_queue,nf_conntrack_netlink,nf_tables
+ip_tables              28672  0
+x_tables               53248  1 ip_tables
+autofs4                61440  2
+ext4                 1146880  1
+crc16                  12288  1 ext4
+mbcache                16384  1 ext4
+jbd2                  200704  1 ext4
+crc32c_generic         12288  0
+hid_logitech_hidpp     69632  0
+hid_logitech_dj        40960  0
+hid_generic            12288  0
+usbhid                 77824  2 hid_logitech_dj,hid_logitech_hidpp
+hid                   262144  4 usbhid,hid_generic,hid_logitech_dj,hid_logitech_hidpp
+sd_mod                 81920  2
+xhci_pci               24576  0
+xhci_hcd              364544  1 xhci_pci
+ahci                   53248  2
+libahci                61440  1 ahci
+iTCO_wdt               16384  0
+libata                471040  2 libahci,ahci
+intel_pmc_bxt          16384  1 iTCO_wdt
+iTCO_vendor_support    12288  1 iTCO_wdt
+usbcore               413696  4 xhci_hcd,usbhid,xhci_pci,hid_logitech_hidpp
+psmouse               221184  0
+watchdog               49152  1 iTCO_wdt
+e1000e                368640  0
+scsi_mod              331776  3 sd_mod,libata,sg
+igb                   315392  0
+crc32_pclmul           12288  0
+i2c_i801               36864  0
+i2c_algo_bit           16384  2 igb,i915
+serio_raw              16384  0
+crc32c_intel           16384  3
+intel_lpss_pci         28672  0
+intel_lpss             12288  1 intel_lpss_pci
+dca                    16384  1 igb
+fan                    24576  0
+scsi_common            16384  4 scsi_mod,sd_mod,libata,sg
+i2c_smbus              16384  1 i2c_i801
+idma64                 20480  0
+usb_common             16384  2 xhci_hcd,usbcore
+video                  81920  1 i915
+wmi                    28672  2 video,mxm_wmi

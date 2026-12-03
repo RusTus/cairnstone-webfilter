@@ -1,0 +1,42 @@
+$ sh -c modprobe -q it87 ; modprobe -q nct6775 ; modprobe -q f71882fg ; modprobe -q w83627hf ; sensors -u 2>&1 | head -40; dmesg | grep -iE "it87|nct67|f718|w836|superio" 
+nct6793-isa-0a20
+Adapter: ISA adapter
+in0:
+  in0_input: 0.792
+  in0_min: 0.000
+  in0_max: 1.744
+  in0_alarm: 0.000
+  in0_beep: 0.000
+in1:
+  in1_input: 1.016
+  in1_min: 0.000
+  in1_max: 0.000
+  in1_alarm: 1.000
+  in1_beep: 0.000
+in2:
+  in2_input: 3.408
+  in2_min: 0.000
+  in2_max: 0.000
+  in2_alarm: 1.000
+  in2_beep: 0.000
+in3:
+  in3_input: 3.376
+  in3_min: 0.000
+  in3_max: 0.000
+  in3_alarm: 1.000
+  in3_beep: 0.000
+in4:
+  in4_input: 1.040
+  in4_min: 0.000
+  in4_max: 0.000
+  in4_alarm: 1.000
+  in4_beep: 0.000
+in5:
+  in5_input: 0.144
+  in5_min: 0.000
+  in5_max: 0.000
+  in5_alarm: 1.000
+  in5_beep: 0.000
+in6:
+  in6_input: 0.968
+[16427.450653] nct6775: Found NCT6793D or compatible chip at 0x4e:0xa20
