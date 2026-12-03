@@ -1785,8 +1785,64 @@ async function alertsPage(main) {
       document.getElementById(id).addEventListener('change', function () { save('e'); });
     });
   }
-  main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>';
+  main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>' +
+    '<div id="sm-root" class="sm-root"></div>';
   try { s = await api('/api/alerts'); } catch (e) { return; }
+  draw();
+  summaryCard(document.getElementById('sm-root'));
+}
+
+// the summary report by email (on the Alerts page: it uses the same mail server)
+async function summaryCard(root) {
+  const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  let s;
+  function hourName(h) { return String(h).padStart(2, '0') + ':00'; }
+  function draw(note) {
+    if (!root.isConnected) return;
+    const last = s.last || {};
+    const state = !s.enabled ? '<span class="badge b-plain">Off</span>' : last.time && !last.ok
+      ? '<span class="badge b-bad" title="' + esc(last.error || '') + '">Last send failed</span>'
+      : '<span class="badge b-ok">Next: ' + esc(new Date(s.next * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short',
+        hour: '2-digit', minute: '2-digit' })) + '</span>';
+    root.innerHTML = card('teal', 'chart', 'Summary report by email', '<div class="card-body form-grid">' +
+      '<p>A short digest of what the filter did: lookups and blocks compared with the period before, the most blocked ' +
+      'categories, sites and devices, failed sign-ins, waiting access requests and anything not running.</p>' +
+      (s.mail_ready ? '' : '<p class="form-error">Set up the mail server under Email above first.</p>') +
+      '<label class="switch-row"><span><b>Send a summary report</b></span><input type="checkbox" class="switch" id="sm-on"' +
+        (s.enabled ? ' checked' : '') + '></label>' +
+      '<div class="form-row sm-when"><label>How often<select id="sm-every"><option value="weekly"' + (s.every === 'weekly' ? ' selected' : '') +
+        '>Weekly</option><option value="daily"' + (s.every === 'daily' ? ' selected' : '') + '>Daily</option></select></label>' +
+      '<div class="sm-at"><label id="sm-day-l"' + (s.every === 'daily' ? ' hidden' : '') + '>On<select id="sm-day">' + DAYS.map(function (d, i) {
+        return '<option value="' + i + '"' + (i === s.weekday ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></label>' +
+      '<label>At<select id="sm-hour">' + Array.from({ length: 24 }, function (_, h) {
+        return '<option value="' + h + '"' + (h === s.hour ? ' selected' : '') + '>' + hourName(h) + '</option>'; }).join('') + '</select></label></div></div>' +
+      '<label>To<input id="sm-to" value="' + esc(s.to.join(', ')) + '" placeholder="' +
+        esc(s.alert_recipients.length ? 'Same as the alerts: ' + s.alert_recipients.join(', ') : 'it@example.org') + '"></label>' +
+      '<div class="btn-row"><button type="button" class="btn" id="sm-save">' + icon('check') + 'Save</button>' +
+      '<button type="button" class="btn ghost" id="sm-preview">' + icon('search') + 'Preview</button>' +
+      (s.mail_ready ? '<button type="button" class="btn ghost" id="sm-send">' + icon('send') + 'Send one now</button>' : '') + '</div>' +
+      '<p class="form-error" id="sm-err" hidden></p><p class="form-ok" id="sm-ok"' + (note ? '' : ' hidden') + '>' + esc(note || '') + '</p>' +
+      '<pre class="sm-preview" id="sm-text" hidden></pre></div>', state, 'summary');
+    const $ = function (id) { return document.getElementById(id); };
+    function msg(okText, errText) { $('sm-ok').textContent = okText || ''; $('sm-ok').hidden = !okText; $('sm-err').textContent = errText || ''; $('sm-err').hidden = !errText; }
+    $('sm-every').addEventListener('change', function () { $('sm-day-l').hidden = this.value === 'daily'; });
+    $('sm-save').addEventListener('click', async function () {
+      try {
+        s = await api('/api/summary', { method: 'PUT', body: { enabled: $('sm-on').checked, every: $('sm-every').value,
+          weekday: Number($('sm-day').value), hour: Number($('sm-hour').value), to: $('sm-to').value.split(/[,;\s]+/).filter(Boolean) } });
+        draw('Saved.');
+      } catch (e) { msg('', e.message); }
+    });
+    $('sm-preview').addEventListener('click', async function () {
+      try { const p = await api('/api/summary/preview'); $('sm-text').textContent = 'Subject: ' + p.subject + '\n\n' + p.text; $('sm-text').hidden = false; }
+      catch (e) { msg('', e.message); }
+    });
+    if ($('sm-send')) $('sm-send').addEventListener('click', async function () {
+      msg('Sending…');
+      try { await api('/api/summary/send', { method: 'POST' }); msg('Sent. Check that it arrived.'); } catch (e) { msg('', e.message); }
+    });
+  }
+  try { s = await api('/api/summary'); } catch (e) { return; }
   draw();
 }
 

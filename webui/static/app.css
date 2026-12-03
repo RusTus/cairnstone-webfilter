@@ -554,3 +554,7 @@ td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-e
 .su-finish { margin-top: 18px; }
 @media (max-width: 640px) { .su-modes { grid-template-columns: 1fr; } }
 a.btn.ghost:hover { color: var(--link); }
+.sm-root { margin-top: 16px; }
+.sm-at { display: flex; gap: 12px; } .sm-at label { flex: 1; }
+.sm-preview { margin: 4px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
+  font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-x: auto; max-height: 420px; }

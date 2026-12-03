@@ -181,6 +181,17 @@ const HELP = {
       'To see it again later, use the link at the bottom of the Status page.',
     ],
   },
+  summary: {
+    title: 'Summary report by email',
+    short: 'A daily or weekly digest, by email',
+    body: [
+      'At the chosen time the box emails a short plain-text report of the past day or week: lookups and blocks ' +
+      '(with the change from the period before), the most blocked categories, sites and devices, and anything worth ' +
+      'a look: failed sign-ins, waiting access requests, services that are not running.',
+      'It goes through the mail server set up for alerts, to the alert recipients unless you give other addresses. ' +
+      'Preview shows the report for the period up to now; Send one now emails it.',
+    ],
+  },
   requests: {
     title: 'Access requests',
     short: 'People ask for a blocked site from the block page',
