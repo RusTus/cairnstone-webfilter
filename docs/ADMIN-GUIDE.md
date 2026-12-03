@@ -92,7 +92,9 @@ Press **Finish** when done (you can finish early). It can be opened again from t
 
 ## 5. The policy
 
-**Policy** page. One or more groups; each device belongs to the first group whose addresses (or Active Directory
+**Policy** page. A new group starts with this network's own subnet in its addresses; narrow it to the group's
+devices (single addresses or a smaller range): under the box it says how many of the devices seen this week the group
+gets, and warns when that is all of them. One or more groups; each device belongs to the first group whose addresses (or Active Directory
 groups, with the domain controller script: Users page) match it. Per group: categories to block, Always allow and
 Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
 the top (Audit only / Warn / Block) applies to the whole box.
@@ -129,6 +131,14 @@ All on the **Alerts** page.
   sign-ins, waiting requests, anything not running). Uses the same mail server. **Preview** shows it now.
 - **Syslog / SIEM**: each event as it happens (blocked or all lookups and connections, intrusion alerts, the admin
   log), as syslog with JSON or as CEF, over UDP, TCP or TLS.
+
+## 8a. Branding
+
+**Branding** page. The organisation's name and logo (PNG, JPEG, GIF or WebP, up to 256 KB) appear in the top bar, on
+the sign-in page and on the block and warning pages. The block and warning page titles and messages can be changed;
+they are plain text with placeholders filled in for each page: `{site}`, `{category}`, `{policy}`, `{device}`,
+`{organisation}`, `{contact}`. The preview shows the changes before saving. For emails (alerts, the summary report):
+the sender name, the tag at the start of each subject, and the footer. Branding is kept in backups.
 
 ## 9. Backups, updates and going back
 

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import activity, adminlog, alerts, assistant, auth, backup, certs, devices, history, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall
+from . import activity, adminlog, alerts, assistant, auth, backup, branding, certs, devices, history, ids, lists, policy, requests, setup, siem, status, summary, sync, users, wall
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
@@ -31,6 +31,7 @@ app.include_router(adminlog.router)
 app.include_router(setup.router)
 app.include_router(summary.router)
 app.include_router(siem.router)
+app.include_router(branding.router)
 history.start()
 sync.start()
 alerts.start()
@@ -43,10 +44,18 @@ async def security_headers(request, call_next):
     response = await call_next(request)
     h = response.headers
     h["X-Content-Type-Options"] = "nosniff"
-    h["X-Frame-Options"] = "DENY"
     h["Referrer-Policy"] = "no-referrer"
-    h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
-                                    "script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+    if h.get("X-WSA-Preview") and request.url.path == "/api/branding/preview":
+        # the block page preview: shown in a frame on the Branding page, with its own inline styles; no scripts,
+        # no forms, nothing loaded from elsewhere
+        del h["X-WSA-Preview"]
+        h["X-Frame-Options"] = "SAMEORIGIN"
+        h["Content-Security-Policy"] = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
+                                        "frame-ancestors 'self'; form-action 'none'; sandbox")
+    else:
+        h["X-Frame-Options"] = "DENY"
+        h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
+                                        "script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
     if request.url.path.startswith("/api/"):
         h["Cache-Control"] = "no-store"
     return response

@@ -125,6 +125,14 @@ check "the blocked site is answered with the block page's address" "[ \"\$(dig_c
 check "other sites are untouched" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]"
 check "the lookup is in the activity log" "grep -q blocked.example /var/log/wsa/dns.jsonl"
 check "block page answers" "curl -s -o /dev/null -w '%{http_code}' http://$block_ip/ | grep -q 200"
+# branding as the web interface saves it (mode 644): the block page (its own user) reads the name and the logo
+printf '{"name": "Install Test Org", "block_title": "Not here: {site}"}' > /etc/wsa/branding.json
+printf '\x89PNG\r\n\x1a\n0000' > /etc/wsa/branding-logo
+chmod 644 /etc/wsa/branding.json /etc/wsa/branding-logo
+bpage=$(curl -s -H 'Host: blocked.example' "http://$block_ip/")
+check "block page: organisation name, own title and logo" "[[ \"\$bpage\" == *'Install Test Org'* && \"\$bpage\" == *'Not here: blocked.example'* ]] \
+  && [ \"\$(curl -s -o /dev/null -w '%{content_type}' -H 'Host: blocked.example' http://$block_ip/__logo)\" = image/png ]"
+rm -f /etc/wsa/branding.json /etc/wsa/branding-logo
 
 # an access request from the block page reaches the web interface (block page: its own user and state folder)
 if [ "$STAGE" = first ]; then

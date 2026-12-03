@@ -15,6 +15,8 @@ tmp = tempfile.mkdtemp()
 os.environ["WSA_DNS_SOCKET"] = os.path.join(tmp, "dns.sock")
 os.environ["WSA_REQUESTS_DIR"] = os.path.join(tmp, "requests")
 os.environ["WSA_REQUESTS_CONF"] = os.path.join(tmp, "requests.json")
+os.environ["WSA_BRANDING"] = os.path.join(tmp, "branding.json")
+os.environ["WSA_BRANDING_LOGO"] = os.path.join(tmp, "logo")
 os.makedirs(os.environ["WSA_REQUESTS_DIR"])
 sys.path.insert(0, os.path.dirname(__file__))
 import blockpage as bp  # noqa: E402
@@ -120,4 +122,38 @@ check("at most 5 requests an hour from a device", st == 429, st)
 with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
     json.dump({"enabled": False}, f)
 check("no form when requests are turned off", 'action="/__request"' not in req("GET", "games.example")[1])
+
+# branding
+st, text = req("GET", "evil.example")
+check("no branding: no organisation bar, no logo", 'class="org"' not in text and "/__logo" not in text)
+check("no logo yet: /__logo is not found", req("GET", "evil.example", "/__logo")[0] == 404)
+with open(os.environ["WSA_BRANDING"], "w") as f:
+    json.dump({"name": "Northfield <School>", "contact": "the IT office, room 12", "theme": "light",
+               "block_title": "Not here, {site}", "block_text": "{organisation} blocks {category} for {policy}.\n\n"
+               "Device {device}. <script>alert(1)</script> {unknown}", "warn_title": "Think first",
+               "warn_text": "Line one\nline two"}, f)
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 40
+with open(os.environ["WSA_BRANDING_LOGO"], "wb") as f:
+    f.write(PNG)
+st, text = req("GET", "evil.example")
+check("organisation name, escaped", "Northfield &lt;School&gt;" in text and 'class="org"' in text)
+check("logo shown", '<img src="/__logo"' in text)
+check("own title with the site", "Not here, evil.example" in text)
+check("placeholders filled", "Northfield &lt;School&gt; blocks Malware for Everyone." in text and "Device 127.0.0.1." in text)
+check("text is escaped, not HTML", "<script>" not in text and "&lt;script&gt;" in text)
+check("unknown placeholder left as it is", "{unknown}" in text)
+check("blank line: new paragraph", text.count("<p>") >= 2)
+check("contact named when there is no form", "contact the IT office, room 12" in text)
+check("theme from the branding", ":root{" in text and "prefers-color-scheme" not in text)
+st, text = req("GET", "b.casino.example")
+check("warning page: own title, line break kept", "Think first" in text and "Line one<br>line two" in text)
+c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+c.request("GET", "/__logo", headers={"Host": "anything.example"})
+r = c.getresponse()
+check("logo served on any blocked name", r.status == 200 and r.getheader("Content-Type") == "image/png" and r.read() == PNG)
+with open(os.environ["WSA_BRANDING_LOGO"], "wb") as f:
+    f.write(b"<svg onload=alert(1)>")
+check("not a picture: not shown or served", "/__logo" not in req("GET", "evil.example")[1]
+      and req("GET", "evil.example", "/__logo")[0] == 404)
+print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -566,3 +566,29 @@ a.btn.ghost:hover { color: var(--link); }
 #rp-wrap .btn-row { align-items: center; flex-wrap: wrap; }
 #rp-wrap label.check { display: inline-flex; gap: 8px; align-items: center; }
 .grow { flex: 1; }
+/* ---- branding ---- */
+.brand-logo { max-height: 34px; max-width: 150px; object-fit: contain; display: block; }
+.login-head .brand-logo { max-height: 56px; max-width: 160px; }
+.brand-sub { color: var(--muted); font-weight: 500; font-size: 13px; padding-left: 10px; border-left: 1px solid var(--line); }
+@media (max-width: 640px) { .brand-sub { display: none; } .brand.has-logo .brand-name { display: none; } }
+.bd-logo-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.bd-logo { width: 200px; height: 84px; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 8px;
+  background: var(--bg); padding: 8px; }
+.bd-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.btn-col { display: grid; gap: 8px; }
+.file-btn { position: relative; cursor: pointer; }
+.form-grid label.file-btn { display: inline-flex; color: inherit; gap: 8px; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.bd-pages { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 1000px) { .bd-pages { grid-template-columns: 1fr; } }
+.bd-h { margin: 8px 0 -4px; font-size: 13px; text-transform: uppercase; letter-spacing: .4px; color: var(--ink); }
+.bd-preview { display: grid; gap: 10px; position: sticky; top: 12px; }
+.bd-preview .seg { justify-self: start; }
+#bd-frame { width: 100%; height: 640px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.bd-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip { font: inherit; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.chip:hover { border-color: var(--blue); color: var(--blue); }
+.bd-save { margin-top: 16px; align-items: center; }
+.warn-text { color: var(--warn-ink, var(--amber)); display: inline-flex; gap: 6px; align-items: flex-start; }
+.warn-text svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }

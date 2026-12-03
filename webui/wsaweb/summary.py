@@ -151,7 +151,8 @@ def build(d: dict, until: float) -> tuple[str, str]:
     if down:
         notes.append("Not running now: " + ", ".join(down) + " (Status page).")
     lines += (["Worth a look:"] + [f"  - {n}" for n in notes]) if notes else ["Nothing else needs attention."]
-    return f"[Web filter {host}] {label} summary: {_num(t['blocks'])} blocked", "\n".join(lines)
+    from . import branding
+    return branding.email_subject(f"{label} summary: {_num(t['blocks'])} blocked"), "\n".join(lines)
 
 
 def _recipients(d: dict, mail: dict) -> list[str]:

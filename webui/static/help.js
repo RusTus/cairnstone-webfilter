@@ -181,6 +181,19 @@ const HELP = {
       'To see it again later, use the link at the bottom of the Status page.',
     ],
   },
+  branding: {
+    title: 'Branding',
+    short: 'Your logo and name, and the texts people see',
+    body: [
+      'The name and logo appear in the top bar, on the sign-in page and at the top of the block and warning pages.',
+      'Block and warning page texts are plain text (no HTML). Placeholders are filled in for each page: {site} the ' +
+      'blocked site, {category} why it is blocked, {policy} the person\'s policy group, {device} their device\'s ' +
+      'address, {organisation} the name above, {contact} how to reach IT. Leave a box empty to use the standard text.',
+      'Emails: the sender name, the tag at the start of each subject (useful for mail rules) and the footer apply to ' +
+      'alerts, the summary report and test messages.',
+      'Branding is kept in backups and restored with them.',
+    ],
+  },
   report: {
     title: 'Diagnostic report',
     short: 'Everything about the box, to paste into a support conversation',

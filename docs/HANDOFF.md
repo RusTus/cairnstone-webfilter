@@ -62,6 +62,20 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - docs/PLAN.md "Certificates": Let's Encrypt (DNS-01) for the box's name; own or company (AD CS) CA for
   HTTPS inspection, off by default.
 
+## Branding
+
+webui/wsaweb/branding.py (Branding page; /api/branding, /public and /logo without sign-in, /preview, /email-preview).
+Settings /etc/wsa/branding.json, logo /etc/wsa/branding-logo (mode 644: the block page runs as its own user).
+Logo: PNG/JPEG/GIF/WebP by magic bytes, never SVG; max 256 KB. The block page (blockpage.py) owns the defaults,
+the placeholders and the renderer (`fill`: text escaped, blank line = paragraph); the web UI imports it for the
+preview, so the preview is the real page. Preview is the one response allowed in a frame (same origin), with its
+own CSP: sandbox, no scripts, no forms. Emails: alerts.send_email adds the sender name and footer; subjects
+through branding.email_subject (alerts, test, summary). In backups.
+
+Policy page: Always allow and Always block stacked in the third column. A new group starts with the most common
+/24 of the devices seen this week; under its addresses, how many of those devices it gets (the filter's rule:
+most specific match, the later group on a tie), with a warning when it is all of them.
+
 ## Diagnostic report and hardware classification
 
 tools/wsa-report (installed to /usr/local/sbin; Status page card "Diagnostic report", GET /api/status/report, admins

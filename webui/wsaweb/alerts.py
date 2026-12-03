@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formataddr, formatdate, make_msgid
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -131,13 +131,13 @@ def describe(a: dict) -> str:
 
 
 def _message(new: list[dict], resolved: list[dict], skipped: int) -> tuple[str, str]:
-    box = socket.gethostname()
     parts = []
     if new:
         parts.append(f"{len(new)} new alert{'s' if len(new) != 1 else ''}")
     if resolved:
         parts.append(f"{len(resolved)} resolved")
-    subject = f"[Web filter {box}] " + ", ".join(parts)
+    from . import branding
+    subject = branding.email_subject(", ".join(parts))
     lines = [f"{a['level'].upper()}: {describe(a)}" for a in new[:MAX_LINES]]
     if len(new) > MAX_LINES:
         lines.append(f"… and {len(new) - MAX_LINES} more")
@@ -155,9 +155,13 @@ def _ctx() -> ssl.SSLContext:
 
 def send_email(e: dict, subject: str, body: str) -> None:
     m = EmailMessage()
-    m["Subject"], m["From"], m["To"] = subject, e["sender"], ", ".join(e["to"])
+    from . import branding
+    name = branding.email_from_name()
+    m["Subject"], m["To"] = subject, ", ".join(e["to"])
+    m["From"] = formataddr((name, e["sender"])) if name else e["sender"]
     m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain=socket.gethostname())
-    m.set_content(body + "\n\n-- \nSent by the web filter on " + socket.gethostname() + ".\n")
+    footer = branding.email_footer()
+    m.set_content(body + ("\n\n-- \n" + footer + "\n" if footer.strip() else "\n"))
     port = int(e["port"])
     if e["security"] == "tls":
         s = smtplib.SMTP_SSL(e["host"], port, timeout=20, context=_ctx())
@@ -385,7 +389,8 @@ def test(body: Test, user: str = Depends(current_user)):
         raise HTTPException(409, "Save it turned on first.")
     only = {**d, "email": {**d["email"], "enabled": body.channel == "email"},
             "webhook": {**d["webhook"], "enabled": body.channel == "webhook"}}
-    subject = f"[Web filter {socket.gethostname()}] Test"
+    from . import branding
+    subject = branding.email_subject("Test")
     errors = _send(only, subject, "This is a test. Alerts from this box will arrive like this.",
                    [{"id": "test", "kind": "test", "level": "info"}])
     _audit(user, "test", channel=body.channel, ok=not errors)

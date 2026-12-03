@@ -13,6 +13,9 @@ Access requests (on unless turned off in the web interface): the blocked page ha
 site. A request is written as one small file into REQUESTS_DIR, which the web interface picks up. Not offered for
 security categories. Limited per device (MAX_REQUESTS an hour, one per site).
 
+Branding (Branding page of the web interface): the organisation's name and logo on every page, and the texts of
+the block and warning pages, with placeholders. Read from BRANDING / LOGO again whenever they change.
+
 Standard library only.
 """
 
@@ -22,6 +25,7 @@ import html
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -36,6 +40,8 @@ CERT = os.environ.get("WSA_CERT", "/etc/wsa/blockpage.pem")
 REQUESTS_DIR = os.environ.get("WSA_REQUESTS_DIR", "/var/lib/wsa-requests")
 REQUESTS_CONF = os.environ.get("WSA_REQUESTS_CONF", "/etc/wsa/requests.json")
 NO_REQUEST = {"malware", "phishing", "cryptojacking", "threats"}
+BRANDING = os.environ.get("WSA_BRANDING", "/etc/wsa/branding.json")
+LOGO = os.environ.get("WSA_BRANDING_LOGO", "/etc/wsa/branding-logo")
 MAX_REQUESTS = 5
 _asked: dict = {}  # device -> [(time, site)]
 _asked_lock = threading.Lock()
@@ -55,6 +61,83 @@ LABELS = {
     "ads": "Advertising",
     "deny-list": "Blocked by your administrator",
 }
+
+
+# ---- branding ----
+DEFAULTS = {
+    "name": "",          # the organisation, shown at the top of each page
+    "contact": "",       # how to reach the IT team, e.g. "the IT office, room 12, extension 214"
+    "theme": "",         # dark | light | auto (empty: the box's default)
+    "block_title": "This site is blocked",
+    "block_text": "This network filters websites.",
+    "warn_title": "This site may not be appropriate here",
+    "warn_text": ("This network's policy discourages this kind of site. You can still continue: your visit will be "
+                  "recorded and may be reviewed by your administrator."),
+}
+PLACEHOLDERS = ("site", "category", "policy", "device", "organisation", "contact")
+LOGO_TYPES = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF87a": "image/gif",
+              b"GIF89a": "image/gif"}
+_brand: dict = {"key": None, "data": dict(DEFAULTS), "logo": None}
+_brand_lock = threading.Lock()
+
+
+def logo_type(data: bytes) -> str | None:
+    for magic, mime in LOGO_TYPES.items():
+        if data.startswith(magic):
+            return mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def brand() -> dict:
+    """The branding settings, with defaults for anything left empty. Cheap to call: re-read only after a change."""
+    key = (_mtime(BRANDING), _mtime(LOGO))
+    with _brand_lock:
+        if key != _brand["key"]:
+            d = dict(DEFAULTS)
+            try:
+                with open(BRANDING) as f:
+                    got = json.load(f)
+                if isinstance(got, dict):
+                    d.update({k: str(v) for k, v in got.items() if k in DEFAULTS and isinstance(v, str) and v.strip()})
+            except (OSError, ValueError):
+                pass
+            try:
+                with open(LOGO, "rb") as f:
+                    data = f.read(1 << 20)
+                logo = (data, logo_type(data)) if logo_type(data) else None
+            except OSError:
+                logo = None
+            _brand.update(key=key, data=d, logo=logo)
+        return dict(_brand["data"], has_logo=_brand["logo"] is not None)
+
+
+def logo() -> tuple[bytes, str] | None:
+    brand()
+    return _brand["logo"]
+
+
+def fill(template: str, values: dict) -> str:
+    """Puts the values in for {site}, {category}... (unknown names stay as they are). Returns HTML: the text is
+    escaped, blank lines start a new paragraph and single line breaks stay."""
+    text = re.sub(r"\{(\w+)\}", lambda m: str(values.get(m.group(1), m.group(0))), template)
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    return "".join(f"<p>{html.escape(p).replace(chr(10), '<br>')}</p>" for p in paras)
+
+
+def org_bar(b: dict, logo_url: str) -> str:
+    if not b["name"] and not b["has_logo"]:
+        return ""
+    img = f'<img src="{html.escape(logo_url)}" alt="">' if b["has_logo"] else ""
+    return f'<div class="org">{img}<span>{html.escape(b["name"])}</span></div>'
 
 
 def ask(cmd: str, client_ip: str, name: str) -> dict:
@@ -117,7 +200,10 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0 0 18px}
 dt{color:var(--muted)}dd{margin:0;word-break:break-all}
 .cat{display:inline-block;padding:1px 10px;border-radius:999px;font-weight:600;color:var(--bad-ink);
 background:color-mix(in srgb,var(--red) var(--tint),var(--card))}
-p{margin:0;color:var(--muted)}
+p{margin:0;color:var(--muted)}p+p{margin-top:10px}
+.org{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);font-weight:600}
+.org img{max-height:44px;max-width:180px;object-fit:contain}
+.text{margin-bottom:12px}
 .card.warn{--accent:var(--amber);--accent-ink:var(--warn-ink)}
 .card.warn .cat{color:var(--warn-ink);background:color-mix(in srgb,var(--amber) var(--tint),var(--card))}
 form{margin-top:20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
@@ -168,29 +254,41 @@ def request_form(site: str, client_ip: str, info: dict) -> str:
 <button type="submit">Ask for access</button></form>"""
 
 
-def page(site: str, client_ip: str, info: dict, theme: str) -> str:
+def values(site: str, client_ip: str, info: dict, label: str, b: dict) -> dict:
+    return {"site": site, "category": label, "policy": info.get("group") or "-", "device": client_ip,
+            "organisation": b["name"] or "this organisation", "contact": b["contact"] or "your administrator"}
+
+
+def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__logo", form: bool = True,
+         b: dict | None = None) -> str:
     cat = info.get("category")
     label = LABELS.get(cat, (cat or "").replace("_", " ").capitalize() or "Filtered")
     when = time.strftime("%Y-%m-%d %H:%M")
     e = html.escape
+    b = b or brand()
+    v = values(site, client_ip, info, label, b)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Site blocked</title><style>{css(theme)}</style></head><body>
-<main class="card"><div class="head"><div class="icon">{SHIELD}</div><div>
-<h1>This site is blocked</h1><div class="site">{e(site)}</div></div></div>
+<main class="card">{org_bar(b, logo_url)}<div class="head"><div class="icon">{SHIELD}</div><div>
+<h1>{e(fill_line(b["block_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
 <dt>Category</dt><dd><span class="cat">{e(label)}</span></dd>
 <dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>Your device</dt><dd>{e(client_ip)}</dd>
 <dt>Time</dt><dd>{e(when)}</dd>
-</dl>{ask_text(site, client_ip, info)}</div></main></body></html>"""
+</dl><div class="text">{fill(b["block_text"], v)}</div>{ask_text(site, client_ip, info, b, form)}</div></main></body></html>"""
 
 
-def ask_text(site: str, client_ip: str, info: dict) -> str:
-    form = request_form(site, client_ip, info)
-    if form:
-        return "<p>This network filters websites. If you need this site for your work, ask for access:</p>" + form
-    return ("<p>This network filters websites. If you need this site for your work, contact your administrator "
+def fill_line(template: str, v: dict) -> str:
+    return " ".join(re.sub(r"\{(\w+)\}", lambda m: str(v.get(m.group(1), m.group(0))), template).split())
+
+
+def ask_text(site: str, client_ip: str, info: dict, b: dict, form: bool = True) -> str:
+    f = request_form(site, client_ip, info) if form else ""
+    if f:
+        return "<p>If you need this site for your work, ask for access:</p>" + f
+    return (f"<p>If you need this site for your work, contact {html.escape(b['contact'] or 'your administrator')} "
             "and mention the details above.</p>")
 
 
@@ -199,7 +297,7 @@ def message_page(title: str, site: str, text: str, theme: str, ok: bool) -> str:
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(title)}</title><style>{css(theme)}</style></head><body>
-<main class="card{' info' if ok else ''}"><div class="head"><div class="icon">{SHIELD_OK if ok else SHIELD}</div><div>
+<main class="card{' info' if ok else ''}">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK if ok else SHIELD}</div><div>
 <h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><p>{e(text)}</p></div></main></body></html>"""
 
@@ -211,24 +309,26 @@ WARN_ICON = (
 )
 
 
-def warn_page(site: str, path: str, client_ip: str, info: dict, theme: str) -> str:
+def warn_page(site: str, path: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__logo",
+              b: dict | None = None) -> str:
     """Warn mode: the site is not for work, but people may continue (and that is logged)."""
     cat = info.get("category")
     label = LABELS.get(cat, (cat or "").replace("_", " ").capitalize() or "Filtered")
     minutes = int(info.get("minutes") or 60)
     t = int(time.time())
     e = html.escape
+    b = b or brand()
+    v = values(site, client_ip, info, label, b)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Are you sure?</title><style>{css(theme)}</style></head><body>
-<main class="card warn"><div class="head"><div class="icon">{WARN_ICON}</div><div>
-<h1>This site may not be appropriate here</h1><div class="site">{e(site)}</div></div></div>
+<main class="card warn">{org_bar(b, logo_url)}<div class="head"><div class="icon">{WARN_ICON}</div><div>
+<h1>{e(fill_line(b["warn_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
 <dt>Category</dt><dd><span class="cat">{e(label)}</span></dd>
 <dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>Your device</dt><dd>{e(client_ip)}</dd>
-</dl><p>This network's policy discourages this kind of site. You can still continue: your visit will be
-recorded and may be reviewed by your administrator.</p>
+</dl>{fill(b["warn_text"], v)}
 <form method="post" action="/__continue"><input type="hidden" name="site" value="{e(site)}">
 <input type="hidden" name="path" value="{e(path)}"><input type="hidden" name="t" value="{t}">
 <input type="hidden" name="mac" value="{sign(client_ip, site, t)}">
@@ -263,7 +363,7 @@ def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool) -> s
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(title)}</title><style>{css(theme)}</style></head><body>
-<main class="card info"><div class="head"><div class="icon">{SHIELD_OK}</div><div>
+<main class="card info">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK}</div><div>
 <h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
 <dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
@@ -288,7 +388,9 @@ class Handler(BaseHTTPRequestHandler):
         site = host if host.startswith("[") else host.split(":")[0]
         site = site or "this site"
         client = self.client_address[0].removeprefix("::ffff:")
-        theme = THEME
+        if self.path.split("?")[0] == "/__logo" and self.command in ("GET", "HEAD"):
+            return self.send_logo()
+        theme = brand()["theme"] or THEME
         if "theme=light" in self.path:
             theme = "light"
         elif "theme=dark" in self.path:
@@ -316,6 +418,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_POST = do_HEAD = do_GET
+
+    def send_logo(self):
+        lg = logo()
+        if not lg:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", lg[1])
+        self.send_header("Cache-Control", "max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(lg[0])))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(lg[0])
 
     def do_continue(self, client: str, theme: str):
         try:

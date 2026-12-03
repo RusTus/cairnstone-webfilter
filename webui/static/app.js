@@ -81,6 +81,7 @@ async function start() {
     showLogin();
   });
   window.addEventListener('hashchange', route);
+  loadBrand();
   try {
     await api('/api/auth/me', { noRedirect: true });
     enter();
@@ -101,6 +102,25 @@ async function enter() {
   document.getElementById('app').hidden = false;
   await loadNames();
   route();
+}
+
+// The organisation's name and logo (Branding page): in the top bar and on the sign-in page.
+async function loadBrand() {
+  let b;
+  try { b = await api('/api/branding/public', { noRedirect: true }); } catch (e) { return; }
+  const logo = b.logo ? '<img class="brand-logo" src="/api/branding/logo?v=' + encodeURIComponent(b.v) + '" alt="">' : '';
+  const top = document.querySelector('.topbar .brand');
+  top.innerHTML = (logo || '<span class="brand-mark">' + icon('shield') + '</span>') +
+    '<span class="brand-name">' + esc(b.name || 'Web filter') + '</span>' + (b.name ? '<span class="brand-sub">Web filter</span>' : '');
+  top.classList.toggle('has-logo', !!b.logo);
+  const lh = document.querySelector('.login-head');
+  lh.querySelector('.brand-mark').hidden = !!b.logo;
+  let li = lh.querySelector('.brand-logo');
+  if (b.logo) {
+    if (!li) { li = document.createElement('img'); li.className = 'brand-logo'; li.alt = ''; lh.prepend(li); }
+    li.src = '/api/branding/logo?v=' + encodeURIComponent(b.v);
+  } else if (li) li.remove();
+  lh.querySelector('h1').textContent = b.name || 'Web filter';
 }
 
 // ---- pages ----
@@ -126,7 +146,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -509,8 +529,21 @@ async function policyPage(main) {
   }
   let sy = null;
   try { sy = await api('/api/sync'); } catch (e) { /* the policy page works without it */ }
+  try {
+    SEEN = (await api('/api/devices?within=7')).map(function (d) { return d.ip; }).filter(function (a) { return ip4(a) !== null; });
+  } catch (e) { SEEN = []; }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
+  // how many of the devices seen this group gets now (IPv4; signed-in users and their AD groups can change it)
+  function coverText(i) {
+    const all = seenIPs();
+    if (!all.length) return '';
+    const n = all.filter(function (a) { return groupOf(groups, a) === i; }).length;
+    if (groups.length > 1 && n === all.length)
+      return '<span class="warn-text">' + icon('alert') + 'Every device seen this week (' + esc(num(n)) + ') gets this group. Narrow it ' +
+        'to this group\'s devices: single addresses like ' + esc(all[0]) + ', or a smaller range like /26 or /28.</span>';
+    return 'This group gets ' + esc(num(n)) + ' of the ' + esc(num(all.length)) + ' devices seen this week.';
+  }
   const cats = p.categories.filter(function (c) { return c.category !== 'doh'; });
   leaveCheck = function () { return !dirty || confirm('You have unsaved changes. Leave without saving?'); };
   window.onbeforeunload = function () { return dirty ? true : undefined; };
@@ -551,7 +584,7 @@ async function policyPage(main) {
       esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site.</p></div>';
     const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
       '" maxlength="64"></label><label>Devices (addresses or subnets)<textarea data-f="subnets" rows="3" spellcheck="false">' +
-      esc(lines(g.subnets)) + '</textarea></label><p class="hint">A device gets the group with the most specific match. ' +
+      esc(lines(g.subnets)) + '</textarea></label><p class="hint" id="who-count">' + coverText(sel) + '</p><p class="hint">A device gets the group with the most specific match. ' +
       '0.0.0.0/0 and ::/0 match every device.' + (!g.subnets.length && !(g.ad_groups || []).length ?
       ' <b>Applies to nobody at this site yet.</b>' : '') + '</p><label><span>Active Directory groups' + helpTip('ad_groups') + '</span>' +
       '<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Staff">' + esc(lines(g.ad_groups || [])) +
@@ -571,8 +604,8 @@ async function policyPage(main) {
         esc(g.block_categories.filter(function (c) { return c !== 'doh'; }).length) + ' on', 'categories') +
       '<div class="stack">' + card('blue', 'shield', 'Protection', sw, null, 'protection') +
       card('teal', 'users', 'Applies to', who, null, 'groups') + '</div>' +
-      card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
-      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div>';
+      '<div class="stack">' + card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
+      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div></div>';
     wire();
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
@@ -602,7 +635,8 @@ async function policyPage(main) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
     document.getElementById('add-group').addEventListener('click', function () {
-      groups.push({ name: 'New group', subnets: [], ad_groups: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
+      const net = commonNet();  // filled in with this network's own subnet, to narrow down
+      groups.push({ name: 'New group', subnets: net ? [net] : [], ad_groups: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
         quic: g.quic });
       sel = groups.length - 1; dirty = true; draw();
@@ -634,7 +668,10 @@ async function policyPage(main) {
     main.querySelector('[data-f="name"]').addEventListener('input', function (ev) {
       g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
     });
-    main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) { g.subnets = unlines(ev.target.value); changed(); });
+    main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) {
+      g.subnets = unlines(ev.target.value); changed();
+      const c = document.getElementById('who-count'); if (c) c.innerHTML = coverText(sel);
+    });
     main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); });
     document.getElementById('save').addEventListener('click', save);
   }
@@ -718,6 +755,35 @@ function wireLists(main, L, redraw) {
   });
 }
 
+// ---- which policy group a device gets (as the filter does it: the most specific match; on a tie the later group) ----
+function ip4(a) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  return m && m.slice(1).every(function (x) { return x < 256; }) ? ((+m[1] << 24) >>> 0) + (+m[2] << 16) + (+m[3] << 8) + +m[4] : null;
+}
+function net4(n) {  // "10.0.0.0/24" or "10.0.0.5" -> [base, bits]
+  const [a, b] = String(n).trim().split('/'), base = ip4(a), bits = b === undefined ? 32 : Number(b);
+  if (base === null || !(bits >= 0 && bits <= 32)) return null;
+  const mask = bits ? (0xFFFFFFFF << (32 - bits)) >>> 0 : 0;
+  return [(base & mask) >>> 0, bits, mask];
+}
+let SEEN = [];  // addresses of the devices seen in the last week (Policy page)
+function seenIPs() { return SEEN; }
+function groupOf(groups, ip) {
+  const x = ip4(ip); let best = -1, bits = -1;
+  groups.forEach(function (g, i) {
+    (g.subnets || []).forEach(function (n) {
+      const s = net4(n);
+      if (s && ((x & s[2]) >>> 0) === s[0] && s[1] >= bits) { best = i; bits = s[1]; }
+    });
+  });
+  return best;
+}
+// The /24 most devices seen are in: a starting point for a new group's addresses.
+function commonNet() {
+  const n = {};
+  seenIPs().forEach(function (a) { const k = a.split('.').slice(0, 3).join('.') + '.0/24'; n[k] = (n[k] || 0) + 1; });
+  return Object.keys(n).sort(function (a, b) { return n[b] - n[a]; })[0] || '';
+}
 async function statusPage(main) {
   async function draw() {
     let s, L;
@@ -803,6 +869,141 @@ function reportCard(root) {
     a.download = 'report-' + location.hostname + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '') + '.txt';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+}
+
+// ---- branding ----
+async function brandingPage(main) {
+  main.innerHTML = '<div class="page-head"><h1>Branding' + helpTip('branding') + '</h1></div><div id="bd-root"><p class="muted">Loading…</p></div>';
+  let s;
+  try { s = await api('/api/branding'); } catch (e) { return; }
+  const root = document.getElementById('bd-root');
+  if (!root) return;
+  const D = s.defaults, V = s.settings;
+  const $ = function (id) { return document.getElementById(id); };
+  function field(key, label, opts) {
+    opts = opts || {};
+    const ph = esc(D[key] || '');
+    const input = opts.area
+      ? '<textarea id="bd-' + key + '" rows="' + (opts.rows || 4) + '" maxlength="' + opts.max + '" placeholder="' + ph + '">' + esc(V[key]) + '</textarea>'
+      : '<input id="bd-' + key + '" maxlength="' + opts.max + '" value="' + esc(V[key]) + '" placeholder="' + ph + '">';
+    return '<label>' + esc(label) + input + (opts.hint ? '<span class="hint">' + opts.hint + '</span>' : '') + '</label>';
+  }
+  const chips = '<div class="bd-chips"><span class="muted small">Insert:</span>' + s.placeholders.map(function (p) {
+    return '<button type="button" class="chip" data-ph="' + esc(p) + '">{' + esc(p) + '}</button>'; }).join('') + '</div>';
+  const logoBox = function () {
+    return '<div class="bd-logo">' + (s.logo ? '<img src="/api/branding/logo?v=' + encodeURIComponent(s.v) + '" alt="Logo">'
+      : '<span class="muted">No logo</span>') + '</div>';
+  };
+  root.innerHTML =
+    '<div class="grid two">' +
+    card('blue', 'tag', 'Organisation', '<div class="card-body form-grid">' +
+      field('name', 'Name', { max: 80, hint: 'Shown with the logo in the top bar, on the sign-in page and on the block and warning pages.' }) +
+      field('contact', 'How to reach IT', { max: 160, hint: 'Used on the block page when there is no request form, and as {contact}. For example: the IT office, room 12, extension 214.' }) +
+      '<label>Logo<div class="bd-logo-row" id="bd-logo-wrap">' + logoBox() + '<div class="btn-col">' +
+        '<label class="btn ghost file-btn">' + icon('upload') + 'Choose a picture<input type="file" id="bd-file" accept="image/png,image/jpeg,image/gif,image/webp"></label>' +
+        '<button type="button" class="btn ghost" id="bd-logo-del"' + (s.logo ? '' : ' hidden') + '>' + icon('x') + 'Remove</button></div></div>' +
+        '<span class="hint">PNG, JPEG, GIF or WebP, up to 256 KB. A wide logo about 400 pixels across with a transparent background looks best in both Dark and Light.</span></label>' +
+      '<label>Block and warning pages<select id="bd-theme">' + [['', 'The box\'s default (Dark)'], ['dark', 'Dark'], ['light', 'Light'], ['auto', 'Follow the device (Auto)']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (V.theme === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>' +
+      '<p class="form-error" id="bd-logo-err" hidden></p></div>') +
+    card('teal', 'send', 'Emails', '<div class="card-body form-grid">' +
+      '<p>Alerts, the summary report and test messages.</p>' +
+      field('email_from_name', 'Sender name', { max: 80, hint: 'Shown as who the email is from, for example "Northfield IT". The address stays the one under Alerts.' }) +
+      field('email_tag', 'Subject tag', { max: 40, hint: 'Subjects start with [tag box-name], for example [' + esc(V.email_tag || D.email_tag) + ' ' + esc(s.box) + '].' }) +
+      field('email_footer', 'Footer', { area: true, rows: 3, max: 600, hint: 'Under every email. {box}, {organisation} and {contact} are filled in.' }) +
+      '<div class="btn-row"><button type="button" class="btn ghost" id="bd-email-prev">' + icon('search') + 'Preview</button></div>' +
+      '<pre class="sm-preview" id="bd-email-text" hidden></pre></div>') +
+    '</div><div class="grid one">' +
+    card('red', 'shieldx', 'Block and warning pages', '<div class="card-body bd-pages"><div class="form-grid">' +
+      '<p>What people see when a site is blocked, or in Warn mode. Leave a box empty for the standard text. ' +
+      'Plain text: a blank line starts a new paragraph.</p>' +
+      '<h3 class="bd-h">Block page</h3>' + field('block_title', 'Title', { max: 120 }) +
+      field('block_text', 'Message', { area: true, max: 1500, hint: 'Shown under the details (category, policy, device, time), before the access request form.' }) +
+      '<h3 class="bd-h">Warning page (Warn mode)</h3>' + field('warn_title', 'Title', { max: 120 }) +
+      field('warn_text', 'Message', { area: true, max: 1500, hint: 'Shown before the Continue button.' }) + chips +
+      '</div><div class="bd-preview"><div class="seg text" id="bd-kind"><button type="button" data-k="block" class="on">Block page</button>' +
+      '<button type="button" data-k="warn">Warning page</button></div>' +
+      '<iframe id="bd-frame" title="Preview" sandbox referrerpolicy="no-referrer"></iframe>' +
+      '<p class="hint">Preview with your changes, before saving (sample site and device).</p></div></div>') +
+    '</div><div class="btn-row bd-save"><button type="button" class="btn" id="bd-save">' + icon('check') + 'Save</button>' +
+    '<p class="form-error" id="bd-err" hidden></p><p class="form-ok" id="bd-ok" hidden></p></div>';
+
+  const KEYS = Object.keys(V);
+  function draft() {
+    const d = {};
+    KEYS.forEach(function (k) { const el = $('bd-' + k); if (el) d[k] = el.value; });
+    return d;
+  }
+  let kind = 'block', last = null, timer2 = null;
+  function b64(o) {
+    const bytes = new TextEncoder().encode(JSON.stringify(o));
+    let bin = ''; bytes.forEach(function (x) { bin += String.fromCharCode(x); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function preview() {
+    const d = draft();
+    const th = d.theme === 'light' || d.theme === 'dark' ? d.theme
+      : d.theme === 'auto' ? (document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark') : 'dark';
+    const url = '/api/branding/preview?kind=' + kind + '&theme=' + th + '&v=' + encodeURIComponent(s.v) + '&d=' + b64(d);
+    if (url !== last) { last = url; $('bd-frame').src = url; }
+  }
+  preview();
+  root.addEventListener('input', function () { clearTimeout(timer2); timer2 = setTimeout(preview, 300); });
+  $('bd-theme').addEventListener('change', preview);
+  $('bd-kind').addEventListener('click', function (ev) {
+    const b = ev.target.closest('button'); if (!b) return;
+    kind = b.dataset.k;
+    this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    preview();
+  });
+  // placeholders go into the message box last used (block or warning)
+  let lastText = $('bd-block_text');
+  ['block_title', 'block_text', 'warn_title', 'warn_text'].forEach(function (k) {
+    $('bd-' + k).addEventListener('focus', function () { lastText = this; });
+  });
+  root.querySelector('.bd-chips').addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+  root.querySelector('.bd-chips').addEventListener('click', function (ev) {
+    const b = ev.target.closest('[data-ph]'); if (!b) return;
+    const el = lastText, t = '{' + b.dataset.ph + '}';
+    const a = el.selectionStart ?? el.value.length, z = el.selectionEnd ?? el.value.length;
+    if (!el.value && el.placeholder) el.value = el.placeholder;  // start from the standard text
+    el.setRangeText(t, Math.min(a, el.value.length), Math.min(z, el.value.length), 'end');
+    el.focus(); preview();
+  });
+  function msg(ok, err) { $('bd-ok').textContent = ok || ''; $('bd-ok').hidden = !ok; $('bd-err').textContent = err || ''; $('bd-err').hidden = !err; }
+  $('bd-save').addEventListener('click', async function () {
+    try {
+      s = await api('/api/branding', { method: 'PUT', body: draft() });
+      msg('Saved. Block and warning pages use it right away.');
+      loadBrand();
+    } catch (e) { msg('', e.message); }
+  });
+  $('bd-email-prev').addEventListener('click', async function () {
+    // (shows the saved settings: save first)
+    try {
+      const p = await api('/api/branding/email-preview');
+      $('bd-email-text').textContent = 'From: ' + p.from + '\nSubject: ' + p.subject + '\n\n' + p.text;
+      $('bd-email-text').hidden = false;
+    } catch (e) { msg('', e.message); }
+  });
+  async function logoDone(r) { s.logo = r.logo; s.v = r.v; $('bd-logo-wrap').firstChild.outerHTML = logoBox(); $('bd-logo-del').hidden = !s.logo; last = null; preview(); loadBrand(); }
+  $('bd-file').addEventListener('change', function () {
+    const f = this.files[0], err = $('bd-logo-err');
+    err.hidden = true;
+    if (!f) return;
+    if (f.size > 256 * 1024) { err.textContent = 'The logo can be at most 256 KB. Make it smaller (about 400 pixels wide is plenty).'; err.hidden = false; return; }
+    const rd = new FileReader();
+    rd.onload = async function () {
+      try { await logoDone(await api('/api/branding/logo', { method: 'PUT', body: { data: String(rd.result).split(',')[1] || '' } })); }
+      catch (e) { err.textContent = e.message; err.hidden = false; }
+    };
+    rd.readAsDataURL(f);
+    this.value = '';
+  });
+  $('bd-logo-del').addEventListener('click', async function () {
+    try { await logoDone(await api('/api/branding/logo', { method: 'DELETE' })); }
+    catch (e) { $('bd-logo-err').textContent = e.message; $('bd-logo-err').hidden = false; }
   });
 }
 
@@ -2147,7 +2348,7 @@ async function adminLogPage(main) {
   const LABELS = { 'sign-in': 'Sign-in', 'two-step sign-in': 'Two-step sign-in', policy: 'Policy', backup: 'Backup',
     request: 'Access request', alerts: 'Alerts', mode: 'Policy mode', 'device-name': 'Device name', assistant: 'Assistant',
     certificate: 'Certificate', ids: 'Intrusion detection', report: 'Diagnostic report', 'summary report': 'Summary report',
-    siem: 'Syslog / SIEM', setup: 'Getting started' };
+    siem: 'Syslog / SIEM', setup: 'Getting started', branding: 'Branding' };
   function change(c) {  // one policy change
     if (c.change) return 'Group ' + c.group + ' ' + c.change;
     const a = c.from, b = c.to;
