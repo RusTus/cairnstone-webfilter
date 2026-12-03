@@ -12,9 +12,11 @@ for c in malware phishing cryptojacking gambling games dating social_networks wa
 done
 sed -e 's/@BLOCK_IPV4@/192.0.2.1/' -e "s#/var/lib/wsa/lists#$tmp/lists#" dnsfilter/filter.default.toml > "$tmp/filter.toml"
 cp systemd/etc/lists.conf "$tmp/lists.conf"
+openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 2 -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF="$tmp/lists.conf" \
   WSA_LISTS_START="touch $tmp/lists-started" WSA_LISTS_RUNNING=false \
-  WSA_IDENTIFY_CONF="$tmp/identify.conf" WSA_IDENTIFY_AGAIN="$tmp/identify-again"
+  WSA_IDENTIFY_CONF="$tmp/identify.conf" WSA_IDENTIFY_AGAIN="$tmp/identify-again" \
+  WSA_WEB_CERT="$tmp/cert.pem"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -52,6 +54,8 @@ echo "--- category lists"
 python3 webui/tests/test_lists.py "$u" "$tmp" || fail=1
 echo "--- wall screen"
 python3 webui/tests/test_wall.py "$u" || fail=1
+echo "--- users"
+python3 webui/tests/test_users.py "$u" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

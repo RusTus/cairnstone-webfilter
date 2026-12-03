@@ -98,7 +98,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -240,8 +240,9 @@ async function devicesPage(main) {
       const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
         : d.auto_name ? '<a href="' + href + '">' + esc(d.auto_name) + '</a> <span class="muted small">detected</span>' + helpTip('detected')
         : '<a class="unnamed" href="' + href + '">Unnamed</a>';
+      const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
+      return '<tr><td>' + name + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -403,7 +404,7 @@ async function devicePage(main) {
       (!d.name && d.auto_name ? '<span class="badge b-plain" title="Name the device gave itself">Detected</span>' + helpTip('detected') : '') +
       '<button class="icon-btn" id="rename" title="Name this device">' + icon('pencil') + '</button>' +
       '<span class="muted">' + (d.name || d.auto_name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
-      'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
+      (d.user ? 'Signed in: ' + esc(d.user) + ' · ' : '') + 'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
       '<div class="grid stats">' +
       statCard('blue', 'globe', num(d.lookups), 'Lookups', 'lookups') +
       statCard('teal', 'list', num(d.sites), 'Sites') +
@@ -761,8 +762,8 @@ async function wallPage(main) {
     const rows = w.alerts.map(function (a) {
       const lv = LEVEL_BADGE[a.level];
       const t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
-      const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' :
-        esc(a.mac || '');
+      const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
+        (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
         (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
@@ -835,3 +836,84 @@ async function wallPage(main) {
 }
 
 start();
+
+// ---- users (from the domain controllers' logon events; see wsaweb/users.py) ----
+async function usersPage(main) {
+  let showOld = false;
+  async function draw() {
+    let d, setup;
+    try { d = await api('/api/users'); setup = await api('/api/users/setup'); } catch (e) { return; }
+    const list = d.users.filter(function (u) { return showOld || u.current; });
+    const rows = list.map(function (u) {
+      const dev = '<a href="#/device?ip=' + encodeURIComponent(u.ip) + '">' + esc(u.device || u.ip) + '</a>' +
+        (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
+      return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
+        (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
+        '</td><td>' + dev + '</td><td>' + esc(ago(u.t)) + '</td><td>' + esc(u.dc || '') + '</td></tr>';
+    }).join('');
+    const nOld = d.users.length - d.users.filter(function (u) { return u.current; }).length;
+    const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Device</th>' +
+      '<th>Signed in</th><th>Reported by</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
+        : 'No domain controller is connected yet. Set one up on the right.') + '</p>';
+    const dcs = d.dcs.length ? '<ul class="dc-list">' + d.dcs.map(function (c) {
+      return '<li><span class="badge ' + (c.ok ? 'b-ok' : 'b-bad') + '">' + (c.ok ? 'Connected' : 'Not reporting') + '</span>' +
+        '<span class="dc-info"><b>' + esc(c.name) + '</b> <span class="muted small">' + esc(c.address || '') +
+        ' · last report ' + esc(ago(c.last).toLowerCase()) + ' · ' + esc(num(c.events)) + (c.events === 1 ? ' sign-in' : ' sign-ins') +
+        '</span></span>' +
+        '<button type="button" class="icon-btn small" data-forget="' + esc(c.name) + '" title="Forget this domain controller">' +
+        icon('x') + '</button></li>';
+    }).join('') + '</ul>' : '<p class="muted">None yet.</p>';
+    const steps = '<ol class="steps"><li>Download the script (it holds this box\'s address, a token and the fingerprint of ' +
+      'this box\'s certificate).</li><li>Copy it to each domain controller.</li><li>In an administrator PowerShell there, run:' +
+      '<div class="mono code">powershell -ExecutionPolicy Bypass -File .\\webfilter-logons.ps1 -Install</div></li>' +
+      '<li>It shows up here within a minute. <span class="mono">-Test</span> checks the connection, ' +
+      '<span class="mono">-Uninstall</span> removes it.</li></ol>';
+    main.innerHTML = '<div class="page-head"><h1>Users' + helpTip('users') + '</h1><div class="head-actions">' +
+      (nOld ? '<label class="id-switch"><span>Show earlier sign-ins (' + esc(num(nOld)) + ')</span><input type="checkbox" class="switch" id="u-old"' +
+        (showOld ? ' checked' : '') + '></label>' : '') + '</div></div>' +
+      '<div class="grid users-grid">' +
+      card('green', 'users', 'Signed in', '<div class="card-body flush">' + table + '</div>',
+        '<span class="muted small">' + esc(num(d.users.filter(function (u) { return u.current; }).length)) + ' now</span>') +
+      '<div class="stack">' +
+      card('blue', 'server', 'Domain controllers', '<div class="card-body">' + dcs + steps +
+        '<div class="btn-row"><a class="btn" href="/api/users/script" download>' + icon('download') + 'Download the script</a>' +
+        '<button type="button" class="btn ghost" id="u-token">' + icon('refresh') + 'New token</button></div>' +
+        (setup.pin ? '' : '<p class="form-error">Cannot read this box\'s certificate, so the script cannot be made.</p>') +
+        '<p class="hint">Reports go to <span class="mono">' + esc(setup.box) + '</span>. Use an address the domain ' +
+        'controllers can reach.</p></div>', null, 'users_dc') +
+      card('amber', 'eyeoff', 'Ignore these accounts', '<div class="card-body"><p class="muted">One per line. Service and ' +
+        'admin accounts that sign in everywhere, so they do not hide the real user.</p><textarea id="u-ignore" rows="5" ' +
+        'class="mono" spellcheck="false">' + esc(d.ignore.join('\n')) + '</textarea><div class="btn-row">' +
+        '<button type="button" class="btn" id="u-save">' + icon('check') + 'Save</button><span class="save-msg" id="u-msg">' +
+        '</span></div></div>') + '</div></div>' +
+      '<p class="hint">Each domain controller sends who signed in at which address (logon and Kerberos events). Nothing ' +
+      'is installed on the PCs and no password is kept on this box. A sign-in is shown as current for ' + esc(d.ttl / 3600) +
+      ' hours, or until someone else signs in at that address.</p>';
+    const old = document.getElementById('u-old');
+    if (old) old.addEventListener('change', function () { showOld = old.checked; draw(); });
+    document.getElementById('u-token').addEventListener('click', async function () {
+      if (!confirm('Make a new token? Scripts already installed stop reporting until you download the script again and ' +
+        'install it on each domain controller.')) return;
+      try { await api('/api/users/token', { method: 'POST' }); } catch (e) { alert(e.message); }
+      draw();
+    });
+    document.getElementById('u-save').addEventListener('click', async function () {
+      const m = document.getElementById('u-msg');
+      try {
+        await api('/api/users/ignore', { method: 'PUT', body: { ignore: document.getElementById('u-ignore').value.split('\n') } });
+        m.textContent = 'Saved.'; m.className = 'save-msg ok';
+      } catch (e) { m.textContent = e.message; m.className = 'save-msg bad'; }
+    });
+    main.querySelectorAll('[data-forget]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('Forget ' + b.dataset.forget + '? If its script is still installed, it shows up again at its next report.')) return;
+        try { await api('/api/users/dcs/' + encodeURIComponent(b.dataset.forget), { method: 'DELETE' }); } catch (e) { alert(e.message); }
+        draw();
+      });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Users</h1></div><p class="muted">Loading…</p>';
+  await draw();
+  timer = setInterval(function () { if (!main.contains(document.activeElement) || document.activeElement === document.body) draw(); }, 30000);
+}

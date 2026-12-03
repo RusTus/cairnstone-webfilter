@@ -128,6 +128,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["hosts"] = [h for h, _ in a["hosts"].most_common(3)]
         if a.get("device"):
             a["name"] = ident.admin_name(a["device"]) or ident.auto_name(a["device"])
+            who = getattr(ident, "user", None)
+            a["user"] = who(a["device"]) if who else None
         out.append(a)
     out.extend(box_alerts(box or {}, now))
     out.sort(key=lambda a: (LEVELS[a["level"]], -a["last"]))

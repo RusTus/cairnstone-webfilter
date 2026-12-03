@@ -27,6 +27,7 @@ install -m 644 "$SRC/systemd/wsa-blockpage.service" /etc/systemd/system/wsa-bloc
 rm -rf /usr/local/lib/wsa/web
 install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static
 install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
+install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
 install -m 644 "$SRC/sense/wsasense.py" /usr/local/lib/wsa/wsasense.py

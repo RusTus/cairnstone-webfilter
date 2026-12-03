@@ -15,7 +15,9 @@ function hashParam(name) {
 
 function devName(a, names) {
   const n = a.name || (names && names[a.device]);
-  if (n && a.device) return '<b>' + esc(n) + '</b> <span class="addr">' + esc(a.device) + '</span>';
+  const u = a.user ? ' <span class="addr">· ' + esc(a.user) + '</span>' : '';
+  if (n && a.device) return '<b>' + esc(n) + '</b> <span class="addr">' + esc(a.device) + '</span>' + u;
+  if (a.device && a.user) return '<b>' + esc(a.device) + '</b>' + u;
   if (a.device) return '<b>' + esc(a.device) + '</b>';
   return '<b>' + esc(a.mac || 'Unknown device') + '</b>';
 }

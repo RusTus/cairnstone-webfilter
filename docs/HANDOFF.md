@@ -69,3 +69,12 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
    Indexed long-term activity store; users from domain controller logon events.
 3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.
+
+## Users from domain controllers
+
+The Users page (webui/wsaweb/users.py) shows who is signed in at each address. A PowerShell script
+(webui/wsaweb/logon_reporter.ps1, downloaded from the page with the box address, a token and the box's
+certificate SHA-256 filled in) runs on each DC as a SYSTEM scheduled task, reads Security events 4624/4768 every
+10 s and POSTs them to /api/logons (Bearer token; the certificate is pinned, never unchecked). Newest logon at an
+address wins; it counts as current for 12 hours. State: STATE_DIR/users.json. The user shows in Devices, on the
+device page and in wall alerts.

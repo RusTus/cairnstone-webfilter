@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Users from domain controller logon reports, against a running dev server (see tests/test_webui.sh).
+Usage: test_users.py URL"""
+import http.cookiejar
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+
+base = sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                     urllib.request.ProxyHandler({}))
+plain = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a domain controller: no session
+fails = 0
+
+
+def call(method, path, body=None, headers=None, op=None, raw=False):
+    h = {"X-WSA": "1", "Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(base + path, method=method, headers=h,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with (op or opener).open(req) as r:
+            return r.status, (r.read() if raw else json.load(r))
+    except urllib.error.HTTPError as e:
+        return e.code, (e.read() if raw else json.load(e))
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+def report(token, events, dc="DC01"):
+    return call("POST", "/api/logons", {"dc": dc, "events": events}, {"Authorization": f"Bearer {token}"}, op=plain)
+
+
+check("setup needs sign-in", call("GET", "/api/users/setup", op=plain)[0] == 401)
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, setup = call("GET", "/api/users/setup")
+check("setup", st == 200 and len(setup["token"]) >= 20 and len(setup["pin"]) == 64 and setup["box"].startswith("http"), setup)
+token = setup["token"]
+
+_, devs = call("GET", "/api/devices?hours=168")
+ip = devs[0]["ip"]
+now = int(time.time())
+check("wrong token refused", report("x" * 43, [{"t": now, "user": "jdoe", "domain": "corp", "ip": ip}])[0] == 401)
+check("no token refused", call("POST", "/api/logons", {"dc": "DC01", "events": []}, op=plain)[0] == 401)
+st, r = report(token, [
+    {"t": now - 60, "user": "jdoe", "domain": "corp", "ip": "::ffff:" + ip, "how": "kerberos"},
+    {"t": now - 30, "user": "ACCT-PC-07$", "domain": "CORP", "ip": ip, "how": "kerberos"},   # computer account
+    {"t": now - 30, "user": "ANONYMOUS LOGON", "domain": "", "ip": ip},
+    {"t": now - 30, "user": "someone", "domain": "CORP", "ip": "127.0.0.1"},
+    {"t": now - 30, "user": "someone", "domain": "CORP", "ip": "not-an-ip"},
+])
+check("report: only the real user is used", st == 200 and r["used"] == 1, r)
+check("an older logon does not replace a newer one",
+      report(token, [{"t": now - 3600, "user": "older", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+report(token, [{"t": now - 20 * 3600, "user": "stale", "domain": "CORP", "ip": "192.0.2.77"}])
+
+st, u = call("GET", "/api/users")
+row = next((x for x in u["users"] if x["ip"] == ip), {})
+check("users list", st == 200 and row.get("user") == "jdoe" and row.get("domain") == "CORP" and row.get("current")
+      and row.get("dc") == "DC01", row)
+old = next((x for x in u["users"] if x["ip"] == "192.0.2.77"), {})
+check("a sign-in older than 12 hours is not current", old and not old["current"], old)
+check("domain controller listed", [d["name"] for d in u["dcs"]] == ["DC01"] and u["dcs"][0]["ok"], u["dcs"])
+
+_, devs = call("GET", "/api/devices?hours=168")
+check("devices list shows the user", next(d for d in devs if d["ip"] == ip).get("user") == "CORP\\jdoe")
+_, dev = call("GET", "/api/devices/" + ip)
+check("device page shows the user", dev.get("user") == "CORP\\jdoe" and dev["user_logon"]["dc"] == "DC01", dev.get("user"))
+_, old_dev = call("GET", "/api/devices/192.0.2.77")
+check("no user once it is old", old_dev.get("user") is None)
+
+report(token, [{"t": now, "user": "asmith", "domain": "CORP", "ip": ip}])
+_, u = call("GET", "/api/users")
+row = next(x for x in u["users"] if x["ip"] == ip)
+check("someone else signs in: newest wins, the one before is kept", row["user"] == "asmith"
+      and row["before"]["user"] == "jdoe", row)
+
+st, r = call("PUT", "/api/users/ignore", {"ignore": ["svc-backup", " asmith ", ""]})
+check("ignore list", st == 200 and r["ignore"] == ["asmith", "svc-backup"], r)
+_, u = call("GET", "/api/users")
+check("ignoring drops their sign-ins", not any(x["user"] == "asmith" for x in u["users"]))
+check("ignored accounts are not taken", report(token, [{"t": now + 1, "user": "SVC-Backup", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+
+st, body = call("GET", "/api/users/script", raw=True)
+text = body.decode("ascii")
+check("script download", st == 200 and "@TOKEN@" not in text and "@PIN@" not in text and "@BOX@" not in text
+      and f"$Token = '{token}'" in text and f"$Pin   = '{setup['pin']}'" in text and "\r\n" in text
+      and "\n" not in text.replace("\r\n", ""), text[:200])
+check("script pins the certificate, never accepts any", "[WebFilterPin]::Check" in text
+      and "{ $true }" not in text and "{$true}" not in text)
+st, _ = call("GET", "/api/users/script", headers={"Host": "evil.example'; Remove-Item"}, raw=True)
+check("strange Host header refused for the script", st == 400, st)
+
+call("POST", "/api/users/token")
+check("new token: the old one stops working", report(token, [])[0] == 401)
+_, setup2 = call("GET", "/api/users/setup")
+check("new token works", report(setup2["token"], [])[0] == 200)
+check("forget a domain controller", call("DELETE", "/api/users/dcs/DC01")[0] == 200
+      and call("DELETE", "/api/users/dcs/DC01")[0] == 404)
+
+sys.exit(1 if fails else 0)

@@ -74,6 +74,29 @@ const HELP = {
       'checks msftconnecttest.com and Apple devices check captive.apple.com).',
     ],
   },
+  users: {
+    title: 'Users',
+    short: 'Who is signed in at each device, from your domain controllers',
+    body: [
+      'A small script on each domain controller reads its own Security log (logon event 4624 and Kerberos event 4768) ' +
+      'and tells this box which user signed in at which address. The name then shows next to the device in Devices, ' +
+      'on the device page and in wall alerts.',
+      'Nothing is installed on the PCs and no domain password is kept on this box. A sign-in counts as current for ' +
+      '12 hours, or until someone else signs in at the same address. Computer accounts (names ending in $) and ' +
+      'system accounts are left out; add service and admin accounts that sign in everywhere to the ignore list.',
+    ],
+  },
+  users_dc: {
+    title: 'Connecting domain controllers',
+    short: 'Install the reporter script once on each domain controller',
+    body: [
+      'The script runs as a scheduled task (as SYSTEM, at startup) and checks the Security log every 10 seconds. It ' +
+      'talks to this box over HTTPS and only trusts this box\'s own certificate, by its fingerprint, which is written ' +
+      'into the script. The token in the script lets it report; making a new token stops old copies.',
+      'Logon events must be audited (they are by default on domain controllers: "Audit Logon" and "Audit Kerberos ' +
+      'Authentication Service"). Install it on every domain controller, since each one only sees the sign-ins it handled.',
+    ],
+  },
   identify: {
     title: 'Identify new devices',
     short: 'Ask each new device once who it is (off unless you turn it on)',

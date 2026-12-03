@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .activity import STORE, Event
+from . import users
 from .auth import STATE_DIR, current_user
 
 NAMES_FILE = os.path.join(STATE_DIR, "devices.json")
@@ -139,6 +140,13 @@ class Ident:
                 if t >= seen.get(ip, -1):
                     seen[ip], self.mac_of[ip] = t, mac
         self.saved = load_saved()
+        self._binds: dict | None = None
+
+    def user(self, ip: str) -> str | None:
+        """Who signed in at this address (from the domain controllers), while it is current."""
+        if self._binds is None:
+            self._binds = users.bindings()
+        return users.user_at(self._binds.get(ip))
 
     def admin_name(self, ip: str) -> str | None:
         mac = self.mac_of.get(ip)
@@ -335,6 +343,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
         d["auto_name"] = ident.auto_name(d["ip"])
+        d["user"] = ident.user(d["ip"])
         rec = ident.record(d["ip"]) or {}
         d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os")})
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
@@ -456,6 +465,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
         "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ident.record(ip),
+        "user": ident.user(ip), "user_logon": users.bindings().get(ip),
         "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
