@@ -168,8 +168,84 @@ def _group_out(g: dict) -> dict:
 @router.get("")
 def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
-    return {"version": version, "groups": [_group_out(g) for g in cfg.get("group", [])],
+    return {"version": version, "enforce": not cfg.get("audit", False),
+            "groups": [_group_out(g) for g in cfg.get("group", [])],
             "categories": _categories(cfg)}
+
+
+_mode_cache: tuple = (None, False)
+
+
+def audit_mode() -> bool:
+    """Audit only (enforcement off): the filter logs what it would block and blocks nothing."""
+    global _mode_cache
+    try:
+        m = os.stat(FILTER).st_mtime_ns
+    except OSError:
+        return False
+    if _mode_cache[0] != m:
+        try:
+            with open(FILTER, "rb") as f:
+                _mode_cache = (m, bool(tomllib.load(f).get("audit", False)))
+        except (OSError, tomllib.TOMLDecodeError):
+            _mode_cache = (m, False)
+    return _mode_cache[1]
+
+
+def _write(cfg: dict):
+    """Check with the filter, keep a .bak, replace, reload. Returns the reload result."""
+    text = dumps(cfg)
+    d = os.path.dirname(os.path.abspath(FILTER))
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".filter-", suffix=".toml", dir=d)
+    except OSError as e:
+        raise HTTPException(500, f"Cannot write the settings in {d}: {e.strerror}.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        try:
+            r = subprocess.run([DNS_BIN, "--config", tmp, "check"], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise HTTPException(500, f"Could not check the settings: {e}")
+        if r.returncode != 0:
+            raise HTTPException(422, "The filter refused these settings: " + (r.stderr or r.stdout).strip()[-400:])
+        shutil.copy2(FILTER, FILTER + ".bak")
+        os.replace(tmp, FILTER)
+        tmp = None
+    finally:
+        if tmp:
+            os.unlink(tmp)
+    return subprocess.run(RELOAD, capture_output=True, text=True, timeout=30)
+
+
+class Enforce(BaseModel):
+    enforce: bool
+
+
+@router.get("/enforce")
+def get_enforce(user: str = Depends(current_user)):
+    return {"enforce": not audit_mode()}
+
+
+@router.put("/enforce")
+def set_enforce(body: Enforce, user: str = Depends(current_user)):
+    """The main switch: enforce the policy, or audit only (log what would be blocked, block nothing)."""
+    with _LOCK:
+        cfg, _ = _read()
+        cfg.pop("audit", None)
+        if not body.enforce:
+            cfg = {"audit": True, **cfg}
+        reload = _write(cfg)
+        try:
+            with open(ADMIN_LOG, "a") as f:
+                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "enforce", "enforce": body.enforce}) + "\n")
+        except OSError:
+            pass
+        _, version = _read()
+    if reload.returncode != 0:
+        raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return {"enforce": body.enforce, "version": version}
 
 
 @router.put("")
@@ -189,29 +265,7 @@ def save_policy(body: Save, user: str = Depends(current_user)):
         old = {g.get("name"): g for g in cfg.get("group", [])}
         cfg["group"] = [{**{k: v for k, v in old.get(g["name"], {}).items() if k not in GROUP_KEYS}, **g}
                         for g in groups]
-        text = dumps(cfg)
-        d = os.path.dirname(os.path.abspath(FILTER))
-        try:
-            fd, tmp = tempfile.mkstemp(prefix=".filter-", suffix=".toml", dir=d)
-        except OSError as e:
-            raise HTTPException(500, f"Cannot write the settings in {d}: {e.strerror}.")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(text)
-            os.chmod(tmp, 0o644)
-            try:
-                r = subprocess.run([DNS_BIN, "--config", tmp, "check"], capture_output=True, text=True, timeout=120)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                raise HTTPException(500, f"Could not check the settings: {e}")
-            if r.returncode != 0:
-                raise HTTPException(422, "The filter refused these settings: " + (r.stderr or r.stdout).strip()[-400:])
-            shutil.copy2(FILTER, FILTER + ".bak")
-            os.replace(tmp, FILTER)
-            tmp = None
-        finally:
-            if tmp:
-                os.unlink(tmp)
-        reload = subprocess.run(RELOAD, capture_output=True, text=True, timeout=30)
+        reload = _write(cfg)
         _audit(user, before, [_group_out(g) for g in cfg["group"]])
         _, new_version = _read()
     if reload.returncode != 0:

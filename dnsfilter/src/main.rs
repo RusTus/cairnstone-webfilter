@@ -120,8 +120,9 @@ fn why(policy: &Policy, ip: IpAddr, name: &str) -> String {
         Verdict::Block { category } => (true, Some(category)),
         _ => (false, None),
     };
-    serde_json::json!({"blocked": blocked, "category": category, "group": g.name, "name": name})
-        .to_string()
+    serde_json::json!({"blocked": blocked, "category": category, "group": g.name, "name": name,
+        "audit": policy.audit})
+    .to_string()
 }
 
 fn spawn_safe_resolver(safe: Arc<RwLock<SafeTargets>>) {
@@ -358,6 +359,7 @@ fn handle(
         let (action, category) = match &out.action {
             Action::Pass => ("pass", None),
             Action::Block { category } => ("block", Some(category.as_str())),
+            Action::Audit { category } => ("audit", Some(category.as_str())),
             Action::SafeSearch => ("safesearch", None),
             Action::EchStripped => ("ech-stripped", None),
             Action::Canary => ("canary", None),

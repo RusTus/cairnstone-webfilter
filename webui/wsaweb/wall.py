@@ -16,8 +16,8 @@ from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from . import status
-from .activity import STORE, Event
+from . import policy, status
+from .activity import BLOCKED, STORE, Event
 from .auth import STATE_DIR, current_user, session_user
 from .devices import Ident, site_of
 
@@ -78,7 +78,7 @@ def _audit(user: str, what: str, **extra) -> None:
 # ---- alerts ----
 def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     """(kind, level) for events an admin should see right away, else None."""
-    if e.action != "block":
+    if e.action not in BLOCKED:
         return None
     level = levels.get(e.category or "", "off")
     if level == "off":
@@ -106,6 +106,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a = groups[aid] = {"id": aid, "kind": k[0], "level": k[1], "device": e.client, "site": site,
                                "hosts": Counter(), "category": e.category, "count": 0, "first": e.t, "last": e.t}
         a["count"] += 1
+        if e.action == "audit":
+            a["audit"] = True  # would have been blocked (enforcement off)
         a["last"] = max(a["last"], e.t)
         a["hosts"][e.site] += 1
     # new devices: first heard by the device detector in the last day
@@ -150,6 +152,8 @@ def box_alerts(box: dict, now: int) -> list[dict]:
     if guard.get("mode") == "bypass":
         out.append({"id": "bypass", "kind": "unfiltered", "level": "critical", "reason": guard.get("reason"),
                     "last": now, "box": True})
+    if box.get("audit"):
+        out.append({"id": "audit", "kind": "audit", "level": "info", "last": now, "box": True})
     lists = box.get("lists") or []
     stale = [x["category"] for x in lists if now - x["updated"] > LIST_STALE]
     if stale:
@@ -175,7 +179,7 @@ def stats(events: list[Event], now: int) -> dict:
         if e.kind == "dns":
             lookups += 1
             hours[h][0] += 1
-        if e.action == "block":
+        if e.action in BLOCKED:
             blocks += 1
             hours[h][1] += 1
             cats[e.category or "other"] += 1
@@ -197,7 +201,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
         d = load()
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
-               "bridge": status.bridge()}
+               "bridge": status.bridge(), "audit": policy.audit_mode()}
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"])
     s = stats(events, now)
     names = {}
@@ -206,7 +210,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     level = min((LEVELS[a["level"]] for a in al), default=9)
     return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v},
             "state": "critical" if level <= 1 else "warning" if level == 2 else "ok",
-            "filtering": (box.get("guard") or {}).get("mode", "unknown"),
+            "filtering": (box.get("guard") or {}).get("mode", "unknown"), "audit": bool(box.get("audit")),
             "services_ok": all(v == "active" for v in (box.get("services") or {}).values())}
 
 

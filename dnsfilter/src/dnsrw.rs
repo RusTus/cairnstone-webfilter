@@ -4,6 +4,7 @@
 //! - SafeSearch: Google / Bing / YouTube / DuckDuckGo answered with their safe-search addresses.
 //! - ECH: strip the Encrypted Client Hello key from HTTPS/SVCB answers, so browsers send a visible site
 //!   name the filter can check.
+//! - Audit only (`audit = true`): nothing is blocked or forced to SafeSearch; would-be blocks are logged.
 //! - Anything else: untouched (the original bytes go through).
 
 use crate::policy::{Policy, Verdict};
@@ -18,6 +19,10 @@ use std::net::IpAddr;
 pub enum Action {
     Pass,
     Block {
+        category: String,
+    },
+    /// Audit only: would have been blocked; the answer goes through unchanged.
+    Audit {
         category: String,
     },
     SafeSearch,
@@ -174,6 +179,12 @@ pub fn process(
         Verdict::AllowListed => None,
         _ => blocked,
     };
+    if policy.audit
+        && let Some(category) = blocked
+    {
+        out.action = Action::Audit { category };
+        return Some(out);
+    }
     if let Some(category) = blocked {
         let mut m = msg.clone();
         reset_sections(&mut m);
@@ -204,6 +215,7 @@ pub fn process(
 
     // 2. SafeSearch
     if group.safe_search
+        && !policy.audit
         && let Some(target) = safe_search_target(&qname)
     {
         let ips = safe.0.get(target).cloned().unwrap_or_default();
@@ -330,6 +342,39 @@ mod tests {
         assert_eq!(o.action, Action::Pass);
         assert!(o.rewritten.is_none());
         assert_eq!(o.answers, vec!["198.51.100.1"]);
+    }
+
+    #[test]
+    fn audit_only_logs_but_passes_untouched() {
+        let mut p = policy();
+        p.audit = true;
+        let r = response(
+            "www.casino.example.",
+            RecordType::A,
+            vec![a("www.casino.example.", "198.51.100.7")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Audit {
+                category: "gambling".into()
+            }
+        );
+        assert!(o.rewritten.is_none());
+        // SafeSearch is not forced either
+        let mut safe = SafeTargets::default();
+        safe.0.insert(
+            "forcesafesearch.google.com".into(),
+            vec!["192.0.2.99".parse().unwrap()],
+        );
+        p.groups[0].safe_search = true;
+        let r = response(
+            "www.google.com.",
+            RecordType::A,
+            vec![a("www.google.com.", "198.51.100.8")],
+        );
+        let o = process(&r, client(), &p, &safe).unwrap();
+        assert_eq!(o.action, Action::Pass);
     }
 
     #[test]

@@ -133,6 +133,10 @@ impl Flows {
         };
         if seg.dst_port == 853 && group.block_doh {
             self.done.insert(key, now);
+            if policy.audit {
+                let ev = event(None, vec![], false, "audit", Some("doh".into()));
+                return (Decision::Accept, Some(ev));
+            }
             let ev = event(None, vec![], false, "block", Some("doh".into()));
             return (Decision::Block { reset: true }, Some(ev));
         }
@@ -176,6 +180,11 @@ impl Flows {
                     Some(name) => policy.decide(group, name),
                     None => Verdict::Allow,
                 };
+                // audit only: log what would be blocked, let it through (and count its data like any other)
+                let (verdict, audit) = match verdict {
+                    Verdict::Block { category } if policy.audit => (Verdict::Allow, Some(category)),
+                    v => (v, None),
+                };
                 match verdict {
                     Verdict::Block { category } => {
                         let ev = event(h.sni, h.alpn, h.ech, "block", Some(category));
@@ -194,7 +203,10 @@ impl Flows {
                                 },
                             );
                         }
-                        let ev = event(h.sni, h.alpn, h.ech, "allow", None);
+                        let ev = match audit {
+                            Some(c) => event(h.sni, h.alpn, h.ech, "audit", Some(c)),
+                            None => event(h.sni, h.alpn, h.ech, "allow", None),
+                        };
                         (Decision::Accept, Some(ev))
                     }
                 }
@@ -312,6 +324,29 @@ mod tests {
             f.tcp(&packet::parse_tcp(&s3).unwrap(), &p, t).0,
             Decision::Accept
         );
+    }
+
+    #[test]
+    fn audit_only_logs_would_block_and_accepts() {
+        let mut p = policy();
+        p.audit = true;
+        let mut f = Flows::default();
+        let s = seg(
+            [10, 0, 0, 5],
+            443,
+            1,
+            &hello_record("www.casino.example", 0),
+        );
+        let (d, ev) = f.tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now());
+        assert_eq!(d, Decision::Accept);
+        let ev = ev.unwrap();
+        assert_eq!(
+            (ev.action, ev.category.as_deref()),
+            ("audit", Some("gambling"))
+        );
+        let s = seg([10, 0, 0, 5], 853, 1, b"x");
+        let (d, ev) = f.tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now());
+        assert_eq!((d, ev.unwrap().action), (Decision::Accept, "audit"));
     }
 
     #[test]

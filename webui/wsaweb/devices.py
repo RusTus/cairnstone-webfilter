@@ -16,7 +16,7 @@ from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .activity import STORE, Event
+from .activity import BLOCKED, STORE, Event
 from . import users
 from .auth import STATE_DIR, current_user
 
@@ -324,7 +324,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         if e.kind == "dns":
             d["lookups"] += 1
             d["sites"].add(site_of(e.site))
-        if e.action == "block":
+        if e.action in BLOCKED:
             d["blocks"] += 1
         if e.kind == "end":
             d["bytes"] += e.bytes_up + e.bytes_down
@@ -422,7 +422,7 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
                 v["connections"] += 1
             else:
                 v["bytes"] += e.bytes_up + e.bytes_down
-            if e.action == "block":
+            if e.action in BLOCKED:
                 v["blocked"] += 1
                 v["category"] = e.category or v["category"]
     visits.sort(key=lambda v: v["start"], reverse=True)
@@ -454,7 +454,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             lookups += 1
             b["lookups"] += 1
             sites.add(site_of(e.site))
-        if e.action == "block":
+        if e.action in BLOCKED:
             blocks += 1
             b["blocks"] += 1
             blocked_site[e.site] += 1

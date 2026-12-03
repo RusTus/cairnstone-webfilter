@@ -21,6 +21,9 @@ FIRST_READ = 64 * 1024 * 1024  # on start, read at most the last 64 MB of each l
 router = APIRouter(prefix="/api/activity")
 
 
+# blocked, or (audit only: enforcement off) would have been blocked
+BLOCKED = ("block", "audit")
+
 @dataclass(slots=True)
 class Event:
     t: int
@@ -138,7 +141,7 @@ def summary(events: list[Event], since: int, top: int = 8) -> dict:
         if e.kind == "dns":
             lookups += 1
             by_device[e.client] += 1
-        if e.action == "block":
+        if e.action in BLOCKED:
             blocks += 1
             blocked_cat[e.category or "other"] += 1
             blocked_site[e.site] += 1

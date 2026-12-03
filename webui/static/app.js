@@ -4,7 +4,7 @@
 
 const ACTIONS = {
   block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
-  safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
+  audit: ['Would block', 'b-warn'], safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
 };
 function actionBadge(a) {
   const x = ACTIONS[a] || [a, 'b-plain'];
@@ -91,8 +91,16 @@ async function enter() {
 let timer = null;
 let leaveCheck = null;  // set by a page with unsaved changes
 function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+// the main switch: show "Audit only" in the top bar on every page while enforcement is off
+async function refreshMode() {
+  let r;
+  try { r = await api('/api/policy/enforce', { noRedirect: true }); } catch (e) { return; }
+  const pill = document.getElementById('mode-pill');
+  if (pill) pill.hidden = r.enforce;
+}
 function route() {
   stopTimer();
+  refreshMode();
   if (leaveCheck && !leaveCheck()) { history.replaceState(null, '', '#/policy'); return; }
   leaveCheck = null;
   window.onbeforeunload = null;
@@ -512,7 +520,10 @@ async function policyPage(main) {
       esc(lines(g.subnets)) + '</textarea></label><p class="hint">A device gets the group with the most specific match. ' +
       '0.0.0.0/0 and ::/0 match every device.</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
       '<div><button type="button" class="btn btn-danger" id="del-group">Remove this group</button></div>' : '') + '</div>';
-    main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions"><span class="save-msg" id="save-msg"></span>' +
+    main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions">' +
+      '<label class="id-switch enforce-switch' + (p.enforce ? '' : ' audit') + '"><span>' + (p.enforce ? 'Enforcing' :
+        'Audit only: nothing is blocked') + helpTip('enforce') + '</span><input type="checkbox" class="switch" id="enforce-on"' +
+      (p.enforce ? ' checked' : '') + '></label><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + tabs +
       '<div class="grid policy">' +
@@ -523,6 +534,21 @@ async function policyPage(main) {
       card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
       card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div>';
     wire();
+    document.getElementById('enforce-on').addEventListener('change', async function (ev) {
+      const cb = ev.target, on = cb.checked;
+      if (!confirm(on ? 'Enforce the policy?\n\nFrom now on, blocked categories, Always block and SafeSearch take ' +
+        'effect for every device.' : 'Switch to audit only?\n\nNothing will be blocked and SafeSearch is not forced. ' +
+        'Everything is still logged, and what would have been blocked shows as "Would block" in Activity, on ' +
+        'devices and on the wall screen.')) { cb.checked = !on; return; }
+      cb.disabled = true;
+      try {
+        const r = await api('/api/policy/enforce', { method: 'PUT', body: { enforce: on } });
+        p.enforce = r.enforce; p.version = r.version;
+      } catch (e) { alert(e.message); cb.checked = !on; }
+      cb.disabled = false;
+      refreshMode();
+      draw();
+    });
   }
   function changed() {
     dirty = true;
@@ -710,6 +736,7 @@ const ALERT_TITLES = {
   new_device: function () { return 'New device on the network'; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
+  audit: function () { return 'Audit only: the policy is not enforced'; },
 };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };
 async function wallPage(main) {
@@ -761,7 +788,8 @@ async function wallPage(main) {
     if (!el) return;
     const rows = w.alerts.map(function (a) {
       const lv = LEVEL_BADGE[a.level];
-      const t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
+      let t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
+      if (a.audit) t = t.replace(/ blocked$/, ' (would be blocked)');
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +

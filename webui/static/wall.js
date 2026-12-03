@@ -24,6 +24,14 @@ function devName(a, names) {
 
 // title, explanation, icon for each kind of alert
 function describe(a) {
+  const d = describe1(a);
+  if (a.audit) {  // enforcement off: it was let through
+    d.title = d.title.replace(/ blocked$/, ' (would be blocked)');
+    d.why = 'Audit only: this was not blocked. ' + d.why;
+  }
+  return d;
+}
+function describe1(a) {
   const cat = catName(a.category);
   switch (a.kind) {
     case 'security': return {
@@ -48,6 +56,8 @@ function describe(a) {
       why: 'Traffic is passing through unfiltered (fail-open).' + (a.reason ? ' Reason: ' + a.reason : '') };
     case 'lists_old': return { icon: 'list', title: 'Category lists are out of date',
       why: 'Last updated ' + ago(a.updated).toLowerCase() + '. Check the box\'s internet connection.' };
+    case 'audit': return { icon: 'eyeoff', title: 'Audit only: nothing is being blocked',
+      why: 'The policy is not enforced. What would be blocked is shown, but let through.' };
     default: return { icon: 'alert', title: cat, why: '' };
   }
 }
@@ -71,7 +81,8 @@ function alertHtml(a, names, now) {
 function banner(f) {
   const n = f.alerts.length;
   const crit = f.alerts.filter(function (a) { return a.level === 'critical'; }).length;
-  const filt = f.filtering === 'inline' ? 'Filtering is on' : f.filtering === 'bypass' ? 'Filtering is OFF' : 'Filtering state unknown';
+  const filt = f.filtering === 'bypass' ? 'Filtering is OFF' : f.audit ? 'Audit only: nothing is blocked'
+    : f.filtering === 'inline' ? 'Filtering is on' : 'Filtering state unknown';
   const sub = [filt, f.services_ok ? 'all services running' : 'a service is down',
     num(f.stats.online) + ' device' + (f.stats.online === 1 ? '' : 's') + ' active now'].join(' · ');
   const title = n === 0 ? 'All clear' : crit ? crit + (crit === 1 ? ' critical alert' : ' critical alerts') +

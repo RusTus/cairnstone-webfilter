@@ -20,6 +20,10 @@ pub struct Config {
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     #[serde(default = "d_ttl")]
     pub block_ttl: u32,
+    /// Audit only: decide and log as usual, but block nothing ("would block" in the log). SafeSearch is
+    /// not forced either. Kept on, because they only keep sites visible: ECH removal, QUIC -> HTTPS, canaries.
+    #[serde(default)]
+    pub audit: bool,
     #[serde(default = "d_queue")]
     pub queue: u16,
     #[serde(default = "d_log")]
@@ -162,6 +166,7 @@ pub struct Policy {
     pub block_ipv4: Option<std::net::Ipv4Addr>,
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     pub block_ttl: u32,
+    pub audit: bool,
 }
 
 /// Why a name was decided the way it was.
@@ -241,6 +246,7 @@ impl Config {
             block_ipv4: self.block_ipv4,
             block_ipv6: self.block_ipv6,
             block_ttl: self.block_ttl,
+            audit: self.audit,
         }
     }
 }

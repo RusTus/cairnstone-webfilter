@@ -152,6 +152,18 @@ const HELP = {
       'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
     ],
   },
+  enforce: {
+    title: 'Enforce or audit only',
+    short: 'The main switch: block for real, or only show what would be blocked',
+    body: [
+      'Enforcing: the policy works as set (blocked categories, Always block, SafeSearch, encrypted DNS).',
+      'Audit only: nothing is blocked and SafeSearch is not forced, but everything is still logged. What the ' +
+      'policy would have blocked shows as "Would block" in Activity and on the devices, and raises the same wall ' +
+      'alerts (marked "would be blocked"). Use it to try the box on a live network first, then switch to Enforcing.',
+      'Still on in audit only, because they only keep sites visible and do not block anything a person sees: ' +
+      'removing the ECH key, asking browsers to use HTTPS instead of QUIC, and the "this network filters DNS" answers.',
+    ],
+  },
   protection: {
     title: 'Protection',
     short: 'Stops the usual tricks for getting around the filter',
