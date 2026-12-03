@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Settings API (Time, Network) against the dev server, with wsa-system in a fake root (see tests/test_webui.sh).
+Usage: test_settings_api.py URL ROOT CMDLOG"""
+import http.cookiejar
+import json
+import sys
+import urllib.error
+import urllib.request
+
+base, root, cmdlog = sys.argv[1:4]
+fails = 0
+
+
+def session(user, pw):
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), urllib.request.ProxyHandler({}))
+    call(op, "POST", "/api/auth/login", {"username": user, "password": pw})
+    return op
+
+
+def call(op, method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with op.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+def cmds():
+    try:
+        with open(cmdlog) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def rd(path):
+    with open(root + path) as f:
+        return f.read()
+
+
+ad, hd = session("admin", "admin"), session("helpdesk", "helpdesk")
+st, t = call(hd, "GET", "/api/settings/time")
+check("time: zone, sync, servers", st == 200 and t["zone"] == "Europe/London" and t["synced"] and t["ntp"] == []
+      and "Europe/London" in t["zones"] and t["server"] == "0.debian.pool.ntp.org", t)
+check("help desk cannot change the time", call(hd, "PUT", "/api/settings/time", {"zone": "UTC", "ntp": []})[0] == 403)
+st, t = call(ad, "PUT", "/api/settings/time", {"zone": "Europe/London", "ntp": ["dc1.example.org", "10.0.0.10"]})
+check("time saved through the helper", st == 200 and t["ntp"] == ["dc1.example.org", "10.0.0.10"]
+      and "timedatectl set-timezone Europe/London" in cmds(), (st, t, cmds()))
+st, e = call(ad, "PUT", "/api/settings/time", {"zone": "Nowhere/City", "ntp": []})
+check("unknown zone: the helper's message", st == 422 and "zone" in e.get("detail", "").lower(), (st, e))
+
+st, n = call(hd, "GET", "/api/settings/network")
+check("network: port, DHCP, address, DNS", st == 200 and n["iface"] == "ens33" and n["managed"] and n["mode"] == "dhcp"
+      and n["address"] == "192.168.137.133/24" and n["dns"] == ["192.168.137.2"] and n["pending"] is None, n)
+body = {"hostname": n["hostname"], "mode": "static", "address": "192.168.137.50/24", "gateway": "10.1.1.1", "dns": []}
+st, e = call(ad, "PUT", "/api/settings/network", body)
+check("bad gateway refused before anything changes", st == 422 and "gateway" in e.get("detail", "")
+      and "inet dhcp" in rd("/etc/network/interfaces"), (st, e))
+check("help desk cannot change the network", call(hd, "PUT", "/api/settings/network", body)[0] == 403)
+st, r = call(ad, "PUT", "/api/settings/network", {**body, "gateway": "192.168.137.2", "dns": ["192.168.137.2"]})
+check("fixed address: applied on trial", st == 200 and r["network"] and r["new_ip"] == "192.168.137.50"
+      and "address 192.168.137.50/24" in rd("/etc/network/interfaces"), (st, r))
+st, n = call(hd, "GET", "/api/settings/network")
+check("trial shown with time left", n["pending"] and 0 < n["pending"]["left"] <= 120 and n["pending"]["now"] == "192.168.137.50", n)
+st, r = call(ad, "POST", "/api/settings/network/keep")
+check("kept", st == 200 and r["pending"] is None and "stop wsa-net-revert.timer" in cmds(), (st, r))
+check("nothing to undo", call(ad, "POST", "/api/settings/network/undo")[0] == 409)
+st, r = call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode": "static", "address": "192.168.137.50/24",
+                                                    "gateway": "192.168.137.2", "dns": ["192.168.137.2"]})
+check("host name only: no network trial", st == 200 and r["changed"] == ["hostname"] and not r["network"]
+      and "hostnamectl set-hostname filter-2" in cmds(), (st, r))
+st, r = call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode": "dhcp", "address": "", "gateway": "", "dns": []})
+check("back to DHCP on trial, then undone", st == 200 and r["network"] and call(ad, "POST", "/api/settings/network/undo")[0] == 200
+      and "address 192.168.137.50/24" in rd("/etc/network/interfaces"), (st, r))
+_, log = call(ad, "GET", "/api/adminlog?action=settings")
+check("changes in the admin log", {x.get("what") for x in log.get("rows", [])} >= {"time", "network", "network kept", "network undone"}, log)
+print("all ok" if not fails else f"{fails} FAILED")
+sys.exit(1 if fails else 0)

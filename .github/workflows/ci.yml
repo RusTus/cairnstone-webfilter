@@ -23,6 +23,8 @@ jobs:
         run: python3 -m py_compile tools/wsa-backup && python3 tests/test_backup.py
       - name: Diagnostic report and hardware classification
         run: python3 -m py_compile tools/wsa-report && python3 tests/test_report.py
+      - name: Settings helper (time, network) in a fake root
+        run: python3 -m py_compile tools/wsa-system && python3 tests/test_system.py
   webui:
     runs-on: ubuntu-24.04
     container: debian:trixie

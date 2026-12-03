@@ -1,0 +1,343 @@
+#!/usr/bin/python3 -I
+"""wsa-system - the box's own settings that need root: time zone, time servers (NTP), the management port's
+address (DHCP or fixed), DNS servers, host name. The web interface (Settings page) runs it through systemd-run;
+it also works by hand.
+
+  wsa-system time --zone Europe/London [--ntp "10.0.0.1 pool.ntp.org" | --ntp-default]
+  wsa-system hostname NAME
+  wsa-system net-apply --mode dhcp|static [--address 192.168.1.5/24 --gateway 192.168.1.1] [--dns "1.1.1.1 9.9.9.9"]
+  wsa-system net-apply ... --check    only check them
+  wsa-system net-keep        keep the new network settings
+  wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
+
+A network change undoes itself after UNDO_SECS unless it is kept (net-keep), so a wrong address cannot lock anyone
+out. The management port is configured by Debian's ifupdown (/etc/network/interfaces); a port managed by
+something else is left alone. The filter's block address (the management address) follows the change.
+
+Tests: WSA_ROOT puts every file under a folder; WSA_SYSTEM_FAKE=FILE writes the commands to FILE instead of
+running them (and WSA_SYSTEM_IP=JSON stands in for `ip -j addr`/`ip -j route`).
+"""
+import argparse
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.environ.get("WSA_ROOT", "")
+FAKE = os.environ.get("WSA_SYSTEM_FAKE", "")
+UNDO_SECS = int(os.environ.get("WSA_NET_UNDO_SECS", "120"))
+SELF = os.environ.get("WSA_SYSTEM_SELF", "/usr/local/sbin/wsa-system")
+PENDING = "/etc/wsa/network-pending.json"
+UNDO = "/etc/wsa/network-undo"
+TIMESYNCD_CONF = "/etc/systemd/timesyncd.conf.d/wsa.conf"
+HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+ZONE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")
+KEYWORDS = re.compile(r"^(auto|allow-\S+|iface|mapping|source|source-directory|rename)\b")
+
+
+class Refused(Exception):
+    pass
+
+
+def p(path: str) -> str:
+    return ROOT + path
+
+
+def run(cmd: list[str], check: bool = True) -> str:
+    if FAKE:
+        with open(FAKE, "a") as f:
+            f.write(" ".join(cmd) + "\n")
+        return ""
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if check and r.returncode:
+        raise Refused(f"{cmd[0]}: {(r.stderr or r.stdout).strip()[:300]}")
+    return r.stdout
+
+
+def write(path: str, text: str, mode: int = 0o644) -> None:
+    path = p(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".wsa-new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def read(path: str) -> str | None:
+    try:
+        with open(p(path)) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+# ---- time ----
+def set_time(zone: str | None, ntp: list[str] | None) -> None:
+    if zone is not None:
+        if not ZONE.match(zone) or ".." in zone or not os.path.isfile(p("/usr/share/zoneinfo/" + zone)):
+            raise Refused(f"unknown time zone: {zone}")
+    if ntp is not None:
+        if len(ntp) > 8:
+            raise Refused("at most 8 time servers")
+        for s in ntp:
+            if not HOST.match(s):
+                try:
+                    ipaddress.ip_address(s)
+                except ValueError:
+                    raise Refused(f"not a server name or address: {s}")
+        if not os.path.exists(p("/usr/lib/systemd/system/systemd-timesyncd.service")) and \
+                not os.path.exists(p("/lib/systemd/system/systemd-timesyncd.service")):
+            raise Refused("systemd-timesyncd is not installed (apt-get install systemd-timesyncd)")
+    if zone is not None:
+        run(["timedatectl", "set-timezone", zone])
+    if ntp is not None:
+        if ntp:
+            write(TIMESYNCD_CONF, "# managed by the web interface (Settings, Time)\n[Time]\nNTP=" + " ".join(ntp) + "\n")
+        else:
+            try:
+                os.unlink(p(TIMESYNCD_CONF))
+            except FileNotFoundError:
+                pass
+        run(["timedatectl", "set-ntp", "true"], check=False)
+        run(["systemctl", "restart", "systemd-timesyncd.service"])
+
+
+# ---- host name ----
+def set_hostname(name: str) -> None:
+    if not LABEL.match(name):
+        raise Refused("a host name is letters, digits and hyphens (up to 63), not starting or ending with a hyphen")
+    old = (read("/etc/hostname") or "").strip()
+    run(["hostnamectl", "set-hostname", name])
+    hosts = read("/etc/hosts")
+    if hosts is not None:
+        lines, done = [], False
+        for line in hosts.splitlines():
+            parts = line.split()
+            if parts and parts[0] == "127.0.1.1":
+                line, done = f"127.0.1.1\t{name}", True
+            elif old and old in parts[1:] and not parts[0].startswith("#"):
+                line = parts[0] + "\t" + " ".join(name if x == old else x for x in parts[1:])
+            lines.append(line)
+        if not done:
+            lines.insert(1 if lines else 0, f"127.0.1.1\t{name}")
+        write("/etc/hosts", "\n".join(lines) + "\n")
+
+
+# ---- network ----
+def ip_json(*args: str) -> list:
+    fake = os.environ.get("WSA_SYSTEM_IP")
+    if fake:
+        return json.loads(fake).get(" ".join(args), [])
+    try:
+        return json.loads(subprocess.run(["ip", "-j", *args], capture_output=True, text=True, timeout=10).stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def mgmt_iface() -> str:
+    for r in ip_json("-4", "route", "show", "default"):
+        if r.get("dev"):
+            return r["dev"]
+    raise Refused("no default route: which port is the management port?")
+
+
+def current(iface: str) -> dict:
+    addr = next((f"{a['local']}/{a['prefixlen']}" for i in ip_json("-4", "addr", "show", "dev", iface)
+                 for a in i.get("addr_info", []) if a.get("family") == "inet"), None)
+    gw = next((r.get("gateway") for r in ip_json("-4", "route", "show", "default") if r.get("dev") == iface), None)
+    return {"address": addr, "gateway": gw}
+
+
+def find_stanza(iface: str) -> tuple[str, str, int, int]:
+    """(file, its text, first line, end line) of `iface IFACE inet ...` in ifupdown's config."""
+    files = ["/etc/network/interfaces"]
+    d = p("/etc/network/interfaces.d")
+    if os.path.isdir(d):
+        files += ["/etc/network/interfaces.d/" + n for n in sorted(os.listdir(d)) if re.match(r"^[A-Za-z0-9_-]+$", n)]
+    for f in files:
+        text = read(f)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if re.match(rf"^\s*iface\s+{re.escape(iface)}\s+inet\s+\S+", line):
+                j = i + 1
+                while j < len(lines) and not KEYWORDS.match(lines[j].strip()):
+                    j += 1
+                while j > i + 1 and (not lines[j - 1].strip() or lines[j - 1].lstrip().startswith("#")):
+                    j -= 1  # blank lines and comments just before the next stanza belong to it
+                return f, text, i, j
+    raise Refused(f"{iface} is not set up in /etc/network/interfaces (managed by something else): change it there")
+
+
+def stanza(iface: str, mode: str, address: str | None, gateway: str | None) -> list[str]:
+    if mode == "dhcp":
+        return [f"iface {iface} inet dhcp"]
+    out = [f"iface {iface} inet static", f"    address {address}"]
+    if gateway:
+        out.append(f"    gateway {gateway}")
+    return out
+
+
+def check_static(address: str | None, gateway: str | None) -> None:
+    try:
+        net = ipaddress.ip_interface(address or "")
+    except ValueError:
+        raise Refused("the address needs its network size, like 192.168.1.5/24")
+    if net.version != 4 or net.network.prefixlen < 8 or net.network.prefixlen > 30:
+        raise Refused("an IPv4 address with a network size from /8 to /30, like 192.168.1.5/24")
+    if net.ip in (net.network.network_address, net.network.broadcast_address):
+        raise Refused("that is the network's own (first or last) address, not one a device can use")
+    if gateway:
+        try:
+            g = ipaddress.ip_address(gateway)
+        except ValueError:
+            raise Refused("the gateway is not an IPv4 address")
+        if g not in net.network or g == net.ip:
+            raise Refused(f"the gateway must be another address in {net.network}")
+
+
+def block_address(new: str | None) -> str | None:
+    """Set the filter's block address (block_ipv4) to `new`; return the old one."""
+    text = read("/etc/wsa/filter.toml")
+    if text is None:
+        return None
+    m = re.search(r'(?m)^[ \t]*block_ipv4[ \t]*=[ \t]*"([^"]*)"', text)
+    old = m.group(1) if m else None
+    if new and m and new != old:
+        write("/etc/wsa/filter.toml", text[:m.start(1)] + new + text[m.end(1):])
+        run(["systemctl", "reload-or-restart", "wsa-dns.service"], check=False)
+    return old
+
+
+def restart_port(iface: str) -> None:
+    run(["ifdown", "--force", iface], check=False)
+    run(["ip", "addr", "flush", "dev", iface], check=False)
+    run(["ifup", iface])
+
+
+def new_address(iface: str, wait: float = 20) -> str | None:
+    end = time.time() + (0 if FAKE else wait)
+    while True:
+        a = current(iface)["address"]
+        if a or time.time() >= end:
+            return a.split("/")[0] if a else None
+        time.sleep(1)
+
+
+def net_apply(mode: str, address: str | None, gateway: str | None, dns: list[str] | None, check: bool = False) -> dict:
+    if read(PENDING):
+        raise Refused("an earlier network change is waiting to be kept or undone")
+    if mode not in ("dhcp", "static"):
+        raise Refused("mode: dhcp or static")
+    if mode == "static":
+        check_static(address, gateway)
+    for s in dns or []:
+        try:
+            ipaddress.ip_address(s)
+        except ValueError:
+            raise Refused(f"DNS server {s}: an IP address")
+    if dns is not None and len(dns) > 3:
+        raise Refused("at most 3 DNS servers")
+    iface = mgmt_iface()
+    f, text, i, j = find_stanza(iface)
+    resolv = p("/etc/resolv.conf")
+    if dns and os.path.islink(resolv):
+        raise Refused("/etc/resolv.conf is managed by another service here; set DNS servers there")
+    before = current(iface)
+    if check:
+        return {"ok": True, "iface": iface}
+    # keep what is needed to go back
+    os.makedirs(p(UNDO), exist_ok=True)
+    shutil.copy2(p(f), p(UNDO + "/interfaces"))
+    if os.path.isfile(resolv) and not os.path.islink(resolv):
+        shutil.copy2(resolv, p(UNDO + "/resolv.conf"))
+    lines = text.splitlines()
+    lines[i:j] = stanza(iface, mode, address, gateway)
+    pend = {"iface": iface, "file": f, "deadline": int(time.time()) + UNDO_SECS, "before": before,
+            "block_ipv4": block_address(None), "new": {"mode": mode, "address": address, "gateway": gateway, "dns": dns}}
+    write(PENDING, json.dumps(pend, indent=1), 0o644)
+    run(["systemctl", "stop", "wsa-net-revert.timer"], check=False)
+    run(["systemd-run", "--quiet", "--collect", "--unit=wsa-net-revert", f"--on-active={UNDO_SECS}", SELF, "net-revert"])
+    write(f, "\n".join(lines) + "\n")
+    if dns and mode == "static":
+        write("/etc/resolv.conf", "# set by the web interface (Settings, Network)\n" +
+              "".join(f"nameserver {s}\n" for s in dns))
+    restart_port(iface)
+    ip = address.split("/")[0] if mode == "static" else new_address(iface)
+    if ip:
+        block_address(ip)
+    pend["now"] = ip
+    write(PENDING, json.dumps(pend, indent=1), 0o644)
+    return pend
+
+
+def net_keep() -> None:
+    if not read(PENDING):
+        raise Refused("no network change is waiting")
+    run(["systemctl", "stop", "wsa-net-revert.timer"], check=False)
+    os.unlink(p(PENDING))
+
+
+def net_revert() -> None:
+    raw = read(PENDING)
+    if not raw:
+        return
+    pend = json.loads(raw)
+    shutil.copy2(p(UNDO + "/interfaces"), p(pend["file"]))
+    if os.path.isfile(p(UNDO + "/resolv.conf")):
+        shutil.copy2(p(UNDO + "/resolv.conf"), p("/etc/resolv.conf"))
+    restart_port(pend["iface"])
+    if pend.get("block_ipv4"):
+        block_address(pend["block_ipv4"])
+    run(["systemctl", "stop", "wsa-net-revert.timer"], check=False)
+    os.unlink(p(PENDING))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="wsa-system")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("time")
+    t.add_argument("--zone")
+    t.add_argument("--ntp")
+    t.add_argument("--ntp-default", action="store_true")
+    h = sub.add_parser("hostname")
+    h.add_argument("name")
+    n = sub.add_parser("net-apply")
+    n.add_argument("--mode", required=True)
+    n.add_argument("--address")
+    n.add_argument("--gateway")
+    n.add_argument("--dns")
+    n.add_argument("--check", action="store_true", help="only check the settings; change nothing")
+    sub.add_parser("net-keep")
+    sub.add_parser("net-revert")
+    a = ap.parse_args()
+    if not ROOT and os.geteuid() != 0:
+        print("Error: run as root", file=sys.stderr)
+        return 1
+    try:
+        if a.cmd == "time":
+            set_time(a.zone, [] if a.ntp_default else (a.ntp.split() if a.ntp is not None else None))
+        elif a.cmd == "hostname":
+            set_hostname(a.name)
+        elif a.cmd == "net-apply":
+            print(json.dumps(net_apply(a.mode, a.address, a.gateway, a.dns.split() if a.dns is not None else None,
+                                       a.check)))
+        elif a.cmd == "net-keep":
+            net_keep()
+        elif a.cmd == "net-revert":
+            net_revert()
+    except Refused as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

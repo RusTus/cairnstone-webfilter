@@ -141,13 +141,14 @@ async function refreshMode() {
 function route() {
   stopTimer();
   refreshMode();
+  netBanner();
   if (leaveCheck && !leaveCheck()) { history.replaceState(null, '', '#/policy'); return; }
   leaveCheck = null;
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -263,6 +264,169 @@ async function activity(main) {
   form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   await load();
   timer = setInterval(load, 15000);
+}
+
+// ---- settings: time and network ----
+async function settingsPage(main) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  let tab = q.get('tab') === 'network' ? 'network' : 'time';
+  const admin = ME.role === 'admin';
+  main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
+    [['time', 'Time'], ['network', 'Network']].map(function (t) {
+      return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
+    }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
+  main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
+    b.addEventListener('click', function () {
+      tab = b.dataset.tab;
+      main.querySelectorAll('#st-tabs .tab').forEach(function (x) { x.classList.toggle('on', x === b); });
+      history.replaceState(null, '', '#/settings?tab=' + tab);
+      draw();
+    });
+  });
+  const ro = admin ? '' : ' disabled';
+  const saveRow = function (id) {
+    return admin ? '<div class="btn-row"><button class="btn" type="submit" id="' + id + '">Save</button><span class="save-msg" id="' + id +
+      '-msg"></span></div>' : '<p class="hint">Only administrators can change these.</p>';
+  };
+  async function drawTime(body) {
+    let t;
+    try { t = await api('/api/settings/time'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const off = t.utc_offset ? 'UTC' + t.utc_offset.slice(0, 3) + ':' + t.utc_offset.slice(3) : '';
+    const sync = t.synced ? '<span class="badge b-ok">In sync</span>' + (t.server ? ' <span class="muted">with ' + esc(t.server) + '</span>' : '')
+      : t.ntp_on ? '<span class="badge b-warn">Not in sync yet</span>' : '<span class="badge b-bad">Time servers off</span>';
+    body.innerHTML = '<form id="st-time"><div class="grid two">' +
+      card('blue', 'clock', 'Clock', '<div class="card-body form-grid">' +
+        '<div class="st-now"><span class="st-big">' + esc(t.local) + '</span><span class="muted">' + esc(t.zone) + (off ? ' · ' + esc(off) : '') +
+        '</span><div>' + sync + '</div></div>' +
+        '<label>Time zone<select name="zone"' + ro + '>' + t.zones.map(function (z) {
+          return '<option' + (z === t.zone ? ' selected' : '') + '>' + esc(z) + '</option>';
+        }).join('') + '</select><span class="hint">Used for reports, the Activity times and scheduled emails.</span></label></div>', null, 'clock') +
+      card('teal', 'globe', 'Time servers (NTP)', '<div class="card-body form-grid">' +
+        '<label class="radio-row"><input type="radio" name="ntpmode" value="std"' + (t.ntp.length ? '' : ' checked') + ro + '> Standard servers ' +
+        '<span class="muted">(Debian’s pool on the internet)</span></label>' +
+        '<label class="radio-row"><input type="radio" name="ntpmode" value="own"' + (t.ntp.length ? ' checked' : '') + ro + '> These servers</label>' +
+        '<label>Servers, one per line<textarea name="ntp" rows="3" placeholder="dc1.school.local&#10;10.0.0.10"' + ro + '>' +
+        esc(t.ntp.join('\n')) + '</textarea><span class="hint">In a Windows domain, use your domain controllers: matching sign-ins ' +
+        'to devices and Kerberos need clocks within 5 minutes of each other.</span></label></div>', null, 'ntp') +
+      '</div>' + saveRow('st-time-save') + '</form>';
+    const f = document.getElementById('st-time');
+    const sync2 = function () { f.ntp.disabled = !admin || f.ntpmode.value !== 'own'; };
+    f.querySelectorAll('[name=ntpmode]').forEach(function (r) { r.addEventListener('change', sync2); }); sync2();
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-time-save-msg');
+      const ntp = f.ntpmode.value === 'own' ? f.ntp.value.split(/[\s,]+/).filter(Boolean) : [];
+      if (f.ntpmode.value === 'own' && !ntp.length) { msg.className = 'save-msg bad'; msg.textContent = 'List at least one server, or choose Standard.'; return; }
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        await api('/api/settings/time', { method: 'PUT', body: { zone: f.zone.value, ntp: ntp } });
+        await drawTime(body);
+        const m2 = document.getElementById('st-time-save-msg'); m2.className = 'save-msg ok'; m2.textContent = 'Saved.';
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
+  async function drawNet(body) {
+    let n;
+    try { n = await api('/api/settings/network'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = !admin || !n.managed || n.pending ? ' disabled' : '';
+    const st = n.mode === 'static';
+    body.innerHTML = '<form id="st-net">' +
+      (n.managed ? '' : '<p class="notice">' + icon('alert') + (n.error ? esc(n.error) : 'The management port (' + esc(n.iface) +
+        ') is set up by something other than Debian’s network settings, so its address cannot be changed here. The host name can.') + '</p>') +
+      '<div class="grid two">' +
+      card('green', 'network', 'Management port' + (n.iface ? ': ' + n.iface : ''), '<div class="card-body form-grid">' +
+        '<p class="muted st-cur">Now: <span class="mono">' + esc(n.address || 'no address') + '</span>' + (n.gateway ? ', gateway <span class="mono">' +
+          esc(n.gateway) + '</span>' : '') + ' · ' + (n.mode === 'dhcp' ? 'from DHCP' : n.mode === 'static' ? 'fixed' : 'set elsewhere') + '</p>' +
+        '<div class="seg text" id="st-mode"><button type="button" data-m="dhcp"' + (st ? '' : ' class="on"') + lock + '>DHCP (automatic)</button>' +
+        '<button type="button" data-m="static"' + (st ? ' class="on"' : '') + lock + '>Fixed address</button></div>' +
+        '<label>Address and network size<input name="address" class="mono" placeholder="192.168.1.5/24" value="' + esc(n.address || '') + '"' + lock + '></label>' +
+        '<label>Gateway<input name="gateway" class="mono" placeholder="192.168.1.1" value="' + esc(n.gateway || '') + '"' + lock + '></label>' +
+        '<label>DNS servers, one per line (up to 3)<textarea name="dns" rows="3" class="mono"' + lock + (n.dns_managed_elsewhere ? ' disabled' : '') + '>' +
+          esc((n.dns || []).join('\n')) + '</textarea><span class="hint">What the box itself uses (list downloads, updates, time servers). ' +
+          'Devices on the network keep using their own DNS.</span></label></div>', null, 'mgmt_port') +
+      card('purple', 'server', 'Host name', '<div class="card-body form-grid"><label>Name<input name="hostname" maxlength="63" value="' +
+        esc(n.hostname) + '"' + (admin ? '' : ' disabled') + '><span class="hint">Letters, digits and hyphens. Shown in emails, reports ' +
+        'and the diagnostic report.</span></label></div>') +
+      '</div><p class="hint st-undo">' + icon('shield') + 'A new address is tried for 2 minutes: open the box at its new address and ' +
+      'press Keep. If you don’t (or can’t reach it), it goes back to the old settings by itself.</p>' + saveRow('st-net-save') + '</form>';
+    const f = document.getElementById('st-net');
+    let mode = st ? 'static' : 'dhcp';
+    const sync2 = function () {
+      ['address', 'gateway'].forEach(function (k) { f[k].disabled = !!lock || mode !== 'static'; });
+      f.dns.disabled = !!lock || mode !== 'static' || n.dns_managed_elsewhere;
+    };
+    f.querySelectorAll('#st-mode button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        mode = b.dataset.m;
+        f.querySelectorAll('#st-mode button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        sync2();
+      });
+    });
+    sync2();
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-net-save-msg');
+      const bodyIn = { hostname: f.hostname.value.trim(), mode: mode, address: f.address.value.trim(), gateway: f.gateway.value.trim(),
+        dns: f.dns.value.split(/[\s,]+/).filter(Boolean) };
+      const netChange = mode !== n.mode || (mode === 'static' && (bodyIn.address !== (n.address || '') || bodyIn.gateway !== (n.gateway || '') ||
+        bodyIn.dns.join(' ') !== (n.dns || []).join(' ')));
+      if (netChange && !confirm(mode === 'static'
+        ? 'Change the management address to ' + bodyIn.address.split('/')[0] + '?\n\nThis page will lose its connection. Open https://' +
+          bodyIn.address.split('/')[0] + ':' + n.port + '/ and press Keep within 2 minutes, or the box goes back to its old settings.'
+        : 'Switch the management port to DHCP?\n\nIts new address comes from your DHCP server (look it up there). Open the box at that ' +
+          'address and press Keep within 2 minutes, or it goes back to its old settings.')) return;
+      msg.className = 'save-msg'; msg.textContent = 'Saving…';
+      try {
+        const r = await api('/api/settings/network', { method: 'PUT', body: bodyIn });
+        if (r.network) {
+          const url = r.new_ip ? 'https://' + r.new_ip + ':' + n.port + '/#/settings?tab=network' : null;
+          body.innerHTML = '<section class="card accent-amber"><div class="card-body st-moving">' + icon('network') +
+            '<div><h2>Moving to the new settings…</h2><p>' + (url ? 'Open <a href="' + esc(url) + '">' + esc(url) + '</a> and press <b>Keep</b>.'
+              : 'Find the box’s new address in your DHCP server, open it on port ' + esc(n.port) + ' and press <b>Keep</b>.') +
+            ' Within 2 minutes, or it goes back by itself and this page works again.</p></div></div></section>';
+        } else { await drawNet(body); const m2 = document.getElementById('st-net-save-msg'); m2.className = 'save-msg ok'; m2.textContent = 'Saved.'; }
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
+  async function draw() {
+    const body = document.getElementById('st-body');
+    if (tab === 'network') await drawNet(body); else await drawTime(body);
+  }
+  await draw();
+}
+// a network change waiting to be kept: a banner on every page with a countdown
+let NET_PENDING = null;
+async function netBanner() {
+  let n;
+  try { n = await api('/api/settings/network', { noRedirect: true }); } catch (e) { return; }
+  NET_PENDING = n.pending ? { until: Date.now() + n.pending.left * 1000, p: n.pending } : null;
+  let el = document.getElementById('net-banner');
+  if (!NET_PENDING) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'net-banner';
+    el.className = 'net-banner';
+    document.body.appendChild(el);
+  }
+  const p = NET_PENDING.p, admin = ME.role === 'admin';
+  el.innerHTML = icon('alert') + '<span><b>New network settings are on trial.</b> ' + esc(p.iface) + ' is now ' +
+    esc(p.now || (p.new && p.new.address) || 'on DHCP') + '. Keep them, or the box goes back to ' + esc((p.before && p.before.address || '').split('/')[0] || 'the old settings') +
+    ' in <b id="net-left"></b>.</span>' + (admin ? '<button class="btn" id="net-keep">Keep</button><button class="btn ghost" id="net-undo">Undo now</button>' : '');
+  const tick = function () {
+    const s = Math.max(0, Math.round((NET_PENDING.until - Date.now()) / 1000));
+    const l = document.getElementById('net-left'); if (l) l.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+  tick(); clearInterval(netBanner._t); netBanner._t = setInterval(tick, 1000);
+  if (admin) {
+    document.getElementById('net-keep').addEventListener('click', async function () {
+      try { await api('/api/settings/network/keep', { method: 'POST' }); clearInterval(netBanner._t); el.remove(); NET_PENDING = null;
+        if (location.hash.indexOf('#/settings') === 0) route(); } catch (e) { alert(e.message); }
+    });
+    document.getElementById('net-undo').addEventListener('click', async function () {
+      if (!confirm('Go back to the old network settings now? This page will lose its connection.')) return;
+      try { await api('/api/settings/network/undo', { method: 'POST' }); } catch (e) { alert(e.message); }
+    });
+  }
 }
 
 // ---- "Why?": every step the filter takes for a device and a site ----

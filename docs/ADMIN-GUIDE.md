@@ -111,6 +111,24 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
+## 5a. Settings (time and network)
+
+**Settings** page (administrators change, help desk can look):
+
+- **Time**: the time zone, and the time servers (NTP). Standard uses Debian's public pool; in a Windows domain,
+  list your domain controllers (sign-in matching and Kerberos need clocks within 5 minutes). "In sync" shows the
+  clock is kept right.
+- **Network**: the management port's address - DHCP, or a fixed address with its network size, gateway and DNS
+  servers (what the box itself uses) - and the host name. A new address is tried for 2 minutes: open the box at
+  the new address and press **Keep** in the banner at the bottom. If you don't (or can't reach it), the box goes
+  back to the old settings by itself. The block page moves with the address. The filtering bridge (WAN, LAN) has
+  no address and is not changed here. Only a port set up by Debian's own network settings (ifupdown) can be
+  changed; the page says so otherwise.
+
+The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
+`wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`
+(or `net-revert`).
+
 ## 6. Watching
 
 - **Dashboard**: today at a glance, and what needs attention.

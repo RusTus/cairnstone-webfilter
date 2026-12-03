@@ -30,6 +30,15 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_REQUESTS_DIR="$tmp/requests" WSA_REQUESTS_CONF="$tmp/requests.json" WSA_MEMINFO="$tmp/meminfo" \
   WSA_REPORT_BIN="python3 $PWD/webui/tests/fake_report.py" FAKE_REPORT_DIR="$tmp/hw" \
   WSA_BRANDING="$tmp/branding.json" WSA_BRANDING_LOGO="$tmp/branding-logo"
+# a fake root for the Settings page's helper (wsa-system): Debian's network and time files
+mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"
+printf 'auto lo\niface lo inet loopback\n\nallow-hotplug ens33\niface ens33 inet dhcp\n' > "$tmp/root/etc/network/interfaces"
+printf 'nameserver 192.168.137.2\n' > "$tmp/root/etc/resolv.conf"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\tfilter-1\n' > "$tmp/root/etc/hosts"; echo filter-1 > "$tmp/root/etc/hostname"
+touch "$tmp/root/usr/share/zoneinfo/Europe/London" "$tmp/root/usr/lib/systemd/system/systemd-timesyncd.service"
+export WSA_SYSTEM_FAKE="$tmp/syscmds" WSA_SYSTEM_RUN="python3 -I" WSA_SYSTEM_LATER="python3 -I" \
+  WSA_TIMEDATECTL="python3 $PWD/webui/tests/fake_timedatectl.py" \
+  WSA_SYSTEM_IP='{"-4 route show default": [{"gateway": "192.168.137.2", "dev": "ens33"}], "-4 addr show dev ens33": [{"addr_info": [{"family": "inet", "local": "192.168.137.133", "prefixlen": 24}]}]}'
 python3 webui/tests/fake_dns_socket.py "$tmp/dns.sock" "$tmp/filter.toml" & sockpid=$!
 export WSA_DNS_SOCKET="$tmp/dns.sock"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
@@ -85,6 +94,8 @@ echo "--- intrusion detection"
 python3 webui/tests/test_ids.py "$u" "$tmp" || fail=1
 echo "--- diagnostic report"
 python3 webui/tests/test_report_api.py "$u" || fail=1
+echo "--- settings (time, network)"
+python3 webui/tests/test_settings_api.py "$u" "$tmp/root" "$tmp/syscmds" || fail=1
 echo "--- why (explain)"
 python3 webui/tests/test_explain.py "$u" || fail=1
 echo "--- branding"

@@ -303,3 +303,21 @@ Devices page, Unnamed: a help icon and the likely reason under it (devices.unnam
 /sys/class/net, the default gateway from /proc/net/route, private MAC, no lookups through the filter = network
 equipment, known only by address, Identify off). Named devices on the box's own ports get a "This box" badge.
 Tests: webui/tests/test_unnamed.py.
+
+## Settings page (Time, Network)
+
+tools/wsa-system (root helper, /usr/local/sbin): time (timedatectl set-timezone; NTP servers in
+/etc/systemd/timesyncd.conf.d/wsa.conf, removed for the standard servers; restarts systemd-timesyncd, which
+install.sh installs unless chrony/ntpsec/ntp is there), hostname (hostnamectl + /etc/hosts 127.0.1.1),
+net-apply/net-keep/net-revert for the management port (the default-route port) through ifupdown: replaces its
+`iface X inet` stanza (comments before the next stanza kept), writes resolv.conf for static DNS (refused when it is
+a symlink), records /etc/wsa/network-pending.json, schedules `systemd-run --unit=wsa-net-revert --on-active=120
+wsa-system net-revert` BEFORE restarting the port, moves block_ipv4. `--check` validates only.
+webui/wsaweb/settings.py: GET/PUT /api/settings/time and /network, POST /network/keep and /network/undo
+(admin_user to change; audited "settings"). The helper runs through `systemd-run --wait --pipe` (outside the web
+service's ProtectSystem sandbox); net-apply through `systemd-run --on-active=2` so the HTTP answer gets out first
+(after a `--check` run). The page shows the configured fixed address (from the stanza, netmask form too). A banner
+(fixed, bottom) with a countdown, Keep and Undo now shows on every page while a change is on trial.
+Tests: tests/test_system.py (fake root: WSA_ROOT, WSA_SYSTEM_FAKE command log, WSA_SYSTEM_IP), and
+webui/tests/test_settings_api.py in test_webui.sh. Next tabs (owner's list): web interface (certificate, port,
+who may reach it), Directory (AD/LDAP), language.

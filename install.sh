@@ -16,6 +16,10 @@ apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev \
   python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
+# the clock (Settings, Time): systemd's time client, unless another one (chrony, ntpsec) is already looking after it
+if ! dpkg -s chrony >/dev/null 2>&1 && ! dpkg -s ntpsec >/dev/null 2>&1 && ! dpkg -s ntp >/dev/null 2>&1; then
+  apt-get install -y -q systemd-timesyncd
+fi
 
 # An update: keep the version that is installed now, to go back to it if the new one does not start
 snap=""
@@ -73,6 +77,7 @@ install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
 install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
 install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
+install -m 755 "$SRC/tools/wsa-system" /usr/local/sbin/wsa-system
 install -m 644 "$SRC/tools/hardware-platforms.json" /usr/local/lib/wsa/hardware-platforms.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer

@@ -617,3 +617,18 @@ a.btn.ghost:hover { color: var(--link); }
 .why-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .why-form input { flex: 1 1 260px; }
 .why-form .hint { flex-basis: 100%; margin: 0; }
+
+/* Settings */
+.st-now { display: grid; gap: 4px; }
+.st-big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.radio-row { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; }
+.st-cur { margin: 0; }
+.st-undo { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.st-undo svg.i { width: 16px; height: 16px; color: var(--green); flex: none; }
+.st-moving { display: flex; gap: 14px; align-items: flex-start; }
+.st-moving h2 { margin: 0 0 6px; font-size: 17px; }
+.net-banner { position: fixed; z-index: 40; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(920px, calc(100% - 32px));
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+  border: 1px solid var(--amber); background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
+.net-banner > span { flex: 1 1 320px; }
+.net-banner svg.i { color: var(--amber); flex: none; }

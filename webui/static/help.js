@@ -370,6 +370,43 @@ const HELP = {
       'turned off in the Wi-Fi settings ("Private Wi-Fi address" or "Random hardware address").',
     ],
   },
+  settings: {
+    title: 'Settings',
+    short: 'The box itself: its clock and its management address',
+    body: [
+      'Time: the time zone and the time servers the box keeps its clock with. Network: the management port\'s ' +
+      'address (from DHCP, or fixed), its gateway and DNS servers, and the box\'s host name.',
+      'The filtering bridge (WAN and LAN ports) has no address and is not changed here.',
+    ],
+  },
+  clock: {
+    title: 'Clock',
+    short: 'The box\'s time and time zone',
+    body: [
+      'Reports, the Activity times and scheduled emails use this time zone. The clock is kept right by the time ' +
+      'servers next to it; "In sync" means it is.',
+    ],
+  },
+  ntp: {
+    title: 'Time servers (NTP)',
+    short: 'Where the box gets the right time from',
+    body: [
+      'Standard uses Debian\'s public pool on the internet. In a Windows domain, list your domain controllers instead: ' +
+      'they are the time source for every computer in the domain, and matching sign-ins to devices (Users page) works ' +
+      'best when all clocks agree. Kerberos refuses clocks more than 5 minutes apart.',
+    ],
+  },
+  mgmt_port: {
+    title: 'Management port',
+    short: 'The address you reach this web interface on',
+    body: [
+      'The management port is the box\'s own connection to your network: this web interface, the block page and ' +
+      'its downloads use it. DHCP takes an address from your DHCP server; a fixed address never changes (best for a ' +
+      'filter, so the block page address stays put - or reserve its address in DHCP).',
+      'A change is tried for 2 minutes. Open the box at its new address and press Keep; otherwise it goes back to ' +
+      'the old settings by itself, so a typo cannot lock you out. The block page moves with the address.',
+    ],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',
