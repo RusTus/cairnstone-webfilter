@@ -1,12 +1,12 @@
 #!/bin/bash
-# Koodaberra hardware survey - read-only.
+# Cudabarra hardware survey - read-only.
 #
 # Boot the unit from a Debian 13 live USB (serial or VGA console), copy this script over, then run:
 #   sudo bash survey.sh
 # It writes survey-<model>-<date>.tar.gz in the current folder. Nothing on the unit's disks is changed.
 #
-# The archive contains the unit's serial numbers and MAC addresses. Fine for our repo's private use;
-# blank them before posting the archive anywhere public.
+# The archive contains the unit's serial numbers and MAC addresses. The repository is public: blank them
+# before adding the survey to it (or send the archive privately instead).
 
 set -u
 [ "$(id -u)" = 0 ] || { echo "Run as root: sudo bash $0"; exit 1; }
@@ -79,4 +79,5 @@ EOF
 tar czf "$out.tar.gz" "$out" && rm -rf "$out"
 echo
 echo "Done: $(pwd)/$out.tar.gz"
-echo "Extract it, fill in NOTES.txt by hand, then add it under hardware/surveys/ in the repo."
+echo "Extract it and fill in NOTES.txt by hand. Blank serial numbers and MAC addresses before adding it to the
+(public) repo under hardware/surveys/."

@@ -1,4 +1,4 @@
-# Koodaberra (codename)
+# Cudabarra (codename)
 
 An open-source web filter appliance OS. It runs in-line as a transparent, fail-open bridge, on second-hand
 web-security-gateway hardware (such as Barracuda 310 / 410 / 610 units that can no longer be activated) or on

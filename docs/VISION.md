@@ -27,7 +27,7 @@ Everything below is a proposal to discuss. Marked: ★ = core, should be in 1.0;
 
 A typical filter log is thousands of lines per person per day, and most of them are not the person: ads,
 trackers, CDNs, fonts, analytics, OS updates, app telemetry, background sync. Opening one news page can make
-over 100 connections. Koodaberra turns that into **activities** a human can read, and keeps every raw line
+over 100 connections. Cudabarra turns that into **activities** a human can read, and keeps every raw line
 behind each one as evidence.
 
 **From connections to activities**

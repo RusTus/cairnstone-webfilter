@@ -1,6 +1,6 @@
-# Koodaberra - project plan
+# Cudabarra - project plan
 
-Internal codename: **Koodaberra** - a joke name for us only; never used in the product, UI, releases or marketing. The public product name is still to be chosen. Repository: `cynthology-wsa`. Sister project of Cynthology (the NAS OS), which is
+Internal codename: **Cudabarra** - a joke name for us only; never used in the product, UI, releases or marketing. The public product name is still to be chosen. Repository: `cynthology-wsa`. Sister project of Cynthology (the NAS OS), which is
 maintained separately; we may borrow code from it (same author, GPL-3.0) but never change it from here.
 
 ## Why
@@ -8,7 +8,7 @@ maintained separately; we may borrow code from it (same author, GPL-3.0) but nev
 Used Barracuda Web Security Gateway appliances (310, 410, 610, ...) sell cheaply on eBay and elsewhere because
 the vendor will not re-activate them for a second owner. The hardware itself is good: Intel network ports, a
 **fail-open (bypass) network pair** that connects WAN to LAN directly if the box hangs or loses power, a proper
-1U chassis. Koodaberra puts a modern, open-source web filter on that hardware, and on any ordinary x86 machine
+1U chassis. Cudabarra puts a modern, open-source web filter on that hardware, and on any ordinary x86 machine
 with 2+ Intel ports.
 
 ## Ground rules (legal and practical)
@@ -39,31 +39,38 @@ attribution, layered fail-open, agentless identity, security gateway features, A
 
 ## What it does (target for 1.0)
 
-1. **Sits in-line as a transparent bridge.** WAN port to the router/firewall, LAN port to the switch. No IP
+1. **Sits in-line as a transparent bridge** (between the LAN switch and the firewall). WAN port to the router/firewall, LAN port to the switch. No IP
    changes on the network; nothing to configure on client devices for basic filtering. A separate management
    port (or VLAN) for the web UI.
 2. **Fails open.** If the filter software stops, the box hangs, or power is lost, the bypass hardware connects WAN
    and LAN directly so the network keeps working. Software-level fail-open too: if the filter daemon dies, the
-   bridge forwards unfiltered (configurable: fail-open vs fail-closed).
+   bridge forwards unfiltered (configurable: fail-open vs fail-closed). The watchdog is only petted after a
+   real health check of the filter - never from a blind timer loop, or a hung filter would leave the network
+   "filtered" by nothing.
+   **Proxy mode** as an alternative deployment, for sites that push browser proxy settings by Group Policy.
 3. **Filters by category and by list**, without breaking HTTPS:
    - DNS answers (block / safe-search rewrite) - catches most things, cheap.
    - TLS SNI and HTTP Host inspection on the bridge - catches clients that bypass our DNS.
-   - Blocks known DNS-over-HTTPS / DNS-over-TLS resolvers and (optionally) QUIC, so browsers fall back to things
-     we can see.
+   - Blocks known DNS-over-HTTPS / DNS-over-TLS resolvers and outside DNS servers. QUIC (HTTP/3): read the
+     site name from QUIC's first packet where possible; block UDP 443 per policy (or when the name is hidden)
+     so browsers fall back to HTTPS the filter can read.
    - Optional, opt-in **HTTPS inspection** (full URL paths, file types, malware scan) for networks that can
-     install our CA certificate on their devices (schools, businesses with managed devices). Off by default.
+     install our CA certificate on their devices (managed PCs, certificate pushed by Group Policy). Full URL
+     paths, file-type blocking, ClamAV on downloads. Off by default.
 4. **People and devices** (see [IDENTITY.md](IDENTITY.md)): authenticated users get policy from their groups;
    unauthenticated devices (IoT, guests, unknown) get least-privilege policy by device class and trust level.
    **Policies per group**: by subnet / IP / VLAN first, then by user (captive portal, LDAP / Active Directory,
    Google Workspace / Entra ID sign-in). Schedules (e.g. games allowed after 15:00).
 5. **Safe search / restricted mode** enforcement for Google, Bing, YouTube, DuckDuckGo.
+   **Time and bandwidth quotas** per user / group (traffic shaping in the bridge).
 6. **Block page** that explains why, with an optional "request access" button to the admin.
 7. **Activity intelligence (the centrepiece)**: raw connections turned into readable activities and
    per-person / per-device timelines, noise (ads, CDNs, background) separated out, uploads highlighted,
    tamper-evident audit logs, plain-language questions. See VISION.md section 0.
-   **Reports**: who visited what, top blocked categories, per-user history, search-term reports, alerts
+   **Reports** (top sites, top blocked categories, devices hitting malware domains, email digest): who visited what, top blocked categories, per-user history, search-term reports, alerts
    (e.g. self-harm related searches - important for schools). Retention limits and privacy controls.
-8. **Malware / phishing** protection from open threat feeds (URLhaus, PhishTank-style feeds, etc.).
+8. **Malware / phishing** protection from open threat feeds (URLhaus, phishing lists), updated several
+   times a day; categories from UT1, HaGeZi and OISD lists.
 9. **Modern admin web UI**, signed updates that can be rolled back, config backup/restore, HA-friendly.
 
 ## Architecture (first draft - to be confirmed by the hardware surveys)
@@ -91,6 +98,14 @@ attribution, layered fail-open, agentless identity, security gateway features, A
 - **Category data:** start with openly licensed lists (e.g. UT1 / Université Toulouse blacklists, CC BY-SA;
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
   Later: our own classifier for unknown domains.
+
+## Reused from Cynthology
+
+Same author, same licence: we can copy (never change) these from RusTus/cynthology:
+- Active Directory domain join, ClamAV integration
+- The signed release / update / rollback pipeline (minisign, `get.sh`)
+- Tailscale remote access
+- The web UI style: dark theme, Synology-like layout with its own spin
 
 ## Installation model (same as Cynthology)
 
@@ -139,5 +154,5 @@ Differences from a NAS that the installer must handle:
 ## Open questions
 
 - Which models do we have, and how many of each? (Survey every model at least once.)
-- Public product name (Koodaberra is the codename)?
+- Public product name (Cudabarra is the codename)?
 - Main audience first: **businesses** (decided) - auditing user activity is the centrepiece.

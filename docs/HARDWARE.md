@@ -10,7 +10,8 @@ only - no vendor software, drivers, category data or branding - plus ordinary x8
 3. Copy `tools/survey.sh` to the unit (second USB stick, or `wget` from GitHub if it has network) and run
    `sudo bash survey.sh`. It changes nothing on the unit's disks.
 4. Extract the archive, fill in `NOTES.txt` by hand (port labels, which interface is which port, power-off
-   bypass test), and add the folder under `hardware/surveys/`.
+   bypass test), blank serial numbers and MAC addresses (the repository is public), and add the folder under
+   `hardware/surveys/`.
 
 The most important manual test: **with the unit powered off**, connect a laptop to WAN and another to LAN with
 static IPs in the same subnet and ping. If they reach each other, the box has hardware bypass on that pair.
