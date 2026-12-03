@@ -52,6 +52,7 @@ mgmt_ip=$(ip -4 -o addr show dev "$(wsa_mgmt_iface)" 2>/dev/null | awk '{print $
 
 echo "==> DNS filter and block page"
 modprobe br_netfilter
+modprobe nf_conntrack
 sysctl -q -p /etc/sysctl.d/90-wsa.conf
 if [ ! -e /etc/wsa/filter.toml ]; then
   [ -n "$mgmt_ip" ] || die "no management IPv4 address found (needed for the block page)"

@@ -5,6 +5,8 @@ After=network.target
 [Service]
 # The firewall rule stays loaded when the filter stops: it has "bypass", so answers then pass unchanged.
 ExecStartPre=/usr/sbin/nft -f /usr/local/lib/wsa/wsa-dns.nft
+# (needs the conntrack module, which the rules above load; also set at boot by /etc/sysctl.d/90-wsa.conf)
+ExecStartPre=-/usr/sbin/sysctl -q -w net.netfilter.nf_conntrack_acct=1
 ExecStart=/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
