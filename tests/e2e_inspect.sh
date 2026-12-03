@@ -160,5 +160,16 @@ check "filter stopped: rules removed (fail-open)" \
   "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes || echo no)" "no"
 check "filter stopped: sites work as before" "$(get "$T/sites-ca.pem" fine.example /d)" "site page /d"
 
-if [ $fail != 0 ]; then echo "--- wsa-dns stderr"; cat "$T/wsa-dns.err"; fi
+if [ $fail != 0 ]; then
+  echo "--- wsa-dns stderr"; cat "$T/wsa-dns.err"
+  echo "--- diagnostics (inspection on again)"
+  ip netns exec wsi-f "$BIN" --config "$T/filter.toml" 2> "$T/wsa-dns2.err" &
+  DNS_PID=$!
+  for _ in $(seq 20); do grep -q "inspection on the bridge (LAN" "$T/wsa-dns2.err" && break; sleep 0.5; done
+  get "$T/ca.pem" fine.example /diag; get "$T/ca.pem" fine.example /diag2
+  uname -r; ip netns exec wsi-f sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.br0.rp_filter net.ipv4.conf.default.rp_filter
+  ip netns exec wsi-f nft list ruleset; ip -n wsi-f rule; ip -n wsi-f route show table all | grep -v "^local\|^broadcast\|fe80\|ff00"
+  ip -n wsi-f neigh; ip netns exec wsi-f ss -tan; ip netns exec wsi-f nstat -az 2>/dev/null | grep -E "Tcp(Passive|OutRsts|InSegs|OutSegs)|InNoRoutes|InAddrErrors|InDiscards|OutNoRoutes|ListenDrops"
+  cat "$T/wsa-dns2.err"
+fi
 exit $fail

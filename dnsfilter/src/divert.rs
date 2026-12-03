@@ -53,7 +53,7 @@ table inet {TABLE} {{
 	set clients4 {{ type ipv4_addr; flags timeout; timeout {SET_TIMEOUT}; }}
 	chain pre {{
 		type nat hook prerouting priority dstnat; policy accept;
-		iifname "br0" ip saddr @clients4 tcp dport 443 dnat ip to {ADDR}:{PORT}
+		iifname "br0" ip saddr @clients4 tcp dport 443 counter dnat ip to {ADDR}:{PORT}
 	}}
 }}
 table bridge {TABLE}
@@ -64,17 +64,17 @@ table bridge {TABLE} {{
 	map mac4 {{ type ipv4_addr : ether_addr; flags dynamic,timeout; timeout {SET_TIMEOUT}; }}
 	chain pre {{
 		type filter hook prerouting priority -300; policy accept;
-		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @mac4 {{ ip saddr : ether saddr }}
+		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @mac4 {{ ip saddr : ether saddr }} counter
 	}}
 	chain hold {{
 		type filter hook forward priority -300; policy accept;
-		iifname "{lan}" ip saddr @clients4 udp dport 443 drop
-		iifname "{lan}" ip6 saddr @clients6 meta l4proto {{ tcp, udp }} th dport 443 drop
+		iifname "{lan}" ip saddr @clients4 udp dport 443 counter drop
+		iifname "{lan}" ip6 saddr @clients6 meta l4proto {{ tcp, udp }} th dport 443 counter drop
 	}}
 	chain answers {{
 		type filter hook output priority 0; policy accept;
-		meta mark {MARK:#x} oifname != "{lan}" drop
-		meta mark {MARK:#x} ether daddr set ip daddr map @mac4
+		meta mark {MARK:#x} oifname != "{lan}" counter drop
+		meta mark {MARK:#x} ether daddr set ip daddr map @mac4 counter
 	}}
 }}
 "#
@@ -561,8 +561,8 @@ mod tests {
     fn rules_name_the_lan_port() {
         let r = ruleset("enp3s0");
         assert!(r.contains(r#"iifname "enp3s0" ip saddr @clients4 tcp dport 443 update @mac4"#));
-        assert!(r.contains("dnat ip to 169.254.87.2:15443"));
-        assert!(r.contains(r#"meta mark 0x5756 oifname != "enp3s0" drop"#));
+        assert!(r.contains("counter dnat ip to 169.254.87.2:15443"));
+        assert!(r.contains(r#"meta mark 0x5756 oifname != "enp3s0" counter drop"#));
         let c = set_cmd("add", "10.1.2.3".parse().unwrap());
         assert_eq!(c.len(), 2);
         assert_eq!(
