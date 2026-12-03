@@ -64,10 +64,15 @@ From photos (no software run yet):
   (chip marked WGI210AT), on-card magnetics, an SPI flash, and a cable to the relay board instead of an RJ45.
   Driver: `igb`, in the stock Debian kernel; supports native XDP and hardware timestamps. To confirm with
   `lspci -nn` (expected vendor:device 8086:1533).
-- **Relay control cable:** appears to plug into a long two-row header at the bottom edge of the motherboard,
-  near JCOM1. Could be the serial (COM), parallel (LPT) or a USB header - the wire colours (red / white /
-  green / black) are also the standard USB colours, which would mean a USB controller on the relay board.
-  To confirm: header label close-up, and `lsusb` / `ls /dev/ttyS*` / `dmesg | grep -i parport` on a live boot.
+- **Relay control = parallel port.** The relay board's control cable plugs into the motherboard's **JLPT1**
+  (parallel / printer port header), on the pins at the pin-1 end. The relays are switched by software
+  setting the parallel port's data pins (Linux `parport_pc`, `/dev/parport0`, usually I/O address 0x378).
+  Exact pin-to-relay mapping still to confirm.
+- **Test to run (manual, live USB, opt-in):** ping across WAN-LAN, then
+  `printf '\xff' | sudo dd of=/dev/port bs=1 seek=$((0x378)) count=1` (all pins on) and `'\x00'` (off).
+  Watch for: relay clicks; ping stopping while on (traffic now goes through the idle NICs); and whether the
+  relays drop back by themselves after a few seconds with pins left on (built-in watchdog on the relay
+  board) or stay on (then a hang is handled by the motherboard's hardware watchdog resetting the box).
 - **Bypass = relay board** (marked BNBN015):
   - 8 x Takamisawa RY5W-K (non-latching DPDT signal relays) = 16 contacts = all 8 wires of both ports, so
     the bypass covers all four pairs (gigabit-capable).
