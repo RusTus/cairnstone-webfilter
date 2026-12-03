@@ -26,7 +26,8 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_RULES="$tmp/suricata.rules" \
   WSA_SYSTEMCTL="$PWD/webui/tests/fake_systemctl.py" FAKE_SYSTEMCTL_STATE="$tmp/systemctl.json" \
   FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge" WSA_ASSISTANT_CONF="$tmp/assistant.json" \
-  WSA_BACKUP_BIN="python3 -I $PWD/tools/wsa-backup" WSA_ROOT="$tmp/root" WSA_ROLLBACK_RUN=""
+  WSA_BACKUP_BIN="python3 -I $PWD/tools/wsa-backup" WSA_ROOT="$tmp/root" WSA_ROLLBACK_RUN="" \
+  WSA_REQUESTS_DIR="$tmp/requests" WSA_REQUESTS_CONF="$tmp/requests.json"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -79,6 +80,8 @@ echo "--- history"
 python3 webui/tests/test_history.py "$u" || fail=1
 echo "--- backup"
 python3 webui/tests/test_backup_api.py "$u" "$tmp/root" "$tmp/logs" || fail=1
+echo "--- access requests"
+python3 webui/tests/test_requests.py "$u" "$tmp" "$tmp/filter.toml" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

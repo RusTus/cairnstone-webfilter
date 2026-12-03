@@ -29,7 +29,8 @@ SECURITY = {"malware", "phishing", "cryptojacking", "threats"}
 LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 # which blocked categories raise an alert, and how loud; the admin can change these ("off": no alert)
 DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
-                  "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical"}
+                  "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical",
+                  "request": "warning"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -209,7 +210,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
                "bridge": status.bridge(), "mode": policy.mode()}
     from . import ids
-    extra = ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical"))
+    from . import requests
+    extra = ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
     al = sorted(al + ids.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)

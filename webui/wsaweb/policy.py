@@ -294,3 +294,24 @@ def save_policy(body: Save, user: str = Depends(current_user)):
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
     return {"ok": True, "version": new_version}
+
+
+def allow_site(group: str, site: str, user: str) -> str:
+    """Adds a site to a group's Always allow list (an access request was granted). Returns the site as saved."""
+    site = _domain(site)
+    with _LOCK:
+        cfg, _ = _read()
+        g = next((x for x in cfg.get("group", []) if x.get("name") == group), None)
+        if g is None:
+            raise HTTPException(404, f'The policy group "{group}" no longer exists.')
+        before = [_group_out(x) for x in cfg["group"]]
+        if site not in g.get("allow", []):
+            g["allow"] = [*g.get("allow", []), site]
+        reload = _write(cfg)
+        _audit(user, before, [_group_out(x) for x in cfg["group"]])
+    from . import sync, users
+    users.write_assign()
+    sync.on_local_change(user)
+    if reload.returncode != 0:
+        raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return site

@@ -16,7 +16,7 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 # writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off;
 # certbot's folders for the box's Let's Encrypt certificate (Status page)
-ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists -/var/lib/wsa/backups /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
+ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists -/var/lib/wsa/backups -/var/lib/private/wsa-requests /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
 ProtectHome=yes
 PrivateTmp=yes
 Restart=always

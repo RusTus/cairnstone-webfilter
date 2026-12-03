@@ -110,7 +110,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -119,6 +119,7 @@ function route() {
   const old = document.getElementById('main'), main = old.cloneNode(false);
   old.replaceWith(main);
   fn(main);
+  if (page !== 'requests') api('/api/requests/count', { noRedirect: true }).then(function (r) { setRequestCount(r.pending); }).catch(function () {});
 }
 function card(accent, iconName, title, body, right, help) {
   return '<section class="card accent-' + accent + '"><div class="card-head">' + icon(iconName) +
@@ -1242,6 +1243,7 @@ const ALERT_TITLES = {
   bypass: function (a) { return a.category === 'doh' ? 'Encrypted DNS blocked' : 'VPN or proxy blocked'; },
   blocked: function (a) { return (a.category === 'deny-list' ? 'Always-blocked site' : catName(a.category) + ' site') + ' blocked'; },
   new_device: function () { return 'New device on the network'; },
+  request: function (a) { return 'Asks for ' + a.site + (a.who ? ' (' + a.who + ')' : ''); },
   ids: function (a) { return 'Intrusion alert: ' + a.signature; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
@@ -1326,7 +1328,7 @@ async function wallPage(main) {
     const el = document.getElementById('wall-levels');
     const lv = set.levels;
     const opts = [['off', 'No alert'], ['info', 'Info'], ['warning', 'Warning'], ['serious', 'Serious'], ['critical', 'Critical']];
-    const names = { new_device: 'A new device joins the network', 'deny-list': 'Always-block lists (Policy)',
+    const names = { new_device: 'A new device joins the network', request: 'Someone asks for a blocked site', 'deny-list': 'Always-block lists (Policy)',
       ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)' };
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
@@ -1337,11 +1339,11 @@ async function wallPage(main) {
     }
     const keys = Object.keys(lv);
     const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids'; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'ids'; });
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids'; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +
       '<div class="levels"><div><h3 class="sub-head">Security</h3>' + sec.map(row).join('') + '<h3 class="sub-head">Devices</h3>' +
-      row('new_device') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
+      row('new_device') + row('request') + '</div><div><h3 class="sub-head">Blocked sites</h3>' + other.map(row).join('') + '</div></div>' +
       '<p class="save-msg" id="lv-msg"></p></div>';
     el.querySelectorAll('[data-level]').forEach(function (sel) {
       sel.addEventListener('change', async function () {
@@ -1767,4 +1769,85 @@ async function alertsPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>';
   try { s = await api('/api/alerts'); } catch (e) { return; }
   draw();
+}
+
+// ---- access requests from the block page ----
+function setRequestCount(n) {
+  const el = document.getElementById('req-count');
+  if (!el) return;
+  el.textContent = n > 99 ? '99+' : String(n);
+  el.hidden = !n;
+}
+async function requestsPage(main) {
+  let s, groups = [];
+  const STATUS = { allowed: ['Allowed', 'b-ok'], declined: ['Declined', 'b-bad'], pending: ['Waiting', 'b-warn'] };
+  function devCell(r) {
+    return devLink(r.client) + (r.user ? '<div class="muted small">' + esc(r.user) + '</div>' : '');
+  }
+  function pendingCard(r) {
+    const gopts = groups.map(function (g) {
+      return '<option' + (g === r.group ? ' selected' : '') + '>' + esc(g) + '</option>';
+    }).join('');
+    return '<li class="req"><div class="req-main"><div class="req-site">' + esc(r.site) +
+      (r.category ? ' <span class="badge b-info">' + esc(catName(r.category)) + '</span>' : '') + '</div>' +
+      '<div class="req-who">' + (r.who ? '<b>' + esc(r.who) + '</b> · ' : '') + devLink(r.client) +
+      (r.user ? ' · ' + esc(r.user) : '') + ' · <span class="muted">' + esc(ago(r.t)) + '</span></div>' +
+      '<blockquote>' + esc(r.why) + '</blockquote></div>' +
+      '<div class="req-act"><label class="muted small">Allow for<select data-group="' + esc(r.id) + '">' + gopts + '</select></label>' +
+      '<div class="btn-row"><button type="button" class="btn" data-allow="' + esc(r.id) + '">' + icon('check') + 'Allow</button>' +
+      '<button type="button" class="btn ghost" data-decline="' + esc(r.id) + '">' + icon('x') + 'Decline</button></div></div></li>';
+  }
+  function draw() {
+    const root = document.getElementById('rq-root');
+    if (!root) return;
+    const pend = s.items.filter(function (r) { return r.status === 'pending'; });
+    const done = s.items.filter(function (r) { return r.status !== 'pending'; });
+    setRequestCount(pend.length);
+    root.innerHTML = '<div class="stack">' +
+      card('blue', 'inbox', 'Waiting for an answer', (pend.length ? '<ul class="req-list">' + pend.map(pendingCard).join('') + '</ul>'
+        : '<p class="empty">Nothing waiting. When someone asks for a blocked site from the block page, it shows up here.</p>') +
+        '<p class="form-error pad" id="rq-err" hidden></p>',
+        '<label class="switch-row inline"><span class="muted small">Offer the form on the block page</span><input type="checkbox" ' +
+        'class="switch" id="rq-on"' + (s.enabled ? ' checked' : '') + '></label>', 'requests') +
+      card('green', 'list', 'Answered', done.length ? '<div class="table-wrap"><table><thead><tr><th>Asked</th><th>Site</th><th>Device</th>' +
+        '<th>Who and why</th><th>Answer</th></tr></thead><tbody>' + done.map(function (r) {
+          const st = STATUS[r.status];
+          return '<tr><td>' + esc(when(r.t)) + '</td><td>' + esc(r.site) + '</td><td>' + devCell(r) + '</td><td class="wrap">' +
+            (r.who ? '<b>' + esc(r.who) + ':</b> ' : '') + esc(r.why) + '</td><td><span class="badge ' + st[1] + '">' + st[0] +
+            '</span><div class="muted small">' + esc(r.by || '') + (r.allowed_for ? ' · for ' + esc(r.allowed_for) : '') + '</div></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<p class="empty">None yet.</p>') + '</div>';
+    wire();
+  }
+  async function load() {
+    try {
+      s = await api('/api/requests');
+      groups = (await api('/api/policy')).groups.map(function (g) { return g.name; });
+    } catch (e) { return; }
+    draw();
+  }
+  function err(m) { const e = document.getElementById('rq-err'); if (e) { e.textContent = m || ''; e.hidden = !m; } }
+  async function decide(id, decision) {
+    err('');
+    const sel = document.querySelector('[data-group="' + id + '"]');
+    try {
+      await api('/api/requests/' + encodeURIComponent(id), { method: 'POST',
+        body: { decision: decision, group: decision === 'allow' && sel ? sel.value : '' } });
+      await load();
+    } catch (e) { err(e.message); }
+  }
+  function wire() {
+    document.querySelectorAll('[data-allow]').forEach(function (b) {
+      b.addEventListener('click', function () { b.disabled = true; decide(b.dataset.allow, 'allow'); });
+    });
+    document.querySelectorAll('[data-decline]').forEach(function (b) {
+      b.addEventListener('click', function () { decide(b.dataset.decline, 'decline'); });
+    });
+    const on = document.getElementById('rq-on');
+    on.addEventListener('change', async function () {
+      try { s.enabled = (await api('/api/requests/settings', { method: 'PUT', body: { enabled: on.checked } })).enabled; }
+      catch (e) { err(e.message); on.checked = !on.checked; }
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Requests' + helpTip('requests') + '</h1></div><div id="rq-root"><p class="muted">Loading…</p></div>';
+  await load();
 }

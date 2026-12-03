@@ -9,6 +9,10 @@ which is unavoidable without installing a certificate on every device).
 Warn mode: the page warns instead, with a Continue button; continuing is logged by the filter and opens the
 site for that device for a while.
 
+Access requests (on unless turned off in the web interface): the blocked page has a short form to ask for the
+site. A request is written as one small file into REQUESTS_DIR, which the web interface picks up. Not offered for
+security categories. Limited per device (MAX_REQUESTS an hour, one per site).
+
 Standard library only.
 """
 
@@ -29,6 +33,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DNS_SOCKET = os.environ.get("WSA_DNS_SOCKET", "/run/wsa/dns.sock")
 THEME = os.environ.get("WSA_THEME", "dark")  # dark | light | auto
 CERT = os.environ.get("WSA_CERT", "/etc/wsa/blockpage.pem")
+REQUESTS_DIR = os.environ.get("WSA_REQUESTS_DIR", "/var/lib/wsa-requests")
+REQUESTS_CONF = os.environ.get("WSA_REQUESTS_CONF", "/etc/wsa/requests.json")
+NO_REQUEST = {"malware", "phishing", "cryptojacking", "threats"}
+MAX_REQUESTS = 5
+_asked: dict = {}  # device -> [(time, site)]
+_asked_lock = threading.Lock()
 # signs the Continue button, so only a warning page this box showed can open a site (not a link from elsewhere)
 SECRET = os.urandom(32)
 
@@ -115,6 +125,12 @@ button{font:inherit;font-weight:600;border:0;border-radius:4px;padding:9px 18px;
 background:var(--amber);color:#1b1300}
 button:hover{filter:brightness(1.08)}
 .note{font-size:13px}
+form.ask{display:grid;gap:12px;align-items:stretch;margin-top:14px}
+form.ask label{display:grid;gap:4px;color:var(--muted);font-size:13px}
+form.ask input,form.ask textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);
+border-radius:4px;padding:8px 10px;width:100%}
+form.ask textarea{resize:vertical}
+form.ask button{justify-self:start;background:var(--blue);color:#fff}
 """
 
 
@@ -129,6 +145,27 @@ SHIELD = (
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7'
     'c0 6 8 10 8 10z"/><path d="m9.5 9.5 5 5"/><path d="m14.5 9.5-5 5"/></svg>'
 )
+
+
+def requests_on() -> bool:
+    try:
+        with open(REQUESTS_CONF) as f:
+            return bool(json.load(f).get("enabled", True))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def request_form(site: str, client_ip: str, info: dict) -> str:
+    if not requests_on() or info.get("category") in NO_REQUEST or is_ip(site) or site == "this site":
+        return ""
+    t = int(time.time())
+    e = html.escape
+    return f"""<form class="ask" method="post" action="/__request">
+<input type="hidden" name="site" value="{e(site)}"><input type="hidden" name="t" value="{t}">
+<input type="hidden" name="mac" value="{sign(client_ip, "request|" + site, t)}">
+<label>Your name<input name="who" maxlength="80" autocomplete="name"></label>
+<label>Why do you need it?<textarea name="why" maxlength="500" rows="3" required></textarea></label>
+<button type="submit">Ask for access</button></form>"""
 
 
 def page(site: str, client_ip: str, info: dict, theme: str) -> str:
@@ -146,8 +183,25 @@ def page(site: str, client_ip: str, info: dict, theme: str) -> str:
 <dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>Your device</dt><dd>{e(client_ip)}</dd>
 <dt>Time</dt><dd>{e(when)}</dd>
-</dl><p>This network filters websites. If you need this site for your work, contact your administrator
-and mention the details above.</p></div></main></body></html>"""
+</dl>{ask_text(site, client_ip, info)}</div></main></body></html>"""
+
+
+def ask_text(site: str, client_ip: str, info: dict) -> str:
+    form = request_form(site, client_ip, info)
+    if form:
+        return "<p>This network filters websites. If you need this site for your work, ask for access:</p>" + form
+    return ("<p>This network filters websites. If you need this site for your work, contact your administrator "
+            "and mention the details above.</p>")
+
+
+def message_page(title: str, site: str, text: str, theme: str, ok: bool) -> str:
+    e = html.escape
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(title)}</title><style>{css(theme)}</style></head><body>
+<main class="card{' info' if ok else ''}"><div class="head"><div class="icon">{SHIELD_OK if ok else SHIELD}</div><div>
+<h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
+<div class="body"><p>{e(text)}</p></div></main></body></html>"""
 
 
 WARN_ICON = (
@@ -244,6 +298,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path if self.path.startswith("/") and len(self.path) <= 1024 else "/"
         if self.command == "POST" and self.path == "/__continue":
             return self.do_continue(client, theme)
+        if self.command == "POST" and self.path == "/__request":
+            return self.do_request(client, theme)
         # no answer from the filter: a name that led here was blocked, so say so
         if info.get("warn"):
             status, text = 403, warn_page(site, path, client, info, theme)
@@ -285,6 +341,62 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _form(self) -> dict:
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 8192)
+        except ValueError:
+            n = 0
+        form = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        return {k: (v or [""])[0] for k, v in form.items()}
+
+    def _html(self, status: int, text: str):
+        body = text.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_request(self, client: str, theme: str):
+        f = self._form()
+        site = f.get("site", "").strip().lower()[:253]
+        who = " ".join(f.get("who", "").split())[:80]
+        reason = " ".join(f.get("why", "").split())[:500]
+        info = why(client, site) if site else {}
+        token = token_ok(client, "request|" + site, f.get("t", ""), f.get("mac", ""))
+        if not token or not site or is_ip(site) or not requests_on() or info.get("category") in NO_REQUEST:
+            return self._html(403, message_page("Request not sent", site or "this site",
+                                                "This page has expired. Open the site again to ask.", theme, False))
+        if not reason:
+            return self._html(400, message_page("Request not sent", site, "Say why you need the site.", theme, False))
+        now = time.time()
+        with _asked_lock:
+            mine = [x for x in _asked.get(client, []) if x[0] > now - 3600]
+            if any(x[1] == site for x in mine):
+                return self._html(200, message_page("Already asked", site, "Your request for this site is with "
+                                                    "your administrator.", theme, True))
+            if len(mine) >= MAX_REQUESTS:
+                return self._html(429, message_page("Request not sent", site, "Too many requests from this device. "
+                                                    "Try again later.", theme, False))
+            mine.append((now, site))
+            _asked[client] = mine
+        rec = {"t": int(now), "client": client, "site": site, "category": info.get("category"),
+               "group": info.get("group"), "who": who, "why": reason}
+        try:
+            name = f"{int(now)}-{os.urandom(6).hex()}.json"
+            tmp = os.path.join(REQUESTS_DIR, "." + name)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as out:
+                json.dump(rec, out)
+            os.replace(tmp, os.path.join(REQUESTS_DIR, name))
+        except OSError as e:
+            print(f"blockpage: cannot save a request: {e}", file=sys.stderr)
+            return self._html(500, message_page("Request not sent", site, "Something went wrong on the filter. "
+                                                "Contact your administrator.", theme, False))
+        return self._html(200, message_page("Request sent", site, "Your administrator will look at it. If it is "
+                                            "allowed, the site opens within a minute or two.", theme, True))
 
     def log_message(self, *args):
         pass

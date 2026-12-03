@@ -110,6 +110,9 @@ def describe(a: dict) -> str:
         return f"{what} {verb}: {who} → {a.get('site')}{n}"
     if k == "ids":
         return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
+    if k == "request":
+        return (f"Access request: {a.get('who') + ' at ' if a.get('who') else ''}{who} asks for {a.get('site')}"
+                + (f": \u201c{a['why']}\u201d" if a.get("why") else "") + " (answer it on the Requests page)")
     if k == "new_device":
         extra = " · ".join(x for x in (a.get("maker"), a.get("what")) if x)
         return f"New device: {who}" + (f" ({extra})" if extra else "")

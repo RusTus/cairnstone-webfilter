@@ -1,0 +1,190 @@
+"""Access requests from the block page: people ask for a blocked site, the admin allows it (the site goes on the
+Always allow list of the person's policy group) or declines.
+
+The block page writes each request as one file into SPOOL (it runs as its own unprivileged user); this picks them
+up into REQUESTS, keeping the last KEEP. Whether the block page offers the form: CONF ({"enabled": bool}).
+Pending requests also show on the wall screen (and so go out as alerts).
+"""
+import ipaddress
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from .auth import STATE_DIR, current_user
+
+SPOOL = os.environ.get("WSA_REQUESTS_DIR", "/var/lib/wsa-requests")
+CONF = os.environ.get("WSA_REQUESTS_CONF", "/etc/wsa/requests.json")
+REQUESTS = os.path.join(STATE_DIR, "requests.json")
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+KEEP = 500
+SITE = re.compile(r"^[a-z0-9_.-]{1,253}$")
+
+router = APIRouter(prefix="/api/requests")
+_LOCK = threading.Lock()
+
+
+def enabled() -> bool:
+    try:
+        with open(CONF) as f:
+            return bool(json.load(f).get("enabled", True))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def _load() -> list[dict]:
+    try:
+        with open(REQUESTS) as f:
+            d = json.load(f)
+        return d if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save(items: list[dict]) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".requests-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(items[-KEEP:], f)
+    os.replace(tmp, REQUESTS)
+
+
+def _text(v, n: int) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def _valid(r: dict) -> dict | None:
+    try:
+        ipaddress.ip_address(str(r.get("client")))
+        t = int(r["t"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    site = str(r.get("site") or "").lower()
+    if not SITE.match(site):
+        return None
+    return {"id": secrets.token_hex(6), "t": t, "client": str(r["client"]), "site": site,
+            "category": _text(r.get("category"), 40) or None, "group": _text(r.get("group"), 64) or None,
+            "who": _text(r.get("who"), 80), "why": _text(r.get("why"), 500), "status": "pending"}
+
+
+def collect() -> list[dict]:
+    """Picks up new requests from the block page; returns all of them, oldest first."""
+    with _LOCK:
+        items = _load()
+        try:
+            names = sorted(n for n in os.listdir(SPOOL) if n.endswith(".json") and not n.startswith("."))
+        except OSError:
+            names = []
+        changed = False
+        for n in names:
+            path = os.path.join(SPOOL, n)
+            try:
+                if os.path.getsize(path) <= 4096:
+                    with open(path) as f:
+                        r = _valid(json.load(f))
+                    if r and not any(x["status"] == "pending" and x["client"] == r["client"] and x["site"] == r["site"]
+                                     for x in items):
+                        items.append(r)
+                os.unlink(path)
+                changed = True
+            except (OSError, ValueError):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        if changed:
+            _save(items)
+        return items
+
+
+def wall_groups(levels: dict) -> list[dict]:
+    """Pending requests, as wall screen alerts."""
+    level = levels.get("request", "warning")
+    if level == "off":
+        return []
+    return [{"id": "req|" + r["id"], "kind": "request", "level": level, "device": r["client"], "site": r["site"],
+             "category": r["category"], "who": r["who"], "why": r["why"], "count": 1, "first": r["t"], "last": r["t"]}
+            for r in collect() if r["status"] == "pending"]
+
+
+def _audit(user: str, **what) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "action": "request", **what}) + "\n")
+    except OSError:
+        pass
+
+
+@router.get("")
+def get_requests(user: str = Depends(current_user)):
+    from .devices import Ident
+    items = collect()
+    ident = Ident()
+    out = []
+    for r in reversed(items):
+        out.append({**r, "name": ident.admin_name(r["client"]) or ident.auto_name(r["client"]),
+                    "user": ident.user(r["client"]) if hasattr(ident, "user") else None})
+    return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out[:200]}
+
+
+@router.get("/count")
+def count(user: str = Depends(current_user)):
+    return {"pending": sum(r["status"] == "pending" for r in collect())}
+
+
+class Settings(BaseModel):
+    enabled: bool
+
+
+@router.put("/settings")
+def put_settings(body: Settings, user: str = Depends(current_user)):
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF), prefix=".requests-")
+    with os.fdopen(fd, "w") as f:
+        json.dump({"enabled": body.enabled}, f)
+    os.chmod(tmp, 0o644)  # the block page (its own user) reads it
+    os.replace(tmp, CONF)
+    _audit(user, what="settings", enabled=body.enabled)
+    return {"enabled": body.enabled}
+
+
+class Decision(BaseModel):
+    decision: str
+    group: str = Field(default="", max_length=64)  # allow: for this policy group (default: the person's)
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/{rid}")
+def decide(rid: str, body: Decision, user: str = Depends(current_user)):
+    from . import policy
+    if body.decision not in ("allow", "decline"):
+        raise HTTPException(422, "Allow or decline.")
+    items = collect()
+    r = next((x for x in items if x["id"] == rid), None)
+    if not r:
+        raise HTTPException(404, "No such request.")
+    if r["status"] != "pending":
+        raise HTTPException(409, "This request was already answered.")
+    if body.decision == "allow":
+        group = body.group or r["group"]
+        if not group:
+            raise HTTPException(422, "Choose the policy group to allow it for.")
+        policy.allow_site(group, r["site"], user)
+        r["allowed_for"] = group
+    with _LOCK:
+        items = _load()
+        for x in items:
+            if x["id"] == rid:
+                x.update({"status": "allowed" if body.decision == "allow" else "declined", "by": user,
+                          "decided": int(time.time()), "note": _text(body.note, 300),
+                          **({"allowed_for": r["allowed_for"]} if "allowed_for" in r else {})})
+                r = x
+        _save(items)
+    _audit(user, what=body.decision, site=r["site"], device=r["client"], group=r.get("allowed_for"))
+    return r

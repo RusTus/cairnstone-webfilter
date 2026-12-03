@@ -137,6 +137,19 @@ const HELP = {
       'It costs per use, billed by the API to the key\'s account; each answer shows the tokens it used. Off by default.',
     ],
   },
+  requests: {
+    title: 'Access requests',
+    short: 'People ask for a blocked site from the block page',
+    body: [
+      'The block page has a short form: the person can give their name and must say why they need the site. The request ' +
+      'arrives here with what the box knows (device, signed-in user, category, policy group), shows on the wall screen ' +
+      'and goes out as an alert, at the level chosen on the Wall screen page.',
+      'Allow puts the site on the Always allow list of a policy group (the person\'s own, unless you pick another) and ' +
+      'the site opens within a minute or two. Decline just records it. Either way it is in the admin log.',
+      'The form is not offered for malware, phishing and other security categories. A device can send at most 5 ' +
+      'requests an hour, and one per site. People are not told the answer; they find out when they try the site again.',
+    ],
+  },
   alerts: {
     title: 'Alerts by email and webhook',
     short: 'Hear about trouble without watching the screen',
