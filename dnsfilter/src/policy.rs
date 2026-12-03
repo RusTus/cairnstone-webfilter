@@ -265,7 +265,9 @@ impl Policy {
                 category: "deny-list".into(),
             };
         }
-        if group.block_doh && self.doh.lookup(name).is_some() {
+        if group.block_doh
+            && (self.doh.lookup(name).is_some() || self.lists.lookup(name) == Some("doh"))
+        {
             return Verdict::Block {
                 category: "doh".into(),
             };

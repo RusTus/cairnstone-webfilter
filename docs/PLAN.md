@@ -99,6 +99,25 @@ attribution, layered fail-open, agentless identity, security gateway features, A
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
   Later: our own classifier for unknown domains.
 
+## Data sources (categories, threats, applications)
+
+All public, maintained and licensed for use; no vendor data. Check licences again before a release.
+
+- **Categories: UT1 blacklists** (Universite Toulouse Capitole, about 70 categories, CC BY-SA 4.0 - credit
+  required). Default source (`ut1:NAME` in /etc/wsa/lists.conf). Malware is merged into its phishing list.
+- **Threats:** abuse.ch (URLhaus, ThreatFox, Feodo Tracker, SSLBL; free API key needed), malware-filter
+  mirrors of URLhaus / phishing feeds (default), HaGeZi Threat Intelligence (GPL, optional), OpenPhish /
+  PhishTank community feeds. Spamhaus DBL needs a commercial licence.
+- **Popularity: Tranco** top-1M list, to make sure the most visited sites are categorised.
+- **Applications: nDPI** (ntop, LGPL, 400+ protocols/apps) plus vendors' published endpoint lists
+  (Microsoft 365, Google, AWS, Zoom, Apple).
+- **Intrusion signatures:** Emerging Threats Open (Suricata rules), later.
+- **Commercial feeds** (BrightCloud, zvelo): optional, customer brings their own key; never shipped.
+- **Our own classifier** (later): suggests categories for unlisted domains seen in the logs.
+
+Memory: about 450,000 domains (default lists) = 35 MB; with UT1 adult (4.6 M) = about 550 MB. A compact
+in-memory format (sorted, prefix-shared) is planned before enabling large lists by default.
+
 ## Certificates
 
 Two different jobs, two different answers:

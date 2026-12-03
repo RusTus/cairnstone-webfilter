@@ -7,33 +7,61 @@ set -euo pipefail
 CONF="${WSA_LISTS_CONF:-/etc/wsa/lists.conf}"
 DIR="${WSA_LISTS_DIR:-/var/lib/wsa/lists}"
 MIN_LINES="${WSA_LISTS_MIN:-100}"
+UT1_BASE="${WSA_UT1_BASE:-https://dsi.ut-capitole.fr/blacklists/download}"
 die() { echo "Error: $*" >&2; exit 1; }
+
+# Fetch one source to stdout: an https:// URL (plain list), or ut1:NAME (a category of the UT1 blacklists,
+# Universite Toulouse Capitole, CC BY-SA 4.0 - only the domains file is read from the archive).
+fetch() {
+  case "$1" in
+    ut1:*)
+      local name=${1#ut1:}
+      [[ "$name" =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "bad UT1 category '$name'" >&2; return 1; }
+      curl -fsSL --retry 3 --max-time 600 "$UT1_BASE/$name.tar.gz" | tar xzOf - --wildcards --no-anchored "*/domains"
+      ;;
+    https://*)
+      curl -fsSL --retry 3 --max-time 300 --max-filesize 500000000 "$1"
+      ;;
+    *) echo "unsupported source '$1' (https://... or ut1:NAME)" >&2; return 1 ;;
+  esac
+}
+
+entries() { grep -cv '^[[:space:]]*\(#\|!\|$\)' "$1" || true; }
 
 update() {
   [ -r "$CONF" ] || die "no $CONF"
   install -d -m 755 "$DIR"
-  local cat url tmp n changed=0 failed=0
-  while read -r cat url _; do
+  local cat src tmp n changed=0 failed=0 cats=()
+  # categories in file order; a category may have several sources (merged)
+  while read -r cat src _; do
     case "$cat" in ''|'#'*) continue ;; esac
-    [[ "$cat" =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "skip: bad category name '$cat'" >&2; continue; }
-    case "$url" in https://*) ;; *) echo "skip $cat: only https:// sources" >&2; failed=1; continue ;; esac
-    tmp=$(mktemp "$DIR/.$cat.XXXXXX")
-    if curl -fsSL --retry 3 --max-time 300 --max-filesize 500000000 -o "$tmp" "$url"; then
-      n=$(grep -cv '^[[:space:]]*\(#\|!\|$\)' "$tmp" || true)
-      if [ "$n" -ge "$MIN_LINES" ]; then
-        chmod 644 "$tmp"
-        mv -f "$tmp" "$DIR/$cat.txt"
-        echo "$cat: $n entries"
-        changed=1
-        continue
-      fi
-      echo "$cat: only $n entries from $url - keeping the previous copy" >&2
-    else
-      echo "$cat: download failed ($url) - keeping the previous copy" >&2
-    fi
-    rm -f "$tmp"
-    failed=1
+    [[ "$cat" =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "skip: bad category name '$cat'" >&2; failed=1; continue; }
+    [[ " ${cats[*]} " == *" $cat "* ]] || cats+=("$cat")
   done < "$CONF"
+  for cat in "${cats[@]}"; do
+    tmp=$(mktemp "$DIR/.$cat.XXXXXX")
+    local ok=1
+    while read -r -u 3 c src _; do
+      [ "$c" = "$cat" ] || continue
+      if ! fetch "$src" >> "$tmp"; then
+        echo "$cat: download failed ($src)" >&2
+        ok=0
+      fi
+      echo >> "$tmp"
+    done 3< "$CONF"
+    n=$(entries "$tmp")
+    if [ $ok = 1 ] && [ "$n" -ge "$MIN_LINES" ]; then
+      chmod 644 "$tmp"
+      mv -f "$tmp" "$DIR/$cat.txt"
+      echo "$cat: $n entries"
+      changed=1
+    else
+      [ $ok = 1 ] && echo "$cat: only $n entries - keeping the previous copy" >&2
+      [ $ok = 0 ] && echo "$cat: keeping the previous copy" >&2
+      rm -f "$tmp"
+      failed=1
+    fi
+  done
   if [ $changed = 1 ] && systemctl is-active -q wsa-dns.service 2>/dev/null; then
     systemctl reload wsa-dns.service
   fi
@@ -44,8 +72,8 @@ status() {
   local f
   for f in "$DIR"/*.txt; do
     [ -e "$f" ] || { echo "no lists yet - run: wsa-lists update"; return; }
-    printf '%-20s %9s entries  %s\n' "$(basename "$f" .txt)" \
-      "$(grep -cv '^[[:space:]]*\(#\|!\|$\)' "$f" || true)" "$(date -r "$f" '+%Y-%m-%d %H:%M')"
+    printf '%-20s %9s entries  %s\n' "$(basename "$f" .txt)" "$(entries "$f")" \
+      "$(date -r "$f" '+%Y-%m-%d %H:%M')"
   done
 }
 

@@ -4,7 +4,9 @@
 # Blocked names point here: the block page on this box (set by the installer to the management address).
 block_ipv4 = "@BLOCK_IPV4@"
 
-# Category lists (one domain per line; hosts and adblock formats also work). Missing files are skipped.
+# Category lists, downloaded daily by wsa-lists (sources: /etc/wsa/lists.conf; UT1 blacklists, CC BY-SA).
+# One domain per line; hosts and adblock formats also work. Missing files are skipped. Every list loaded
+# also labels the activity log; a group blocks the categories in its block_categories.
 [[list]]
 category = "malware"
 path = "/var/lib/wsa/lists/malware.txt"
@@ -13,11 +15,57 @@ path = "/var/lib/wsa/lists/malware.txt"
 category = "phishing"
 path = "/var/lib/wsa/lists/phishing.txt"
 
+[[list]]
+category = "cryptojacking"
+path = "/var/lib/wsa/lists/cryptojacking.txt"
+
+[[list]]
+category = "gambling"
+path = "/var/lib/wsa/lists/gambling.txt"
+
+[[list]]
+category = "games"
+path = "/var/lib/wsa/lists/games.txt"
+
+[[list]]
+category = "dating"
+path = "/var/lib/wsa/lists/dating.txt"
+
+[[list]]
+category = "social_networks"
+path = "/var/lib/wsa/lists/social_networks.txt"
+
+[[list]]
+category = "warez"
+path = "/var/lib/wsa/lists/warez.txt"
+
+[[list]]
+category = "filehosting"
+path = "/var/lib/wsa/lists/filehosting.txt"
+
+[[list]]
+category = "vpn"
+path = "/var/lib/wsa/lists/vpn.txt"
+
+[[list]]
+category = "doh"
+path = "/var/lib/wsa/lists/doh.txt"
+
+[[list]]
+category = "adult"
+path = "/var/lib/wsa/lists/adult.txt"
+
+[[list]]
+category = "threats"
+path = "/var/lib/wsa/lists/threats.txt"
+
 # Groups: a device gets the group whose subnet matches it most specifically.
 [[group]]
 name = "Everyone"
 subnets = ["0.0.0.0/0", "::/0"]
-block_categories = ["malware", "phishing"]
+# available: malware phishing cryptojacking gambling games dating social_networks warez filehosting vpn doh
+# (adult, threats: enable in /etc/wsa/lists.conf first)
+block_categories = ["malware", "phishing", "cryptojacking"]
 allow = []
 deny = []
 safe_search = false

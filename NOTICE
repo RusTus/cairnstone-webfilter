@@ -1,0 +1,7 @@
+Third-party data used by this project (downloaded at run time, not stored in this repository):
+
+- UT1 blacklists, Universite Toulouse Capitole - https://dsi.ut-capitole.fr/blacklists/
+  Licence: Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0).
+- malware-filter (URLhaus and phishing domain lists) - https://gitlab.com/malware-filter
+  Licence: see the project; URLhaus data by abuse.ch (CC0).
+- Optional: HaGeZi DNS blocklists - https://github.com/hagezi/dns-blocklists (GPL-3.0).
