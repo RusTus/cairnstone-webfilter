@@ -1,0 +1,388 @@
+"""Alerts by email and webhook: the same alerts the wall screen shows, sent when they first appear.
+
+Every EVERY seconds the wall feed is read; alerts at or above the chosen level that were not there before are sent
+together in one message (email, a webhook, or both). Problems with the box itself (a service down, traffic passing
+unfiltered) also send a "resolved" message when they clear, if wanted. Alerts already showing when sending is
+turned on are not sent. At most MAX_PER_HOUR messages an hour; what does not fit is summed up in the next one.
+Settings (with the mail password) are kept root-only in CONF and the password is never sent back to the browser.
+Certificates are always checked: email over STARTTLS or TLS, webhooks over HTTPS only.
+"""
+import json
+import os
+import re
+import smtplib
+import socket
+import ssl
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from .auth import STATE_DIR, current_user
+
+CONF = os.environ.get("WSA_ALERTS_CONF", "/etc/wsa/alerts.json")
+STATE = os.path.join(STATE_DIR, "alerts-sent.json")
+EVERY = float(os.environ.get("WSA_ALERTS_EVERY", "60"))
+CA = os.environ.get("WSA_ALERTS_CA") or None  # tests: trust a stand-in server's certificate (still verified)
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+LEVELS = ("critical", "serious", "warning", "info")
+FORMATS = ("slack", "discord", "json")
+SECURITY = ("starttls", "tls", "none")
+MAX_PER_HOUR = 12
+MAX_LINES = 20
+EMAIL = re.compile(r"^[^@\s\"'<>,;]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$")
+HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+LABELS = {"malware": "Malware", "phishing": "Phishing", "cryptojacking": "Cryptojacking", "threats": "Threat",
+          "adult": "Adult site", "vpn": "VPN", "doh": "Encrypted DNS", "gambling": "Gambling"}
+
+router = APIRouter(prefix="/api/alerts")
+_LOCK = threading.Lock()
+_last: dict = {"time": 0, "ok": None, "error": None, "sent": 0}
+
+
+# ---- settings ----
+def _defaults() -> dict:
+    return {"level": "critical", "resolved": True,
+            "email": {"enabled": False, "host": "", "port": 587, "security": "starttls", "user": "", "password": "",
+                      "sender": "", "to": []},
+            "webhook": {"enabled": False, "url": "", "format": "slack"}}
+
+
+def load() -> dict:
+    d = _defaults()
+    try:
+        with open(CONF) as f:
+            got = json.load(f)
+        if isinstance(got, dict):
+            for k in ("level", "resolved"):
+                if k in got:
+                    d[k] = got[k]
+            for part in ("email", "webhook"):
+                if isinstance(got.get(part), dict):
+                    d[part].update({k: v for k, v in got[part].items() if k in d[part]})
+    except (OSError, ValueError):
+        pass
+    return d
+
+
+def _save(d: dict) -> None:
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF), prefix=".alerts-")
+    with os.fdopen(fd, "w") as f:  # 0600: the mail password is in here
+        json.dump(d, f, indent=1)
+    os.replace(tmp, CONF)
+
+
+def _public(d: dict) -> dict:
+    e = {k: v for k, v in d["email"].items() if k != "password"}
+    e["has_password"] = bool(d["email"]["password"])
+    return {"level": d["level"], "resolved": d["resolved"], "email": e, "webhook": d["webhook"],
+            "last": dict(_last)}
+
+
+def _audit(user: str, what: str, **extra) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "action": "alerts", "what": what, **extra}) + "\n")
+    except OSError:
+        pass
+
+
+# ---- what an alert says ----
+def describe(a: dict) -> str:
+    who = a.get("name") or a.get("device") or "a device"
+    if a.get("device") and a.get("name") and a["name"] != a["device"]:
+        who = f"{a['name']} ({a['device']})"
+    if a.get("user"):
+        who += f", {a['user']}"
+    k = a.get("kind")
+    n = f" ({a['count']}×)" if a.get("count", 1) > 1 else ""
+    if k in ("security", "adult", "bypass", "blocked"):
+        what = LABELS.get(a.get("category") or "", (a.get("category") or "Site").replace("_", " ").capitalize())
+        verb = ("would have been blocked (audit mode)" if a.get("audit") else
+                "warned, and they continued" if a.get("continued") else "warned" if a.get("warned") else "blocked")
+        return f"{what} {verb}: {who} → {a.get('site')}{n}"
+    if k == "ids":
+        return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
+    if k == "new_device":
+        extra = " · ".join(x for x in (a.get("maker"), a.get("what")) if x)
+        return f"New device: {who}" + (f" ({extra})" if extra else "")
+    if k == "service":
+        return f"{a.get('service')} is not running ({a.get('state')})"
+    if k == "unfiltered":
+        return "Traffic is passing unfiltered (fail-open)" + (f": {a['reason']}" if a.get("reason") else "")
+    if k == "audit":
+        return "Audit mode: nothing is being blocked"
+    if k == "lists_old":
+        return "Category lists have not updated for days: " + ", ".join(a.get("categories") or [])
+    return f"{k}: {a.get('site') or a.get('device') or ''}".strip()
+
+
+def _message(new: list[dict], resolved: list[dict], skipped: int) -> tuple[str, str]:
+    box = socket.gethostname()
+    parts = []
+    if new:
+        parts.append(f"{len(new)} new alert{'s' if len(new) != 1 else ''}")
+    if resolved:
+        parts.append(f"{len(resolved)} resolved")
+    subject = f"[Web filter {box}] " + ", ".join(parts)
+    lines = [f"{a['level'].upper()}: {describe(a)}" for a in new[:MAX_LINES]]
+    if len(new) > MAX_LINES:
+        lines.append(f"… and {len(new) - MAX_LINES} more")
+    lines += [f"Resolved: {describe(a)}" for a in resolved]
+    if skipped:
+        lines.append(f"({skipped} earlier alert{'s' if skipped != 1 else ''} not sent: the hourly limit was reached. "
+                     "See the wall screen or Activity.)")
+    return subject, "\n".join(lines)
+
+
+# ---- sending ----
+def _ctx() -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=CA)
+
+
+def send_email(e: dict, subject: str, body: str) -> None:
+    m = EmailMessage()
+    m["Subject"], m["From"], m["To"] = subject, e["sender"], ", ".join(e["to"])
+    m["Date"], m["Message-ID"] = formatdate(localtime=True), make_msgid(domain=socket.gethostname())
+    m.set_content(body + "\n\n-- \nSent by the web filter on " + socket.gethostname() + ".\n")
+    port = int(e["port"])
+    if e["security"] == "tls":
+        s = smtplib.SMTP_SSL(e["host"], port, timeout=20, context=_ctx())
+    else:
+        s = smtplib.SMTP(e["host"], port, timeout=20)
+    try:
+        s.ehlo()
+        if e["security"] == "starttls":
+            s.starttls(context=_ctx())
+            s.ehlo()
+        if e["user"]:
+            s.login(e["user"], e["password"])
+        s.send_message(m)
+    finally:
+        try:
+            s.quit()
+        except (smtplib.SMTPException, OSError):
+            pass
+
+
+def send_webhook(w: dict, subject: str, body: str, alerts: list[dict]) -> None:
+    text = f"*{subject}*\n{body}" if w["format"] == "slack" else f"**{subject}**\n{body}"
+    if w["format"] == "slack":
+        payload = {"text": text}
+    elif w["format"] == "discord":
+        payload = {"content": text[:1990]}
+    else:
+        payload = {"box": socket.gethostname(), "subject": subject, "text": body,
+                   "alerts": [{k: v for k, v in a.items() if k in ("id", "kind", "level", "device", "name", "user",
+                                                                  "site", "category", "count", "first", "last",
+                                                                  "signature", "service", "state", "resolved")}
+                              for a in alerts]}
+    req = urllib.request.Request(w["url"], data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "web-filter-alerts"})
+    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_ctx()))
+    with op.open(req, timeout=20) as r:
+        r.read(1000)
+
+
+def _send(d: dict, subject: str, body: str, alerts: list[dict]) -> list[str]:
+    """Sends on every channel that is on; returns the errors (empty: all sent)."""
+    errors = []
+    if d["email"]["enabled"]:
+        try:
+            send_email(d["email"], subject, body)
+        except (OSError, smtplib.SMTPException, ssl.SSLError) as e:
+            errors.append(f"email: {e}")
+    if d["webhook"]["enabled"]:
+        try:
+            send_webhook(d["webhook"], subject, body, alerts)
+        except urllib.error.HTTPError as e:
+            errors.append(f"webhook: the server answered {e.code}")
+        except (OSError, ValueError) as e:
+            errors.append(f"webhook: {getattr(e, 'reason', e)}")
+    return errors
+
+
+# ---- the loop ----
+def _state() -> dict:
+    try:
+        with open(STATE) as f:
+            s = json.load(f)
+        if isinstance(s, dict) and isinstance(s.get("seen"), dict):
+            return s
+    except (OSError, ValueError):
+        pass
+    return {"seen": {}, "box": {}, "sent": [], "skipped": 0, "baseline": True}
+
+
+def _save_state(s: dict) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".alerts-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(s, f)
+    os.replace(tmp, STATE)
+
+
+def check(now: int | None = None, feed: dict | None = None) -> dict:
+    """One round: send what is new. Returns what happened (for tests and the page)."""
+    from . import wall
+    now = now or int(time.time())
+    d = load()
+    on = d["email"]["enabled"] or d["webhook"]["enabled"]
+    with _LOCK:
+        s = _state()
+        if not on:
+            if not s.get("baseline"):
+                s = {"seen": {}, "box": {}, "sent": [], "skipped": 0, "baseline": True}
+                _save_state(s)
+            return {"sent": 0}
+        feed = feed if feed is not None else wall.feed(now)
+        limit = LEVELS.index(d["level"]) if d["level"] in LEVELS else 0
+        current = [a for a in feed["alerts"] if a["level"] in LEVELS and LEVELS.index(a["level"]) <= limit]
+        ids = {a["id"] for a in current}
+        new = [a for a in current if a["id"] not in s["seen"]]
+        box_now = {a["id"]: a for a in current if a.get("box")}
+        resolved = [{**a, "resolved": True} for aid, a in s["box"].items() if aid not in box_now] if d["resolved"] else []
+        # remember what is showing now; forget what has gone (it is sent again if it comes back)
+        s["seen"] = {aid: s["seen"].get(aid, now) for aid in ids}
+        s["box"] = {aid: {k: v for k, v in a.items() if k != "hosts"} for aid, a in box_now.items()}
+        if s.pop("baseline", False):  # just turned on: what is already showing is not news
+            _save_state(s)
+            return {"sent": 0, "baseline": len(ids)}
+        if not new and not resolved:
+            _save_state(s)
+            return {"sent": 0}
+        s["sent"] = [t for t in s.get("sent", []) if t > now - 3600]
+        if len(s["sent"]) >= MAX_PER_HOUR:
+            s["skipped"] = s.get("skipped", 0) + len(new)
+            _save_state(s)
+            return {"sent": 0, "skipped": len(new)}
+        subject, body = _message(new, resolved, s.get("skipped", 0))
+        errors = _send(d, subject, body, new + resolved)
+        _last.update({"time": now, "ok": not errors, "error": "; ".join(errors) or None,
+                      "sent": len(new) + len(resolved)})
+        if errors and len(errors) == int(d["email"]["enabled"]) + int(d["webhook"]["enabled"]):
+            # nothing got through: try these again next round
+            for a in new:
+                s["seen"].pop(a["id"], None)
+            for a in resolved:
+                s["box"][a["id"]] = {k: v for k, v in a.items() if k != "resolved"}
+        else:
+            s["sent"].append(now)
+            s["skipped"] = 0
+        _save_state(s)
+        return {"sent": len(new) + len(resolved), "subject": subject, "errors": errors}
+
+
+def _loop() -> None:
+    time.sleep(min(EVERY, 20))
+    while True:
+        try:
+            check()
+        except Exception as e:  # never let one bad round stop alerts for good
+            _last.update({"time": int(time.time()), "ok": False, "error": f"internal: {e}"})
+        time.sleep(EVERY)
+
+
+def start() -> None:
+    if EVERY > 0:
+        threading.Thread(target=_loop, daemon=True, name="alerts").start()
+
+
+# ---- API ----
+class Email(BaseModel):
+    enabled: bool = False
+    host: str = Field(default="", max_length=253)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: str = "starttls"
+    user: str = Field(default="", max_length=200)
+    password: str | None = Field(default=None, max_length=200)  # None: keep the saved one
+    sender: str = Field(default="", max_length=254)
+    to: list[str] = Field(default=[], max_length=20)
+
+
+class Webhook(BaseModel):
+    enabled: bool = False
+    url: str = Field(default="", max_length=2000)
+    format: str = "slack"
+
+
+class Settings(BaseModel):
+    level: str = "critical"
+    resolved: bool = True
+    email: Email = Email()
+    webhook: Webhook = Webhook()
+
+
+def _clean(body: Settings, old: dict) -> dict:
+    if body.level not in LEVELS[:3]:
+        raise HTTPException(422, "Choose critical, serious or warning.")
+    e = body.email.model_dump()
+    e["host"], e["user"], e["sender"] = e["host"].strip(), e["user"].strip(), e["sender"].strip()
+    e["to"] = [x.strip() for x in e["to"] if x.strip()]
+    if e["password"] is None:
+        e["password"] = old["email"]["password"]
+    if e["security"] not in SECURITY:
+        raise HTTPException(422, "Unknown connection security.")
+    if e["enabled"]:
+        if not HOST.match(e["host"]):
+            raise HTTPException(422, "Enter the mail server's name.")
+        if not EMAIL.match(e["sender"]):
+            raise HTTPException(422, "Enter the address the alerts come from.")
+        if not e["to"] or not all(EMAIL.match(x) for x in e["to"]):
+            raise HTTPException(422, "Enter at least one valid address to send the alerts to.")
+        if e["security"] == "none" and e["user"]:
+            raise HTTPException(422, "A password would be sent unencrypted: use STARTTLS or TLS, or a relay "
+                                     "that needs no sign-in.")
+        if e["user"] and not e["password"]:
+            raise HTTPException(422, "Enter the password for the mail account.")
+    w = body.webhook.model_dump()
+    w["url"] = w["url"].strip()
+    if w["format"] not in FORMATS:
+        raise HTTPException(422, "Unknown webhook format.")
+    if w["enabled"] and not re.match(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^\s]*)?$", w["url"]):
+        raise HTTPException(422, "The webhook address must start with https://")
+    return {"level": body.level, "resolved": body.resolved, "email": e, "webhook": w}
+
+
+@router.get("")
+def get_alerts(user: str = Depends(current_user)):
+    return _public(load())
+
+
+@router.put("")
+def put_alerts(body: Settings, user: str = Depends(current_user)):
+    with _LOCK:
+        old = load()
+        d = _clean(body, old)
+        _save(d)
+    _audit(user, "settings", email=d["email"]["enabled"], webhook=d["webhook"]["enabled"], level=d["level"])
+    return _public(d)
+
+
+class Test(BaseModel):
+    channel: str
+
+
+@router.post("/test")
+def test(body: Test, user: str = Depends(current_user)):
+    d = load()
+    if body.channel not in ("email", "webhook"):
+        raise HTTPException(422, "Unknown channel.")
+    if not d[body.channel]["enabled"]:
+        raise HTTPException(409, "Save it turned on first.")
+    only = {**d, "email": {**d["email"], "enabled": body.channel == "email"},
+            "webhook": {**d["webhook"], "enabled": body.channel == "webhook"}}
+    subject = f"[Web filter {socket.gethostname()}] Test"
+    errors = _send(only, subject, "This is a test. Alerts from this box will arrive like this.",
+                   [{"id": "test", "kind": "test", "level": "info"}])
+    _audit(user, "test", channel=body.channel, ok=not errors)
+    if errors:
+        raise HTTPException(502, errors[0].split(": ", 1)[1])
+    return {"sent": True}

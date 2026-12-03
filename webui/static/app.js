@@ -110,7 +110,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage };
+    backup: backupPage, alerts: alertsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -1674,4 +1674,97 @@ async function backupPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Backup' + helpTip('backup') + '</h1></div><div id="bk-root"><p class="muted">Loading…</p></div>';
   await load();
+}
+
+// ---- alerts by email and webhook ----
+async function alertsPage(main) {
+  let s;
+  const LV = [['critical', 'Critical only'], ['serious', 'Serious and critical'], ['warning', 'Warnings too']];
+  const SEC = [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (a relay on the local network, port 25)']];
+  const FMT = [['slack', 'Slack, Mattermost, Rocket.Chat'], ['discord', 'Discord'], ['json', 'Other (JSON with every detail)']];
+  function opts(list, cur) {
+    return list.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === cur ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('');
+  }
+  function sw(id, on, title, sub) {
+    return '<label class="switch-row"><span><b>' + title + '</b>' + (sub ? '<small class="muted">' + sub + '</small>' : '') + '</span>' +
+      '<input type="checkbox" class="switch" id="' + id + '"' + (on ? ' checked' : '') + '></label>';
+  }
+  function draw() {
+    const root = document.getElementById('al-root');
+    if (!root) return;
+    const e = s.email, w = s.webhook, last = s.last || {};
+    const state = !last.time ? '' : last.ok ? '<span class="badge b-ok">Last sent ' + esc(ago(last.time).toLowerCase()) + '</span>' :
+      '<span class="badge b-bad" title="' + esc(last.error || '') + '">Last send failed</span>';
+    root.innerHTML = '<div class="stack">' +
+      card('red', 'alert', 'What is sent', '<div class="card-body form-grid">' +
+        '<p>The alerts the wall screen shows, sent when they first appear: blocked malware and phishing, intrusion alerts, ' +
+        'new devices and problems with the box itself. Several at once arrive together in one message.</p>' +
+        '<label>Send<select id="al-level">' + opts(LV, s.level) + '</select></label>' +
+        '<p class="hint">Which category counts as critical, serious or a warning is set on the Wall screen page.</p>' +
+        sw('al-resolved', s.resolved, 'Say when a box problem is fixed', 'For example when a stopped service runs again.') +
+        '</div>', state, 'alerts') +
+      '<div class="grid two">' +
+      card('blue', 'send', 'Email', '<div class="card-body form-grid">' +
+        sw('al-e-on', e.enabled, 'Send alerts by email') +
+        '<label>Mail server<input id="al-host" value="' + esc(e.host) + '" placeholder="smtp.example.org" spellcheck="false"></label>' +
+        '<div class="form-row"><label>Port<input id="al-port" type="number" min="1" max="65535" value="' + esc(e.port) + '"></label>' +
+        '<label>Security<select id="al-sec">' + opts(SEC, e.security) + '</select></label></div>' +
+        '<label>Account<input id="al-user" value="' + esc(e.user) + '" autocomplete="off" placeholder="Leave empty if the server needs no sign-in"></label>' +
+        '<label>Password<input id="al-pw" type="password" autocomplete="new-password" placeholder="' +
+          (e.has_password ? 'Saved (type to replace)' : '') + '"></label>' +
+        '<label>From<input id="al-from" value="' + esc(e.sender) + '" placeholder="filter@example.org"></label>' +
+        '<label>To<input id="al-to" value="' + esc(e.to.join(', ')) + '" placeholder="it@example.org, noc@example.org"></label>' +
+        '<p class="hint">The server\'s certificate is always checked.</p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="al-save-e">' + icon('check') + 'Save</button>' +
+        (e.enabled ? '<button type="button" class="btn ghost" id="al-test-e">' + icon('send') + 'Send a test</button>' : '') + '</div>' +
+        '<p class="form-error" id="al-e-err" hidden></p><p class="form-ok" id="al-e-ok" hidden></p></div>') +
+      card('purple', 'external', 'Webhook', '<div class="card-body form-grid">' +
+        sw('al-w-on', w.enabled, 'Send alerts to a chat or another system') +
+        '<label>Address<input id="al-url" value="' + esc(w.url) + '" placeholder="https://hooks.example.com/…" spellcheck="false"></label>' +
+        '<label>Format<select id="al-fmt">' + opts(FMT, w.format) + '</select></label>' +
+        '<p class="hint">Make an incoming webhook in the chat\'s settings and paste its address. HTTPS only; the certificate is checked.</p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="al-save-w">' + icon('check') + 'Save</button>' +
+        (w.enabled ? '<button type="button" class="btn ghost" id="al-test-w">' + icon('send') + 'Send a test</button>' : '') + '</div>' +
+        '<p class="form-error" id="al-w-err" hidden></p><p class="form-ok" id="al-w-ok" hidden></p></div>') +
+      '</div></div>';
+    wire();
+  }
+  function val(id) { return document.getElementById(id).value; }
+  function msg(id, m) { const el = document.getElementById(id); if (el) { el.textContent = m || ''; el.hidden = !m; } }
+  function body() {
+    const pw = val('al-pw');
+    return { level: val('al-level'), resolved: document.getElementById('al-resolved').checked,
+      email: { enabled: document.getElementById('al-e-on').checked, host: val('al-host').trim(), port: Number(val('al-port')) || 587,
+        security: val('al-sec'), user: val('al-user').trim(), password: pw ? pw : null, sender: val('al-from').trim(),
+        to: val('al-to').split(/[,;\s]+/).filter(Boolean) },
+      webhook: { enabled: document.getElementById('al-w-on').checked, url: val('al-url').trim(), format: val('al-fmt') } };
+  }
+  async function save(which) {
+    ['al-e-err', 'al-w-err', 'al-e-ok', 'al-w-ok'].forEach(function (i) { msg(i, ''); });
+    try { s = await api('/api/alerts', { method: 'PUT', body: body() }); draw(); msg('al-' + which + '-ok', 'Saved.'); }
+    catch (e) { msg('al-' + which + '-err', e.message); }
+  }
+  async function test(which, channel) {
+    msg('al-' + which + '-err', ''); msg('al-' + which + '-ok', 'Sending…');
+    try { await api('/api/alerts/test', { method: 'POST', body: { channel: channel } }); msg('al-' + which + '-ok', 'Sent. Check that it arrived.'); }
+    catch (e) { msg('al-' + which + '-ok', ''); msg('al-' + which + '-err', e.message); }
+  }
+  function wire() {
+    const on = function (id, fn) { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+    on('al-save-e', function () { save('e'); });
+    on('al-save-w', function () { save('w'); });
+    on('al-test-e', function () { test('e', 'email'); });
+    on('al-test-w', function () { test('w', 'webhook'); });
+    const sec = document.getElementById('al-sec');
+    sec.addEventListener('change', function () {
+      const p = document.getElementById('al-port');
+      p.value = { starttls: 587, tls: 465, none: 25 }[sec.value];
+    });
+    ['al-level', 'al-resolved'].forEach(function (id) {
+      document.getElementById(id).addEventListener('change', function () { save('e'); });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>';
+  try { s = await api('/api/alerts'); } catch (e) { return; }
+  draw();
 }

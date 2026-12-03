@@ -137,6 +137,19 @@ const HELP = {
       'It costs per use, billed by the API to the key\'s account; each answer shows the tokens it used. Off by default.',
     ],
   },
+  alerts: {
+    title: 'Alerts by email and webhook',
+    short: 'Hear about trouble without watching the screen',
+    body: [
+      'The box checks every minute for alerts that were not there before: the same ones the wall screen shows, at the ' +
+      'level chosen here. Several new ones arrive together in one message, by email, to a chat through a webhook, or ' +
+      'both. Alerts that were already showing when you turned sending on are not sent.',
+      'At most 12 messages an hour are sent; when that is reached, the next message says how many were held back.',
+      'Email goes through your own mail server (with STARTTLS or TLS, the certificate checked; a sign-in is only ever ' +
+      'sent encrypted). Webhooks are HTTPS only. The mail password is kept on the box, readable by root only, and is ' +
+      'never shown again.',
+    ],
+  },
   backup: {
     title: 'Backup and restore',
     short: 'The settings in one file, and the daily copies kept on the box',

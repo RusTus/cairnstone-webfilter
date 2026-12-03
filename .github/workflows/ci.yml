@@ -34,6 +34,8 @@ jobs:
         run: bash tests/test_webui.sh
       - name: Sites sync (three boxes)
         run: bash tests/test_sync.sh
+      - name: Alerts by email and webhook (stand-in mail server and webhook)
+        run: bash tests/test_alerts.sh
       - name: Assistant (client library in a venv, stand-in API)
         run: bash tests/test_assistant.sh
       - name: Intrusion detection settings with the real Suricata

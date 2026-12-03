@@ -495,5 +495,7 @@ td.nowrap { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 /* backup page */
 .pad { padding: 10px 18px 14px; margin: 0; }
-.form-ok { margin: 0; color: var(--good-ink, var(--green)); }
+.form-ok { margin: 0; color: var(--ok-ink); }
 td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-end; }
+.form-row { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+@media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }

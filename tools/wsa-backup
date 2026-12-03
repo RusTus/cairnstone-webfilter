@@ -34,10 +34,10 @@ KEEP_AUTO = 14
 KEEP_SNAP = 3
 MAX_SIZE = 50 << 20
 SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
-            "/etc/wsa/assistant.json", "/etc/wsa/web.pem", "/etc/wsa/acme",
+            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/etc/wsa/acme",
             "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
             "/var/lib/wsa/web/wall.json"]
-SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
+SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
 # a previous version: the programs and their service files, plus the settings as they were then
 PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/sbin/wsa-bridge",
             "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",
