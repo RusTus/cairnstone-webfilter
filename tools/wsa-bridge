@@ -89,7 +89,7 @@ cmd_status() {
     echo "Bridge br0: not set up"
   fi
   if systemctl is-active -q wsa-bridge-revert.timer 2>/dev/null; then
-    echo "WAITING FOR CONFIRMATION - run 'sudo wsa-bridge confirm' or it is removed again"
+    echo "WAITING FOR CONFIRMATION - run 'wsa-bridge confirm' or it is removed again"
   fi
   [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
   return 0
@@ -111,7 +111,7 @@ cmd_apply() {
   systemd-run -q --unit=wsa-bridge-revert --on-active="$REVERT_SECS" \
     /usr/local/sbin/wsa-bridge remove --reverted
   echo "Bridge br0 = $wan (WAN) + $lan (LAN)."
-  echo "Check that the network still works, then run:  sudo wsa-bridge confirm"
+  echo "Check that the network still works, then run:  wsa-bridge confirm"
   echo "Without confirmation it is removed again in $REVERT_SECS seconds."
 }
 

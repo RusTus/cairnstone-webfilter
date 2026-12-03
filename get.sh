@@ -1,7 +1,7 @@
 #!/bin/bash
 # Bootstrap installer. Start from a clean, minimal Debian 13 (trixie) x86-64 install, then run as root:
 #
-#   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash
+#   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash          (as root; or "| sudo bash" from a user with sudo)
 #
 # Options (environment variables):
 #   WSA_BRANCH=main   install from this branch (default main)

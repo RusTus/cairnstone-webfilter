@@ -82,9 +82,9 @@ cat <<EOF
 Installed.
   Management address: ${mgmt_ip:-unknown}
   Next: put WAN and LAN into the filtering bridge (undoes itself unless you confirm):
-      sudo wsa-bridge apply
+      wsa-bridge apply
   Status:
-      sudo wsa-bridge status
+      wsa-bridge status
   DNS filter: /etc/wsa/filter.toml (activity log: /var/log/wsa/dns.jsonl)
   Block page: http://${mgmt_ip:-this-box}/
 EOF
