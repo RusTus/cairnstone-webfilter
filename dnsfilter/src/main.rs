@@ -116,12 +116,13 @@ fn why(policy: &Policy, ip: IpAddr, name: &str) -> String {
     let Some(g) = policy.group_for(ip) else {
         return serde_json::json!({"blocked": false, "group": null}).to_string();
     };
-    let (blocked, category) = match policy.decide(g, name) {
-        Verdict::Block { category } => (true, Some(category)),
-        _ => (false, None),
+    let (blocked, warn, category) = match policy.decide_for(g, ip, name) {
+        Verdict::Block { category } => (true, false, Some(category)),
+        Verdict::Warn { category } => (true, true, Some(category)),
+        _ => (false, false, None),
     };
-    serde_json::json!({"blocked": blocked, "category": category, "group": g.name, "name": name,
-        "audit": policy.audit})
+    serde_json::json!({"blocked": blocked, "warn": warn, "category": category, "group": g.name,
+        "name": name, "audit": policy.audit, "minutes": policy.warn_secs / 60})
     .to_string()
 }
 
@@ -148,7 +149,26 @@ fn spawn_safe_resolver(safe: Arc<RwLock<SafeTargets>>) {
     });
 }
 
-fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>) {
+/// The warning page's Continue: open NAME for CLIENT for a while, and log it ("continue").
+fn continue_to(policy: &Policy, ip: IpAddr, name: &str, log_file: &Path) -> String {
+    let Some(g) = policy.group_for(ip) else {
+        return r#"{"ok":false}"#.into();
+    };
+    let Verdict::Warn { category } = policy.decide_for(g, ip, name) else {
+        return r#"{"ok":false}"#.into();
+    };
+    policy.passes.grant(ip, name, policy.warn_secs);
+    let line = serde_json::json!({
+        "t": now_secs(), "client": ip.to_string(), "server": null, "group": g.name, "name": name,
+        "type": "continue", "action": "continue", "category": category, "answers": [],
+    });
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(log_file) {
+        let _ = writeln!(f, "{line}");
+    }
+    serde_json::json!({"ok": true, "minutes": policy.warn_secs / 60}).to_string()
+}
+
+fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
     let _ = fs::remove_file(&path);
     if let Some(d) = path.parent() {
         let _ = fs::create_dir_all(d);
@@ -168,6 +188,7 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>) {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let policy = Arc::clone(&policy);
+            let log_file = log_file.clone();
             std::thread::spawn(move || {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut line = String::new();
@@ -180,7 +201,11 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>) {
                         Ok(ip) => why(&p, ip, name),
                         Err(_) => r#"{"error":"bad address"}"#.into(),
                     },
-                    _ => r#"{"error":"usage: why CLIENT-IP NAME"}"#.into(),
+                    (["continue", ip, name], Ok(p)) => match ip.parse() {
+                        Ok(ip) => continue_to(&p, ip, name, &log_file),
+                        Err(_) => r#"{"error":"bad address"}"#.into(),
+                    },
+                    _ => r#"{"error":"usage: why|continue CLIENT-IP NAME"}"#.into(),
                 };
                 let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
             });
@@ -264,7 +289,11 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     }
 
     spawn_safe_resolver(Arc::clone(&safe));
-    spawn_socket(cfg.socket.clone(), Arc::clone(&policy));
+    spawn_socket(
+        cfg.socket.clone(),
+        Arc::clone(&policy),
+        cfg.log_file.clone(),
+    );
     spawn_heartbeat(cfg.heartbeat_file.clone(), Arc::clone(&last_loop));
     let mut log = open_log(&cfg.log_file);
     let mut flow_log = open_log(&cfg.flow_log_file);
@@ -277,8 +306,9 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         last_loop.store(now_secs(), Ordering::Relaxed);
         if reload.swap(false, Ordering::Relaxed) {
             match load(&path) {
-                Ok((c, p)) => {
+                Ok((c, mut p)) => {
                     if let Ok(mut w) = policy.write() {
+                        p.passes = w.passes.clone(); // Continue choices survive a reload
                         *w = p;
                     }
                     lan = lan_ifindex(&c);
@@ -360,6 +390,8 @@ fn handle(
             Action::Pass => ("pass", None),
             Action::Block { category } => ("block", Some(category.as_str())),
             Action::Audit { category } => ("audit", Some(category.as_str())),
+            Action::Warn { category } => ("warn", Some(category.as_str())),
+            Action::Passed { category } => ("pass", Some(category.as_str())),
             Action::SafeSearch => ("safesearch", None),
             Action::EchStripped => ("ech-stripped", None),
             Action::Canary => ("canary", None),

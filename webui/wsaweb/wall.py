@@ -78,7 +78,7 @@ def _audit(user: str, what: str, **extra) -> None:
 # ---- alerts ----
 def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     """(kind, level) for events an admin should see right away, else None."""
-    if e.action not in BLOCKED:
+    if e.action not in BLOCKED and e.action != "continue":  # continue: past a warning page
         return None
     level = levels.get(e.category or "", "off")
     if level == "off":
@@ -108,6 +108,10 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         a["count"] += 1
         if e.action == "audit":
             a["audit"] = True  # would have been blocked (enforcement off)
+        elif e.action == "warn":
+            a["warned"] = True  # warning page shown
+        elif e.action == "continue":
+            a["continued"] = True  # and the person chose to continue
         a["last"] = max(a["last"], e.t)
         a["hosts"][e.site] += 1
     # new devices: first heard by the device detector in the last day
@@ -152,7 +156,7 @@ def box_alerts(box: dict, now: int) -> list[dict]:
     if guard.get("mode") == "bypass":
         out.append({"id": "bypass", "kind": "unfiltered", "level": "critical", "reason": guard.get("reason"),
                     "last": now, "box": True})
-    if box.get("audit"):
+    if box.get("mode") == "audit":
         out.append({"id": "audit", "kind": "audit", "level": "info", "last": now, "box": True})
     lists = box.get("lists") or []
     stale = [x["category"] for x in lists if now - x["updated"] > LIST_STALE]
@@ -201,7 +205,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
         d = load()
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
-               "bridge": status.bridge(), "audit": policy.audit_mode()}
+               "bridge": status.bridge(), "mode": policy.mode()}
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"])
     s = stats(events, now)
     names = {}
@@ -210,7 +214,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     level = min((LEVELS[a["level"]] for a in al), default=9)
     return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v},
             "state": "critical" if level <= 1 else "warning" if level == 2 else "ok",
-            "filtering": (box.get("guard") or {}).get("mode", "unknown"), "audit": bool(box.get("audit")),
+            "filtering": (box.get("guard") or {}).get("mode", "unknown"), "mode": box.get("mode", "block"),
             "services_ok": all(v == "active" for v in (box.get("services") or {}).values())}
 
 

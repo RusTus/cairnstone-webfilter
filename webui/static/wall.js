@@ -25,7 +25,12 @@ function devName(a, names) {
 // title, explanation, icon for each kind of alert
 function describe(a) {
   const d = describe1(a);
-  if (a.audit) {  // enforcement off: it was let through
+  if (a.continued) {  // warn mode: the person clicked Continue
+    d.title = d.title.replace(/ blocked$/, '') + ': continued past the warning';
+    d.why = 'A warning was shown and the person chose to continue. ' + d.why;
+  } else if (a.warned) {
+    d.title = d.title.replace(/ blocked$/, '') + ': warning shown';
+  } else if (a.audit) {  // enforcement off: it was let through
     d.title = d.title.replace(/ blocked$/, ' (would be blocked)');
     d.why = 'Audit only: this was not blocked. ' + d.why;
   }
@@ -81,7 +86,8 @@ function alertHtml(a, names, now) {
 function banner(f) {
   const n = f.alerts.length;
   const crit = f.alerts.filter(function (a) { return a.level === 'critical'; }).length;
-  const filt = f.filtering === 'bypass' ? 'Filtering is OFF' : f.audit ? 'Audit only: nothing is blocked'
+  const filt = f.filtering === 'bypass' ? 'Filtering is OFF' : f.mode === 'audit' ? 'Audit only: nothing is blocked'
+    : f.mode === 'warn' ? 'Warn mode: warnings instead of blocks'
     : f.filtering === 'inline' ? 'Filtering is on' : 'Filtering state unknown';
   const sub = [filt, f.services_ok ? 'all services running' : 'a service is down',
     num(f.stats.online) + ' device' + (f.stats.online === 1 ? '' : 's') + ' active now'].join(' · ');

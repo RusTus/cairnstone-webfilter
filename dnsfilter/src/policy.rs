@@ -6,11 +6,13 @@
 use crate::lists::DomainLists;
 use ipnet::IpNet;
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +26,12 @@ pub struct Config {
     /// not forced either. Kept on, because they only keep sites visible: ECH removal, QUIC -> HTTPS, canaries.
     #[serde(default)]
     pub audit: bool,
+    /// Warn: blocked sites show a warning page with Continue instead (security categories, the Always block
+    /// list and encrypted DNS stay blocked). Continue opens that site for that device for `warn_minutes`.
+    #[serde(default)]
+    pub warn: bool,
+    #[serde(default = "d_warn_minutes")]
+    pub warn_minutes: u32,
     #[serde(default = "d_queue")]
     pub queue: u16,
     #[serde(default = "d_log")]
@@ -124,6 +132,9 @@ pub const DOH_SERVERS: &[&str] = &[
 fn d_ttl() -> u32 {
     60
 }
+fn d_warn_minutes() -> u32 {
+    60
+}
 fn d_queue() -> u16 {
     0
 }
@@ -167,6 +178,74 @@ pub struct Policy {
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     pub block_ttl: u32,
     pub audit: bool,
+    pub warn: bool,
+    pub warn_secs: u64,
+    /// Sites people chose to continue to from the warning page; kept across reloads.
+    pub passes: Passes,
+}
+
+/// Categories that are always blocked, also in warn mode.
+pub const HARD: &[&str] = &[
+    "malware",
+    "phishing",
+    "cryptojacking",
+    "threats",
+    "deny-list",
+    "doh",
+];
+
+/// (client, site) -> until (unix seconds). The site is the name's base domain (see `base_domain`).
+#[derive(Clone, Default)]
+pub struct Passes(Arc<Mutex<HashMap<(IpAddr, String), u64>>>);
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+impl Passes {
+    pub fn grant(&self, client: IpAddr, name: &str, secs: u64) {
+        if let Ok(mut m) = self.0.lock() {
+            let t = now();
+            m.retain(|_, until| *until > t);
+            m.insert((client, base_domain(name)), t + secs);
+        }
+    }
+    pub fn has(&self, client: IpAddr, name: &str) -> bool {
+        let Ok(m) = self.0.lock() else { return false };
+        if m.is_empty() {
+            return false;
+        }
+        let t = now();
+        let n = name.trim_end_matches('.').to_ascii_lowercase();
+        let mut rest = n.as_str();
+        loop {
+            if m.get(&(client, rest.to_string())).is_some_and(|u| *u > t) {
+                return true;
+            }
+            match rest.split_once('.') {
+                Some((_, r)) if r.contains('.') => rest = r,
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// The site a name belongs to: the last two labels, or three for names like example.co.uk.
+pub fn base_domain(name: &str) -> String {
+    let n = name.trim_end_matches('.').to_ascii_lowercase();
+    let labels: Vec<&str> = n.split('.').collect();
+    let k = if labels.len() >= 3
+        && labels[labels.len() - 1].len() == 2
+        && labels[labels.len() - 2].len() <= 3
+    {
+        3
+    } else {
+        2
+    };
+    labels[labels.len().saturating_sub(k)..].join(".")
 }
 
 /// Why a name was decided the way it was.
@@ -176,6 +255,14 @@ pub enum Verdict {
     /// Allowed by the group's allow list (even though a list may contain it).
     AllowListed,
     Block {
+        category: String,
+    },
+    /// Warn mode: show the warning page (the person has not chosen to continue yet).
+    Warn {
+        category: String,
+    },
+    /// Warn mode: the person chose to continue to this site; let it through.
+    Passed {
         category: String,
     },
 }
@@ -247,6 +334,9 @@ impl Config {
             block_ipv6: self.block_ipv6,
             block_ttl: self.block_ttl,
             audit: self.audit,
+            warn: self.warn && !self.audit,
+            warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
+            passes: Passes::default(),
         }
     }
 }
@@ -272,6 +362,20 @@ impl Policy {
             })
             .max_by_key(|(len, _)| *len)
             .map(|(_, g)| g)
+    }
+
+    /// `decide`, then warn mode for this client: Warn, or Passed when they chose to continue.
+    pub fn decide_for(&self, group: &Group, client: IpAddr, name: &str) -> Verdict {
+        match self.decide(group, name) {
+            Verdict::Block { category } if self.warn && !HARD.contains(&category.as_str()) => {
+                if self.passes.has(client, name) {
+                    Verdict::Passed { category }
+                } else {
+                    Verdict::Warn { category }
+                }
+            }
+            v => v,
+        }
     }
 
     pub fn decide(&self, group: &Group, name: &str) -> Verdict {
@@ -352,6 +456,51 @@ mod tests {
             p.group_for("2001:db8::1".parse().unwrap()).unwrap().name,
             "Default"
         );
+    }
+
+    #[test]
+    fn warn_mode_and_continue() {
+        let mut p = policy();
+        p.warn = true;
+        let me: IpAddr = "10.1.9.7".parse().unwrap();
+        let other: IpAddr = "10.1.9.8".parse().unwrap();
+        let students = p.group_for(me).unwrap();
+        let warn = |c: &str| Verdict::Warn { category: c.into() };
+        assert_eq!(
+            p.decide_for(students, me, "www.casino.example"),
+            warn("gambling")
+        );
+        // security and the Always block list stay blocked
+        assert_eq!(
+            p.decide_for(students, me, "evil.example"),
+            Verdict::Block {
+                category: "malware".into()
+            }
+        );
+        assert_eq!(
+            p.decide_for(students, me, "distraction.example"),
+            Verdict::Block {
+                category: "deny-list".into()
+            }
+        );
+        p.passes.grant(me, "www.casino.example", 60);
+        let passed = Verdict::Passed {
+            category: "gambling".into(),
+        };
+        assert_eq!(p.decide_for(students, me, "www.casino.example."), passed);
+        assert_eq!(p.decide_for(students, me, "cdn.casino.example"), passed);
+        assert_eq!(
+            p.decide_for(students, other, "www.casino.example"),
+            warn("gambling")
+        );
+        p.passes.grant(other, "casino.example", 0); // expired at once
+        assert_eq!(
+            p.decide_for(students, other, "casino.example"),
+            warn("gambling")
+        );
+        assert_eq!(base_domain("a.b.example.co.uk."), "example.co.uk");
+        assert_eq!(base_domain("www.casino.example"), "casino.example");
+        assert_eq!(base_domain("localhost"), "localhost");
     }
 
     #[test]

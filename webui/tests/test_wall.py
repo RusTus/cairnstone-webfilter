@@ -72,9 +72,16 @@ check("levels: chosen categories alert, others stay quiet",
       sorted(x["category"] for x in e) == ["gambling", "malware"] and next(x for x in e if x["category"] == "gambling")["level"] == "warning",
       [(x["kind"], x.get("category"), x["level"]) for x in e])
 
-f = alerts([ev(990, "192.0.2.5", "x.bad.example", "malware", "audit")], 1000, FakeIdent(), {}, 0, {"audit": True})
+f = alerts([ev(990, "192.0.2.5", "x.bad.example", "malware", "audit")], 1000, FakeIdent(), {}, 0, {"mode": "audit"})
 check("audit only: would-be blocks alert, marked, plus a box notice",
       [(x["kind"], x.get("audit")) for x in f][:2] == [("security", True), ("audit", None)], f)
+
+g = alerts([ev(980, "192.0.2.5", "www.casino.example", "gambling", "warn"),
+            ev(990, "192.0.2.5", "www.casino.example", "gambling", "continue")], 1000, FakeIdent(), {}, 0, {},
+           {"gambling": "warning"})
+check("warn mode: a warning, then Continue, is one alert marked continued",
+      [(x["kind"], x.get("warned"), x.get("continued"), x["count"]) for x in g if x["kind"] == "blocked"]
+      == [("blocked", True, True, 2)], g)
 
 # the API
 check("page is public", anon.open(base + "/wall").status == 200)

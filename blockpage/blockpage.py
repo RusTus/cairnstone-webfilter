@@ -6,9 +6,14 @@ page asks the DNS filter (over its local socket) why that site is blocked for th
 Serves HTTP (port 80) and HTTPS (443, with the box's own certificate - browsers warn for HTTPS sites,
 which is unavoidable without installing a certificate on every device).
 
+Warn mode: the page warns instead, with a Continue button; continuing is logged by the filter and opens the
+site for that device for a while.
+
 Standard library only.
 """
 
+import hashlib
+import hmac
 import html
 import ipaddress
 import json
@@ -18,11 +23,14 @@ import ssl
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DNS_SOCKET = os.environ.get("WSA_DNS_SOCKET", "/run/wsa/dns.sock")
 THEME = os.environ.get("WSA_THEME", "dark")  # dark | light | auto
 CERT = os.environ.get("WSA_CERT", "/etc/wsa/blockpage.pem")
+# signs the Continue button, so only a warning page this box showed can open a site (not a link from elsewhere)
+SECRET = os.urandom(32)
 
 LABELS = {
     "adult": "Adult content",
@@ -39,22 +47,40 @@ LABELS = {
 }
 
 
-def why(client_ip: str, name: str) -> dict:
+def ask(cmd: str, client_ip: str, name: str) -> dict:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(2)
             s.connect(DNS_SOCKET)
-            s.sendall(f"why {client_ip} {name}\n".encode())
+            s.sendall(f"{cmd} {client_ip} {name}\n".encode())
             return json.loads(s.makefile().readline() or "{}")
     except (OSError, ValueError):
         return {}
 
 
+def why(client_ip: str, name: str) -> dict:
+    return ask("why", client_ip, name)
+
+
+def sign(client_ip: str, site: str, t: int) -> str:
+    return hmac.new(SECRET, f"{client_ip}|{site}|{t}".encode(), hashlib.sha256).hexdigest()
+
+
+def token_ok(client_ip: str, site: str, t: str, mac: str) -> bool:
+    try:
+        age = time.time() - int(t)
+    except ValueError:
+        return False
+    return 0 <= age < 3600 and hmac.compare_digest(sign(client_ip, site, int(t)), mac)
+
+
 PALETTES = """
 :root{--bg:#12171d;--card:#1b222b;--line:#2c3540;--ink:#e6e9ee;--muted:#9aa5b1;--red:#ff7a68;
+--amber:#f7b545;--warn-ink:#f7b545;
 --bad-ink:#ff8a7a;--blue:#5b97cc;--shadow:0 1px 3px rgba(0,0,0,.35);--tint:18%;color-scheme:dark}
 """
 LIGHT = """--bg:#f4f6f9;--card:#ffffff;--line:#e6e9ee;--ink:#1f2933;--muted:#6b7785;--red:#ff6854;
+--amber:#f0a020;--warn-ink:#a86b00;
 --bad-ink:#c62f2b;--blue:#447fb3;--shadow:0 1px 3px rgba(20,30,40,.08);--tint:13%;color-scheme:light"""
 
 
@@ -82,6 +108,13 @@ dt{color:var(--muted)}dd{margin:0;word-break:break-all}
 .cat{display:inline-block;padding:1px 10px;border-radius:999px;font-weight:600;color:var(--bad-ink);
 background:color-mix(in srgb,var(--red) var(--tint),var(--card))}
 p{margin:0;color:var(--muted)}
+.card.warn{--accent:var(--amber);--accent-ink:var(--warn-ink)}
+.card.warn .cat{color:var(--warn-ink);background:color-mix(in srgb,var(--amber) var(--tint),var(--card))}
+form{margin-top:20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-weight:600;border:0;border-radius:4px;padding:9px 18px;cursor:pointer;
+background:var(--amber);color:#1b1300}
+button:hover{filter:brightness(1.08)}
+.note{font-size:13px}
 """
 
 
@@ -115,6 +148,51 @@ def page(site: str, client_ip: str, info: dict, theme: str) -> str:
 <dt>Time</dt><dd>{e(when)}</dd>
 </dl><p>This network filters websites. If you need this site for your work, contact your administrator
 and mention the details above.</p></div></main></body></html>"""
+
+
+WARN_ICON = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0'
+    'l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
+)
+
+
+def warn_page(site: str, path: str, client_ip: str, info: dict, theme: str) -> str:
+    """Warn mode: the site is not for work, but people may continue (and that is logged)."""
+    cat = info.get("category")
+    label = LABELS.get(cat, (cat or "").replace("_", " ").capitalize() or "Filtered")
+    minutes = int(info.get("minutes") or 60)
+    t = int(time.time())
+    e = html.escape
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Are you sure?</title><style>{css(theme)}</style></head><body>
+<main class="card warn"><div class="head"><div class="icon">{WARN_ICON}</div><div>
+<h1>This site may not be appropriate here</h1><div class="site">{e(site)}</div></div></div>
+<div class="body"><dl>
+<dt>Category</dt><dd><span class="cat">{e(label)}</span></dd>
+<dt>Policy</dt><dd>{e(info.get("group") or "-")}</dd>
+<dt>Your device</dt><dd>{e(client_ip)}</dd>
+</dl><p>This network's policy discourages this kind of site. You can still continue: your visit will be
+recorded and may be reviewed by your administrator.</p>
+<form method="post" action="/__continue"><input type="hidden" name="site" value="{e(site)}">
+<input type="hidden" name="path" value="{e(path)}"><input type="hidden" name="t" value="{t}">
+<input type="hidden" name="mac" value="{sign(client_ip, site, t)}">
+<button type="submit">Continue to the site</button>
+<span class="note">Opens it on this device for {minutes} minutes.</span></form></div></main></body></html>"""
+
+
+def going_page(site: str, url: str, theme: str) -> str:
+    e = html.escape
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="6;url={e(url)}">
+<title>Opening {e(site)}</title><style>{css(theme)}</style></head><body>
+<main class="card info"><div class="head"><div class="icon">{SHIELD_OK}</div><div>
+<h1>Opening the site</h1><div class="site">{e(site)}</div></div></div>
+<div class="body"><p>Your visit is recorded. The site opens in a few seconds (it takes a moment for this
+device to forget the warning). If this page comes back, wait a minute and <a href="{e(url)}">try again</a>.</p>
+</div></main></body></html>"""
 
 
 def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool) -> str:
@@ -163,8 +241,13 @@ class Handler(BaseHTTPRequestHandler):
             theme = "dark"
         info = why(client, site)
         own = is_ip(site) or site == "this site"
+        path = self.path if self.path.startswith("/") and len(self.path) <= 1024 else "/"
+        if self.command == "POST" and self.path == "/__continue":
+            return self.do_continue(client, theme)
         # no answer from the filter: a name that led here was blocked, so say so
-        if info.get("blocked") or (not info and not own):
+        if info.get("warn"):
+            status, text = 403, warn_page(site, path, client, info, theme)
+        elif info.get("blocked") or (not info and not own):
             status, text = 403, page(site, client, info, theme)
         else:
             status, text = 200, info_page(site, client, info, theme, own)
@@ -178,12 +261,38 @@ class Handler(BaseHTTPRequestHandler):
 
     do_POST = do_HEAD = do_GET
 
+    def do_continue(self, client: str, theme: str):
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 4096)
+        except ValueError:
+            n = 0
+        form = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        get = lambda k: (form.get(k) or [""])[0]  # noqa: E731
+        site, path = get("site").strip().lower()[:253], get("path")
+        if not path.startswith("/") or path.startswith("//") or len(path) > 1024:
+            path = "/"
+        ok = token_ok(client, site, get("t"), get("mac")) and not is_ip(site) and ask("continue", client, site).get("ok")
+        if not ok:
+            body = page(site or "this site", client, why(client, site), theme).encode()
+            status = 403
+        else:
+            scheme = "https" if getattr(self.server, "tls", False) else "http"
+            body = going_page(site, f"{scheme}://{site}{path}", theme).encode()
+            status = 200
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, *args):
         pass
 
 
 def serve(port: int, tls: bool):
     srv = ThreadingHTTPServer(("", port), Handler)
+    srv.tls = tls
     if tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(CERT)

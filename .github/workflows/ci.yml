@@ -17,6 +17,8 @@ jobs:
         run: bash tests/test_ports.sh
       - name: Block page compiles
         run: python3 -m py_compile blockpage/blockpage.py tools/wsa-loopcheck
+      - name: Block page and warning page
+        run: python3 blockpage/test_blockpage.py
   webui:
     runs-on: ubuntu-24.04
     container: debian:trixie

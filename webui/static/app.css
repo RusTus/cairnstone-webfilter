@@ -413,4 +413,6 @@ tr.dim td { color: var(--muted); }
   color: var(--warn-ink); text-decoration: none; }
 .mode-pill svg { width: 14px; height: 14px; }
 .mode-pill[hidden] { display: none; }
-.enforce-switch.audit span { color: var(--warn-ink); font-weight: 600; }
+.mode-pick { display: flex; align-items: center; gap: 8px; }
+.mode-seg button.on.m-audit, .mode-seg button.on.m-warn { background: color-mix(in srgb, var(--amber) 22%, var(--card));
+  color: var(--warn-ink); }

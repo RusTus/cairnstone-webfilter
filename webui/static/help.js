@@ -153,15 +153,19 @@ const HELP = {
     ],
   },
   enforce: {
-    title: 'Enforce or audit only',
-    short: 'The main switch: block for real, or only show what would be blocked',
+    title: 'Mode: audit, warn or block',
+    short: 'The main switch for the whole policy',
     body: [
-      'Enforcing: the policy works as set (blocked categories, Always block, SafeSearch, encrypted DNS).',
-      'Audit only: nothing is blocked and SafeSearch is not forced, but everything is still logged. What the ' +
-      'policy would have blocked shows as "Would block" in Activity and on the devices, and raises the same wall ' +
-      'alerts (marked "would be blocked"). Use it to try the box on a live network first, then switch to Enforcing.',
-      'Still on in audit only, because they only keep sites visible and do not block anything a person sees: ' +
-      'removing the ECH key, asking browsers to use HTTPS instead of QUIC, and the "this network filters DNS" answers.',
+      'Block: the policy works as set (blocked categories, Always block, SafeSearch, encrypted DNS).',
+      'Warn: blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens that ' +
+      'site on that device for an hour; the wall screen shows who continued. Malware, phishing, crypto-mining, ' +
+      'threats, encrypted DNS and the Always block list stay blocked. For HTTPS sites the browser first shows a ' +
+      'certificate warning, as with the block page.',
+      'Audit only: nothing is blocked and SafeSearch is not forced, but everything is logged. What would be blocked ' +
+      'shows as "Would block" in Activity and on the devices, and raises the same wall alerts. Use it to try the box ' +
+      'on a live network first.',
+      'Still on in every mode, because they only keep sites visible: removing the ECH key, asking browsers to use ' +
+      'HTTPS instead of QUIC, and the "this network filters DNS" answers.',
     ],
   },
   protection: {

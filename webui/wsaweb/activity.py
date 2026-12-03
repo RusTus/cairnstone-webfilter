@@ -21,8 +21,8 @@ FIRST_READ = 64 * 1024 * 1024  # on start, read at most the last 64 MB of each l
 router = APIRouter(prefix="/api/activity")
 
 
-# blocked, or (audit only: enforcement off) would have been blocked
-BLOCKED = ("block", "audit")
+# blocked; would have been blocked (audit only); or a warning page shown (warn mode)
+BLOCKED = ("block", "audit", "warn")
 
 @dataclass(slots=True)
 class Event:

@@ -168,28 +168,38 @@ def _group_out(g: dict) -> dict:
 @router.get("")
 def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
-    return {"version": version, "enforce": not cfg.get("audit", False),
+    return {"version": version, "mode": _mode_of(cfg),
             "groups": [_group_out(g) for g in cfg.get("group", [])],
             "categories": _categories(cfg)}
 
 
-_mode_cache: tuple = (None, False)
+_mode_cache: tuple = (None, "block")
+MODES = ("audit", "warn", "block")
 
 
-def audit_mode() -> bool:
-    """Audit only (enforcement off): the filter logs what it would block and blocks nothing."""
+def _mode_of(cfg: dict) -> str:
+    return "audit" if cfg.get("audit") else "warn" if cfg.get("warn") else "block"
+
+
+def mode() -> str:
+    """The main switch: audit (log what would be blocked, block nothing), warn (a warning page with Continue;
+    security categories stay blocked) or block."""
     global _mode_cache
     try:
         m = os.stat(FILTER).st_mtime_ns
     except OSError:
-        return False
+        return "block"
     if _mode_cache[0] != m:
         try:
             with open(FILTER, "rb") as f:
-                _mode_cache = (m, bool(tomllib.load(f).get("audit", False)))
+                _mode_cache = (m, _mode_of(tomllib.load(f)))
         except (OSError, tomllib.TOMLDecodeError):
-            _mode_cache = (m, False)
+            _mode_cache = (m, "block")
     return _mode_cache[1]
+
+
+def audit_mode() -> bool:
+    return mode() == "audit"
 
 
 def _write(cfg: dict):
@@ -219,33 +229,36 @@ def _write(cfg: dict):
     return subprocess.run(RELOAD, capture_output=True, text=True, timeout=30)
 
 
-class Enforce(BaseModel):
-    enforce: bool
+class Mode(BaseModel):
+    mode: str
 
 
-@router.get("/enforce")
-def get_enforce(user: str = Depends(current_user)):
-    return {"enforce": not audit_mode()}
+@router.get("/mode")
+def get_mode(user: str = Depends(current_user)):
+    return {"mode": mode()}
 
 
-@router.put("/enforce")
-def set_enforce(body: Enforce, user: str = Depends(current_user)):
-    """The main switch: enforce the policy, or audit only (log what would be blocked, block nothing)."""
+@router.put("/mode")
+def set_mode(body: Mode, user: str = Depends(current_user)):
+    """The main switch: audit, warn or block."""
+    if body.mode not in MODES:
+        raise HTTPException(422, "Unknown mode.")
     with _LOCK:
         cfg, _ = _read()
         cfg.pop("audit", None)
-        if not body.enforce:
-            cfg = {"audit": True, **cfg}
+        cfg.pop("warn", None)
+        if body.mode != "block":
+            cfg = {body.mode: True, **cfg}
         reload = _write(cfg)
         try:
             with open(ADMIN_LOG, "a") as f:
-                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "enforce", "enforce": body.enforce}) + "\n")
+                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode}) + "\n")
         except OSError:
             pass
         _, version = _read()
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
-    return {"enforce": body.enforce, "version": version}
+    return {"mode": body.mode, "version": version}
 
 
 @router.put("")

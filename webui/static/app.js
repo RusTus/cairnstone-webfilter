@@ -4,7 +4,7 @@
 
 const ACTIONS = {
   block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
-  audit: ['Would block', 'b-warn'], safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
+  audit: ['Would block', 'b-warn'], warn: ['Warned', 'b-warn'], continue: ['Continued', 'b-serious'], safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
 };
 function actionBadge(a) {
   const x = ACTIONS[a] || [a, 'b-plain'];
@@ -94,9 +94,12 @@ function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 // the main switch: show "Audit only" in the top bar on every page while enforcement is off
 async function refreshMode() {
   let r;
-  try { r = await api('/api/policy/enforce', { noRedirect: true }); } catch (e) { return; }
+  try { r = await api('/api/policy/mode', { noRedirect: true }); } catch (e) { return; }
   const pill = document.getElementById('mode-pill');
-  if (pill) pill.hidden = r.enforce;
+  if (!pill) return;
+  pill.hidden = r.mode === 'block';
+  pill.className = 'mode-pill m-' + r.mode;
+  pill.lastChild.textContent = r.mode === 'warn' ? 'Warn mode' : 'Audit only';
 }
 function route() {
   stopTimer();
@@ -471,6 +474,14 @@ const SWITCHES = [
   ['bypass_canaries', 'Turn off browser bypass', 'Tells Firefox and iCloud Private Relay not to go around the filter.'],
 ];
 
+const MODES = [
+  ['audit', 'Audit only', 'Nothing is blocked and SafeSearch is not forced. Everything is logged; what would be blocked ' +
+    'shows as "Would block" in Activity and on the wall screen.'],
+  ['warn', 'Warn', 'Blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens ' +
+    'that site on that device for an hour. Malware, phishing, crypto-mining, threats, encrypted DNS and the Always block ' +
+    'list stay blocked.'],
+  ['block', 'Block', 'The policy is enforced: blocked sites show the block page.'],
+];
 async function policyPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="muted">Loading…</p>';
   let p;
@@ -521,9 +532,11 @@ async function policyPage(main) {
       '0.0.0.0/0 and ::/0 match every device.</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
       '<div><button type="button" class="btn btn-danger" id="del-group">Remove this group</button></div>' : '') + '</div>';
     main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions">' +
-      '<label class="id-switch enforce-switch' + (p.enforce ? '' : ' audit') + '"><span>' + (p.enforce ? 'Enforcing' :
-        'Audit only: nothing is blocked') + helpTip('enforce') + '</span><input type="checkbox" class="switch" id="enforce-on"' +
-      (p.enforce ? ' checked' : '') + '></label><span class="save-msg" id="save-msg"></span>' +
+      '<div class="mode-pick"><span class="muted">Mode' + helpTip('enforce') + '</span><div class="seg text mode-seg" id="mode-seg">' +
+      MODES.map(function (m) {
+        return '<button type="button" data-mode="' + m[0] + '" class="m-' + m[0] + (p.mode === m[0] ? ' on' : '') + '" title="' +
+          esc(m[2]) + '">' + esc(m[1]) + '</button>';
+      }).join('') + '</div></div><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + tabs +
       '<div class="grid policy">' +
@@ -534,20 +547,19 @@ async function policyPage(main) {
       card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
       card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div>';
     wire();
-    document.getElementById('enforce-on').addEventListener('change', async function (ev) {
-      const cb = ev.target, on = cb.checked;
-      if (!confirm(on ? 'Enforce the policy?\n\nFrom now on, blocked categories, Always block and SafeSearch take ' +
-        'effect for every device.' : 'Switch to audit only?\n\nNothing will be blocked and SafeSearch is not forced. ' +
-        'Everything is still logged, and what would have been blocked shows as "Would block" in Activity, on ' +
-        'devices and on the wall screen.')) { cb.checked = !on; return; }
-      cb.disabled = true;
-      try {
-        const r = await api('/api/policy/enforce', { method: 'PUT', body: { enforce: on } });
-        p.enforce = r.enforce; p.version = r.version;
-      } catch (e) { alert(e.message); cb.checked = !on; }
-      cb.disabled = false;
-      refreshMode();
-      draw();
+    main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const m = b.dataset.mode;
+        if (m === p.mode) return;
+        const info = MODES.find(function (x) { return x[0] === m; });
+        if (!confirm(info[1] + '?\n\n' + info[2])) return;
+        try {
+          const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: m } });
+          p.mode = r.mode; p.version = r.version;
+        } catch (e) { alert(e.message); }
+        refreshMode();
+        draw();
+      });
     });
   }
   function changed() {
@@ -728,6 +740,13 @@ const WALL_MODES = [
     'secret key in it; make a new key to stop old links working.'],
   ['open', 'Anyone on the network', 'Anyone who can reach this web interface can open /wall without signing in.'],
 ];
+// warn and audit modes: say what really happened
+function modeTitle(a, t) {
+  if (a.continued) return t.replace(/ blocked$/, '') + ': continued past the warning';
+  if (a.warned) return t.replace(/ blocked$/, '') + ': warning shown';
+  if (a.audit) return t.replace(/ blocked$/, ' (would be blocked)');
+  return t;
+}
 const ALERT_TITLES = {
   security: function (a) { return catName(a.category) + ' site blocked'; },
   adult: function () { return 'Adult site blocked'; },
@@ -789,7 +808,7 @@ async function wallPage(main) {
     const rows = w.alerts.map(function (a) {
       const lv = LEVEL_BADGE[a.level];
       let t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
-      if (a.audit) t = t.replace(/ blocked$/, ' (would be blocked)');
+      t = modeTitle(a, t);
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +

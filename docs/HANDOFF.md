@@ -78,3 +78,13 @@ certificate SHA-256 filled in) runs on each DC as a SYSTEM scheduled task, reads
 10 s and POSTs them to /api/logons (Bearer token; the certificate is pinned, never unchecked). Newest logon at an
 address wins; it counts as current for 12 hours. State: STATE_DIR/users.json. The user shows in Devices, on the
 device page and in wall alerts.
+
+## Mode: audit, warn or block
+
+The main switch (Policy page; `PUT /api/policy/mode`) writes `audit = true` or `warn = true` at the top of
+filter.toml (neither = block). Audit: the filter logs `audit` and lets everything through, SafeSearch is not
+forced. Warn: blocked names get the block page address with a 5 s TTL and the page shows a warning with
+Continue (signed per page with a per-process HMAC key); Continue asks the filter over its socket
+(`continue CLIENT NAME`), which logs `continue` and opens that base domain for that client for
+`warn_minutes` (default 60). Security categories, the Always block list and encrypted DNS are never only
+warned (`policy::HARD`). Visibility features (ECH removal, QUIC block, canaries) stay on in every mode.

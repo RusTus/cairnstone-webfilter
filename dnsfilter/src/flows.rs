@@ -177,17 +177,27 @@ impl Flows {
                 self.pending.remove(&key);
                 self.done.insert(key, now);
                 let verdict = match &h.sni {
-                    Some(name) => policy.decide(group, name),
+                    Some(name) => policy.decide_for(group, seg.src, name),
                     None => Verdict::Allow,
                 };
                 // audit only: log what would be blocked, let it through (and count its data like any other)
-                let (verdict, audit) = match verdict {
-                    Verdict::Block { category } if policy.audit => (Verdict::Allow, Some(category)),
+                let (verdict, note) = match verdict {
+                    Verdict::Block { category } if policy.audit => {
+                        (Verdict::Allow, Some(("audit", category)))
+                    }
+                    // continued past the warning page
+                    Verdict::Passed { category } => (Verdict::Allow, Some(("allow", category))),
                     v => (v, None),
                 };
                 match verdict {
                     Verdict::Block { category } => {
                         let ev = event(h.sni, h.alpn, h.ech, "block", Some(category));
+                        (Decision::Block { reset: true }, Some(ev))
+                    }
+                    // warn mode, not continued yet: the warning page comes through DNS; a connection made
+                    // with an older DNS answer is stopped like a block
+                    Verdict::Warn { category } => {
+                        let ev = event(h.sni, h.alpn, h.ech, "warn", Some(category));
                         (Decision::Block { reset: true }, Some(ev))
                     }
                     _ => {
@@ -203,8 +213,8 @@ impl Flows {
                                 },
                             );
                         }
-                        let ev = match audit {
-                            Some(c) => event(h.sni, h.alpn, h.ech, "audit", Some(c)),
+                        let ev = match note {
+                            Some((a, c)) => event(h.sni, h.alpn, h.ech, a, Some(c)),
                             None => event(h.sni, h.alpn, h.ech, "allow", None),
                         };
                         (Decision::Accept, Some(ev))
@@ -323,6 +333,40 @@ mod tests {
         assert_eq!(
             f.tcp(&packet::parse_tcp(&s3).unwrap(), &p, t).0,
             Decision::Accept
+        );
+    }
+
+    #[test]
+    fn warn_resets_until_continued() {
+        let mut p = policy();
+        p.warn = true;
+        let mut f = Flows::default();
+        let s = seg(
+            [10, 0, 0, 5],
+            443,
+            1,
+            &hello_record("www.casino.example", 0),
+        );
+        let (d, ev) = f.tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now());
+        assert_eq!(
+            (d, ev.unwrap().action),
+            (Decision::Block { reset: true }, "warn")
+        );
+        p.passes
+            .grant("10.0.0.5".parse().unwrap(), "casino.example", 60);
+        let s = v4_tcp(
+            [10, 0, 0, 5],
+            [192, 0, 2, 1],
+            40001,
+            443,
+            1,
+            &hello_record("www.casino.example", 0),
+        );
+        let (d, ev) = f.tcp(&packet::parse_tcp(&s).unwrap(), &p, Instant::now());
+        let ev = ev.unwrap();
+        assert_eq!(
+            (d, ev.action, ev.category.as_deref()),
+            (Decision::Accept, "allow", Some("gambling"))
         );
     }
 

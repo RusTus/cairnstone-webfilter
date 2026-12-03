@@ -75,26 +75,31 @@ with open(log) as f:
 check("changes in admin log", len(entries) == 2 and entries[0]["user"] == "admin"
       and any(c.get("setting") == "deny" for c in entries[0]["changes"])
       and entries[1]["changes"] == [{"group": "Guests", "change": "removed"}], entries)
-# the main switch: audit only, then enforce again
-st, r = call("GET", "/api/policy/enforce")
-check("enforcing by default", st == 200 and r["enforce"] is True, r)
+# the main switch: audit, warn, block
+st, r = call("GET", "/api/policy/mode")
+check("block by default", st == 200 and r["mode"] == "block", r)
 _, before = call("GET", "/api/policy")
-st, r = call("PUT", "/api/policy/enforce", {"enforce": False})
-check("audit only", st == 200 and r["enforce"] is False and r["version"] != before["version"], r)
+st, r = call("PUT", "/api/policy/mode", {"mode": "audit"})
+check("audit only", st == 200 and r["mode"] == "audit" and r["version"] != before["version"], r)
 with open(sys.argv[2], "rb") as f:
     cfg = tomllib.load(f)
-check("audit = true in the filter settings, groups kept", cfg.get("audit") is True
+check("audit = true in the filter settings, groups kept", cfg.get("audit") is True and "warn" not in cfg
       and [g["name"] for g in cfg["group"]] == [g["name"] for g in before["groups"]], cfg.get("audit"))
 _, p3 = call("GET", "/api/policy")
-check("policy shows audit only", p3["enforce"] is False and p3["version"] == r["version"])
+check("policy shows the mode", p3["mode"] == "audit" and p3["version"] == r["version"])
 st, _ = call("PUT", "/api/policy", {"version": p3["version"], "groups": p3["groups"]})
 _, p4 = call("GET", "/api/policy")
-check("a policy save keeps audit only", st == 200 and p4["enforce"] is False)
-st, r = call("PUT", "/api/policy/enforce", {"enforce": True})
+check("a policy save keeps the mode", st == 200 and p4["mode"] == "audit")
+st, r = call("PUT", "/api/policy/mode", {"mode": "warn"})
 with open(sys.argv[2], "rb") as f:
     cfg = tomllib.load(f)
-check("enforce again", st == 200 and r["enforce"] is True and "audit" not in cfg)
+check("warn", st == 200 and cfg.get("warn") is True and "audit" not in cfg, cfg)
+check("unknown mode refused", call("PUT", "/api/policy/mode", {"mode": "maybe"})[0] == 422)
+st, r = call("PUT", "/api/policy/mode", {"mode": "block"})
+with open(sys.argv[2], "rb") as f:
+    cfg = tomllib.load(f)
+check("block again", st == 200 and r["mode"] == "block" and "audit" not in cfg and "warn" not in cfg)
 with open(os.path.join(os.environ["WSA_LOG_DIR"], "admin.jsonl")) as f:
-    ent = [json.loads(x) for x in f if '"enforce"' in x]
-check("switch in admin log", [e["enforce"] for e in ent] == [False, True], ent)
+    ent = [json.loads(x) for x in f if '"what": "mode"' in x]
+check("switch in admin log", [e["mode"] for e in ent] == ["audit", "warn", "block"], ent)
 sys.exit(1 if fails else 0)

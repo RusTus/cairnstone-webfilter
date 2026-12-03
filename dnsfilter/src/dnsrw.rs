@@ -25,6 +25,14 @@ pub enum Action {
     Audit {
         category: String,
     },
+    /// Warn mode: answered with the warning page (same address as the block page, short TTL).
+    Warn {
+        category: String,
+    },
+    /// Warn mode: the person chose to continue; passed unchanged.
+    Passed {
+        category: String,
+    },
     SafeSearch,
     EchStripped,
     /// A vendor "is DNS filtered here?" check answered "yes" (NXDOMAIN), so the device keeps using this DNS.
@@ -170,10 +178,25 @@ pub fn process(
         RData::CNAME(c) => Some(name_str(&c.0)),
         _ => None,
     }));
-    let blocked = names.iter().find_map(|n| match policy.decide(group, n) {
+    let verdicts: Vec<Verdict> = names
+        .iter()
+        .map(|n| policy.decide_for(group, client, n))
+        .collect();
+    let pick = |want: fn(&Verdict) -> Option<&String>| verdicts.iter().find_map(want).cloned();
+    let hard = pick(|v| match v {
         Verdict::Block { category } => Some(category),
         _ => None,
     });
+    let warned = pick(|v| match v {
+        Verdict::Warn { category } => Some(category),
+        _ => None,
+    });
+    let passed = pick(|v| match v {
+        Verdict::Passed { category } => Some(category),
+        _ => None,
+    });
+    let is_warn = hard.is_none() && warned.is_some();
+    let blocked = hard.or(warned);
     // an allow-listed name asked for directly is never blocked through its CNAMEs
     let blocked = match policy.decide(group, &qname) {
         Verdict::AllowListed => None,
@@ -186,21 +209,20 @@ pub fn process(
         return Some(out);
     }
     if let Some(category) = blocked {
+        // a warning is answered briefly, so Continue takes effect soon
+        let ttl = if is_warn { 5 } else { policy.block_ttl };
         let mut m = msg.clone();
         reset_sections(&mut m);
         m.metadata.response_code = ResponseCode::NoError;
         match (qtype, policy.block_ipv4, policy.block_ipv6) {
             (RecordType::A, Some(ip), _) => {
-                m.answers.push(Record::from_rdata(
-                    q.name.clone(),
-                    policy.block_ttl,
-                    RData::A(A(ip)),
-                ));
+                m.answers
+                    .push(Record::from_rdata(q.name.clone(), ttl, RData::A(A(ip))));
             }
             (RecordType::AAAA, _, Some(ip)) => {
                 m.answers.push(Record::from_rdata(
                     q.name.clone(),
-                    policy.block_ttl,
+                    ttl,
                     RData::AAAA(AAAA(ip)),
                 ));
             }
@@ -208,9 +230,16 @@ pub fn process(
             // AAAA without a v6 block address, HTTPS, MX...: an empty answer (the A query carries the block)
             _ => {}
         }
-        out.action = Action::Block { category };
+        out.action = if is_warn {
+            Action::Warn { category }
+        } else {
+            Action::Block { category }
+        };
         out.rewritten = m.to_vec().ok();
         return Some(out);
+    }
+    if let Some(category) = passed {
+        out.action = Action::Passed { category };
     }
 
     // 2. SafeSearch
@@ -342,6 +371,35 @@ mod tests {
         assert_eq!(o.action, Action::Pass);
         assert!(o.rewritten.is_none());
         assert_eq!(o.answers, vec!["198.51.100.1"]);
+    }
+
+    #[test]
+    fn warn_answers_briefly_then_passes_after_continue() {
+        let mut p = policy();
+        p.warn = true;
+        let r = response(
+            "www.casino.example.",
+            RecordType::A,
+            vec![a("www.casino.example.", "198.51.100.7")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Warn {
+                category: "gambling".into()
+            }
+        );
+        let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+        assert_eq!(m.answers[0].ttl, 5);
+        p.passes.grant(client(), "www.casino.example", 60);
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Passed {
+                category: "gambling".into()
+            }
+        );
+        assert!(o.rewritten.is_none());
     }
 
     #[test]
