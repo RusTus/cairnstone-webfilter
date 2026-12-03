@@ -4,6 +4,7 @@
 #   client (10.9.0.5) ── lan1 ─[ br0 on the box ]─ wan1 ── upstream (10.9.0.1: DNS server)
 #
 # Usage: install_checks.sh first|again
+# shellcheck disable=SC2034  # (some variables are only read inside the check strings)
 set -uo pipefail
 STAGE=${1:?first|again}
 fails=0
@@ -41,9 +42,11 @@ if [ "$STAGE" = first ]; then
   check "wsa-bridge apply" "grep -q 'wsa-bridge confirm' /tmp/apply.out"
   for _ in $(seq 1 20); do [ -d /sys/class/net/br0/brif/lan1 ] && [ -d /sys/class/net/br0/brif/wan1 ] && break; sleep 0.5; done
   check "wan1 and lan1 are in br0" "[ -d /sys/class/net/br0/brif/lan1 ] && [ -d /sys/class/net/br0/brif/wan1 ]"
-  check "it waits for confirmation" "wsa-bridge status | grep -q 'WAITING FOR CONFIRMATION'"
+  st=$(wsa-bridge status)  # (not piped into grep -q: with pipefail an early exit counts as a failure)
+  check "it waits for confirmation" "[[ \"\$st\" == *'WAITING FOR CONFIRMATION'* ]]"
   wsa-bridge confirm >/dev/null
-  check "confirmed" "! wsa-bridge status | grep -q WAITING && grep -q confirmed=yes /etc/wsa/bridge"
+  st=$(wsa-bridge status)
+  check "confirmed" "[[ \"\$st\" != *WAITING* ]] && grep -q confirmed=yes /etc/wsa/bridge"
   for _ in $(seq 1 30); do [ "$(dig_c allowed.example)" = 10.9.0.80 ] && break; sleep 1; done
 fi
 
