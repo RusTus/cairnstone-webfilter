@@ -108,6 +108,31 @@ check "other sites are untouched" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]
 check "the lookup is in the activity log" "grep -q blocked.example /var/log/wsa/dns.jsonl"
 check "block page answers" "curl -s -o /dev/null -w '%{http_code}' http://$block_ip/ | grep -q 200"
 
+# an access request from the block page reaches the web interface (block page: its own user and state folder)
+if [ "$STAGE" = first ]; then
+  page=$(curl -s -H 'Host: blocked.example' "http://$block_ip/")
+  form=$(printf '%s' "$page" | grep -o 'name="\(site\|t\|mac\)" value="[^"]*"' | sed 's/name="\([a-z]*\)" value="\([^"]*\)"/\1=\2/' | paste -sd'&')
+  sent=$(curl -s -H 'Host: blocked.example' --data "$form&who=Tester&why=Needed+for+a+test" "http://$block_ip/__request")
+  check "block page: the request form is offered and the request is sent" "[[ \"\$sent\" == *'Request sent'* ]]"
+  got=$(python3 - "$block_ip" "$(cat /root/tester.pw)" <<'EOF2'
+import http.cookiejar, json, ssl, sys, urllib.request
+ip, pw = sys.argv[1:]
+ctx = ssl.create_default_context(cafile="/etc/wsa/web.pem")
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
+                                 urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), urllib.request.ProxyHandler({}))
+def call(m, p, b=None):
+    r = urllib.request.Request(f"https://{ip}:8443" + p, method=m, data=json.dumps(b).encode() if b is not None else None,
+                               headers={"X-WSA": "1", "Content-Type": "application/json"})
+    with op.open(r, timeout=20) as x:
+        return json.load(x)
+call("POST", "/api/auth/login", {"username": "tester", "password": pw})
+r = call("GET", "/api/requests")
+print(" ".join(f"{x['site']}:{x['who']}" for x in r["items"]))
+EOF2
+)
+  check "web interface: the request arrived" "[[ ' $got ' == *' blocked.example:Tester '* ]]"
+fi
+
 # fail-open: with the filter stopped, traffic passes unfiltered (never cut off)
 systemctl stop wsa-dns
 check "filter stopped: traffic still passes, unfiltered (fail-open)" "[ \"\$(dig_c blocked.example)\" = 10.9.0.81 ]"
