@@ -597,6 +597,7 @@ def lan_port() -> str | None:
 def main() -> None:
     devices = Devices()
     print(f"device detector: {len(devices.data)} devices known, {len(devices.oui)} manufacturers", flush=True)
+    quiet = False
     while True:
         iface = lan_port()
         if not iface or not os.path.exists(f"/sys/class/net/{iface}"):
@@ -611,16 +612,19 @@ def main() -> None:
             print(f"device detector: cannot listen on {iface}: {e}", file=sys.stderr, flush=True)
             time.sleep(30)
             continue
-        print(f"device detector: listening on {iface}", flush=True)
+        if not quiet:
+            print(f"device detector: listening on {iface}", flush=True)
         last_save = time.monotonic()
+        failed = None
         while True:
             try:
                 buf = sock.recv(2048)
                 devices.frame(buf, int(time.time()))
+                quiet = False
             except socket.timeout:
-                pass
+                quiet = False
             except OSError as e:
-                print(f"device detector: {e}", file=sys.stderr, flush=True)
+                failed = str(e)
                 break
             if time.monotonic() - last_save > SAVE_EVERY:
                 last_save = time.monotonic()
@@ -631,6 +635,12 @@ def main() -> None:
                 if lan_port() != iface:
                     break  # the bridge changed
         sock.close()
+        if failed:
+            # e.g. the port is down (no cable): wait, and say so once rather than on every try
+            if not quiet:
+                print(f"device detector: {iface}: {failed} (trying again every 10 s)", file=sys.stderr, flush=True)
+            quiet = True
+            time.sleep(10)
 
 
 if __name__ == "__main__":

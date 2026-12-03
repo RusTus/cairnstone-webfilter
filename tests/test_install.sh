@@ -27,7 +27,7 @@ echo "==> Debian 13 image with systemd (plus test tools: a DNS server for the si
 docker build -q -t "$IMG" - >/dev/null <<'EOF'
 FROM debian:trixie
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-      systemd systemd-sysv dbus kmod iproute2 dnsmasq-base bind9-dnsutils curl ca-certificates sudo \
+      systemd systemd-sysv udev dbus kmod iproute2 dnsmasq-base bind9-dnsutils curl ca-certificates sudo \
     && apt-get clean
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -75,3 +75,18 @@ docker exec "$C" bash /src/tests/install_checks.sh first
 echo "==> install.sh again (an update over a configured box)"
 docker exec "${envs[@]}" "$C" bash /src/install.sh >/dev/null
 docker exec "$C" bash /src/tests/install_checks.sh again
+
+echo "==> A broken update goes back to the previous version by itself"
+docker exec "$C" bash -c 'rm -rf /src-bad && cp -a /src /src-bad && echo "this is not python(" >> /src-bad/blockpage/blockpage.py'
+bad_envs=("${envs[@]/WSA_SRC=\/src/WSA_SRC=/src-bad}")
+if docker exec "${bad_envs[@]}" "$C" bash /src-bad/install.sh >/tmp/wsa-bad-update.log 2>&1; then
+  echo "FAIL the broken update was reported as installed"; exit 1
+fi
+grep -q "going back to the previous version" /tmp/wsa-bad-update.log \
+  || { tail -30 /tmp/wsa-bad-update.log; echo "FAIL no rollback"; exit 1; }
+echo "ok   the broken update was refused and rolled back"
+docker exec "$C" bash -c '! grep -q "not python(" /usr/local/lib/wsa/blockpage.py' \
+  || { echo "FAIL the broken file is still installed"; exit 1; }
+echo "ok   the previous block page is back"
+docker exec "$C" bash /src/tests/install_checks.sh again
+docker exec "$C" bash -c 'wsa-backup list' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["versions"]) >= 2, d; print("ok   previous versions kept:", len(d["versions"]))'

@@ -32,6 +32,9 @@ if [ "$STAGE" = first ]; then
   ip -n client link set c0 up
   ip netns exec upstream dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=10.9.0.1 \
     --address=/allowed.example/10.9.0.80 --address=/blocked.example/10.9.0.81 --pid-file=/run/test-dnsmasq.pid
+  # (udev in a container hears nothing about ports made after it started; on a real box it does. networkd
+  # waits for udev before it configures a port.)
+  udevadm trigger --subsystem-match=net --action=add && udevadm settle
   check "the ports are not bridged yet (install never touches the network)" "[ ! -d /sys/class/net/br0 ]"
   # (the two virtual ports share no network, so the loop check has nothing to find; it needs real hardware)
   WSA_SKIP_LOOPCHECK=1 wsa-bridge apply wan1 lan1 >/tmp/apply.out 2>&1

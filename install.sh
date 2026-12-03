@@ -13,9 +13,17 @@ for b in wsa-guard wsa-dns; do [ -f "$SRC/$b" ] || die "$b binary missing in $SR
 echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod \
+apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev \
   python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
+
+# An update: keep the version that is installed now, to go back to it if the new one does not start
+snap=""
+if [ -x /usr/local/sbin/wsa-dns ] && [ -d /etc/wsa ]; then
+  echo "==> Keeping the installed version (to roll back to if this update fails)"
+  snap=$(python3 -I "$SRC/tools/wsa-backup" snapshot | sed -n 's/.*"id": "\([0-9-]*\)".*/\1/p') \
+    || echo "Warning: could not keep a copy of the installed version." >&2
+fi
 
 echo "==> Installing files"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa /etc/sysctl.d /etc/modules-load.d \
@@ -63,6 +71,10 @@ systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
 install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
+install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
+install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
+install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
+install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
 mkdir -p /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
 install -m 644 "$SRC/tools/wsa-common.sh" /usr/local/lib/wsa/common.sh
 install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.service
@@ -107,11 +119,36 @@ fi
 [ -e /etc/wsa/web.pem ] || install -m 600 /etc/wsa/blockpage.pem /etc/wsa/web.pem
 
 echo "==> Starting services"
-systemctl enable --now wsa-lists.timer >/dev/null 2>&1
-for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify; do
+systemctl daemon-reload
+systemctl enable --now wsa-lists.timer wsa-backup.timer >/dev/null 2>&1
+SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
+failed=""
+for u in $SERVICES; do
   systemctl enable "$u.service" >/dev/null 2>&1
-  systemctl restart "$u.service" || die "$u failed to start - see: journalctl -u $u"
+  systemctl restart "$u.service" || failed="$failed $u"
 done
+# still running a few seconds later, and the web interface answers?
+sleep 5
+for u in $SERVICES; do
+  case " $failed " in *" $u "*) ;; *) systemctl is-active -q "$u.service" || failed="$failed $u" ;; esac
+done
+web_up=""
+for _ in $(seq 1 20); do
+  if (exec 3<>/dev/tcp/127.0.0.1/8443) 2>/dev/null; then web_up=1; break; fi
+  sleep 1
+done
+case " $failed " in *" wsa-web "*) ;; *) [ -n "$web_up" ] || failed="$failed wsa-web" ;; esac
+if [ -n "$failed" ]; then
+  for u in $failed; do journalctl -u "$u" -n 15 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true; done
+  if [ -n "$snap" ]; then
+    echo "==> Update failed (did not start:$failed): going back to the previous version" >&2
+    /usr/local/sbin/wsa-backup rollback "$snap" >/dev/null \
+      || die "rolling back failed too - run: wsa-backup rollback $snap"
+    die "this update did not start ($failed). The previous version is running again (nothing else changed).
+       Details: journalctl -u ${failed# }"
+  fi
+  die "did not start:$failed - see: journalctl -u ${failed# }"
+fi
 if [ -d /sys/class/net/br0/bridge ]; then
   next="  Bridge: in place (filtering)."
 else
@@ -126,6 +163,7 @@ $next
   Status:
       wsa-bridge status
   Settings: /etc/wsa/filter.toml (lists: /etc/wsa/lists.conf); after changes: systemctl reload wsa-dns
+  Backups: daily, on the box (Backup page); the previous version is kept:  wsa-backup rollback
   Activity: /var/log/wsa/dns.jsonl (lookups), /var/log/wsa/flows.jsonl (connections)
   Web interface: https://${mgmt_ip:-this-box}:8443/  (sign in as root or a member of the sudo group;
       the certificate is self-signed for now, so the browser warns once)

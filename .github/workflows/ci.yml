@@ -19,6 +19,8 @@ jobs:
         run: python3 -m py_compile blockpage/blockpage.py tools/wsa-loopcheck
       - name: Block page and warning page
         run: python3 blockpage/test_blockpage.py
+      - name: Backups and going back to a previous version
+        run: python3 -m py_compile tools/wsa-backup && python3 tests/test_backup.py
   webui:
     runs-on: ubuntu-24.04
     container: debian:trixie

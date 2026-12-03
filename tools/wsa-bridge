@@ -54,7 +54,8 @@ loop_check() {
 
 write_units() {
   local wan=$1 lan=$2
-  install -d "$NETDIR"
+  umask 022  # networkd warns about (and should not trust) files others can write
+  install -d -m 755 "$NETDIR"
   cat > "$NETDIR/50-wsa-br0.netdev" <<EOF
 # managed by wsa-bridge
 [NetDev]
