@@ -92,6 +92,35 @@ attribution, layered fail-open, agentless identity, security gateway features, A
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
   Later: our own classifier for unknown domains.
 
+## Installation model (same as Cynthology)
+
+1. The user downloads the **Debian 13 netinst ISO** and does a bare-minimum install on the box's system disk:
+   no desktop, only **SSH server** and standard system utilities.
+2. They sign in over SSH (or on the console) and run **one command**:
+
+   ```bash
+   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash
+   ```
+
+3. `get.sh` (small bootstrap) checks the system (Debian 13, x86-64, root, no desktop), downloads the latest
+   **signed release** (minisign, as in Cynthology's SIGNING.md) - or a branch for development, clearly marked
+   unsigned - verifies it, and runs `install.sh` from it.
+4. `install.sh` installs packages and our services, records what was installed, and prints the address of the
+   web UI. Re-running `get.sh` upgrades in place; the previous release is kept for rollback.
+
+Differences from a NAS that the installer must handle:
+
+- **Never cut off the SSH session that is running it.** The installer does not touch the network ports' setup.
+  It only detects the ports, suggests which is WAN / LAN / management, and starts the web UI on the current
+  management address. Turning WAN + LAN into the filtering bridge happens afterwards, from the web UI, with a
+  "keep these settings?" confirmation that **reverts automatically** if the admin's connection is lost.
+- **Serial console:** appliances often have no screen. The installer enables the serial console in GRUB and
+  the kernel (speed detected or set by the user), so the box can always be reached.
+- **Known appliance models** (from the hardware surveys) are recognised by their DMI data: port labels mapped to
+  interface names, bypass and watchdog drivers set up, front-panel LEDs/LCD if any.
+- **Plain PCs** work the same way, minus the hardware bypass.
+- Later: a ready-made installer ISO (Debian netinst + preseed + our script) for one-step installs.
+
 ## Phases
 
 0. **Hardware survey (now).** Run `tools/survey.sh` on every unit you have (each model). Find: NIC chipsets,
@@ -103,7 +132,8 @@ attribution, layered fail-open, agentless identity, security gateway features, A
 3. **SNI/Host filtering on the bridge**, DoH/DoT/QUIC control, connection logging.
 4. **Admin web UI + reports.**
 5. **Users** (captive portal, LDAP/AD, SSO), schedules, alerts.
-6. **Installer image + signed updates**, docs, release 1.0.
+6. **Installer (`get.sh` + `install.sh`) + signed updates**, docs, release 1.0. (The installer skeleton
+   starts in phase 1, since every test box is set up with it.)
 7. Later: opt-in HTTPS inspection, malware scanning, HA pair, cloud/central management of many boxes.
 
 ## Open questions
