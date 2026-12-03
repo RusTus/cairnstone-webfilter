@@ -408,6 +408,21 @@ added: VNC (the viewer's 12-byte "RFB 003.00x\n" answer, RFC 6143), Stratum mini
 authorize / login+agent), NetSupport (plain HTTP User-Agent "NetSupport Manager"). Group app_except: string list
 "<app>=<site or address>" (AppExcept: names per app in decide(); nets + ExceptIps from DNS answers in app_decision).
 wall.py "remote" alerts (level remote_tool, quiet a day after handled); /api/apps/seen (per-app 7-day counts).
+
+Downloads: group rules "dl:programs|scripts|disk_images|encrypted" in block_categories. dnsfilter/src/downloads.rs
+sniff(path, response headers, first bytes): Content-Disposition name, declared type, address (only when the type is
+not a web part: text/image/font/media/js/json/xml), "MZ", zip local header flag bit 0 (encrypted); rar/7z wait for the
+virus scanner. proxy::download_check runs after the answer's head in proxy http() and inspect forward(), only for
+clients whose group has a dl: rule (peek via fill_buf; chunked size line skipped). Policy::decide_download: no rule /
+group allow list / trusted -> None; else Block (also in warn mode: no Continue for a download). Blocked: the block page
+answer from proxy::download_page (GET with X-WSA-Download "category=..; file=<%-encoded>", trusted only from
+localhost; HOP strips it from clients), else a plain 403. Log line: action/category plus "file". Trusted sites:
+dnsfilter/downloads.json ("trusted" by vendor; "never": upload sites, the UI asks twice), local add/remove in
+/etc/wsa/downloads.json (downloads_local). webui: downloads.py (/api/downloads, PUT /trusted), Policy Downloads card +
+trusted panel, wall kind "download" (level "download"), Activity "Download" rows with the file. Block page:
+download_of() and dl_title/dl_text/file texts. Not covered: plain HTTP on the bridge without the proxy (only the first
+packet is seen). Tests: downloads.rs, policy.rs downloads(), inspect.rs inspected_https (a .exe), test_blockpage.py,
+webui/tests/test_downloads.py.
 Threat detection: webui/wsaweb/detect.py (checks over the wall store's last 24 h, cached 5 min, run from
 wall.feed as extra groups; kinds dns_tunnel, beacon, lookalike, big_upload, first_vpn; levels in wall DEFAULT_LEVELS;
 settings /etc/wsa/detect.json via /api/detect/settings; first_vpn asks history.apps_seen for the 30 days before).

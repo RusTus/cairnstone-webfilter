@@ -348,17 +348,21 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
     b = b or brand()
     x = texts(b, t)
     v = values(site, client_ip, info, label, b, t)
+    file = info.get("file")
+    title = fill_line(t["dl_title"] if file else x["block_title"], v)
+    text = e(t["dl_text"]) if file else fill(x["block_text"], v)
+    file_row = f'<dt>{e(t["file"])}</dt><dd class="file">{e(file)}</dd>\n' if file else ""
     return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(t["page_blocked"])}</title><style>{css(theme)}</style></head><body>
 <main class="card">{org_bar(b, logo_url)}<div class="head"><div class="icon">{SHIELD}</div><div>
-<h1>{e(fill_line(x["block_title"], v))}</h1><div class="site">{e(site)}</div></div></div>
+<h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
-<dt>{e(t["category"])}</dt><dd><span class="cat">{e(label)}</span></dd>
+{file_row}<dt>{e(t["category"])}</dt><dd><span class="cat">{e(label)}</span></dd>
 <dt>{e(t["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
 <dt>{e(t["time"])}</dt><dd>{e(when_text())}</dd>
-</dl><div class="text">{fill(x["block_text"], v)}</div>{ask_text(site, client_ip, info, b, form, t)}</div></main></body></html>"""
+</dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}</div></main></body></html>"""
 
 
 def fill_line(template: str, v: dict) -> str:
@@ -461,6 +465,21 @@ def client_of(peer: str, forwarded: str | None) -> str:
     return peer
 
 
+DL_CATEGORIES = {"dl:programs", "dl:scripts", "dl:disk_images", "dl:encrypted"}
+
+
+def download_of(peer: str, header: str | None) -> dict | None:
+    """A download the filter blocked (X-WSA-Download from the proxy on this box only): its category and file."""
+    if not header or peer.removeprefix("::ffff:") not in ("127.0.0.1", "::1"):
+        return None
+    parts = dict(p.strip().split("=", 1) for p in header.split(";") if "=" in p)
+    cat = parts.get("category", "")
+    if cat not in DL_CATEGORIES:
+        return None
+    file = " ".join(urllib.parse.unquote(parts.get("file", "")).split())[:200]
+    return {"category": cat, "file": file or "-"}
+
+
 def is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host.strip("[]"))
@@ -495,8 +514,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.do_continue(client, theme)
         if self.command == "POST" and self.path == "/__request":
             return self.do_request(client, theme)
+        dl = download_of(self.client_address[0], self.headers.get("X-WSA-Download"))
+        if dl:
+            # (the site itself is allowed, so a request form there would reach the site: the page says whom to ask)
+            status, text = 403, page(site, client, {**info, **dl, "blocked": True}, theme, form=False, lang=lang)
         # no answer from the filter: a name that led here was blocked, so say so
-        if info.get("warn"):
+        elif info.get("warn"):
             status, text = 403, warn_page(site, path, client, info, theme, lang=lang)
         elif info.get("blocked") or (not info and not own):
             status, text = 403, page(site, client, info, theme, lang=lang)

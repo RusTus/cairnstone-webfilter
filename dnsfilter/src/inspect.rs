@@ -434,7 +434,7 @@ pub fn serve(
         if is_page(&req) {
             who.log(&path, out.1, &out.2.take(), server);
         }
-        match forward(&mut cr, &mut sr, &req, &path, who.site) {
+        match forward(&mut cr, &mut sr, &req, &path, who, server) {
             Forwarded::Again(u, d) => {
                 up_bytes += u;
                 down_bytes += d;
@@ -678,8 +678,10 @@ fn forward(
     sr: &mut BufReader<SiteSide>,
     req: &Request,
     path: &str,
-    site: &str,
+    who: &Who,
+    server: Option<SocketAddr>,
 ) -> Forwarded {
+    let site = who.site;
     let te = req.header("transfer-encoding");
     let cl = req.header("content-length");
     let length: Option<u64> = match cl.map(str::parse) {
@@ -754,6 +756,37 @@ fn forward(
             .and_then(|(_, v)| v.parse().ok());
         let no_body =
             req.method == "HEAD" || code == 204 || code == 304 || (100..200).contains(&code);
+        // a download a rule applies to: logged, and unless in audit mode the block page instead
+        if !no_body
+            && let Some((o, _, file)) = proxy::download_check(
+                who.sh,
+                who.ip,
+                site,
+                &req.method,
+                path,
+                &status,
+                &headers,
+                sr,
+            )
+        {
+            proxy::log_download(who.sh, who.ip, server, 443, "https", site, &o, &file);
+            if !o.0 {
+                let page = proxy::download_page(
+                    who.blockpage,
+                    who.ip,
+                    site,
+                    path,
+                    "https",
+                    o.2.as_deref().unwrap_or(""),
+                    &file,
+                    req.header("accept-language"),
+                );
+                let c = cr.get_mut();
+                let _ = c.write_all(&page);
+                let _ = c.flush();
+                return Forwarded::Close(up, page.len() as u64);
+            }
+        }
         let until_close = !no_body && !chunked && rlen.is_none();
         let close_after = wants_close || resp_close || until_close;
         let mut out = format!("{status}\r\n");
@@ -1068,7 +1101,7 @@ mod tests {
         let (good, good_rx) = site("localhost", Some((&web_key, &web_params)));
         let (bad, _) = site("localhost", None);
         let c = Config::parse(
-            "[[group]]\nname = \"Students\"\nsubnets = [\"127.0.0.0/8\"]\nblock_categories = [\"gambling\"]\n\
+            "[[group]]\nname = \"Students\"\nsubnets = [\"127.0.0.0/8\"]\nblock_categories = [\"gambling\", \"dl:programs\"]\n\
              deny = [\"localhost/games\"]",
         )
         .unwrap();
@@ -1082,12 +1115,15 @@ mod tests {
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let req = proxy::parse_request(&mut r).unwrap().unwrap();
                 let _ = bp_tx.send(format!(
-                    "{} {} host={} client={} scheme={}",
+                    "{} {} host={} client={} scheme={}{}",
                     req.method,
                     req.target,
                     req.header("host").unwrap_or(""),
                     req.header("x-wsa-client").unwrap_or(""),
-                    req.header("x-wsa-scheme").unwrap_or("")
+                    req.header("x-wsa-scheme").unwrap_or(""),
+                    req.header("x-wsa-download")
+                        .map(|d| format!(" dl={d}"))
+                        .unwrap_or_default()
                 ));
                 let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 12\r\nConnection: close\r\n\r\nblock page!\n");
             }
@@ -1169,6 +1205,39 @@ mod tests {
             "GET /games/x host=localhost client=127.0.0.1 scheme=https"
         );
         assert!(good_rx.try_recv().is_err());
+
+        // a program download (a rule for it in this group): the block page naming the file, and logged
+        let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
+        let a = get(
+            &mut t,
+            "GET /files/Setup%20Tool.exe?v=2 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        );
+        assert!(a.ends_with("block page!\n"), "{a}");
+        assert_eq!(
+            bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "GET /files/Setup%20Tool.exe?v=2 host=localhost client=127.0.0.1 scheme=https \
+             dl=category=dl:programs; file=Setup%20Tool.exe"
+        );
+        assert!(
+            good_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .starts_with("GET /files/Setup%20Tool.exe")
+        );
+        // a disk image: no rule for those here
+        let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
+        let a = get(&mut t, "GET /win.iso HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert_eq!(a, "HTTP/1.1 200 OK\npage /win.iso");
+        let _ = good_rx.recv_timeout(Duration::from_secs(5));
+        let logged = fs::read_to_string(&log).unwrap();
+        assert!(
+            logged
+                .lines()
+                .any(|l| l.contains(r#""category":"dl:programs""#)
+                    && l.contains(r#""file":"Setup Tool.exe""#)
+                    && l.contains(r#""action":"block""#)),
+            "{logged}"
+        );
 
         // WebSocket: both ways after the upgrade
         let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();

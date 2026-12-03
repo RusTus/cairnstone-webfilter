@@ -25,7 +25,8 @@ EMAIL = re.compile(r"^[^@\s,;<>]{1,64}@[A-Za-z0-9.-]{1,253}$")
 NAMES = {"malware": "Malware", "phishing": "Phishing", "cryptojacking": "Crypto mining", "gambling": "Gambling",
          "games": "Games", "dating": "Dating", "social_networks": "Social networks", "warez": "Piracy",
          "filehosting": "File hosting", "vpn": "VPN", "doh": "Encrypted DNS", "adult": "Adult", "threats": "Security threat", "newly_registered": "Newly registered",
-         "quic": "QUIC (HTTP/3)", "deny-list": "Blocked by admin"}
+         "quic": "QUIC (HTTP/3)", "deny-list": "Blocked by admin", "dl:programs": "Program download",
+         "dl:scripts": "Script download", "dl:disk_images": "Disk image download", "dl:encrypted": "Password-protected archive"}
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 router = APIRouter(prefix="/api/summary")

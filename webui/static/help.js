@@ -680,6 +680,21 @@ const HELP = {
       'devices, how they were recognised, and which protected apps those devices also use.',
     ],
   },
+  downloads: {
+    title: 'Downloads',
+    short: 'Files this group cannot download',
+    body: [
+      'Programs, scripts, disk images and password-protected archives are how most scams and malware get onto a ' +
+      'computer. A download is recognised by what the file is: the name the site gives it, the type it declares and its ' +
+      'first bytes (a Windows program starts with "MZ"). Pictures, pages and a page\'s own scripts are never counted.',
+      'Only downloads the box can see are checked: HTTPS from groups with HTTPS inspection on, and plain HTTP through the ' +
+      'proxy. Without inspection a download is hidden inside the encrypted connection.',
+      'Trusted download sites (the vendors\' own download servers: Microsoft, Ubuntu, Debian, Apple, Google and others) ' +
+      'are never checked, however big the file. Add your own suppliers there; never sites where anyone can upload files.',
+      'To let one site\'s downloads through for a group, put the site on its Always allow list. A blocked download ' +
+      'shows the block page with the file name, also in Warn mode. In Audit mode it shows as "Would block" in Activity.',
+    ],
+  },
   enforce: {
     title: 'Mode: audit, warn or block',
     short: 'The main switch for the whole policy',

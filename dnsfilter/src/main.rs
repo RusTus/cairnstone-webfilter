@@ -12,6 +12,7 @@ mod apps;
 mod conntrack;
 mod divert;
 mod dnsrw;
+mod downloads;
 mod flows;
 mod inspect;
 mod lists;

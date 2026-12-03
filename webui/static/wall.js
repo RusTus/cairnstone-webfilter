@@ -64,6 +64,9 @@ function describe1(a) {
       (a.blocked ? ' (blocked)' : a.audit ? ' (would be blocked)' : ''),
       why: 'Scammers ask people to install programs like this to take over their computer. If nobody here expected ' +
         'a support session on this device, check on it now.', what: true };
+    case 'download': return { icon: 'download', title: cat + (a.audit ? ' (would be blocked)' : ' blocked'),
+      why: (a.files && a.files.length ? a.files.join(', ') + ' from ' + a.site + '. ' : '') +
+        'Files like this can run on the computer. Check it was expected.', what: true };
     case 'dns_tunnel': return { icon: 'bug', title: 'Possible data hidden in DNS',
       why: num(a.count) + ' long random lookups under ' + a.site + ' in a day. Malware and data-theft tools can hide data this way.', what: true };
     case 'beacon': return { icon: 'clock', title: 'Regular check-ins to a rare server',

@@ -143,6 +143,22 @@ Modes: in **Audit** app connections show as "Would block" in Activity. In **Warn
 warning page; a program's own connections have no page to show, so they are blocked. Try new app blocks in Audit
 first.
 
+**Downloads** (Policy, a card per group): stop downloads of **programs** (.exe, .msi, installers, .apk, .dmg),
+**scripts** (.js, .vbs, .ps1, .bat, .hta, .lnk), **disk images** (.iso, .img, .vhd) and **password-protected archives**
+(encrypted .zip, which virus scanners cannot look inside). A file is recognised by the name the site gives it, the type
+it declares and its first bytes, so a renamed program is still a program; a page's own scripts and pictures never
+count. Only downloads the box can see are checked: HTTPS from groups with HTTPS inspection on, and plain HTTP through
+the proxy. A blocked download shows the block page with the file name (also in Warn mode); in Audit mode it shows as
+"Would block" in Activity, with the file name. The wall shows them as "download" alerts (warning; change the level
+under Wall screen settings).
+
+**Trusted download sites** (the button on the Downloads card; for all groups): the vendors' own download servers
+(Microsoft's ISO and update servers, Ubuntu, Debian, Fedora, Apple, Google, Adobe, Dell, HP, Lenovo, NVIDIA...) are
+never checked, however big the file. Add your own suppliers' download sites there, or take a built-in one off. Never add
+sites where anyone can upload files (GitHub, OneDrive, SharePoint, Google Drive, Dropbox, Discord): scammers put their
+files there because the names look safe, and the box asks twice before adding one. To let one site's downloads through
+for one group only, put the site on that group's Always allow list.
+
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats, newly registered) need a few hundred MB of memory; the box refuses one when memory is short and
 says why.

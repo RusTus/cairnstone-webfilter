@@ -36,7 +36,9 @@ async function api(path, opts) {
   const data = await r.json().catch(function () { return {}; });
   if (!r.ok) {
     const d = data.detail;
-    throw new Error(Array.isArray(d) ? d.map(function (x) { return x.msg; }).join('; ') : (d || ('Error ' + r.status)));
+    const err = new Error(Array.isArray(d) ? d.map(function (x) { return x.msg; }).join('; ') : (d || ('Error ' + r.status)));
+    err.status = r.status;
+    throw err;
   }
   return data;
 }
@@ -251,11 +253,12 @@ async function activity(main) {
     if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
     t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Site</th><th>What</th><th>Result</th>' +
       '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
-        const what = e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
+        const what = e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
         return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
-          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '</td><td>' +
+          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) +
+          (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
           (e.site ? whyBtn(e.client, e.site, e) : '') + '</td></tr>';
@@ -1372,6 +1375,9 @@ async function policyPage(main) {
   let SEEN_APPS = {};
   try { A = await api('/api/apps'); } catch (e) { /* the policy page works without it */ }
   try { if (A) SEEN_APPS = (await api('/api/apps/seen?days=7')).apps; } catch (e) { /* counts are optional */ }
+  let DL = null, INS = null;
+  try { DL = await api('/api/downloads'); } catch (e) { /* the policy page works without it */ }
+  try { INS = await api('/api/settings/inspection'); } catch (e) { /* only for the hint */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
   function isByWho(x) { return (x.ad_groups || []).length > 0 || (x.device_names || []).length > 0; }
@@ -1481,6 +1487,83 @@ async function policyPage(main) {
           list.map(function (a) { return appTile(a, g); }).join('') + '</div>' : '';
       }).join('') + '</div>';
   }
+  function dlOn(g) {
+    return g.block_categories.filter(function (c) { return c.indexOf('dl:') === 0; }).length;
+  }
+  function dlBody(g) {
+    if (!DL) return '<div class="card-body"><p class="muted">Not available.</p></div>';
+    const inspected = INS && INS.enabled && (INS.groups || []).indexOf(g.name) >= 0;
+    const where = inspected ? 'This group\'s HTTPS is inspected, so its downloads are checked.' :
+      '<b>This group\'s HTTPS is not inspected:</b> only downloads over plain HTTP through the proxy are checked. ' +
+      'Turn on HTTPS inspection for it (Settings) to check the rest.';
+    const mode = p.mode === 'audit' ? 'Audit mode: nothing is stopped; downloads show as "Would block" in Activity.' :
+      'A blocked download shows the block page with the file name (also in Warn mode: a download has no page to continue from).';
+    const trusted = DL.sites.filter(function (s) { return s.on; });
+    const vendors = [];
+    trusted.forEach(function (s) { if (s.vendor && vendors.indexOf(s.vendor) < 0) vendors.push(s.vendor); });
+    return '<div class="card-body"><p class="hint app-intro">Stops files that can run or hide malware, by what the file is ' +
+      '(its name, its type and its first bytes), not just by how its address ends. ' + where + ' ' + mode + '</p>' +
+      '<div class="tiles dl-tiles">' + Object.keys(DL.kinds).map(function (k) {
+        const on = g.block_categories.indexOf(k) >= 0;
+        return '<label class="tile' + (on ? ' on' : '') + '"><input type="checkbox" data-cat="' + esc(k) + '"' + (on ? ' checked' : '') +
+          '><span class="tile-box">' + icon('check') + '</span><span class="tile-text"><b>' + esc(DL.kinds[k].name) + '</b><small>' +
+          esc(DL.kinds[k].help) + '</small></span></label>';
+      }).join('') + '</div>' +
+      '<div class="dl-trusted">' + icon('shield') + '<span><b>Trusted download sites: ' + esc(num(trusted.length)) + '</b>' +
+      '<small class="muted">Never checked, however big the file: ' + esc(vendors.slice(0, 8).join(', ')) +
+      (vendors.length > 8 ? ' and more' : '') + '. For all groups.</small></span>' +
+      '<button type="button" class="btn ghost small-btn" id="dl-trusted">' + (ME.role === 'admin' ? 'Change' : 'Show') + '</button></div></div>';
+  }
+  // Trusted download sites: the built-in vendors' download servers (each can be taken off) and the admin's own
+  function trustedPanel() {
+    const admin = ME.role === 'admin';
+    const bg = document.createElement('div');
+    bg.id = 'apppv';
+    const by = {};
+    DL.sites.filter(function (s) { return s.built_in; }).forEach(function (s) { (by[s.vendor] = by[s.vendor] || []).push(s); });
+    const own = DL.sites.filter(function (s) { return !s.built_in; });
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Trusted download sites"><div class="card-head">' +
+      icon('shield') + '<h2>Trusted download sites</h2></div><div class="card-body"><p class="muted">Downloads from these sites skip ' +
+      'the download rules, for every group. They are the vendors\' own download servers. A site covers its subdomains.</p>' +
+      '<h3 class="sub-head">Your own</h3><textarea id="dl-own" rows="4" spellcheck="false" placeholder="downloads.example.com"' +
+      (admin ? '' : ' disabled') + '>' + esc(own.map(function (s) { return s.site; }).join('\n')) + '</textarea>' +
+      '<p class="hint">One site per line. Never add sites where anyone can upload files (GitHub, OneDrive, SharePoint, Google Drive, ' +
+      'Dropbox, Discord...): scammers put their files there because the names look safe.</p>' +
+      '<h3 class="sub-head">Built in</h3><ul class="trusted-list">' + Object.keys(by).map(function (v) {
+        return '<li><b>' + esc(v) + '</b>' + by[v].map(function (s) {
+          return '<label class="check-row"><input type="checkbox" data-trusted="' + esc(s.site) + '"' + (s.on ? ' checked' : '') +
+            (admin ? '' : ' disabled') + '> ' + esc(s.site) + '</label>';
+        }).join('') + '</li>';
+      }).join('') + '</ul><p class="save-msg" id="dl-msg"></p>' +
+      '<div class="btn-row">' + (admin ? '<button type="button" class="btn" id="dl-save">' + icon('check') + 'Save</button>' : '') +
+      '<button type="button" class="btn ghost" id="dl-cancel">' + (admin ? 'Cancel' : 'Close') + '</button></div></div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    bg.querySelector('#dl-cancel').addEventListener('click', close);
+    const save = bg.querySelector('#dl-save');
+    if (save) save.addEventListener('click', async function () {
+      const body = {
+        add: bg.querySelector('#dl-own').value.split(/\s+/).filter(Boolean),
+        remove: Array.prototype.filter.call(bg.querySelectorAll('[data-trusted]'), function (c) { return !c.checked; })
+          .map(function (c) { return c.dataset.trusted; }),
+      };
+      const msg = bg.querySelector('#dl-msg');
+      save.disabled = true;
+      try {
+        try {
+          DL = await api('/api/downloads/trusted', { method: 'PUT', body: body });
+        } catch (e) {
+          if (e.status !== 409 || !confirm(e.message)) throw e;
+          body.force = true;
+          DL = await api('/api/downloads/trusted', { method: 'PUT', body: body });
+        }
+        close(); draw();
+      } catch (e) {
+        msg.textContent = e.message; msg.className = 'save-msg bad'; save.disabled = false;
+      }
+    });
+  }
   function appsOn(g) {
     return g.block_categories.filter(function (c) { return /^app:[^:]+$/.test(c); }).length;
   }
@@ -1542,12 +1625,13 @@ async function policyPage(main) {
       '</button></div></div>' + tabs +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
-        esc(g.block_categories.filter(function (c) { return c !== 'doh'; }).length) + ' on', 'categories') +
+        esc(g.block_categories.filter(function (c) { return c !== 'doh' && c.indexOf(':') < 0; }).length) + ' on', 'categories') +
       '<div class="stack">' + card('blue', 'shield', 'Protection', sw, null, 'protection') +
       card('teal', 'users', 'Applies to', who, null, 'groups') + '</div>' +
       '<div class="stack">' + card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
       card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div></div>' +
-      '<div class="grid one apps-grid">' + card('amber', 'apps', 'Apps', appsBody(g), esc(appsOn(g)) + ' blocked', 'apps') + '</div>';
+      '<div class="grid one apps-grid">' + card('amber', 'apps', 'Apps', appsBody(g), esc(appsOn(g)) + ' blocked', 'apps') + '</div>' +
+      '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
@@ -1621,6 +1705,8 @@ async function policyPage(main) {
         if (cb.checked) appPreview(a, true, function () { setRule('app:' + a.id + ':ports', false); draw(); });
       });
     });
+    const dt = document.getElementById('dl-trusted');
+    if (dt) dt.addEventListener('click', trustedPanel);
     const rb = document.getElementById('app-risky');
     if (rb) rb.addEventListener('click', function () { riskyPanel(); });
     main.querySelectorAll('[data-app-why]').forEach(function (b) {
@@ -2598,6 +2684,7 @@ const ALERT_TITLES = {
   lookalike: function (a) { return 'Look-alike site (' + a.why + ')'; },
   big_upload: function (a) { return 'Big upload: ' + bytes(a.bytes) + (a.night ? ', mostly at night' : ''); },
   first_vpn: function (a) { return 'First use of ' + a.app_name + ' on this device'; },
+  download: function (a) { return catName(a.category) + ' blocked' + (a.files && a.files.length ? ': ' + a.files[0] : ''); },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
@@ -2690,7 +2777,8 @@ async function wallPage(main) {
       dns_tunnel: 'Data hidden in DNS (many long random lookups under one domain)',
       beacon: 'Regular check-ins to a rarely used server (malware calling home)',
       lookalike: 'Look-alike site (imitates your domains, or mixes alphabets)',
-      big_upload: 'Big upload to one site', first_vpn: 'First use of a VPN, proxy, Tor or tunnel on a device' };
+      big_upload: 'Big upload to one site', first_vpn: 'First use of a VPN, proxy, Tor or tunnel on a device',
+      download: 'A download stopped by the download rules (Policy, Downloads)' };
     const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn'];
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
@@ -2700,10 +2788,10 @@ async function wallPage(main) {
         }).join('') + '</select></div>';
     }
     const keys = Object.keys(lv);
-    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool'; });
+    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool' || c === 'download'; });
     const thr = keys.filter(function (c) { return THREATS.indexOf(c) >= 0; });
     const srch = keys.filter(function (c) { return c.indexOf('search_') === 0; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' && THREATS.indexOf(c) < 0 &&
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' && c !== 'download' && THREATS.indexOf(c) < 0 &&
       c.indexOf('search_') !== 0; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +

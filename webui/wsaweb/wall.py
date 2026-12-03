@@ -34,7 +34,7 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
                   "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",
                   "remote_tool": "serious", "dns_tunnel": "serious", "beacon": "warning", "lookalike": "serious",
-                  "big_upload": "warning", "first_vpn": "warning"}
+                  "big_upload": "warning", "first_vpn": "warning", "download": "warning"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -85,9 +85,12 @@ def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     """(kind, level) for events an admin should see right away, else None."""
     if e.action not in BLOCKED and e.action != "continue":  # continue: past a warning page
         return None
-    level = levels.get(e.category or "", "off")
+    dl = (e.category or "").startswith("dl:")
+    level = levels.get("download" if dl else e.category or "", "off")
     if level == "off":
         return None
+    if dl:
+        return "download", level
     kind = ("security" if e.category in SECURITY else "adult" if e.category == "adult"
             else "bypass" if e.category in ("vpn", "doh") else "blocked")
     return kind, level
@@ -119,6 +122,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["continued"] = True  # and the person chose to continue
         a["last"] = max(a["last"], e.t)
         a["hosts"][e.site] += 1
+        if e.file and e.file not in a.setdefault("files", []) and len(a["files"]) < 5:
+            a["files"].append(e.file)
     # worrying searches (inspected HTTPS): one alert per device and topic, with the latest words
     from . import searches
     for e in events:

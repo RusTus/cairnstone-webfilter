@@ -59,6 +59,11 @@ pub struct Config {
     pub apps_file: PathBuf,
     #[serde(default = "d_apps_local")]
     pub apps_local: PathBuf,
+    /// Trusted download sites (downloads.rs) and the admin's changes to them (web UI).
+    #[serde(default = "d_downloads")]
+    pub downloads_file: PathBuf,
+    #[serde(default = "d_downloads_local")]
+    pub downloads_local: PathBuf,
     /// The bridge port facing the users. Only connections started from this side are checked.
     /// Default: the `lan=` port in /etc/wsa/bridge (written by wsa-bridge).
     pub lan_port: Option<String>,
@@ -194,6 +199,12 @@ fn d_apps() -> PathBuf {
 fn d_apps_local() -> PathBuf {
     PathBuf::from("/etc/wsa/apps.json")
 }
+fn d_downloads() -> PathBuf {
+    PathBuf::from("/usr/local/lib/wsa/downloads.json")
+}
+fn d_downloads_local() -> PathBuf {
+    PathBuf::from("/etc/wsa/downloads.json")
+}
 fn d_true() -> bool {
     true
 }
@@ -237,6 +248,8 @@ pub struct Policy {
     pub protected_ips: crate::apps::ProtectedIps,
     /// Addresses excepted names resolved to (per group and app). Kept across reloads.
     pub except_ips: crate::apps::ExceptIps,
+    /// Trusted download sites: never checked by the download type rules.
+    pub trusted_downloads: crate::downloads::Trusted,
 }
 
 #[derive(Clone, Default)]
@@ -473,6 +486,11 @@ impl Config {
             apps,
             protected_ips: crate::apps::ProtectedIps::default(),
             except_ips: crate::apps::ExceptIps::default(),
+            trusted_downloads: crate::downloads::Trusted::load(
+                &self.downloads_file,
+                &self.downloads_local,
+                warn,
+            ),
         }
     }
 }
@@ -646,6 +664,34 @@ impl Policy {
             };
         }
         self.decide_for(group, client, host)
+    }
+
+    /// Does this group have any download type rule? (Nothing else about downloads is looked at when not.)
+    pub fn checks_downloads(group: &Group) -> bool {
+        crate::downloads::CATEGORIES
+            .iter()
+            .any(|c| group.block.contains(*c))
+    }
+
+    /// A download of `kind` from `site`: None when the group has no rule for it, the site is trusted or on the
+    /// group's allow list; else Block. Also in warn mode: a download has no page to continue from (the block
+    /// page says whom to ask; allowing the site lets its downloads through).
+    pub fn decide_download(
+        &self,
+        group: &Group,
+        client: IpAddr,
+        site: &str,
+        kind: crate::downloads::Kind,
+    ) -> Option<Verdict> {
+        let category = kind.category().to_string();
+        if !group.block.contains(&category)
+            || group.allow.lookup(site).is_some()
+            || self.trusted_downloads.has(site)
+        {
+            return None;
+        }
+        let _ = client;
+        Some(Verdict::Block { category })
     }
 
     /// `decide`, then warn mode for this client: Warn, or Passed when they chose to continue.
@@ -974,5 +1020,41 @@ mod tests {
         assert!(
             Config::parse("typo = 1\n[[group]]\nname = \"x\"\nsubnets = [\"0.0.0.0/0\"]").is_err()
         );
+    }
+
+    #[test]
+    fn downloads() {
+        use crate::downloads::{Kind, Trusted};
+        let c = Config::parse(
+            "[[group]]\nname = \"Staff\"\nsubnets = [\"0.0.0.0/0\"]\n\
+             block_categories = [\"dl:programs\", \"dl:encrypted\"]\nallow = [\"tools.example.org\"]",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.trusted_downloads = Trusted::from_json(
+            r#"{"trusted": [{"names": ["download.example.com"]}]}"#,
+            r#"{}"#,
+        );
+        let g = &p.groups[0];
+        let ip: IpAddr = "192.0.2.5".parse().unwrap();
+        assert!(Policy::checks_downloads(g));
+        assert!(matches!(
+            p.decide_download(g, ip, "files.example.net", Kind::Programs),
+            Some(Verdict::Block { category }) if category == "dl:programs"
+        ));
+        assert!(
+            p.decide_download(g, ip, "files.example.net", Kind::DiskImages)
+                .is_none()
+        );
+        assert!(
+            p.decide_download(g, ip, "a.download.example.com", Kind::Programs)
+                .is_none()
+        );
+        assert!(
+            p.decide_download(g, ip, "tools.example.org", Kind::Encrypted)
+                .is_none()
+        );
+        // no download rule: nothing is looked at
+        assert!(!Policy::checks_downloads(&policy().groups[0]));
     }
 }

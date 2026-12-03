@@ -449,6 +449,29 @@ pub fn verdict_url(policy: &Policy, client: IpAddr, name: &str, path: Option<&st
         Some(p) => policy.decide_url(g, client, name, p),
         None => policy.decide_for(g, client, name),
     };
+    outcome(policy, v, group)
+}
+
+/// A download's outcome (downloads.rs): None when no rule applies (also when the group has none at all).
+pub fn verdict_download(
+    policy: &Policy,
+    client: IpAddr,
+    site: &str,
+    kind: crate::downloads::Kind,
+) -> Option<Outcome> {
+    let g = policy.group_for(client)?;
+    let v = policy.decide_download(g, client, site, kind)?;
+    Some(outcome(policy, v, Some(g.name.clone())))
+}
+
+/// Whether to look at this client's downloads at all.
+pub fn checks_downloads(policy: &Policy, client: IpAddr) -> bool {
+    policy
+        .group_for(client)
+        .is_some_and(Policy::checks_downloads)
+}
+
+fn outcome(policy: &Policy, v: Verdict, group: Option<String>) -> Outcome {
     match v {
         Verdict::Allow | Verdict::AllowListed => (true, "allow", None, group),
         Verdict::Passed { category } => (true, "allow", Some(category), group),
@@ -626,6 +649,132 @@ pub(crate) fn log_end(
         "t": now_secs(), "client": client.to_string(), "server": server.ip().to_string(),
         "port": server.port(), "proto": proto, "sni": site, "group": group, "action": "end",
         "bytes_up": up, "bytes_down": down, "secs": started.elapsed().as_secs(),
+    }));
+}
+
+/// A download a rule applies to (downloads.rs): the outcome, what it is and its file name. Looked at only for
+/// clients whose group has a download rule; the first bytes are peeked at, not taken.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn download_check(
+    sh: &Shared,
+    ip: IpAddr,
+    site: &str,
+    method: &str,
+    path: &str,
+    status: &str,
+    headers: &[(String, String)],
+    r: &mut impl BufRead,
+) -> Option<(Outcome, crate::downloads::Kind, String)> {
+    let code: u16 = status.split(' ').nth(1).and_then(|c| c.parse().ok())?;
+    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
+        return None;
+    }
+    if !checks_downloads(&*sh.policy.read().ok()?, ip) {
+        return None;
+    }
+    let chunked = headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
+    });
+    let first = peek(r, chunked);
+    let (kind, file) = crate::downloads::sniff(path, headers, &first)?;
+    let o = verdict_download(&*sh.policy.read().ok()?, ip, site, kind)?;
+    Some((o, kind, file))
+}
+
+/// The first bytes of a body already read into the buffer (one read if none yet); a chunk size line skipped.
+fn peek(r: &mut impl BufRead, chunked: bool) -> Vec<u8> {
+    let Ok(b) = r.fill_buf() else {
+        return Vec::new();
+    };
+    let mut b = &b[..b.len().min(1024)];
+    if chunked {
+        match b.windows(2).position(|w| w == b"\r\n") {
+            Some(i) => b = &b[i + 2..],
+            None => return Vec::new(),
+        }
+    }
+    b.to_vec()
+}
+
+/// A file name in a header: anything but plain letters, digits and . _ - as %XX.
+fn header_safe(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"._-".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The block page for a download (asked of the block page server, as GET with the download named in
+/// X-WSA-Download), as a whole HTTP answer; a plain 403 when the block page does not answer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn download_page(
+    blockpage: SocketAddr,
+    ip: IpAddr,
+    site: &str,
+    path: &str,
+    scheme: &str,
+    category: &str,
+    file: &str,
+    lang: Option<&str>,
+) -> Vec<u8> {
+    let fallback = || {
+        let text = format!("Downloading {file} is blocked here.");
+        format!(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
+             Connection: close\r\nContent-Length: {}\r\n\r\n{text}",
+            text.len()
+        )
+        .into_bytes()
+    };
+    let Ok(mut bp) = TcpStream::connect_timeout(&blockpage, Duration::from_secs(5)) else {
+        return fallback();
+    };
+    let _ = bp.set_read_timeout(Some(Duration::from_secs(15)));
+    let path = if path.starts_with('/') && !path.contains(['\r', '\n', ' ']) {
+        path
+    } else {
+        "/"
+    };
+    let lang = lang
+        .filter(|l| !l.contains(['\r', '\n']))
+        .map(|l| format!("Accept-Language: {l}\r\n"))
+        .unwrap_or_default();
+    let head = format!(
+        "GET {path} HTTP/1.1\r\nHost: {site}\r\n{lang}X-WSA-Client: {ip}\r\nX-WSA-Scheme: {scheme}\r\n\
+         X-WSA-Download: category={category}; file={}\r\nConnection: close\r\n\r\n",
+        header_safe(file)
+    );
+    let mut answer = Vec::new();
+    if bp.write_all(head.as_bytes()).is_err()
+        || bp.read_to_end(&mut answer).is_err()
+        || answer.is_empty()
+    {
+        return fallback();
+    }
+    answer
+}
+
+/// A download a rule caught (blocked, or "audit" in audit mode), with its file name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn log_download(
+    sh: &Shared,
+    client: IpAddr,
+    server: Option<SocketAddr>,
+    port: u16,
+    proto: &str,
+    site: &str,
+    o: &Outcome,
+    file: &str,
+) {
+    sh.write_log(serde_json::json!({
+        "t": now_secs(), "client": client.to_string(), "server": server.map(|s| s.ip().to_string()),
+        "port": port, "proto": proto, "sni": site, "alpn": [], "ech": false,
+        "group": o.3, "action": o.1, "category": o.2, "file": file,
     }));
 }
 
@@ -852,7 +1001,7 @@ fn copy_count(mut from: TcpStream, mut to: TcpStream) -> u64 {
     n
 }
 
-pub(crate) const HOP: [&str; 10] = [
+pub(crate) const HOP: [&str; 11] = [
     "connection",
     "keep-alive",
     "proxy-connection",
@@ -863,6 +1012,7 @@ pub(crate) const HOP: [&str; 10] = [
     "upgrade",
     "x-wsa-client",
     "x-wsa-scheme",
+    "x-wsa-download",
 ];
 
 /// Plain HTTP through the proxy: one request per connection (the answer says Connection: close).
@@ -1027,6 +1177,35 @@ fn http(
         );
         return;
     };
+    if !blocked
+        && let Some((o, _, file)) = download_check(
+            sh,
+            ip,
+            &host,
+            &req.method,
+            &path,
+            &status,
+            &headers,
+            &mut ur,
+        )
+    {
+        log_download(sh, ip, Some(server), port, "http", &host, &o, &file);
+        if !o.0 {
+            let page = download_page(
+                conf.blockpage,
+                ip,
+                &host,
+                &path,
+                "http",
+                o.2.as_deref().unwrap_or(""),
+                &file,
+                req.header("accept-language"),
+            );
+            let _ = client.write_all(&page);
+            let _ = client.shutdown(Shutdown::Both);
+            return;
+        }
+    }
     let mut out = format!("{status}\r\n");
     for (k, v) in &headers {
         let lk = k.to_ascii_lowercase();

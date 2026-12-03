@@ -1,0 +1,32 @@
+{
+  "comment": "Trusted download sites: the vendors' own download servers. Downloads from them skip the download type rules (and, later, the virus scan). A name covers its subdomains. Never list sites where anyone can upload files (the 'never' list: the web interface warns before one is added).",
+  "trusted": [
+    {"vendor": "Microsoft", "names": ["download.microsoft.com", "software-download.microsoft.com", "software.download.prss.microsoft.com",
+      "windowsupdate.com", "update.microsoft.com", "delivery.mp.microsoft.com", "officecdn.microsoft.com",
+      "download.visualstudio.microsoft.com", "my.visualstudio.com", "builds.dotnet.microsoft.com"]},
+    {"vendor": "Ubuntu", "names": ["releases.ubuntu.com", "cdimage.ubuntu.com", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]},
+    {"vendor": "Debian", "names": ["cdimage.debian.org", "deb.debian.org", "security.debian.org", "ftp.debian.org"]},
+    {"vendor": "Fedora and Red Hat family", "names": ["download.fedoraproject.org", "dl.fedoraproject.org", "download.rockylinux.org", "repo.almalinux.org"]},
+    {"vendor": "Linux kernel mirrors", "names": ["mirrors.kernel.org", "mirrors.edge.kernel.org"]},
+    {"vendor": "Google", "names": ["dl.google.com", "gvt1.com"]},
+    {"vendor": "Apple", "names": ["swcdn.apple.com", "updates.cdn-apple.com"]},
+    {"vendor": "Adobe", "names": ["ardownload2.adobe.com", "ardownload3.adobe.com"]},
+    {"vendor": "Mozilla", "names": ["download-installer.cdn.mozilla.net", "download.cdn.mozilla.net", "archive.mozilla.org"]},
+    {"vendor": "Zoom", "names": ["cdn.zoom.us"]},
+    {"vendor": "Dell", "names": ["dl.dell.com", "downloads.dell.com"]},
+    {"vendor": "HP", "names": ["ftp.hp.com", "ftp.ext.hp.com"]},
+    {"vendor": "Lenovo", "names": ["download.lenovo.com"]},
+    {"vendor": "Intel", "names": ["downloadmirror.intel.com"]},
+    {"vendor": "AMD", "names": ["drivers.amd.com"]},
+    {"vendor": "NVIDIA", "names": ["download.nvidia.com"]},
+    {"vendor": "Oracle (Java)", "names": ["download.oracle.com", "javadl.oracle.com"]},
+    {"vendor": "Python", "names": ["www.python.org"]},
+    {"vendor": "VideoLAN (VLC)", "names": ["get.videolan.org", "download.videolan.org"]}
+  ],
+  "never": ["github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "sourceforge.net", "sharepoint.com",
+    "onedrive.live.com", "1drv.ms", "1drv.com", "drive.google.com", "docs.google.com", "googleusercontent.com",
+    "storage.googleapis.com", "firebasestorage.googleapis.com", "dropbox.com", "dropboxusercontent.com",
+    "discordapp.com", "discordapp.net", "discord.com", "amazonaws.com", "cloudfront.net", "blob.core.windows.net",
+    "web.core.windows.net", "azureedge.net", "mega.nz", "mediafire.com", "wetransfer.com", "box.com", "pastebin.com",
+    "workers.dev", "pages.dev", "netlify.app", "vercel.app", "ipfs.io", "telegram.org", "t.me"]
+}

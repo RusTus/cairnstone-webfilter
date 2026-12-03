@@ -305,6 +305,17 @@ td .sub { color: var(--muted); font-size: 12px; }
 .risky-list li { padding: 7px 0; border-top: 1px solid var(--line); }
 .risky-list small { display: block; font-size: 12px; }
 .pv-except { display: grid; gap: 4px; margin-top: 16px; }
+.dl-tiles { margin: 14px 0 16px; }
+.dl-trusted { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 6px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--green) var(--tint), var(--card)); }
+.dl-trusted > svg.i { flex: none; width: 20px; height: 20px; color: var(--green); }
+.dl-trusted span { flex: 1; display: grid; gap: 2px; }
+.dl-trusted small { font-size: 12.5px; }
+.trusted-list { list-style: none; margin: 8px 0 12px; padding: 0; }
+.trusted-list li { padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 2px; }
+.trusted-list .check-row { font-family: var(--mono, monospace); font-size: 13px; }
+.dl-file { display: inline-flex; gap: 4px; align-items: center; }
+.dl-file svg.i { width: 12px; height: 12px; }
 .prot-badge { font-size: 11px; margin-left: 4px; vertical-align: 1px; }
 .prot-badge svg.i { width: 11px; height: 11px; }
 .pv-top { list-style: none; margin: 8px 0 0; padding: 0; }

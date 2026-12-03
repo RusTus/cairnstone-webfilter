@@ -72,6 +72,13 @@ def main() -> None:
         flows.append({"t": now - 800 - i * 600, "client": "192.0.2.30", "server": "52.112.0.10", "port": 443,
                       "proto": "tls", "sni": "teams.microsoft.com", "alpn": ["h2"], "ech": False, "group": "Everyone",
                       "action": "allow", "category": None, "app": "teams", "how": "name"})
+    # download rules (inspected HTTPS): a program caught in audit mode, a password-protected zip blocked
+    flows.append({"t": now - 500, "client": "192.0.2.21", "server": "203.0.113.90", "port": 443, "proto": "https",
+                  "sni": "cdn.free-tools-example.net", "group": "Everyone", "action": "audit",
+                  "category": "dl:programs", "file": "PDF-Viewer-Setup.exe"})
+    flows.append({"t": now - 450, "client": "192.0.2.21", "server": "203.0.113.91", "port": 443, "proto": "https",
+                  "sni": "invoice-example.top", "group": "Everyone", "action": "block",
+                  "category": "dl:encrypted", "file": "Invoice_0412.zip"})
     # threat detection examples: data hidden in DNS, regular check-ins, a look-alike name, a big upload, first Tor use
     for i in range(160):
         label = "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(44))

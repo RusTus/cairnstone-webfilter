@@ -114,6 +114,12 @@ def describe(a: dict) -> str:
         verb = ("would have been blocked (audit mode)" if a.get("audit") else
                 "warned, and they continued" if a.get("continued") else "warned" if a.get("warned") else "blocked")
         return f"{what} {verb}: {who} → {a.get('site')}{n}"
+    if k == "download":
+        from .downloads import KINDS
+        what = KINDS.get(a.get("category") or "", {}).get("name", "File")
+        verb = "would have been blocked (audit mode)" if a.get("audit") else "blocked"
+        files = ", ".join(a.get("files") or []) or "a file"
+        return f"Download {verb} ({what}): {who} → {files} from {a.get('site')}{n}"
     if k == "search":
         words = "; ".join(f"\u201c{t}\u201d" for t in a.get("terms") or [])
         return f"Worrying search ({a.get('topic_label') or a.get('topic')}): {who} searched {words}{n}"

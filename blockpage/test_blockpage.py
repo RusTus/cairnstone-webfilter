@@ -206,5 +206,17 @@ with open(os.environ["WSA_PROXY_PAC"], "w") as f:
     f.write('function FindProxyForURL(url, host) { return "PROXY %ADDR%:3128; DIRECT"; }')
 st, text = req("GET", "wpad", "/wpad.dat")
 check("proxy: WPAD file with this box's address", st == 200 and "PROXY 127.0.0.1:3128; DIRECT" in text, text)
+# a blocked download (named by the proxy on this box): its own title, the file, no request form
+lang_conf(people="en", fallback="en")
+st, text = req("GET", "files.example", "/get/x.exe", headers={"X-WSA-Client": "10.9.8.7",
+               "X-WSA-Download": "category=dl:programs; file=Invoice%20%3Cscript%3E.exe"})
+check("download: its own page", st == 403 and "This download is blocked" in text and "Programs" in text
+      and "Invoice &lt;script&gt;.exe" in text and "<script>" not in text and "/__request" not in text, text[:1200])
+check("download: header only from this box", bp.download_of("10.0.0.5", "category=dl:programs; file=a.exe") is None
+      and bp.download_of("127.0.0.1", "category=nope; file=a.exe") is None
+      and bp.download_of("127.0.0.1", "category=dl:encrypted; file=") == {"category": "dl:encrypted", "file": "-"})
+lang_conf(people="fr", fallback="en")
+check("download page translated", "Ce téléchargement est bloqué" in req("GET", "files.example", headers={
+      "X-WSA-Download": "category=dl:disk_images; file=a.iso"})[1])
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
