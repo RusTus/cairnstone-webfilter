@@ -434,7 +434,7 @@ clamav-freshclam + clamav-daemon + wsa-scan.path, which starts clamd when daily.
 status from clamd VERSION; box alert "Virus scanning" when on and not answering 30 min after turning on), card on the
 Intrusions page, wall kind "virus" (critical). install.sh installs ClamAV with policy-rc.d (no start, no download) and
 keeps it off unless scan.json says on. Tests: scan.rs (stand-in clamd), proxy.rs end_to_end and inspect.rs
-inspected_https (EICAR), test_blockpage.py, webui/tests/test_scan.py. Not yet tried with real clamd.
+inspected_https (EICAR), test_blockpage.py, webui/tests/test_scan.py. Tried on a real box (audit mode): the EICAR test file was caught and logged.
 Threat detection: webui/wsaweb/detect.py (checks over the wall store's last 24 h, cached 5 min, run from
 wall.feed as extra groups; kinds dns_tunnel, beacon, lookalike, big_upload, first_vpn; levels in wall DEFAULT_LEVELS;
 settings /etc/wsa/detect.json via /api/detect/settings; first_vpn asks history.apps_seen for the 30 days before).
