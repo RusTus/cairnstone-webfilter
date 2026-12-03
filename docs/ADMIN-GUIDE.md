@@ -155,8 +155,8 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   handshake. A blocked HTTPS site shows the browser's own "proxy refused" page; a blocked plain-HTTP site shows the
   block page. Proxy connections show on the timeline marked PROXY or HTTP. Group Policy: Edge and Chrome "proxy
   script URL" (PAC URL), or Windows "Use automatic configuration script".
-- **HTTPS inspection** (proxy mode only for now; off by default): for managed devices that trust the box's
-  inspection CA, the proxy opens HTTPS so it can show the block page for HTTPS sites, apply page-address entries
+- **HTTPS inspection** (off by default): for managed devices that trust the box's
+  inspection CA, the proxy (and, with **On the bridge too**, the bridge) opens HTTPS so it can show the block page for HTTPS sites, apply page-address entries
   (`youtube.com/shorts` in a group's Always allow / Always block lists) and log the pages people open. First the
   **Inspection CA**: either **Make this box's own CA** (then import its certificate into Trusted Root Certification
   Authorities with Group Policy; Firefox needs the ImportEnterpriseRoots policy), or **Request one from your
@@ -167,6 +167,11 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   built-in exceptions (system updates, sign-in, calls, apps that pin their certificates), banks (the Banking
   category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
   reason, never passed on.
+  **On the bridge too**: devices that do not use the proxy are inspected as their HTTPS (IPv4) crosses the
+  bridge - no proxy settings needed, only the CA. Their QUIC and IPv6 HTTPS are stopped so browsers use IPv4 HTTPS;
+  a device's first connection after it is added waits about a second; the sites then see the box's management
+  address. Turning it off, or the filter stopping, puts the bridge back as it was at once. Sites signed by your own
+  CA (an intranet in the cloud): put that CA in `/etc/wsa/inspect-trust.pem` so they are checked against it.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

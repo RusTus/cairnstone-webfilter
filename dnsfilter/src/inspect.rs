@@ -75,6 +75,10 @@ pub struct InspectConf {
     pub ca_key: PathBuf,
     /// Banks (a category list); never inspected while it is downloaded.
     pub banking: PathBuf,
+    /// Also on the bridge (devices that do not use the proxy): see divert.rs.
+    pub bridge: bool,
+    /// More CAs to trust when checking sites (PEM, optional): an organisation's own CA for its own sites.
+    pub trust: PathBuf,
 }
 
 impl Default for InspectConf {
@@ -88,6 +92,8 @@ impl Default for InspectConf {
             ca_cert: "/etc/wsa/inspect-ca.pem".into(),
             ca_key: "/etc/wsa/inspect-ca.key".into(),
             banking: "/var/lib/wsa/lists/banking.txt".into(),
+            bridge: false,
+            trust: "/etc/wsa/inspect-trust.pem".into(),
         }
     }
 }
@@ -118,7 +124,7 @@ pub fn system_roots() -> RootCertStore {
 /// What the files' modification times are (to notice changes).
 pub fn stamp(conf_path: &Path) -> Vec<Option<SystemTime>> {
     let c = load_conf(conf_path);
-    [conf_path, &c.ca_cert, &c.ca_key, &c.banking]
+    [conf_path, &c.ca_cert, &c.ca_key, &c.banking, &c.trust]
         .iter()
         .map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
         .collect()
@@ -133,7 +139,7 @@ pub fn load_conf(path: &Path) -> InspectConf {
 
 impl Inspector {
     /// Ok(None): inspection is off.
-    pub fn load(conf_path: &Path, roots: RootCertStore) -> Result<Option<Self>, String> {
+    pub fn load(conf_path: &Path, mut roots: RootCertStore) -> Result<Option<Self>, String> {
         let conf = load_conf(conf_path);
         if !conf.enabled || conf.groups.is_empty() {
             return Ok(None);
@@ -147,6 +153,16 @@ impl Inspector {
         let first = chain.first().ok_or("CA certificate: none in the file")?;
         let issuer =
             Issuer::from_ca_cert_der(first, key).map_err(|e| format!("CA certificate: {e}"))?;
+        if let Ok(pem) = fs::read(&conf.trust) {
+            let extra: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&pem)
+                .filter_map(Result::ok)
+                .collect();
+            let (added, _) = roots.add_parsable_certificates(extra);
+            eprintln!(
+                "wsa-dns: HTTPS inspection: {added} more trusted CAs from {}",
+                conf.trust.display()
+            );
+        }
         if roots.is_empty() {
             return Err(
                 "no trusted CAs on this system (ca-certificates) to check sites with".into(),

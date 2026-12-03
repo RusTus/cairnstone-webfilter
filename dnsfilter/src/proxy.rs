@@ -176,7 +176,7 @@ pub fn local_addrs() -> Vec<IpAddr> {
 }
 
 /// Never tunnel to these: this box's own services, or nowhere.
-fn forbidden(ip: IpAddr, local: &[IpAddr]) -> bool {
+pub(crate) fn forbidden(ip: IpAddr, local: &[IpAddr]) -> bool {
     let ip = ip.to_canonical();
     ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || local.contains(&ip)
 }
@@ -591,7 +591,7 @@ fn own_page(mut client: TcpStream, req: &Request, conf: &ProxyConf) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_conn(
+pub(crate) fn log_conn(
     sh: &Shared,
     client: IpAddr,
     server: Option<SocketAddr>,
@@ -611,7 +611,7 @@ fn log_conn(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_end(
+pub(crate) fn log_end(
     sh: &Shared,
     client: IpAddr,
     server: SocketAddr,
@@ -810,7 +810,7 @@ fn tunnel(
 }
 
 /// Copy both ways until both sides are done (or idle too long). Returns (bytes up, bytes down).
-fn pipe(client: TcpStream, server: TcpStream) -> (u64, u64) {
+pub(crate) fn pipe(client: TcpStream, server: TcpStream) -> (u64, u64) {
     let _ = client.set_read_timeout(Some(IDLE_TIMEOUT));
     let _ = server.set_read_timeout(Some(IDLE_TIMEOUT));
     let (Ok(c2), Ok(s2)) = (client.try_clone(), server.try_clone()) else {

@@ -8,6 +8,9 @@ ExecStartPre=/usr/sbin/nft -f /usr/local/lib/wsa/wsa-dns.nft
 # (needs the conntrack module, which the rules above load; also set at boot by /etc/sysctl.d/90-wsa.conf)
 ExecStartPre=-/usr/sbin/sysctl -q -w net.netfilter.nf_conntrack_acct=1
 ExecStart=/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml
+# HTTPS inspection on the bridge: its rules go with the filter (fail-open), however it stopped
+ExecStopPost=-/usr/sbin/nft delete table inet wsa_inspect
+ExecStopPost=-/usr/sbin/nft delete table bridge wsa_inspect
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2

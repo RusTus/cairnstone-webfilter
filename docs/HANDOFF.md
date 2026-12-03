@@ -371,4 +371,16 @@ refuses our certificate. Web: webui/wsaweb/inspection.py (CA own: openssl EC P-2
 key + CSR, /ca/signed matches the pasted cert to the pending key; ca.crt gives the top certificate, never the key).
 Backups: inspect-ca.key only in encrypted backups (ENCRYPTED_ONLY). Lists: lists.conf "banking ut1:bank".
 Tests: inspect.rs inspected_https (full TLS round trips), webui/tests/test_inspection.py, tests/test_backup.py.
-Next: inspection on the bridge (transparent), if the owner wants it; otherwise ask the owner.
+Inspection on the bridge (inspect.json "bridge": true): dnsfilter/src/divert.rs. br0 has no address, so: inet
+table wsa_inspect DNATs new TCP 443 from @clients4 (iifname br0, through br_netfilter) to 169.254.87.2:15443 (on lo);
+the listener has SO_MARK 0x5756, answers route by fwmark to table 22358 (0x5756): default via a placeholder gateway
+169.254.87.1 (permanent neighbour 02:57:53:00:00:01) on br0; bridge table wsa_inspect learns each client's MAC
+(map mac4, LAN port only), rewrites the answers' destination MAC and drops their copies to other ports; it also drops
+QUIC and IPv6 TCP/UDP 443 from inspected devices. Sets are filled from the flow queue: the first SYN to 443 of a device
+whose group is inspected is dropped while it is added (its retry is diverted); every 5 s devices no longer inspected
+leave. serve_to(): SO_ORIGINAL_DST, ClientHello SNI, policy, block page / inspect::serve / pipe (exempt, no SNI),
+upstream from the management address. Fail-open: tables deleted when turned off, at start/stop, and by ExecStopPost.
+tproxy did not work here (socket lost through br_netfilter); nft "meta broute" was not in the test kernel.
+Extra upstream CAs: inspect.json "trust" (/etc/wsa/inspect-trust.pem). Config: filter.toml inspect_file.
+Tests: tests/e2e_inspect.sh (namespaces, CI), divert.rs unit test, webui/tests/test_inspection.py.
+Next: ask the owner.

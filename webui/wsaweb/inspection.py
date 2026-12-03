@@ -5,7 +5,8 @@ Policy), or a subordinate CA signed by the organisation's own CA (Active Directo
 makes a key and a certificate request, the admin has it signed and pastes the certificate back. Either way the
 private key is made on the box, stays in KEY (mode 600) and is never shown or downloaded.
 
-CONF (JSON, 644; read by the filter): enabled, groups, exempt, built_in, log_paths, and where the CA files are.
+CONF (JSON, 644; read by the filter): enabled, groups, exempt, built_in, log_paths, bridge (also on the bridge, for
+devices that do not use the proxy), and where the CA files are.
 """
 import json
 import os
@@ -27,7 +28,8 @@ KEY = os.environ.get("WSA_INSPECT_KEY", os.path.join(ETC, "inspect-ca.key"))
 PENDING_KEY = KEY + ".pending"
 PENDING_CSR = os.path.join(os.path.dirname(KEY), "inspect-ca.csr")
 BANKING = os.environ.get("WSA_BANKING_LIST", "/var/lib/wsa/lists/banking.txt")
-DEFAULTS = {"enabled": False, "groups": [], "exempt": [], "built_in": True, "log_paths": True}
+BRIDGE = os.environ.get("WSA_BRIDGE_CONF", os.path.join(ETC, "bridge"))
+DEFAULTS = {"enabled": False, "groups": [], "exempt": [], "built_in": True, "log_paths": True, "bridge": False}
 # the same list as the filter's (dnsfilter/src/inspect.rs BUILT_IN), shown on the page
 BUILT_IN = ["windowsupdate.com", "update.microsoft.com", "delivery.mp.microsoft.com", "login.microsoftonline.com",
             "login.live.com", "login.windows.net", "msftconnecttest.com", "apple.com", "icloud.com", "mzstatic.com",
@@ -110,6 +112,15 @@ def _proxy_on() -> bool:
     return bool(proxy.load()["enabled"])
 
 
+def _bridge_on() -> bool:
+    """The filtering bridge is set up (wsa-bridge apply)."""
+    try:
+        with open(BRIDGE) as f:
+            return any(line.strip().startswith("lan=") for line in f)
+    except OSError:
+        return False
+
+
 def _banking() -> int:
     try:
         with open(BANKING) as f:
@@ -130,7 +141,7 @@ def get_inspection(user: str = Depends(any_user)):
     d = load()
     return {**d, "ca": cert_info(_read(CERT)), "pending": bool(_read(PENDING_CSR)), "csr": _read(PENDING_CSR) or None,
             "available_groups": _groups(), "built_in_list": BUILT_IN, "banking_sites": _banking(),
-            "proxy_on": _proxy_on()}
+            "proxy_on": _proxy_on(), "bridge_on": _bridge_on()}
 
 
 class InspectIn(BaseModel):
@@ -139,6 +150,7 @@ class InspectIn(BaseModel):
     exempt: list[str] = Field(default_factory=list, max_length=500)
     built_in: bool = True
     log_paths: bool = True
+    bridge: bool = False
 
 
 @router.put("")
@@ -166,7 +178,7 @@ def put_inspection(body: InspectIn, user: str = Depends(admin_user)):
     changed = sorted(k for k in DEFAULTS if before[k] != d[k])
     if changed:
         audit(user, "settings", what="https-inspection", changed=changed,
-              **{k: d[k] for k in changed if k in ("enabled", "groups", "log_paths")})
+              **{k: d[k] for k in changed if k in ("enabled", "groups", "log_paths", "bridge")})
     return get_inspection(user)
 
 

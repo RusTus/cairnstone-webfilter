@@ -539,14 +539,18 @@ const HELP = {
   },
   inspect_on: {
     title: 'HTTPS inspection',
-    short: 'Look inside HTTPS for chosen groups, through the proxy',
+    short: 'Look inside HTTPS for chosen groups, through the proxy or on the bridge',
     body: [
       'Off by default. For the groups you choose, HTTPS through the proxy is opened with a certificate made for each site ' +
       'by the inspection CA, so the filter sees whole addresses, not only site names. Those devices must use the proxy and ' +
       'trust the CA; others would see certificate warnings, so choose groups of managed computers only.',
       'The real site is always reached over a second encrypted connection whose certificate is fully checked. A site ' +
       'with an invalid certificate is refused with the reason.',
-      'Not yet on the bridge: devices must use the proxy (Settings, Proxy).',
+      'Through the proxy: devices set to use it (Settings, Proxy). On the bridge too: the HTTPS (IPv4) of devices in the ' +
+      'chosen groups is taken off the bridge as it passes and inspected the same way, with no proxy settings on the ' +
+      'devices. Their QUIC and IPv6 HTTPS are stopped so browsers use IPv4 HTTPS. A device\'s first connection after it ' +
+      'is added waits a second. The sites are then reached from this box\'s own address.',
+      'Turning it off, or the filter stopping, puts everything back as it was at once (nothing is held back).',
     ],
   },
   inspect_ca: {

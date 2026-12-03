@@ -1,0 +1,164 @@
+#!/bin/bash
+# End-to-end test of HTTPS inspection on the bridge (needs root; uses network namespaces):
+#
+#   client (10.9.0.5) ── lan [ br0 in "filter" ] wan ── router (10.9.0.1: HTTPS server)
+#                                 filter m0 (10.7.0.2) ── router (10.7.0.1)   (the box's management port)
+#
+# The client trusts only the box's inspection CA: a page that loads proves it was inspected. The bridge has no
+# address, as in production. Usage: sudo tests/e2e_inspect.sh path/to/wsa-dns
+set -euo pipefail
+BIN=$(readlink -f "${1:?usage: e2e_inspect.sh path/to/wsa-dns}")
+T=$(mktemp -d)
+NS="wsi-c wsi-f wsi-r"
+PIDS=()
+cleanup() {
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+  [ -n "${DNS_PID:-}" ] && kill "$DNS_PID" 2>/dev/null || true
+  for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
+  rm -rf "$T"
+}
+trap cleanup EXIT
+for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
+
+for n in $NS; do ip netns add "$n"; ip -n "$n" link set lo up; done
+ip link add c0 netns wsi-c type veth peer name lan netns wsi-f
+ip link add r0 netns wsi-r type veth peer name wan netns wsi-f
+ip link add r1 netns wsi-r type veth peer name m0 netns wsi-f
+ip -n wsi-f link add br0 type bridge
+ip -n wsi-f link set lan master br0
+ip -n wsi-f link set wan master br0
+for i in lan wan br0 m0; do ip -n wsi-f link set "$i" up; done
+ip -n wsi-c addr add 10.9.0.5/24 dev c0 && ip -n wsi-c link set c0 up
+ip -n wsi-r addr add 10.9.0.1/24 dev r0 && ip -n wsi-r link set r0 up
+ip -n wsi-r addr add 10.7.0.1/24 dev r1 && ip -n wsi-r link set r1 up
+ip -n wsi-f addr add 10.7.0.2/24 dev m0 && ip -n wsi-f route add default via 10.7.0.1
+ip netns exec wsi-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
+ip netns exec wsi-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
+# the rules that send traffic to the filter (iptables where this kernel lacks nftables' queue, as in some sandboxes)
+if ! ip netns exec wsi-f nft -f "$(dirname "$0")/../systemd/wsa-dns.nft" 2>/dev/null; then
+  ipt() { ip netns exec wsi-f iptables "$@"; }
+  first() { echo "-m conntrack --ctdir ORIGINAL -m connbytes --connbytes 0:$1 --connbytes-dir original --connbytes-mode packets"; }
+  ipt -A FORWARD -m connmark --mark 0x5753 -j DROP
+  ipt -A FORWARD -m mark --mark 0x5753 -j CONNMARK --set-mark 0x5753
+  ipt -A FORWARD -m mark --mark 0x5753 -j DROP
+  ipt -A FORWARD -i br0 -p udp --sport 53 -j NFQUEUE --queue-num 0 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p tcp -m multiport --dports 443,853 $(first 9) -j NFQUEUE --queue-num 1 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p udp --dport 443 $(first 3) -j NFQUEUE --queue-num 1 --queue-bypass
+  echo "rules: iptables (nftables queue not available here)"
+fi
+
+# certificates: the sites' CA (the box trusts it, the client does not) and the box's inspection CA
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Test sites CA" \
+  -addext basicConstraints=critical,CA:TRUE -keyout "$T/sites-ca.key" -out "$T/sites-ca.pem" 2>/dev/null
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=fine.example \
+  -keyout "$T/site.key" -out "$T/site.csr" 2>/dev/null
+printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example\n' > "$T/san"
+openssl x509 -req -in "$T/site.csr" -CA "$T/sites-ca.pem" -CAkey "$T/sites-ca.key" -CAcreateserial -days 2 \
+  -extfile "$T/san" -out "$T/site.pem" 2>/dev/null
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/ca.key" 2>/dev/null
+openssl req -new -x509 -key "$T/ca.key" -days 2 -subj "/CN=Test inspection CA" \
+  -addext basicConstraints=critical,CA:TRUE,pathlen:0 -addext keyUsage=critical,keyCertSign,cRLSign \
+  -out "$T/ca.pem" 2>/dev/null
+cp "$T/sites-ca.pem" "$T/trust.pem"
+
+# the router: an HTTPS server that says which page was asked for
+ip netns exec wsi-r python3 -c "
+import http.server, ssl
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = ('site page ' + self.path + '\n').encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(('0.0.0.0', 443), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain('$T/site.pem', '$T/site.key')
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True); srv.serve_forever()" </dev/null >/dev/null 2>&1 &
+PIDS+=($!)
+# the block page (on the filter box)
+ip netns exec wsi-f python3 -c "
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = ('BLOCKPAGE for ' + str(self.headers.get('X-WSA-Client')) + ' ' + str(self.headers.get('X-WSA-Scheme')) + '\n').encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(('127.0.0.1', 80), H).serve_forever()" </dev/null >/dev/null 2>&1 &
+PIDS+=($!)
+
+printf 'casino.example\n' > "$T/gambling.txt"
+cat > "$T/filter.toml" <<EOF
+block_ipv4 = "10.9.0.250"
+log_file = "$T/dns.jsonl"
+socket = "$T/dns.sock"
+heartbeat_file = "$T/heartbeat"
+flow_log_file = "$T/flows.jsonl"
+proxy_file = "$T/proxy.json"
+inspect_file = "$T/inspect.json"
+assign_file = "$T/assign.json"
+lan_port = "lan"
+[[list]]
+category = "gambling"
+path = "$T/gambling.txt"
+[[group]]
+name = "Everyone"
+subnets = ["0.0.0.0/0"]
+block_categories = ["gambling"]
+deny = ["fine.example/secret"]
+EOF
+inspect() {
+  cat > "$T/inspect.json" <<EOF
+{"enabled": true, "groups": ["Everyone"], "exempt": ["exempt.example"], "built_in": true, "log_paths": true,
+ "bridge": $1, "ca_cert": "$T/ca.pem", "ca_key": "$T/ca.key", "banking": "$T/none", "trust": "$T/trust.pem"}
+EOF
+  touch -d "+$2 seconds" "$T/inspect.json"  # a new modification time each time
+}
+
+# GET a page from the client, trusting CA $1: prints the body ("" if it failed)
+get() { ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 -H 'Accept: text/html' --cacert "$1" --resolve "$2:443:10.9.0.1" "https://$2$3" || true; }
+quic() {
+  ip netns exec wsi-r timeout 3 python3 -c "import socket;s=socket.socket(2,2);s.bind(('10.9.0.1',443));print('got' if s.recv(99) else '')" > "$T/quic" 2>/dev/null &
+  local rp=$!; sleep 0.5
+  ip netns exec wsi-c python3 -c "import socket;s=socket.socket(2,2);[s.sendto(b'quic',('10.9.0.1',443)) for _ in range(3)]"
+  wait "$rp" 2>/dev/null || true; cat "$T/quic"
+}
+fail=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
+sleep 1
+
+inspect false 1
+ip netns exec wsi-f "$BIN" --config "$T/filter.toml" 2> "$T/wsa-dns.err" &
+DNS_PID=$!
+sleep 2
+check "bridge only: the site's own certificate" "$(get "$T/sites-ca.pem" fine.example /a)" "site page /a"
+
+inspect true 2
+for _ in $(seq 20); do grep -q "inspection on the bridge (LAN" "$T/wsa-dns.err" && break; sleep 0.5; done
+check "rules loaded" "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes)" "yes"
+check "inspected: the page loads with the box's certificate" "$(get "$T/ca.pem" fine.example /a)" "site page /a"
+check "inspected again (keep going)" "$(get "$T/ca.pem" fine.example /b?x=1)" "site page /b?x=1"
+check "the site's own certificate is no longer seen" "$(get "$T/sites-ca.pem" fine.example /a)" ""
+check "a page address on the block list: block page over HTTPS" \
+  "$(get "$T/ca.pem" fine.example /secret/x)" "BLOCKPAGE for 10.9.0.5 https"
+check "a blocked site: block page over HTTPS" "$(get "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
+check "an exempt site is passed on unopened" "$(get "$T/sites-ca.pem" exempt.example /e)" "site page /e"
+check "QUIC from an inspected device is dropped" "$(quic)" ""
+check "pages are logged with their address" \
+  "$(grep '"proto":"https"' "$T/flows.jsonl" | grep -c '"path":"/b?x=1"')" "1"
+check "blocks are logged" "$(grep '"sni":"www.casino.example"' "$T/flows.jsonl" | grep -c '"action":"block"' | tr -d ' ' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
+
+inspect false 3
+for _ in $(seq 20); do grep -q "inspection on the bridge off" "$T/wsa-dns.err" && break; sleep 0.5; done
+check "turned off: rules removed" "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes || echo no)" "no"
+check "turned off: the site's own certificate again" "$(get "$T/sites-ca.pem" fine.example /a)" "site page /a"
+
+inspect true 4
+for _ in $(seq 20); do [ "$(grep -c "inspection on the bridge (LAN" "$T/wsa-dns.err")" = 2 ] && break; sleep 0.5; done
+check "on again" "$(get "$T/ca.pem" fine.example /c)" "site page /c"
+kill "$DNS_PID"; wait "$DNS_PID" 2>/dev/null || true; DNS_PID=
+check "filter stopped: rules removed (fail-open)" \
+  "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes || echo no)" "no"
+check "filter stopped: sites work as before" "$(get "$T/sites-ca.pem" fine.example /d)" "site page /d"
+
+if [ $fail != 0 ]; then echo "--- wsa-dns stderr"; cat "$T/wsa-dns.err"; fi
+exit $fail

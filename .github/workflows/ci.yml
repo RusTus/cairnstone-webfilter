@@ -76,6 +76,7 @@ jobs:
           sudo apt-get install -y -q dnsmasq-base dnsutils nftables
           sudo modprobe br_netfilter
           sudo bash ../tests/e2e_dns.sh target/release/wsa-dns
+          sudo bash ../tests/e2e_inspect.sh target/release/wsa-dns
   install:
     # the real installer on Debian 13 with systemd (in a container): bridge, filtering, web UI, fail-open, update
     runs-on: ubuntu-24.04

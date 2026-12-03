@@ -738,8 +738,10 @@ async function settingsPage(main) {
     let I;
     try { I = await api('/api/settings/inspection'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
     const lock = admin ? '' : ' disabled';
-    const state = !I.enabled ? '<span class="badge b-plain">Off</span>' : !I.proxy_on ? '<span class="badge b-warn">On, but proxy mode is off</span>'
-      : '<span class="badge b-ok">On</span> <span class="muted">for ' + esc(I.groups.join(', ')) + '</span>';
+    const where = [I.proxy_on ? 'proxy' : '', I.bridge && I.bridge_on ? 'bridge' : ''].filter(Boolean);
+    const state = !I.enabled ? '<span class="badge b-plain">Off</span>'
+      : !where.length ? '<span class="badge b-warn">On, but neither the proxy nor the bridge is used</span>'
+      : '<span class="badge b-ok">On</span> <span class="muted">for ' + esc(I.groups.join(', ')) + ' (' + where.join(' and ') + ')</span>';
     const sw = function (name, on, title, text) {
       return '<label class="switch-row"><span><b>' + title + '</b><small class="muted">' + text + '</small></span><input type="checkbox" class="switch" name="' +
         name + '"' + (on ? ' checked' : '') + lock + '></label>';
@@ -772,13 +774,17 @@ async function settingsPage(main) {
     }
     body.innerHTML = '<form id="st-insp"><div class="grid three">' +
       card('blue', 'lock', 'HTTPS inspection', '<div class="card-body form-grid"><p class="st-cur">' + state + '</p>' +
-        sw('enabled', I.enabled, 'Inspect HTTPS', 'For devices that use the proxy and trust the CA. Off: names only, as now.') +
+        sw('enabled', I.enabled, 'Inspect HTTPS', 'For devices that trust the CA. Off: names only, as now.') +
         '<div class="st-groups"><b>Groups inspected</b>' + (I.available_groups.length ? I.available_groups.map(function (g) {
           return '<label class="check-row"><input type="checkbox" name="grp" value="' + esc(g) + '"' + (I.groups.indexOf(g) >= 0 ? ' checked' : '') + lock + '> ' + esc(g) + '</label>';
         }).join('') : '<p class="muted">No groups yet (Policy page).</p>') +
         '<span class="hint">Only groups of managed devices that trust the CA. Others would see certificate warnings.</span></div>' +
+        sw('bridge', I.bridge, 'On the bridge too', 'Devices that do not use the proxy: their HTTPS (IPv4) is inspected as it crosses ' +
+          'the bridge. Their QUIC and IPv6 HTTPS are stopped, so browsers use IPv4 HTTPS.') +
         sw('log_paths', I.log_paths, 'Log whole addresses', 'The pages people open, with their path, on the timeline.') +
-        (I.proxy_on ? '' : '<p class="form-warn">' + icon('alert') + '<span>Inspection works through the proxy: turn on <a href="#/settings?tab=proxy">proxy mode</a>.</span></p>') +
+        (I.proxy_on || (I.bridge && I.bridge_on) ? '' : '<p class="form-warn">' + icon('alert') + '<span>' +
+          (I.bridge ? 'The bridge is not set up on this box. ' : '') + 'Inspection works through <a href="#/settings?tab=proxy">proxy mode</a>' +
+          (I.bridge_on ? ' or on the bridge (switch above)' : '') + '.</span></p>') +
         '</div>', null, 'inspect_on') +
       card('purple', 'shield', 'Inspection CA', '<div class="card-body form-grid">' + ca + '</div>', null, 'inspect_ca') +
       card('teal', 'ban', 'Never inspected', '<div class="card-body form-grid">' +
@@ -829,7 +835,8 @@ async function settingsPage(main) {
       try {
         await api('/api/settings/inspection', { method: 'PUT', body: { enabled: f.enabled.checked,
           groups: Array.prototype.map.call(f.querySelectorAll('[name=grp]:checked'), function (x) { return x.value; }),
-          exempt: f.exempt.value.split(/[\s,]+/).filter(Boolean), built_in: f.built_in.checked, log_paths: f.log_paths.checked } });
+          exempt: f.exempt.value.split(/[\s,]+/).filter(Boolean), built_in: f.built_in.checked, log_paths: f.log_paths.checked,
+          bridge: f.bridge.checked } });
         await drawInspect(body);
         const m2 = document.getElementById('st-insp-save-msg'); m2.className = 'save-msg ok';
         m2.textContent = 'Saved. The filter picks it up within a few seconds.';

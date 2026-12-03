@@ -9,6 +9,7 @@
 //!   TCP reset. Every connection is logged. Together: the raw material of the activity timeline.
 
 mod conntrack;
+mod divert;
 mod dnsrw;
 mod flows;
 mod inspect;
@@ -52,15 +53,20 @@ fn load(path: &Path) -> Result<(Config, Policy), String> {
     Ok((cfg, policy))
 }
 
-/// Interface index of the LAN-side bridge port (None: unknown, check connections from both sides).
-fn lan_ifindex(cfg: &Config) -> Option<u32> {
-    let name = match &cfg.lan_port {
-        Some(n) => n.clone(),
+/// The LAN-side bridge port's name (None: no bridge set up).
+fn lan_name(cfg: &Config) -> Option<String> {
+    match &cfg.lan_port {
+        Some(n) => Some(n.clone()),
         None => fs::read_to_string("/etc/wsa/bridge")
             .ok()?
             .lines()
-            .find_map(|l| l.strip_prefix("lan=").map(|v| v.trim().to_string()))?,
-    };
+            .find_map(|l| l.strip_prefix("lan=").map(|v| v.trim().to_string())),
+    }
+}
+
+/// Interface index of the LAN-side bridge port (None: unknown, check connections from both sides).
+fn lan_ifindex(cfg: &Config) -> Option<u32> {
+    let name = lan_name(cfg)?;
     let c = std::ffi::CString::new(name.clone()).ok()?;
     // SAFETY: a valid NUL-terminated string.
     let i = unsafe { libc::if_nametoindex(c.as_ptr()) };
@@ -326,14 +332,17 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     );
     spawn_heartbeat(cfg.heartbeat_file.clone(), Arc::clone(&last_loop));
     // proxy mode (off until Settings, Proxy turns it on)
-    proxy::spawn(
-        cfg.proxy_file.clone(),
-        Arc::new(proxy::Shared::new(
-            Arc::clone(&policy),
-            cfg.flow_log_file.clone(),
-            Arc::clone(&log_generation),
-        )),
+    let mut sh = proxy::Shared::new(
+        Arc::clone(&policy),
+        cfg.flow_log_file.clone(),
+        Arc::clone(&log_generation),
     );
+    sh.inspect_conf = cfg.inspect_file.clone();
+    let shared = Arc::new(sh);
+    proxy::spawn(cfg.proxy_file.clone(), Arc::clone(&shared));
+    // HTTPS inspection on the bridge (off until Settings turns it on)
+    divert::teardown();
+    let divert = divert::spawn(Arc::clone(&shared), lan_name(&cfg));
     if let Ok(p) = policy.read() {
         spawn_assign(cfg.assign_file.clone(), p.assign.clone());
     }
@@ -384,6 +393,20 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
             if msg.get_queue_num() == cfg.flow_queue {
                 // only connections started from the LAN side (not visitors to your own servers)
                 let from_lan = lan.is_none_or(|l| msg.get_physindev() == l);
+                // a device to inspect on the bridge: its first connection waits for the firewall to divert it
+                if from_lan
+                    && divert.on.load(Ordering::Relaxed)
+                    && let Some(seg) = packet::parse_tcp(msg.get_payload())
+                    && seg.syn
+                    && seg.dst_port == 443
+                    && divert.syn(seg.src, &shared)
+                {
+                    msg.set_verdict(nfq::Verdict::Drop);
+                    if let Err(e) = queue.verdict(msg) {
+                        eprintln!("wsa-dns: verdict failed: {e}");
+                    }
+                    continue;
+                }
                 let block = from_lan
                     && handle_flow(
                         &msg,
@@ -410,6 +433,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
             }
         }
     }
+    divert::teardown();
     eprintln!("wsa-dns: stopping");
     ExitCode::SUCCESS
 }
