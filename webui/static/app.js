@@ -529,7 +529,10 @@ async function policyPage(main) {
     const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
       '" maxlength="64"></label><label>Devices (addresses or subnets)<textarea data-f="subnets" rows="3" spellcheck="false">' +
       esc(lines(g.subnets)) + '</textarea></label><p class="hint">A device gets the group with the most specific match. ' +
-      '0.0.0.0/0 and ::/0 match every device.</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
+      '0.0.0.0/0 and ::/0 match every device.</p><label><span>Active Directory groups' + helpTip('ad_groups') + '</span>' +
+      '<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Staff">' + esc(lines(g.ad_groups || [])) +
+      '</textarea></label><p class="hint">Signed-in members of these groups get this policy wherever they sit; ' +
+      'it wins over addresses. Needs the domain controller script (Users page).</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
       '<div><button type="button" class="btn btn-danger" id="del-group">Remove this group</button></div>' : '') + '</div>';
     main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions">' +
       '<div class="mode-pick"><span class="muted">Mode' + helpTip('enforce') + '</span><div class="seg text mode-seg" id="mode-seg">' +
@@ -575,7 +578,7 @@ async function policyPage(main) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
     document.getElementById('add-group').addEventListener('click', function () {
-      groups.push({ name: 'New group', subnets: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
+      groups.push({ name: 'New group', subnets: [], ad_groups: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
         quic: g.quic });
       sel = groups.length - 1; dirty = true; draw();
@@ -608,6 +611,7 @@ async function policyPage(main) {
       g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
     });
     main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) { g.subnets = unlines(ev.target.value); changed(); });
+    main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); });
     document.getElementById('save').addEventListener('click', save);
   }
   async function save() {
@@ -896,11 +900,13 @@ async function usersPage(main) {
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
         (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
-        '</td><td>' + dev + '</td><td>' + esc(ago(u.t)) + '</td><td>' + esc(u.dc || '') + '</td></tr>';
+        '</td><td>' + dev + '</td><td>' + (u.policy ? '<span class="badge b-info" title="' +
+        esc((u.groups || []).length + ' groups') + '">' + esc(u.policy) + '</span>' : '<span class="muted">-</span>') +
+        '</td><td>' + esc(ago(u.t)) + '</td><td>' + esc(u.dc || '') + '</td></tr>';
     }).join('');
     const nOld = d.users.length - d.users.filter(function (u) { return u.current; }).length;
     const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Device</th>' +
-      '<th>Signed in</th><th>Reported by</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      '<th>Policy' + helpTip('ad_groups') + '</th><th>Signed in</th><th>Reported by</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
         : 'No domain controller is connected yet. Set one up on the right.') + '</p>';
     const dcs = d.dcs.length ? '<ul class="dc-list">' + d.dcs.map(function (c) {

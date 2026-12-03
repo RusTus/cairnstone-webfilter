@@ -40,6 +40,9 @@ pub struct Config {
     pub socket: PathBuf,
     #[serde(default = "d_heartbeat")]
     pub heartbeat_file: PathBuf,
+    /// Address -> group name, for devices whose signed-in user is in a group's AD groups (JSON object).
+    #[serde(default = "d_assign")]
+    pub assign_file: PathBuf,
     /// Queue for the first packets of HTTPS / QUIC / DNS-over-TLS connections (site names).
     #[serde(default = "d_flow_queue")]
     pub flow_queue: u16,
@@ -85,6 +88,10 @@ pub struct GroupCfg {
     /// QUIC (HTTP/3): "block" makes browsers fall back to HTTPS over TCP, where the site name is checked.
     #[serde(default)]
     pub quic: Quic,
+    /// Active Directory groups: a device whose signed-in user is in one gets this group, whatever its
+    /// address (the web UI works out who is where and writes `assign_file`).
+    #[serde(default)]
+    pub ad_groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -144,6 +151,9 @@ fn d_log() -> PathBuf {
 fn d_socket() -> PathBuf {
     "/run/wsa/dns.sock".into()
 }
+fn d_assign() -> PathBuf {
+    "/var/lib/wsa/web/assign.json".into()
+}
 fn d_heartbeat() -> PathBuf {
     "/run/wsa/filter.heartbeat".into()
 }
@@ -182,6 +192,27 @@ pub struct Policy {
     pub warn_secs: u64,
     /// Sites people chose to continue to from the warning page; kept across reloads.
     pub passes: Passes,
+    /// Address -> group name (from AD groups); wins over subnets. Kept across reloads.
+    pub assign: Assign,
+}
+
+#[derive(Clone, Default)]
+pub struct Assign(pub Arc<std::sync::RwLock<HashMap<IpAddr, String>>>);
+
+impl Assign {
+    /// Read the assignment file (missing or broken: no assignments).
+    pub fn load(&self, path: &std::path::Path) {
+        let map: HashMap<IpAddr, String> = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+            .collect();
+        if let Ok(mut w) = self.0.write() {
+            *w = map;
+        }
+    }
 }
 
 /// Categories that are always blocked, also in warn mode.
@@ -274,8 +305,8 @@ impl Config {
             return Err("at least one [[group]] is needed".into());
         }
         for g in &c.groups {
-            if g.subnets.is_empty() {
-                return Err(format!("group {}: no subnets", g.name));
+            if g.subnets.is_empty() && g.ad_groups.is_empty() {
+                return Err(format!("group {}: no subnets and no AD groups", g.name));
             }
         }
         Ok(c)
@@ -337,6 +368,7 @@ impl Config {
             warn: self.warn && !self.audit,
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
+            assign: Assign::default(),
         }
     }
 }
@@ -352,6 +384,12 @@ impl Policy {
 
     /// The group with the most specific subnet containing `ip`.
     pub fn group_for(&self, ip: IpAddr) -> Option<&Group> {
+        let assigned = self.assign.0.read().ok().and_then(|m| m.get(&ip).cloned());
+        if let Some(name) = assigned
+            && let Some(g) = self.groups.iter().find(|g| g.name == name)
+        {
+            return Some(g);
+        }
         self.groups
             .iter()
             .flat_map(|g| {
@@ -456,6 +494,35 @@ mod tests {
             p.group_for("2001:db8::1".parse().unwrap()).unwrap().name,
             "Default"
         );
+    }
+
+    #[test]
+    fn ad_group_assignment_wins_over_subnets() {
+        let p = policy();
+        let ip: IpAddr = "192.168.1.2".parse().unwrap();
+        assert_eq!(p.group_for(ip).unwrap().name, "Default");
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("assign.json");
+        std::fs::write(
+            &f,
+            r#"{"192.168.1.2": "Students", "bad": "Staff", "10.9.9.9": "Nope"}"#,
+        )
+        .unwrap();
+        p.assign.load(&f);
+        assert_eq!(p.group_for(ip).unwrap().name, "Students");
+        // an unknown group name falls back to the subnets
+        assert_eq!(
+            p.group_for("10.9.9.9".parse().unwrap()).unwrap().name,
+            "Default"
+        );
+        std::fs::write(&f, "not json").unwrap();
+        p.assign.load(&f);
+        assert_eq!(p.group_for(ip).unwrap().name, "Default");
+        // a group may have AD groups and no subnets
+        assert!(
+            Config::parse("[[group]]\nname = \"A\"\nsubnets = []\nad_groups = [\"Staff\"]").is_ok()
+        );
+        assert!(Config::parse("[[group]]\nname = \"A\"\nsubnets = []").is_err());
     }
 
     #[test]

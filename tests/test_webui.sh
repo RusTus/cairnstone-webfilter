@@ -55,7 +55,7 @@ python3 webui/tests/test_lists.py "$u" "$tmp" || fail=1
 echo "--- wall screen"
 python3 webui/tests/test_wall.py "$u" || fail=1
 echo "--- users"
-python3 webui/tests/test_users.py "$u" || fail=1
+python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" || fail=1
 echo "--- history"
 python3 webui/tests/test_history.py "$u" || fail=1
 echo "--- sign out"

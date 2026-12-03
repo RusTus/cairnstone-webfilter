@@ -214,6 +214,21 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
     });
 }
 
+/// Re-read the AD group assignments whenever the web UI rewrites them.
+fn spawn_assign(path: PathBuf, assign: policy::Assign) {
+    std::thread::spawn(move || {
+        let mut seen = None;
+        loop {
+            let m = fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if m != seen {
+                seen = m;
+                assign.load(&path);
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
 fn spawn_heartbeat(path: PathBuf, last_loop: Arc<AtomicU64>) {
     if let Some(d) = path.parent() {
         let _ = fs::create_dir_all(d);
@@ -296,6 +311,9 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         cfg.log_file.clone(),
     );
     spawn_heartbeat(cfg.heartbeat_file.clone(), Arc::clone(&last_loop));
+    if let Ok(p) = policy.read() {
+        spawn_assign(cfg.assign_file.clone(), p.assign.clone());
+    }
     let mut log = open_log(&cfg.log_file);
     let mut flow_log = open_log(&cfg.flow_log_file);
     eprintln!(
@@ -310,6 +328,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                 Ok((c, mut p)) => {
                     if let Ok(mut w) = policy.write() {
                         p.passes = w.passes.clone(); // Continue choices survive a reload
+                        p.assign = w.assign.clone();
                         *w = p;
                     }
                     lan = lan_ifindex(&c);

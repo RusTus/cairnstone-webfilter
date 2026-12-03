@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Users from domain controller logon reports, against a running dev server (see tests/test_webui.sh).
-Usage: test_users.py URL"""
+Usage: test_users.py URL ASSIGN_FILE"""
 import http.cookiejar
 import json
 import sys
@@ -95,6 +95,35 @@ check("script pins the certificate, never accepts any", "[WebFilterPin]::Check" 
       and "{ $true }" not in text and "{$true}" not in text)
 st, _ = call("GET", "/api/users/script", headers={"Host": "evil.example'; Remove-Item"}, raw=True)
 check("strange Host header refused for the script", st == 400, st)
+
+# Policy groups by Active Directory group.
+assign_file = sys.argv[2]
+report(token, [{"t": now + 2, "user": "kpark", "domain": "CORP", "ip": ip, "groups": ["Domain Users", "Sales-Team"]}])
+_, pol = call("GET", "/api/policy")
+groups = pol["groups"]
+groups.append({**groups[0], "name": "Sales", "subnets": [], "ad_groups": ["sales-team"], "allow": [], "deny": []})
+st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": groups})
+check("a policy group with only AD groups", st == 200, r)
+_, pol = call("GET", "/api/policy")
+check("AD groups saved", pol["groups"][-1].get("ad_groups") == ["sales-team"], pol["groups"][-1])
+with open(assign_file) as f:
+    a = json.load(f)
+check("assignment file: the member's address gets the group", a == {ip: "Sales"}, a)
+_, u = call("GET", "/api/users")
+row = next(x for x in u["users"] if x["ip"] == ip)
+check("users list shows the policy and groups", row.get("policy") == "Sales" and "Sales-Team" in row.get("groups", []), row)
+report(token, [{"t": now + 3, "user": "kpark", "domain": "CORP", "ip": ip}])  # no groups: the known ones are kept
+with open(assign_file) as f:
+    check("groups kept when an event has none", json.load(f) == {ip: "Sales"})
+report(token, [{"t": now + 4, "user": "lchan", "domain": "CORP", "ip": ip, "groups": ["Domain Users"]}])
+with open(assign_file) as f:
+    check("a non-member signs in: assignment removed", json.load(f) == {})
+bad = [*groups[:-1], {**groups[-1], "ad_groups": ['bad "name']}]
+st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": bad})
+check("strange AD group name refused", st == 422, (st, r))
+nowho = [*groups[:-1], {**groups[-1], "ad_groups": []}]
+check("a group needs devices or AD groups", call("PUT", "/api/policy", {"version": pol["version"], "groups": nowho})[0] == 422)
+call("PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"][:-1]})
 
 call("POST", "/api/users/token")
 check("new token: the old one stops working", report(token, [])[0] == 401)

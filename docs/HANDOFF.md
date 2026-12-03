@@ -65,7 +65,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Real IDS (e.g. Suricata) later. AD groups for policy groups.
+2. Real IDS (e.g. Suricata) later.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
 ## Users from domain controllers
@@ -76,6 +76,11 @@ certificate SHA-256 filled in) runs on each DC as a SYSTEM scheduled task, reads
 10 s and POSTs them to /api/logons (Bearer token; the certificate is pinned, never unchecked). Newest logon at an
 address wins; it counts as current for 12 hours. State: STATE_DIR/users.json. The user shows in Devices, on the
 device page and in wall alerts.
+
+AD groups: the script also sends each user's groups (nested included, LDAP_MATCHING_RULE_IN_CHAIN, cached an hour
+per user). A policy group can list `ad_groups` (Policy page, "Applies to"); subnets are then optional. The web UI
+writes address -> policy group for current users to STATE_DIR/assign.json (first matching policy group wins); the
+filter re-reads it within 5 s and it wins over subnets (`assign_file` in filter.toml).
 
 ## Mode: audit, warn or block
 

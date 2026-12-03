@@ -3,8 +3,9 @@
 
   Tells the web filter which user signed in at which address, so it can show who is using each device.
   It reads this domain controller's own Security log (event 4624: logon, event 4768: Kerberos ticket) and
-  sends user name, domain, address and time to the filter over HTTPS. Nothing else is read or sent, nothing
-  is installed on the PCs, and no password is involved. The connection only trusts the filter's own
+  sends user name, domain, address, time and the user's group names (for policy groups by Active Directory
+  group) to the filter over HTTPS. Nothing else is read or sent, nothing is installed on the PCs, and no
+  password is involved. The connection only trusts the filter's own
   certificate (pinned by its SHA-256 fingerprint below).
 
   Install on each domain controller, in an administrator PowerShell:
@@ -82,6 +83,30 @@ if ($Test) {
     return
 }
 
+# The user's groups, nested ones included (LDAP_MATCHING_RULE_IN_CHAIN), looked up at most once an hour.
+$groupCache = @{}
+function LdapEscape([string]$s) {
+    $s.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29').Replace([string][char]0, '\00')
+}
+function Get-UserGroups([string]$user) {
+    $c = $groupCache[$user.ToLower()]
+    if ($c -and $c.t -gt (Get-Date).AddHours(-1)) { return $c.g }
+    $g = @()
+    try {
+        $s = [adsisearcher]"(&(objectCategory=person)(sAMAccountName=$(LdapEscape $user)))"
+        $r = $s.FindOne()
+        if ($r) {
+            $dn = [string]$r.Properties['distinguishedname'][0]
+            $s2 = [adsisearcher]"(member:1.2.840.113556.1.4.1941:=$(LdapEscape $dn))"
+            $s2.PageSize = 500
+            [void]$s2.PropertiesToLoad.Add('cn')
+            foreach ($x in $s2.FindAll()) { $g += [string]$x.Properties['cn'][0] }
+        }
+    } catch { }
+    $groupCache[$user.ToLower()] = @{ t = Get-Date; g = $g }
+    return $g
+}
+
 $skip = '^(ANONYMOUS LOGON|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|DWM-\d+|UMFD-\d+|.*\$)$'
 $last = $null
 $lastSend = Get-Date '2000-01-01'
@@ -110,7 +135,8 @@ while ($true) {
             if ($e.Id -eq 4624 -and @('2', '3', '10', '11') -notcontains $d['LogonType']) { continue }
             $how = if ($e.Id -eq 4768) { 'kerberos' } else { 'logon-' + $d['LogonType'] }
             [void]$out.Add(@{ t = ([DateTimeOffset]$e.TimeCreated).ToUnixTimeSeconds(); user = $user
-                              domain = $d['TargetDomainName']; ip = $ip; how = $how })
+                              domain = $d['TargetDomainName']; ip = $ip; how = $how
+                              groups = @(Get-UserGroups $user) })
         }
         if ($out.Count -gt 0 -or ((Get-Date) - $lastSend).TotalSeconds -ge 60) {
             for ($i = 0; $i -lt [Math]::Max(1, $out.Count); $i += 500) {

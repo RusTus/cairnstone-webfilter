@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/policy")
 _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
-              "bypass_canaries", "block_doh", "quic")
+              "bypass_canaries", "block_doh", "quic", "ad_groups")
 HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
 HEADER = ("# Filter settings. Managed by the web interface: comments here are not kept when it saves.\n"
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
@@ -79,7 +79,7 @@ def dumps(cfg: dict) -> str:
 # ---- request model and checks ----
 class Group(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    subnets: list[str] = Field(min_length=1, max_length=256)
+    subnets: list[str] = Field(default=[], max_length=256)
     block_categories: list[str] = Field(default=[], max_length=100)
     allow: list[str] = Field(default=[], max_length=5000)
     deny: list[str] = Field(default=[], max_length=5000)
@@ -88,6 +88,7 @@ class Group(BaseModel):
     bypass_canaries: bool = True
     block_doh: bool = True
     quic: str = "block"
+    ad_groups: list[str] = Field(default=[], max_length=100)
 
 
 class Save(BaseModel):
@@ -120,6 +121,11 @@ def _clean(g: Group, categories: set[str]) -> dict:
     unknown = [c for c in g.block_categories if c not in categories]
     if unknown:
         raise HTTPException(422, f"Unknown category: {', '.join(unknown)}.")
+    ad = [" ".join(x.split()) for x in g.ad_groups if x.strip()]
+    if any(len(x) > 256 or any(c in x for c in '"\\') for x in ad):
+        raise HTTPException(422, f'Group "{name}": an Active Directory group name is too long or has " or \\ in it.')
+    if not subnets and not ad:
+        raise HTTPException(422, f'Group "{name}": give it addresses or subnets, Active Directory groups, or both.')
     if g.quic not in ("block", "allow"):
         raise HTTPException(422, "QUIC must be block or allow.")
     dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731 - keep order, drop repeats
@@ -127,7 +133,7 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "allow": dedupe(_domain(d) for d in g.allow if d.strip()),
             "deny": dedupe(_domain(d) for d in g.deny if d.strip()),
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
-            "block_doh": g.block_doh, "quic": g.quic}
+            "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad))}
 
 
 def _audit(user: str, before: list[dict], after: list[dict]) -> None:
@@ -281,6 +287,8 @@ def save_policy(body: Save, user: str = Depends(current_user)):
         reload = _write(cfg)
         _audit(user, before, [_group_out(g) for g in cfg["group"]])
         _, new_version = _read()
+    from . import users
+    users.write_assign()
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
     return {"ok": True, "version": new_version}

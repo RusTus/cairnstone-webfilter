@@ -27,6 +27,8 @@ from .auth import STATE_DIR, current_user
 USERS_FILE = os.path.join(STATE_DIR, "users.json")
 CERT = os.environ.get("WSA_WEB_CERT", "/etc/wsa/blockpage.pem")
 SCRIPT = os.path.join(os.path.dirname(__file__), "logon_reporter.ps1")
+# address -> policy group, for devices whose signed-in user is in a group's AD groups (read by the filter)
+ASSIGN_FILE = os.environ.get("WSA_ASSIGN_FILE", os.path.join(STATE_DIR, "assign.json"))
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 USER_TTL = 12 * 3600
 # accounts that are never a person at a device
@@ -69,6 +71,59 @@ def bindings() -> dict[str, dict]:
         return dict(_load()["bindings"])
 
 
+def _policy_groups() -> list[tuple[str, set[str]]]:
+    """(policy group, its AD groups lower-cased) in file order, for groups that have AD groups."""
+    import tomllib
+    from .policy import FILTER
+    try:
+        with open(FILTER, "rb") as f:
+            cfg = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    return [(g["name"], {x.lower() for x in g.get("ad_groups", [])}) for g in cfg.get("group", []) if g.get("ad_groups")]
+
+
+def assignments(binds: dict, now: int | None = None) -> dict[str, str]:
+    """Address -> policy group: the first policy group (in order) with one of the signed-in user's AD groups."""
+    now = now or int(time.time())
+    pg = _policy_groups()
+    out = {}
+    if not pg:
+        return out
+    for ip, b in binds.items():
+        if now - b["t"] > USER_TTL or not b.get("groups"):
+            continue
+        mine = {g.lower() for g in b["groups"]}
+        for name, ad in pg:
+            if mine & ad:
+                out[ip] = name
+                break
+    return out
+
+
+def write_assign() -> None:
+    """Rewrite the filter's assignment file when it changes."""
+    with _LOCK:
+        a = assignments(dict(_load()["bindings"]))
+    text = json.dumps(a, sort_keys=True)
+    try:
+        with open(ASSIGN_FILE) as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    try:
+        d = os.path.dirname(os.path.abspath(ASSIGN_FILE))
+        os.makedirs(d, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".assign-")
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, ASSIGN_FILE)
+    except OSError:
+        pass
+
+
 def user_at(b: dict | None, now: int | None = None) -> str | None:
     """'DOMAIN\\user' when the binding is current, else None."""
     if not b or (now or time.time()) - b["t"] > USER_TTL:
@@ -91,6 +146,8 @@ class Logon(BaseModel):
     domain: str = Field("", max_length=128)
     ip: str = Field(max_length=64)
     how: str = Field("", max_length=24)
+    # the user's Active Directory groups (nested ones too), from newer reporter scripts
+    groups: list[str] | None = Field(None, max_length=1000)
 
 
 class Report(BaseModel):
@@ -122,6 +179,10 @@ def report(body: Report, request: Request):
             if old and old["t"] > e.t:
                 continue
             new = {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t, "how": e.how, "dc": body.dc}
+            if e.groups is not None:
+                new["groups"] = sorted({" ".join(g.split())[:256] for g in e.groups if g.strip()}, key=str.lower)[:300]
+            elif old and old["user"].lower() == user.lower() and old.get("groups"):
+                new["groups"] = old["groups"]
             # (Kerberos events name the domain as CORP.EXAMPLE, logon events as CORP: compare the user only)
             if old and old["user"].lower() != user.lower():
                 new["before"] = {k: old[k] for k in ("user", "domain", "t")}
@@ -136,6 +197,7 @@ def report(body: Report, request: Request):
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
         _save()
+    write_assign()
     return {"ok": True, "used": used}
 
 
@@ -150,8 +212,10 @@ def get_users(user: str = Depends(current_user)):
         rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL} for ip, b in d["bindings"].items()]
         dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
+    assigned = assignments({r["ip"]: r for r in rows}, now)
     for r in rows:
         r["device"] = ident.admin_name(r["ip"]) or ident.auto_name(r["ip"])
+        r["policy"] = assigned.get(r["ip"])
     rows.sort(key=lambda r: -r["t"])
     return {"users": rows, "dcs": dcs, "ignore": ignore, "ttl": USER_TTL}
 
@@ -227,6 +291,7 @@ def set_ignore(body: Ignore, user: str = Depends(current_user)):
         low = {x.lower() for x in names}
         d["bindings"] = {ip: b for ip, b in d["bindings"].items() if b["user"].lower() not in low}
         _save()
+    write_assign()
     _audit(user, what="logon-ignore", ignore=names)
     return {"ignore": names}
 

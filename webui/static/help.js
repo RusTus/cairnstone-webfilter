@@ -96,6 +96,17 @@ const HELP = {
       'system accounts are left out; add service and admin accounts that sign in everywhere to the ignore list.',
     ],
   },
+  ad_groups: {
+    title: 'Policy by Active Directory group',
+    short: 'Give signed-in members of an AD group their own policy',
+    body: [
+      'On the Policy page, list Active Directory groups under "Applies to" for a group. When a member of one of them ' +
+      'is signed in at a device (as reported by the domain controller script), that device gets this policy, whatever ' +
+      'its address. Nested groups count. Addresses decide for everyone else.',
+      'If a user is in groups for several policies, the first policy group in the tabs wins. Group names are matched ' +
+      'without regard to case. The script looks up each user\'s groups at most once an hour.',
+    ],
+  },
   users_dc: {
     title: 'Connecting domain controllers',
     short: 'Install the reporter script once on each domain controller',

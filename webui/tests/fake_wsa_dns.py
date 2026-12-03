@@ -6,7 +6,7 @@ import tomllib
 
 try:
     cfg = tomllib.load(open(sys.argv[2], "rb"))
-    assert cfg.get("group") and all(g.get("subnets") for g in cfg["group"]), "groups need subnets"
+    assert cfg.get("group") and all(g.get("subnets") or g.get("ad_groups") for g in cfg["group"]), "groups need subnets or AD groups"
 except Exception as e:
     print(f"config error: {e}", file=sys.stderr)
     sys.exit(1)
