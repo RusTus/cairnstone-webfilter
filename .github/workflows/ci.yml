@@ -13,3 +13,13 @@ jobs:
           set -e
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
           shellcheck -S warning $(git ls-files '*.sh')
+  guard:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: guard
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test

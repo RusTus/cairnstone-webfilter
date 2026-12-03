@@ -1,0 +1,218 @@
+//! Config file (TOML), by default /etc/wsa/guard.toml. See guard.example.toml.
+
+use crate::health::Check;
+use serde::Deserialize;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default = "d_interval")]
+    pub interval_ms: u64,
+    #[serde(default = "d_healthy")]
+    pub healthy_to_inline: u32,
+    #[serde(default = "d_unhealthy")]
+    pub unhealthy_to_bypass: u32,
+    /// If this file exists, stay in bypass (maintenance).
+    #[serde(default = "d_force")]
+    pub force_bypass_file: PathBuf,
+    /// Current mode and last reason, for the web UI.
+    #[serde(default = "d_state")]
+    pub state_file: PathBuf,
+    #[serde(default)]
+    pub relay: Relay,
+    #[serde(default)]
+    pub watchdog: WatchdogCfg,
+    #[serde(default, rename = "check")]
+    pub checks: Vec<CheckCfg>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Relay {
+    #[default]
+    None,
+    Parallel {
+        #[serde(default = "d_parport")]
+        device: PathBuf,
+        inline_byte: u8,
+        bypass_byte: u8,
+    },
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WatchdogCfg {
+    #[default]
+    None,
+    Linux {
+        #[serde(default = "d_wdt")]
+        device: PathBuf,
+        #[serde(default = "d_wdt_timeout")]
+        timeout_secs: i32,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckCfg {
+    InterfaceUp {
+        name: String,
+    },
+    Heartbeat {
+        path: PathBuf,
+        max_age_secs: u64,
+    },
+    Command {
+        argv: Vec<String>,
+        #[serde(default = "d_cmd_timeout")]
+        timeout_secs: u64,
+    },
+}
+
+fn d_interval() -> u64 {
+    1000
+}
+fn d_healthy() -> u32 {
+    3
+}
+fn d_unhealthy() -> u32 {
+    2
+}
+fn d_force() -> PathBuf {
+    "/run/wsa/force-bypass".into()
+}
+fn d_state() -> PathBuf {
+    "/run/wsa/guard.state".into()
+}
+fn d_parport() -> PathBuf {
+    "/dev/parport0".into()
+}
+fn d_wdt() -> PathBuf {
+    "/dev/watchdog".into()
+}
+fn d_wdt_timeout() -> i32 {
+    30
+}
+fn d_cmd_timeout() -> u64 {
+    5
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        if c.healthy_to_inline == 0 || c.unhealthy_to_bypass == 0 {
+            return Err("healthy_to_inline and unhealthy_to_bypass must be at least 1".into());
+        }
+        if c.interval_ms < 100 {
+            return Err("interval_ms must be at least 100".into());
+        }
+        if let WatchdogCfg::Linux { timeout_secs, .. } = c.watchdog {
+            // the loop must pet several times per timeout, even with slow health checks
+            if (timeout_secs as u64) * 1000 < c.interval_ms * 5 {
+                return Err("watchdog timeout_secs must be at least 5 x interval_ms".into());
+            }
+        }
+        if let Relay::Parallel {
+            inline_byte,
+            bypass_byte,
+            ..
+        } = c.relay
+            && inline_byte == bypass_byte
+        {
+            return Err("relay inline_byte and bypass_byte must differ".into());
+        }
+        if c.checks.is_empty() && !matches!(c.relay, Relay::None) {
+            return Err(
+                "at least one [[check]] is needed before relays may put the box inline".into(),
+            );
+        }
+        Ok(c)
+    }
+
+    pub fn health_checks(&self) -> Vec<Check> {
+        self.checks
+            .iter()
+            .map(|c| match c {
+                CheckCfg::InterfaceUp { name } => Check::InterfaceUp { name: name.clone() },
+                CheckCfg::Heartbeat { path, max_age_secs } => Check::Heartbeat {
+                    path: path.clone(),
+                    max_age: Duration::from_secs(*max_age_secs),
+                },
+                CheckCfg::Command { argv, timeout_secs } => Check::Command {
+                    argv: argv.clone(),
+                    timeout: Duration::from_secs(*timeout_secs),
+                },
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_config_is_safe_defaults() {
+        let c = Config::parse("").unwrap();
+        assert!(matches!(c.relay, Relay::None));
+        assert!(matches!(c.watchdog, WatchdogCfg::None));
+        assert_eq!(c.healthy_to_inline, 3);
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let c = Config::parse(include_str!("../guard.example.toml")).unwrap();
+        assert_eq!(c.health_checks().len(), 2);
+    }
+
+    #[test]
+    fn full_config() {
+        let c = Config::parse(
+            r#"
+            interval_ms = 500
+            [relay]
+            kind = "parallel"
+            inline_byte = 0xFF
+            bypass_byte = 0x00
+            [watchdog]
+            kind = "linux"
+            timeout_secs = 20
+            [[check]]
+            kind = "interface_up"
+            name = "br0"
+            [[check]]
+            kind = "command"
+            argv = ["nft", "list", "table", "bridge", "filter"]
+            "#,
+        )
+        .unwrap();
+        assert!(matches!(
+            c.relay,
+            Relay::Parallel {
+                inline_byte: 0xFF,
+                bypass_byte: 0,
+                ..
+            }
+        ));
+        assert_eq!(c.health_checks().len(), 2);
+    }
+
+    #[test]
+    fn rejects_unsafe_settings() {
+        assert!(Config::parse("healthy_to_inline = 0").is_err());
+        assert!(Config::parse("interval_ms = 10").is_err());
+        assert!(Config::parse("[watchdog]\nkind = \"linux\"\ntimeout_secs = 2").is_err());
+        assert!(
+            Config::parse("[relay]\nkind = \"parallel\"\ninline_byte = 1\nbypass_byte = 1")
+                .is_err()
+        );
+        // relays but no health check: would go inline on nothing
+        assert!(
+            Config::parse("[relay]\nkind = \"parallel\"\ninline_byte = 1\nbypass_byte = 0")
+                .is_err()
+        );
+        assert!(Config::parse("typo_option = 1").is_err());
+    }
+}

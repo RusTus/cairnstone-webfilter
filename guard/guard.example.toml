@@ -1,0 +1,37 @@
+# Fail-open guard - example config (copy to /etc/wsa/guard.toml).
+#
+# The guard checks the filter's health every interval. Healthy for `healthy_to_inline` checks in a row:
+# the relays put the box inline. Unhealthy for `unhealthy_to_bypass` checks in a row: back to bypass.
+# It starts, stops and fails in bypass.
+
+interval_ms = 1000
+healthy_to_inline = 3
+unhealthy_to_bypass = 2
+force_bypass_file = "/run/wsa/force-bypass"   # create this file to force bypass (maintenance)
+state_file = "/run/wsa/guard.state"
+
+# Bypass relays. "none" (plain PC) or "parallel" (relay board on the parallel port).
+# The bytes are measured on the real hardware - see docs/HARDWARE.md.
+[relay]
+kind = "none"
+# kind = "parallel"
+# device = "/dev/parport0"
+# inline_byte = 0xFF
+# bypass_byte = 0x00
+
+# Hardware watchdog: resets a hung box, which drops the relays to bypass during the reset.
+[watchdog]
+kind = "none"
+# kind = "linux"
+# device = "/dev/watchdog"
+# timeout_secs = 30
+
+# All checks must pass for the filter to count as healthy.
+[[check]]
+kind = "interface_up"
+name = "br0"
+
+[[check]]
+kind = "heartbeat"
+path = "/run/wsa/filter.heartbeat"
+max_age_secs = 10
