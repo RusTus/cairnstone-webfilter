@@ -112,7 +112,7 @@ path = "$T/gambling.txt"
 [[group]]
 name = "Everyone"
 subnets = ["0.0.0.0/0"]
-block_categories = ["gambling", "app:bittorrent"]
+block_categories = ["gambling", "app:bittorrent", "app:vnc"]
 allow = ["school-lesson.example"]
 EOF
 
@@ -173,6 +173,7 @@ check "other TCP passes (not an app)" "$(talk 2222 '68656c6c6f')" "reply"
 check "BitTorrent greeting on a non-standard port is stopped" "$(talk 2222 "$BT_HELLO")" "reset"
 check "app block is logged with how it was recognised" \
   "$(grep '"app":"bittorrent"' "$T/flows.jsonl" | grep -o '"how":"greeting"' | head -1)" '"how":"greeting"'
+check "VNC viewer's version line is stopped" "$(talk 2222 '524642203030332e3030380a')" "reset"
 check "port alone is not used unless turned on" "$(talk 6881 '68656c6c6f')" "reply"
 check "connections are logged" \
   "$(grep '"sni":"fine.example"' "$T/flows.jsonl" | grep -o '"action":"allow"' | head -1)" '"action":"allow"'

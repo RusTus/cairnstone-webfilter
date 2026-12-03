@@ -188,6 +188,84 @@ impl ProtectedIps {
     }
 }
 
+/// A group's exceptions to its app rules ("app_except" in filter.toml, entries "<app>=<site or address>"):
+/// your own IT company's ScreenConnect while ScreenConnect is blocked for everyone else.
+#[derive(Default)]
+pub struct AppExcept {
+    names: HashMap<String, DomainLists>,
+    nets: Vec<(IpNet, String)>,
+}
+
+impl AppExcept {
+    pub fn parse(entries: &[String], warn: &mut dyn FnMut(String)) -> Self {
+        let mut x = AppExcept::default();
+        for e in entries {
+            let Some((app, what)) = e.split_once('=') else {
+                warn(format!(
+                    "app_except {e:?}: expected app=site or app=address"
+                ));
+                continue;
+            };
+            let (app, what) = (app.trim().to_string(), what.trim());
+            if let Ok(n) = what.parse::<IpNet>() {
+                x.nets.push((n, app));
+            } else if let Ok(ip) = what.parse::<IpAddr>() {
+                x.nets.push((IpNet::from(ip), app));
+            } else {
+                x.names.entry(app).or_default().add_domain("except", what);
+            }
+        }
+        x
+    }
+
+    /// Is this site name excepted from `app`'s rules?
+    pub fn name(&self, app: &str, name: &str) -> bool {
+        self.names
+            .get(app)
+            .is_some_and(|l| l.lookup(name).is_some())
+    }
+
+    /// Apps whose exceptions cover this site name (its addresses are then excepted too).
+    pub fn apps_for_name<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.names
+            .iter()
+            .filter(move |(_, l)| l.lookup(name).is_some())
+            .map(|(a, _)| a.as_str())
+    }
+
+    /// Is a connection to this address excepted from `app`'s rules (a listed address, or one an
+    /// excepted name resolved to for this group)?
+    pub fn ip(&self, app: &str, ip: IpAddr, group: &str, seen: &ExceptIps) -> bool {
+        self.nets.iter().any(|(n, a)| a == app && n.contains(&ip)) || seen.has(ip, group, app)
+    }
+}
+
+/// Addresses that excepted names resolved to, per group and app, for an hour.
+#[derive(Clone, Default)]
+pub struct ExceptIps(Arc<Mutex<HashMap<ExceptKey, Instant>>>);
+
+/// (address, group, app)
+type ExceptKey = (IpAddr, String, String);
+
+impl ExceptIps {
+    pub fn add(&self, ip: IpAddr, group: &str, app: &str) {
+        if let Ok(mut m) = self.0.lock() {
+            let now = Instant::now();
+            if m.len() > 50_000 {
+                m.retain(|_, t| now.duration_since(*t) < PROTECT_FOR);
+            }
+            m.insert((ip, group.to_string(), app.to_string()), now);
+        }
+    }
+
+    pub fn has(&self, ip: IpAddr, group: &str, app: &str) -> bool {
+        self.0.lock().ok().is_some_and(|m| {
+            m.get(&(ip, group.to_string(), app.to_string()))
+                .is_some_and(|t| t.elapsed() < PROTECT_FOR)
+        })
+    }
+}
+
 /// Recognise a protocol from the first bytes the client sends. Each check is narrow on purpose: a wrong
 /// guess here blocks someone's legitimate program.
 pub fn greeting(proto: Proto, b: &[u8]) -> Option<&'static str> {
@@ -226,6 +304,37 @@ pub fn greeting(proto: Proto, b: &[u8]) -> Option<&'static str> {
             }
             if minecraft_handshake(b) {
                 return Some("minecraft");
+            }
+            // VNC (RFB, RFC 6143 section 7.1.1): the server sends its version line first and the viewer
+            // answers with the version it will use, exactly 12 bytes ("RFB 003.008\n"), before any
+            // password or screen data
+            if b.len() == 12
+                && b.starts_with(b"RFB ")
+                && b[11] == b'\n'
+                && b[7] == b'.'
+                && b[4..7].iter().chain(&b[8..11]).all(u8::is_ascii_digit)
+            {
+                return Some("vnc");
+            }
+            // crypto-mining programs: the Stratum protocol is JSON-RPC lines; the first one subscribes or
+            // logs in to the pool (Bitcoin-style "mining.subscribe"/"mining.authorize", or a "login" that
+            // names the miner program in "agent")
+            if b.first() == Some(&b'{') && b.len() < 4096 {
+                let has = |m: &[u8]| b.windows(m.len()).any(|x| x == m);
+                if has(b"\"mining.subscribe\"")
+                    || has(b"\"mining.authorize\"")
+                    || (has(b"\"method\":\"login\"") && has(b"\"agent\""))
+                {
+                    return Some("stratum");
+                }
+            }
+            // NetSupport Manager's gateway traffic: plain HTTP (even on port 443) that names the program in
+            // its User-Agent
+            if (b.starts_with(b"POST ") || b.starts_with(b"GET ")) && b.len() < 8192 {
+                let m = b"User-Agent: NetSupport Manager";
+                if b.windows(m.len()).any(|x| x.eq_ignore_ascii_case(m)) {
+                    return Some("netsupport");
+                }
             }
             None
         }
@@ -314,6 +423,40 @@ mod tests {
         let mut bt = b"\x13BitTorrent protocol".to_vec();
         bt.extend([0u8; 48]);
         assert_eq!(greeting(Proto::Tcp, &bt), Some("bittorrent"));
+        assert_eq!(greeting(Proto::Tcp, b"RFB 003.008\n"), Some("vnc"));
+        assert_eq!(greeting(Proto::Tcp, b"RFB 003.008 hello"), None);
+        assert_eq!(
+            greeting(
+                Proto::Tcp,
+                br#"{"id":1,"method":"mining.subscribe","params":["cgminer/4.10"]}"#
+            ),
+            Some("stratum")
+        );
+        assert_eq!(
+            greeting(
+                Proto::Tcp,
+                br#"{"id":1,"jsonrpc":"2.0","method":"login","params":{"login":"x","pass":"x","agent":"XMRig/6.21"}}"#
+            ),
+            Some("stratum")
+        );
+        assert_eq!(
+            greeting(Proto::Tcp, br#"{"method":"login","params":{"user":"a"}}"#),
+            None
+        );
+        assert_eq!(
+            greeting(
+                Proto::Tcp,
+                b"POST http://198.51.100.9/fakeurl.htm HTTP/1.1\r\nUser-Agent: NetSupport Manager/1.3\r\n\r\nCMD=POLL"
+            ),
+            Some("netsupport")
+        );
+        assert_eq!(
+            greeting(
+                Proto::Tcp,
+                b"GET / HTTP/1.1\r\nHost: x\r\nUser-Agent: curl/8\r\n\r\n"
+            ),
+            None
+        );
         assert_eq!(
             greeting(Proto::Tcp, b"SSH-2.0-OpenSSH_9.6\r\n"),
             Some("ssh")
@@ -340,6 +483,36 @@ mod tests {
         mc.extend([0x63, 0xdd, 2]);
         mc[0] = (mc.len() - 1) as u8;
         assert_eq!(greeting(Proto::Tcp, &mc), Some("minecraft"));
+    }
+
+    #[test]
+    fn exceptions() {
+        let x = AppExcept::parse(
+            &[
+                "screenconnect=ourmsp.screenconnect.com".into(),
+                "vnc=203.0.113.0/28".into(),
+                "vnc=198.51.100.9".into(),
+                "nonsense".into(),
+            ],
+            &mut |_| {},
+        );
+        assert!(x.name("screenconnect", "relay.ourmsp.screenconnect.com"));
+        assert!(!x.name("screenconnect", "scam.screenconnect.com"));
+        assert!(!x.name("anydesk", "ourmsp.screenconnect.com"));
+        let seen = ExceptIps::default();
+        assert!(x.ip("vnc", "203.0.113.5".parse().unwrap(), "Everyone", &seen));
+        assert!(x.ip("vnc", "198.51.100.9".parse().unwrap(), "Everyone", &seen));
+        assert!(!x.ip("vnc", "203.0.113.20".parse().unwrap(), "Everyone", &seen));
+        assert!(!x.ip("ssh", "203.0.113.5".parse().unwrap(), "Everyone", &seen));
+        let ip = "192.0.2.77".parse().unwrap();
+        assert_eq!(
+            x.apps_for_name("ourmsp.screenconnect.com")
+                .collect::<Vec<_>>(),
+            ["screenconnect"]
+        );
+        seen.add(ip, "Everyone", "screenconnect");
+        assert!(x.ip("screenconnect", ip, "Everyone", &seen));
+        assert!(!x.ip("screenconnect", ip, "Kiosks", &seen));
     }
 
     #[test]
@@ -416,7 +589,10 @@ mod tests {
                         "openvpn",
                         "wireguard",
                         "teamviewer",
-                        "minecraft"
+                        "minecraft",
+                        "vnc",
+                        "stratum",
+                        "netsupport"
                     ]
                     .contains(&g.as_str()),
                     "{}: unknown greeting {g}",

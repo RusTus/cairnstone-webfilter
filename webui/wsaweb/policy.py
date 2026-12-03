@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/policy")
 _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
-              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names")
+              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except")
 HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
 HEADER = ("# Filter settings. Managed by the web interface: comments here are not kept when it saves.\n"
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
@@ -90,6 +90,7 @@ class Group(BaseModel):
     quic: str = "block"
     ad_groups: list[str] = Field(default=[], max_length=100)
     device_names: list[str] = Field(default=[], max_length=100)
+    app_except: list[str] = Field(default=[], max_length=500)
 
 
 class Save(BaseModel):
@@ -148,6 +149,24 @@ def _clean(g: Group, categories: set[str]) -> dict:
     if not subnets and not ad and not dev and not sync.joined():   # with sites: a shared group may apply to nobody here
         raise HTTPException(422, f'Group "{name}": give it Active Directory groups or device names (who it is for), '
                                  'or addresses (which devices).')
+    from . import apps
+    known = apps.by_id()
+    exc = []
+    for x in g.app_except:
+        app, _, what = x.partition("=")
+        app, what = app.strip(), what.strip().lower()
+        if not what:
+            continue
+        if app not in known:
+            raise HTTPException(422, f'Group "{name}": unknown app {app[:40]!r} in its exceptions.')
+        try:
+            what = str(ipaddress.ip_network(what, strict=False))
+        except ValueError:
+            what = re.sub(r"^[a-z][a-z0-9+.-]*://", "", what).split("/")[0].split(":")[0].rstrip(".")
+            if not HOST.match(what) or "." not in what:
+                raise HTTPException(422, f'Group "{name}", {known[app]["name"]}: "{x.partition("=")[2].strip()[:80]}" '
+                                         'is not a site name or address (example: ourcompany.screenconnect.com or 203.0.113.5).')
+        exc.append(f"{app}={what}")
     if g.quic not in ("block", "allow"):
         raise HTTPException(422, "QUIC must be block or allow.")
     dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731 - keep order, drop repeats
@@ -156,7 +175,7 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "deny": dedupe(_entry(d) for d in g.deny if d.strip()),
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
-            "device_names": list(dict.fromkeys(dev))}
+            "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc)}
 
 
 def _audit(user: str, before: list[dict], after: list[dict]) -> None:

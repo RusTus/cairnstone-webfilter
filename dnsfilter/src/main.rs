@@ -363,6 +363,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                         p.passes = w.passes.clone(); // Continue choices survive a reload
                         p.assign = w.assign.clone();
                         p.protected_ips = w.protected_ips.clone();
+                        p.except_ips = w.except_ips.clone();
                         *w = p;
                     }
                     lan = lan_ifindex(&c);
@@ -459,6 +460,14 @@ fn handle(
     if let Some(a) = app.filter(|a| p.apps.is_protected(a)) {
         for ip in out.answers.iter().filter_map(|x| x.parse::<IpAddr>().ok()) {
             p.protected_ips.add(ip, a);
+        }
+    }
+    // addresses of names a group excepted from an app rule (its own IT company's server)
+    if let Some(g) = p.groups.iter().find(|g| g.name == out.group) {
+        for a in g.app_except.apps_for_name(&out.qname) {
+            for ip in out.answers.iter().filter_map(|x| x.parse::<IpAddr>().ok()) {
+                p.except_ips.add(ip, &g.name, a);
+            }
         }
     }
     if let Some(log) = log {

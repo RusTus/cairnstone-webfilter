@@ -128,6 +128,17 @@ no other app rule, port match or category stops them (their published address ra
 resolve to). A group can still block a protected app by ticking it, after a confirmation. Change which apps are
 protected with the switch in the panel (admins; /etc/wsa/apps.json).
 
+**Often abused** apps: remote-control programs and tunnels that scammers talk people into installing, or that
+attackers use to keep a way in (AnyDesk, ScreenConnect, UltraViewer, Quick Assist, NetSupport, VNC, ngrok...), plus
+crypto-mining programs (recognised by the Stratum protocol, even without a site name). The red bar at the top of the
+card blocks them for the group in one click; untick the ones your IT company uses. Better: keep them blocked and add
+your IT company's server under **Except** in the app's panel (one site name or address per line, like
+`ourmsp.screenconnect.com`): connections there are never stopped by that app's rules. Each app shows how many devices
+used it this week.
+
+Alert: **Remote-control program in use** (Alerts page, Security, default Serious) shows on the wall screen when a device
+uses one of these, blocked or not: a scam may be going on right now. Marked as handled, it stays quiet for a day.
+
 Modes: in **Audit** app connections show as "Would block" in Activity. In **Warn** an app's websites show the
 warning page; a program's own connections have no page to show, so they are blocked. Try new app blocks in Audit
 first.

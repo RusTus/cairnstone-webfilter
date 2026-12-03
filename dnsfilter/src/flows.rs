@@ -513,13 +513,17 @@ fn app_decision(
         .apps
         .protected_ip(server, &policy.protected_ips)
         .is_some_and(|p| p != app);
+    // the group's own exception for this app (your IT company's server)
+    let excepted = group
+        .app_except
+        .ip(app, server, &group.name, &policy.except_ips);
     let note = |action, category| AppNote {
         action,
         category,
         app: app.to_string(),
         how,
     };
-    if protected || !group.block.contains(&rule) {
+    if protected || excepted || !group.block.contains(&rule) {
         return (Decision::Accept, note("allow", None));
     }
     if policy.audit {
@@ -909,6 +913,41 @@ mod tests {
         );
         let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&http).unwrap(), &p, Instant::now());
         assert_eq!((d, ev), (Decision::Accept, None));
+    }
+
+    #[test]
+    fn app_exceptions_by_address_and_by_name() {
+        let bt = b"\x13BitTorrent protocol\0\0\0\0\0\0\0\0";
+        let mut p = app_policy(&["app:bittorrent"]);
+        p.groups[0].app_except = crate::apps::AppExcept::parse(
+            &[
+                "bittorrent=198.51.100.0/30".into(),
+                "steam=store.steampowered.com".into(),
+            ],
+            &mut |_| {},
+        );
+        // an excepted address passes, logged as allowed
+        let b = v4_tcp([10, 0, 0, 5], [198, 51, 100, 2], 40000, 7000, 1, bt);
+        let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!((d, ev.unwrap().action), (Decision::Accept, "allow"));
+        // another address is still blocked
+        let b = v4_tcp([10, 0, 0, 5], [198, 51, 100, 9], 40000, 7000, 1, bt);
+        let (d, _) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!(d, Decision::Block { reset: true });
+        // an address an excepted name resolved to, for this group only
+        let g = p.groups[0].name.clone();
+        p.except_ips
+            .add("198.51.100.9".parse().unwrap(), &g, "bittorrent");
+        let (d, _) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!(d, Decision::Accept);
+        // a site name excepted from a blocked app passes in DNS; the app's other names do not
+        p.groups[0].block.insert("app:steam".into());
+        let g = &p.groups[0];
+        assert_eq!(p.decide(g, "store.steampowered.com"), Verdict::Allow);
+        assert!(matches!(
+            p.decide(g, "steampowered.com"),
+            Verdict::Block { .. }
+        ));
     }
 
     #[test]

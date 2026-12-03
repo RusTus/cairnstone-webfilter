@@ -293,6 +293,18 @@ td .sub { color: var(--muted); font-size: 12px; }
 .app-how { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 2px; }
 .app-how span { padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
 .app-how s { opacity: .7; }
+.app-seen { color: var(--blue); }
+.app-except { color: var(--green); display: inline-flex; gap: 4px; align-items: center; }
+.app-except svg.i { width: 12px; height: 12px; }
+.app-risky { display: flex; gap: 12px; align-items: center; padding: 12px 14px; margin: 0 0 16px; border-radius: 6px;
+  border: 1px solid var(--red); background: color-mix(in srgb, var(--red) var(--tint), var(--card)); }
+.app-risky > svg.i { flex: none; width: 20px; height: 20px; color: var(--red); }
+.app-risky span { flex: 1; display: grid; gap: 2px; }
+.app-risky small { font-size: 12.5px; }
+.risky-list { list-style: none; margin: 12px 0; padding: 0; }
+.risky-list li { padding: 7px 0; border-top: 1px solid var(--line); }
+.risky-list small { display: block; font-size: 12px; }
+.pv-except { display: grid; gap: 4px; margin-top: 16px; }
 .prot-badge { font-size: 11px; margin-left: 4px; vertical-align: 1px; }
 .prot-badge svg.i { width: 11px; height: 11px; }
 .pv-top { list-style: none; margin: 8px 0 0; padding: 0; }

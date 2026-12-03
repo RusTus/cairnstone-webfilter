@@ -108,6 +108,9 @@ pub struct GroupCfg {
     /// subnets then only limit where it applies (the web UI checks them) and match nobody on their own.
     #[serde(default)]
     pub device_names: Vec<String>,
+    /// Exceptions to this group's app rules: "<app>=<site or address>" (apps.rs AppExcept).
+    #[serde(default)]
+    pub app_except: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -211,6 +214,7 @@ pub struct Group {
     pub bypass_canaries: bool,
     pub block_doh: bool,
     pub quic: Quic,
+    pub app_except: crate::apps::AppExcept,
 }
 
 pub struct Policy {
@@ -231,6 +235,8 @@ pub struct Policy {
     pub apps: crate::apps::Apps,
     /// Addresses protected apps' names resolved to. Kept across reloads.
     pub protected_ips: crate::apps::ProtectedIps,
+    /// Addresses excepted names resolved to (per group and app). Kept across reloads.
+    pub except_ips: crate::apps::ExceptIps,
 }
 
 #[derive(Clone, Default)]
@@ -434,6 +440,9 @@ impl Config {
                     bypass_canaries: g.bypass_canaries,
                     block_doh: g.block_doh,
                     quic: g.quic,
+                    app_except: crate::apps::AppExcept::parse(&g.app_except, &mut |m| {
+                        warn(format!("group {}: {m}", g.name))
+                    }),
                 }
             })
             .collect();
@@ -463,6 +472,7 @@ impl Config {
             assign: Assign::default(),
             apps,
             protected_ips: crate::apps::ProtectedIps::default(),
+            except_ips: crate::apps::ExceptIps::default(),
         }
     }
 }
@@ -671,7 +681,7 @@ impl Policy {
         // apps: a blocked app's names; a protected app's names are never caught by a category list
         if let Some(app) = self.apps.by_name(name) {
             let key = format!("app:{app}");
-            if group.block.contains(&key) {
+            if group.block.contains(&key) && !group.app_except.name(app, name) {
                 return Verdict::Block { category: key };
             }
             if self.apps.is_protected(app) {

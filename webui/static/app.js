@@ -1368,7 +1368,9 @@ async function policyPage(main) {
     devs.forEach(function (d) { const n = [d.name, d.auto_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
   } catch (e) { SEEN = []; }
   let A = null;
+  let SEEN_APPS = {};
   try { A = await api('/api/apps'); } catch (e) { /* the policy page works without it */ }
+  try { if (A) SEEN_APPS = (await api('/api/apps/seen?days=7')).apps; } catch (e) { /* counts are optional */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
   function isByWho(x) { return (x.ad_groups || []).length > 0 || (x.device_names || []).length > 0; }
@@ -1420,6 +1422,18 @@ async function policyPage(main) {
       (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded - turn it on under Status, Category lists') +
       '</small></span></label>';
   }
+  function exceptOf(g, id) {
+    return (g.app_except || []).filter(function (x) { return x.split('=')[0] === id; })
+      .map(function (x) { return x.slice(id.length + 1); });
+  }
+  function setExcept(g, id, list) {
+    g.app_except = (g.app_except || []).filter(function (x) { return x.split('=')[0] !== id; })
+      .concat(list.map(function (x) { return id + '=' + x; }));
+  }
+  function seenText(a) {
+    const n = SEEN_APPS[a.id];
+    return n && n.devices ? 'Seen on ' + num(n.devices) + (n.devices === 1 ? ' device' : ' devices') + ' this week' : '';
+  }
   function appTile(a, g) {
     const on = g.block_categories.indexOf('app:' + a.id) >= 0, pon = g.block_categories.indexOf('app:' + a.id + ':ports') >= 0;
     const how = [];
@@ -1429,9 +1443,15 @@ async function policyPage(main) {
     return '<div class="app-tile tile' + (on ? ' on' : '') + (a.protected ? ' prot' : '') + '"><label class="app-main">' +
       '<input type="checkbox" data-app="' + esc(a.id) + '"' + (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(a.name) + (a.protected ? ' <span class="badge b-info prot-badge" title="Protected: ' +
-      'checked first, never stopped by another app\'s rule">' + icon('shield') + 'Protected</span>' : '') + '</b>' +
+      'checked first, never stopped by another app\'s rule">' + icon('shield') + 'Protected</span>' : '') +
+      (a.abused ? ' <span class="badge b-bad prot-badge" title="Often used by scammers and attackers">' + icon('alert') +
+        'Often abused</span>' : '') + '</b>' +
       '<small class="app-how">' + how.map(function (h) { return '<span>' + h + '</span>'; }).join('') + '</small>' +
-      (a.breaks ? '<small class="muted">Breaks: ' + esc(a.breaks) + '</small>' : '') + '</span></label>' +
+      (a.breaks ? '<small class="muted">Breaks: ' + esc(a.breaks) + '</small>' : '') +
+      (seenText(a) ? '<small class="app-seen">' + esc(seenText(a)) + '</small>' : '') +
+      (exceptOf(g, a.id).length ? '<small class="app-except">' + icon('check') + 'Except ' +
+        esc(exceptOf(g, a.id).slice(0, 2).join(', ') + (exceptOf(g, a.id).length > 2 ? '…' : '')) + '</small>' : '') +
+      '</span></label>' +
       '<div class="app-extra">' + (a.ports.length ? '<label class="check-row' + (on ? '' : ' muted') + '"><input type="checkbox" data-app-ports="' +
         esc(a.id) + '"' + (pon ? ' checked' : '') + (on ? '' : ' disabled') + '> Also by port (rough)</label>' : '') +
       '<button type="button" class="link-btn" data-app-why="' + esc(a.id) + '">What would this break?</button></div></div>';
@@ -1446,6 +1466,14 @@ async function policyPage(main) {
     return '<div class="card-body"><p class="hint app-intro">Blocking an app stops its websites and the connections the program makes itself, ' +
       'recognised by how it starts talking (its protocol greeting), not by port. ' + mode + ' Protected apps are checked first: ' +
       'blocking another app never stops them. Try a new block in Audit mode first, and use "What would this break?" before saving.</p>' +
+      (function () {
+        const risky = A.apps.filter(function (a) { return a.abused && !a.protected; });
+        const on = risky.filter(function (a) { return g.block_categories.indexOf('app:' + a.id) >= 0; }).length;
+        return risky.length ? '<div class="app-risky">' + icon('alert') + '<span><b>Remote-control programs and tunnels often used by ' +
+          'scammers and attackers</b><small class="muted">' + esc(num(on)) + ' of ' + esc(num(risky.length)) + ' blocked for this group. ' +
+          'Your own IT company\'s tool can stay open with an exception.</small></span><button type="button" class="btn small-btn" id="app-risky">' +
+          (on === risky.length ? 'Review' : 'Block them') + '</button></div>' : '';
+      })() +
       kinds.map(function (k) {
         const list = A.apps.filter(function (a) { return a.kind === k; });
         return list.length ? '<h3 class="sub-head">' + esc(A.kinds[k]) + '</h3><div class="tiles app-tiles">' +
@@ -1551,7 +1579,7 @@ async function policyPage(main) {
       // the whole network to start with: say who it is for (AD groups, device names), or narrow the addresses
       groups.push({ name: 'New group', subnets: ['0.0.0.0/0', '::/0'], ad_groups: [], device_names: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
-        quic: g.quic });
+        quic: g.quic, app_except: (g.app_except || []).slice() });
       sel = groups.length - 1; dirty = true; draw();
       main.querySelector('[data-f="name"]').select();
     });
@@ -1592,6 +1620,8 @@ async function policyPage(main) {
         if (cb.checked) appPreview(a, true, function () { setRule('app:' + a.id + ':ports', false); draw(); });
       });
     });
+    const rb = document.getElementById('app-risky');
+    if (rb) rb.addEventListener('click', function () { riskyPanel(); });
     main.querySelectorAll('[data-app-why]').forEach(function (b) {
       b.addEventListener('click', function () {
         const a = A.apps.find(function (x) { return x.id === b.dataset.appWhy; });
@@ -1648,6 +1678,38 @@ async function policyPage(main) {
     m.textContent = msg; m.className = 'save-msg ' + (ok ? 'ok' : 'bad');
     if (!ok) document.getElementById('save').disabled = false;
   }
+  // one click: the remote-control programs and tunnels scammers and attackers use, with what was seen this week
+  function riskyPanel() {
+    const g = groups[sel];
+    const risky = A.apps.filter(function (a) { return a.abused && !a.protected; });
+    const bg = document.createElement('div');
+    bg.id = 'apppv';
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Often abused apps"><div class="card-head">' +
+      icon('alert') + '<h2>Often abused apps</h2></div><div class="card-body"><p class="muted">Scammers phone people and talk them into ' +
+      'installing one of these so they can take over the computer; attackers use them to keep a way in. Untick any your own IT ' +
+      'company uses, or keep them ticked and add its server as an exception (the app\'s "What would this break?").</p>' +
+      '<ul class="risky-list">' + risky.map(function (a) {
+        const on = g.block_categories.indexOf('app:' + a.id) >= 0, seen = seenText(a);
+        return '<li><label class="check-row"><input type="checkbox" data-risky="' + esc(a.id) + '" checked> <span><b>' + esc(a.name) +
+          '</b>' + (on ? ' <span class="muted">(blocked already)</span>' : '') + (seen ? '<small class="app-seen">' + esc(seen) + '</small>' : '') +
+          '</span></label></li>';
+      }).join('') + '</ul>' +
+      (p.mode === 'audit' ? '<p class="hint">Audit mode: nothing is stopped yet; they show as "Would block" in Activity.</p>' : '') +
+      '<div class="btn-row"><button type="button" class="btn" id="rk-ok">' + icon('check') + 'Block the ticked ones</button>' +
+      '<button type="button" class="btn ghost" id="rk-cancel">Cancel</button></div></div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    bg.querySelector('#rk-cancel').addEventListener('click', close);
+    bg.querySelector('#rk-ok').addEventListener('click', function () {
+      bg.querySelectorAll('[data-risky]').forEach(function (c) {
+        const key = 'app:' + c.dataset.risky;
+        g.block_categories = g.block_categories.filter(function (x) { return x !== key; });
+        if (c.checked) g.block_categories.push(key);
+      });
+      changed(); close(); draw();
+    });
+  }
   // "What would this break?": what the filter saw from this group in the last week, before the admin saves
   async function appPreview(a, ports, undo) {
     const g = groups[sel];
@@ -1688,6 +1750,9 @@ async function policyPage(main) {
       }).join(', ') + '. Those keep working: protected apps are checked first.</p>' : '') +
       (p.mode === 'warn' ? '<p class="hint">Warn mode: its websites show the warning page; the program\'s own connections are blocked.</p>' :
         p.mode === 'audit' ? '<p class="hint">Audit mode: nothing is stopped yet; it shows as "Would block" in Activity.</p>' : '')) +
+    '<label class="pv-except">Except for "' + esc(g.name) + '"<textarea id="pv-except" rows="3" spellcheck="false" placeholder="' +
+      'ourcompany.screenconnect.com&#10;203.0.113.5">' + esc(exceptOf(g, a.id).join('\n')) + '</textarea><span class="hint">Your own IT ' +
+      'company\'s server: one site name or address per line. Connections there are never stopped by this app\'s rules (save to apply).</span></label>' +
     '<label class="switch-row"><span><b>Protected app</b><small class="muted">Checked first: no other app rule, port match or ' +
       'category stops it. A group can still block it by name.</small></span><input type="checkbox" class="switch" id="pv-prot"' +
       (a.protected ? ' checked' : '') + (ME.role === 'admin' ? '' : ' disabled') + '></label>' +
@@ -1695,8 +1760,11 @@ async function policyPage(main) {
       (undo ? '<button type="button" class="btn" id="pv-keep">' + icon('check') + 'Keep it' + (ports ? '' : ' blocked') +
         '</button><button type="button" class="btn ghost" id="pv-undo">' + icon('undo') + 'Undo</button>' :
         '<button type="button" class="btn ghost" id="pv-keep">Close</button>') + '</div>';
-    body.querySelector('#pv-keep').addEventListener('click', close);
-    if (undo) body.querySelector('#pv-undo').addEventListener('click', function () { undo(); close(); });
+    body.querySelector('#pv-except').addEventListener('input', function (ev) {
+      setExcept(g, a.id, unlines(ev.target.value)); changed();
+    });
+    body.querySelector('#pv-keep').addEventListener('click', function () { close(); draw(); });
+    if (undo) body.querySelector('#pv-undo').addEventListener('click', function () { undo(); close(); draw(); });
     body.querySelector('#pv-prot').addEventListener('change', async function (ev) {
       const want = A.apps.filter(function (x) { return x.id === a.id ? ev.target.checked : x.protected; }).map(function (x) { return x.id; });
       try {
@@ -2609,7 +2677,8 @@ async function wallPage(main) {
     const names = { new_device: 'A new device joins the network', request: 'Someone asks for a blocked site', 'deny-list': 'Always-block lists (Policy)',
       search_self_harm: 'Self-harm or suicide', search_violence: 'Violence or weapons', search_extremism: 'Extremism',
       search_drugs: 'Drugs', search_own: 'Your watch words (Reports, Searches)',
-      ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)' };
+      ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)',
+      remote_tool: 'Remote-control program in use (AnyDesk, ScreenConnect...: often used in scams)' };
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
         '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
@@ -2618,9 +2687,9 @@ async function wallPage(main) {
         }).join('') + '</select></div>';
     }
     const keys = Object.keys(lv);
-    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids'; });
+    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids' || c === 'remote_tool'; });
     const srch = keys.filter(function (c) { return c.indexOf('search_') === 0; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' &&
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'request' && c !== 'ids' && c !== 'remote_tool' &&
       c.indexOf('search_') !== 0; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +

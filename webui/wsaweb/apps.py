@@ -36,7 +36,7 @@ def _local() -> dict:
 
 
 def load() -> dict:
-    """{kinds, apps: [{id, name, kind, names, detect, ports, protected, protected_builtin, breaks}]}"""
+    """{kinds, apps: [{id, name, kind, names, detect, ports, protected, protected_builtin, abused, breaks}]}"""
     try:
         stamp = (os.stat(FILE).st_mtime_ns, os.stat(LOCAL).st_mtime_ns if os.path.exists(LOCAL) else 0)
     except OSError:
@@ -50,12 +50,17 @@ def load() -> dict:
             builtin = bool(a.get("protected"))
             apps.append({"id": a["id"], "name": a.get("name", a["id"]), "kind": a.get("kind", ""),
                          "names": a.get("names", []), "detect": a.get("detect", []), "ports": a.get("ports", []),
-                         "protected_builtin": builtin,
+                         "protected_builtin": builtin, "abused": bool(a.get("abused")),
                          "protected": (builtin or a["id"] in loc["protect"]) and a["id"] not in loc["unprotect"],
                          "breaks": a.get("breaks", "")})
         _cache["data"] = {"kinds": raw.get("kinds", {}), "apps": apps}
         _cache["stamp"] = stamp
     return _cache["data"]
+
+
+def abused() -> dict:
+    """{id: name} of apps often used by scammers and attackers."""
+    return {a["id"]: a["name"] for a in load()["apps"] if a["abused"]}
 
 
 def by_id() -> dict:
@@ -135,6 +140,25 @@ def preview(app: str = Query(..., max_length=40), group: str = Query("", max_len
             "port_only": {"connections": port_only[0] or 0, "devices": port_only[1] or 0},
             "top": [{"client": c, "name": ident.admin_name(c) or ident.auto_name(c), "connections": n} for c, n in top],
             "protected_also": [{"app": x[0], "name": protected[x[0]]["name"], "devices": x[1]} for x in also]}
+
+
+@router.get("/seen")
+def seen(group: str = Query("", max_length=64), days: int = Query(7, ge=1, le=90), user: str = Depends(current_user)):
+    """Per app: connections and devices recognised in the last `days` (by name or greeting; port-only apart)."""
+    from . import history
+    since = int(time.time()) - days * 86400
+    gw, ga = ("AND grp = ?", [group]) if group else ("", [])
+    with history._LOCK:
+        db = history.connect()
+        try:
+            rows = db.execute(
+                f"SELECT app, SUM(CASE WHEN how != 'port' THEN conns ELSE 0 END), "
+                f"COUNT(DISTINCT CASE WHEN how != 'port' THEN client END), SUM(CASE WHEN how = 'port' THEN conns ELSE 0 END) "
+                f"FROM apps_seen WHERE hour >= ? {gw} GROUP BY app", [since, *ga]).fetchall()
+        finally:
+            db.close()
+    return {"days": days, "group": group,
+            "apps": {r[0]: {"connections": r[1] or 0, "devices": r[2] or 0, "port_only": r[3] or 0} for r in rows}}
 
 
 class ProtectIn(BaseModel):

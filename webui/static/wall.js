@@ -60,6 +60,10 @@ function describe1(a) {
     case 'search': return { icon: 'search', title: 'Worrying search: ' + (a.topic_label || a.topic),
       why: (a.terms && a.terms.length ? 'Searched ' + a.terms.map(function (t) { return '\u201c' + t + '\u201d'; }).join(', ') + '. '
         : '') + 'Seen with HTTPS inspection. The words are on the device\'s page for signed-in staff.', what: true };
+    case 'remote': return { icon: 'monitor', title: 'Remote-control program: ' + (a.app_name || a.app) +
+      (a.blocked ? ' (blocked)' : a.audit ? ' (would be blocked)' : ''),
+      why: 'Scammers ask people to install programs like this to take over their computer. If nobody here expected ' +
+        'a support session on this device, check on it now.', what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

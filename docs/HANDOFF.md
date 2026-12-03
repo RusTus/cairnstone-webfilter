@@ -403,4 +403,9 @@ app rule. Queue: wsa-dns.nft also queues the first packets of other TCP (not 80/
 program connections are blocked (no page). Local protect/unprotect: /etc/wsa/apps.json (apps_local).
 webui: apps.py (/api/apps, /preview from history.apps_seen, PUT /protected), Policy page Apps card + preview panel.
 Tests: apps.rs and flows.rs unit tests, tests/e2e_dns.sh (BitTorrent greeting on port 2222 reset), webui/tests/test_apps.py.
+Often abused: apps.json "abused" (24 apps: remote-control tools from vendor docs, tunnels, crypto_miner). Greetings
+added: VNC (the viewer's 12-byte "RFB 003.00x\n" answer, RFC 6143), Stratum mining (JSON-RPC mining.subscribe /
+authorize / login+agent), NetSupport (plain HTTP User-Agent "NetSupport Manager"). Group app_except: string list
+"<app>=<site or address>" (AppExcept: names per app in decide(); nets + ExceptIps from DNS answers in app_decision).
+wall.py "remote" alerts (level remote_tool, quiet a day after handled); /api/apps/seen (per-app 7-day counts).
 Next: ask the owner.

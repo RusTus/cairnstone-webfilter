@@ -31,7 +31,8 @@ LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
                   "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical",
                   "request": "warning", "search_self_harm": "critical", "search_violence": "serious",
-                  "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning"}
+                  "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",
+                  "remote_tool": "serious"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -136,6 +137,34 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         a["site"] = e.site
         if e.search not in a["terms"]:
             a["terms"] = ([e.search] + a["terms"])[:3]
+    # remote-control and tunnel programs often used by scammers and attackers (AnyDesk, ScreenConnect...):
+    # one alert per device and app, allowed or not; once marked handled it stays quiet for a day (these
+    # programs keep talking to their servers all the time they run)
+    remote_level = levels.get("remote_tool", "serious")
+    if remote_level != "off":
+        from . import apps
+        risky = apps.abused()
+        for e in events:
+            if e.t < since or not e.app or e.app not in risky:
+                continue
+            aid = f"remote|{e.client}|{e.app}"
+            if aid in handled and now - int(handled[aid]) < WINDOW:
+                continue
+            a = groups.get(aid)
+            if not a:
+                a = groups[aid] = {"id": aid, "kind": "remote", "level": remote_level, "device": e.client,
+                                   "site": e.site, "app": e.app, "app_name": risky[e.app], "hows": [], "count": 0,
+                                   "first": e.t, "last": e.t, "actions": []}
+            a["count"] += 1
+            a["first"], a["last"] = min(a["first"], e.t), max(a["last"], e.t)
+            if e.how and e.how not in a["hows"]:
+                a["hows"].append(e.how)
+            if e.action not in a["actions"]:
+                a["actions"].append(e.action)
+            if e.action in ("block", "warn"):
+                a["blocked"] = True
+            elif e.action == "audit":
+                a["audit"] = True
     # new devices: first heard by the device detector in the last day
     new_level = levels.get("new_device", "info")
     for mac, rec in ident.sense.items() if new_level != "off" else ():

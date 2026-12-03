@@ -11,7 +11,9 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from wsaweb.activity import parse_line  # noqa: E402
+from wsaweb.activity import Event, parse_line  # noqa: E402
+from wsaweb.alerts import describe  # noqa: E402
+from wsaweb.wall import alerts  # noqa: E402
 
 base, local = sys.argv[1], sys.argv[2]
 op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -39,6 +41,31 @@ e = parse_line("conn", json.dumps({"t": 5, "client": "192.0.2.9", "port": 6881, 
                                    "category": "app:bittorrent", "app": "bittorrent", "how": "greeting"}))
 check("log line keeps app and how", e is not None and e.app == "bittorrent" and e.how == "greeting")
 
+# the remote-control alert (AnyDesk, ScreenConnect...), without the server
+class FakeIdent:
+    sense = {}
+    def admin_name(self, ip): return "FRONT-DESK" if ip == "192.0.2.9" else None
+    def auto_name(self, ip): return None
+
+
+def ev(t, app, action="allow", how="name"):
+    return Event(t, "dns", "192.0.2.9", "relay.anydesk.com", action, None, "Everyone", None, "A", app=app, how=how)
+
+
+a = [x for x in alerts([ev(900, "anydesk"), ev(950, "anydesk"), ev(960, "steam")], 1000, FakeIdent(), {}, 0, {})
+     if x["kind"] == "remote"]
+check("one remote-control alert per device and app, not for ordinary apps",
+      len(a) == 1 and a[0]["app"] == "anydesk" and a[0]["count"] == 2 and a[0]["level"] == "serious", a)
+check("alert text", a and describe(a[0]).startswith("Remote-control program AnyDesk in use: FRONT-DESK"),
+      a and describe(a[0]))
+b = [x for x in alerts([ev(900, "anydesk", "audit")], 1000, FakeIdent(), {}, 0, {}) if x["kind"] == "remote"]
+check("audit mode says would be blocked", b and "audit mode" in describe(b[0]), b and describe(b[0]))
+q = [x for x in alerts([ev(99_000, "anydesk")], 100_000, FakeIdent(), {"remote|192.0.2.9|anydesk": 90_000}, 0, {})
+     if x["kind"] == "remote"]
+check("handled: quiet for a day even while it keeps talking", not q, q)
+off = alerts([ev(900, "anydesk")], 1000, FakeIdent(), {}, 0, {}, levels={"remote_tool": "off"})
+check("level off: no remote alert", not [x for x in off if x["kind"] == "remote"])
+
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 call("POST", "/api/history/refresh")
 
@@ -49,6 +76,12 @@ check("kinds named", a.get("kinds", {}).get("file_sharing"), a.get("kinds"))
 check("Teams protected", ids.get("teams", {}).get("protected") is True)
 check("BitTorrent not protected, has a greeting and ports",
       not ids["bittorrent"]["protected"] and ids["bittorrent"]["detect"] and ids["bittorrent"]["ports"])
+
+check("AnyDesk and ScreenConnect marked as often abused", ids["anydesk"]["abused"] and ids["screenconnect"]["abused"]
+      and not ids["bittorrent"]["abused"] and not ids["teams"]["abused"])
+st, sn = call("GET", "/api/apps/seen?days=7")
+check("seen this week per app", st == 200 and sn["apps"].get("bittorrent") == {"connections": 12, "devices": 2, "port_only": 1},
+      sn)
 
 st, p = call("GET", "/api/apps/preview?app=bittorrent&group=Everyone&days=7")
 check("preview", st == 200, (st, p))
@@ -74,6 +107,17 @@ g = pol["groups"][0]
 bad = dict(g, block_categories=g["block_categories"] + ["app:mega:ports"])  # MEGA has no port match
 st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": [bad] + pol["groups"][1:]})
 check("port rule for an app without ports refused", st == 422, (st, r))
+g["app_except"] = ["screenconnect=https://OurMSP.screenconnect.com/Host", "vnc=203.0.113.0/28", "vnc=198.51.100.9"]
+st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"]})
+check("exceptions saved", st == 200, r)
+st, pol = call("GET", "/api/policy")
+g = pol["groups"][0]
+check("exceptions cleaned up", g.get("app_except") == ["screenconnect=ourmsp.screenconnect.com", "vnc=203.0.113.0/28",
+                                                       "vnc=198.51.100.9/32"], g.get("app_except"))
+for bad in (["nope=example.com"], ["vnc=not a site"]):
+    st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": [dict(g, app_except=bad)] + pol["groups"][1:]})
+    check(f"bad exception refused: {bad[0]}", st == 422, (st, r))
+g["app_except"] = []
 g["block_categories"] = [c for c in g["block_categories"] if not c.startswith("app:")]
 st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"]})
 check("app rules removed", st == 200, r)

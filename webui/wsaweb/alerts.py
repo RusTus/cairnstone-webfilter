@@ -113,6 +113,10 @@ def describe(a: dict) -> str:
     if k == "search":
         words = "; ".join(f"\u201c{t}\u201d" for t in a.get("terms") or [])
         return f"Worrying search ({a.get('topic_label') or a.get('topic')}): {who} searched {words}{n}"
+    if k == "remote":
+        verb = ("blocked" if a.get("blocked") else "would have been blocked (audit mode)" if a.get("audit")
+                else "in use")
+        return f"Remote-control program {a.get('app_name')} {verb}: {who}{n}"
     if k == "ids":
         return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
     if k == "request":
