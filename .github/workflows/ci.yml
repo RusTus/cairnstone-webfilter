@@ -16,7 +16,7 @@ jobs:
       - name: Port detection test
         run: bash tests/test_ports.sh
       - name: Block page compiles
-        run: python3 -m py_compile blockpage/blockpage.py
+        run: python3 -m py_compile blockpage/blockpage.py tools/wsa-loopcheck
   guard:
     runs-on: ubuntu-24.04
     defaults:

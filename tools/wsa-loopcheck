@@ -1,0 +1,59 @@
+#!/usr/bin/python3 -I
+"""wsa-loopcheck PORT_A PORT_B - are two ports on the same network?
+
+Bridging two ports that already reach each other makes a loop: broadcasts circle forever and can flood the
+whole network (and the PC running a test VM). Sends test broadcasts out of each port and listens on the
+other. Exit 0: separate networks. Exit 1: they see each other (do not bridge). Exit 2: could not test.
+Needs root; the ports must be up.
+"""
+import os
+import select
+import socket
+import sys
+import time
+
+ETHERTYPE = 0x88B5  # IEEE "local experimental" - never forwarded anywhere meaningful
+TRIES = 5
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("usage: wsa-loopcheck PORT_A PORT_B", file=sys.stderr)
+        return 2
+    a, b = sys.argv[1], sys.argv[2]
+    try:
+        socks = {}
+        for p in (a, b):
+            s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE))
+            s.bind((p, ETHERTYPE))
+            s.setblocking(False)
+            socks[p] = s
+    except OSError as e:
+        print(f"wsa-loopcheck: cannot open the ports: {e}", file=sys.stderr)
+        return 2
+    token = os.urandom(16)
+    for _ in range(TRIES):
+        for src, dst in ((a, b), (b, a)):
+            frame = b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + ETHERTYPE.to_bytes(2, "big") + token
+            frame += b"\x00" * (60 - len(frame))
+            try:
+                socks[src].send(frame)
+            except OSError:
+                pass
+            deadline = time.monotonic() + 0.3
+            while (left := deadline - time.monotonic()) > 0:
+                if not select.select([socks[dst]], [], [], left)[0]:
+                    break
+                try:
+                    data = socks[dst].recv(2048)
+                except OSError:
+                    break
+                if token in data:
+                    print(f"LOOP: {src} and {dst} are on the same network")
+                    return 1
+    print(f"ok: {a} and {b} are on separate networks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

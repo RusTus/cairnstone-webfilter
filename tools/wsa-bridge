@@ -17,7 +17,7 @@ NETDIR="${WSA_NETDIR:-/etc/systemd/network}"
 STATE=/etc/wsa/bridge
 REVERT_SECS=120
 die() { echo "Error: $*" >&2; exit 1; }
-need_root() { [ "$(id -u)" = 0 ] || die "run as root (sudo wsa-bridge $*)"; }
+need_root() { [ "$(id -u)" = 0 ] || die "run as root (wsa-bridge $*)"; }
 
 suggested() { sed -n "s/^$1=//p" /etc/wsa/ports.suggested 2>/dev/null; }
 
@@ -35,6 +35,21 @@ check_port() {
       /etc/network/interfaces /etc/network/interfaces.d; then
     die "$p is configured in /etc/network/interfaces - remove that entry first"
   fi
+}
+
+# Bridging two ports that already reach each other floods the network (a loop). Test first.
+loop_check() {
+  local rc=0
+  [ "${WSA_SKIP_LOOPCHECK:-0}" = 1 ] && { echo "Loop check skipped (WSA_SKIP_LOOPCHECK=1)"; return; }
+  ip link set "$1" up && ip link set "$2" up
+  sleep 3  # links (and virtual switches) need a moment
+  /usr/local/sbin/wsa-loopcheck "$1" "$2" || rc=$?
+  case $rc in
+    0) ;;
+    1) die "$1 and $2 are connected to the same network. Bridging them would make a loop and flood it.
+       Connect WAN and LAN to different networks (on a VM: put the LAN adapter on its own LAN segment)." ;;
+    *) die "could not test $1 and $2 for a loop (set WSA_SKIP_LOOPCHECK=1 to bridge anyway)" ;;
+  esac
 }
 
 write_units() {
@@ -102,6 +117,7 @@ cmd_apply() {
   [ "$wan" != "$lan" ] || die "WAN and LAN must be different ports"
   check_port "$wan"
   check_port "$lan"
+  loop_check "$wan" "$lan"
   write_units "$wan" "$lan"
   systemctl enable -q systemd-networkd
   systemctl restart systemd-networkd
