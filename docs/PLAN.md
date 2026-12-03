@@ -56,7 +56,10 @@ attribution, layered fail-open, agentless identity, security gateway features, A
    Google Workspace / Entra ID sign-in). Schedules (e.g. games allowed after 15:00).
 5. **Safe search / restricted mode** enforcement for Google, Bing, YouTube, DuckDuckGo.
 6. **Block page** that explains why, with an optional "request access" button to the admin.
-7. **Reports**: who visited what, top blocked categories, per-user history, search-term reports, alerts
+7. **Activity intelligence (the centrepiece)**: raw connections turned into readable activities and
+   per-person / per-device timelines, noise (ads, CDNs, background) separated out, uploads highlighted,
+   tamper-evident audit logs, plain-language questions. See VISION.md section 0.
+   **Reports**: who visited what, top blocked categories, per-user history, search-term reports, alerts
    (e.g. self-harm related searches - important for schools). Retention limits and privacy controls.
 8. **Malware / phishing** protection from open threat feeds (URLhaus, PhishTank-style feeds, etc.).
 9. **Modern admin web UI**, signed updates that can be rolled back, config backup/restore, HA-friendly.

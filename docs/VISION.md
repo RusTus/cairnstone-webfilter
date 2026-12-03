@@ -14,9 +14,63 @@ So the design is: **make the box the network's trusted DNS and the place every f
 as possible without decrypting, close the bypass routes, and offer decryption or an endpoint helper only where
 the admin really needs full URLs.**
 
+**The main job, especially for businesses: control what people and devices can do, and show clearly what
+they actually did.** Antivirus-style protection is welcome, but the centrepiece is auditing - turning raw
+traffic into a picture a manager, auditor or investigator can understand (section 0).
+
 Everything below is a proposal to discuss. Marked: ★ = core, should be in 1.0; ◇ = later / optional.
 
 ---
+
+
+## 0. Activity intelligence - the full picture, not 6,000 lines ★ (centrepiece)
+
+A typical filter log is thousands of lines per person per day, and most of them are not the person: ads,
+trackers, CDNs, fonts, analytics, OS updates, app telemetry, background sync. Opening one news page can make
+over 100 connections. Koodaberra turns that into **activities** a human can read, and keeps every raw line
+behind each one as evidence.
+
+**From connections to activities**
+- **Separate the person from the noise.** Each connection is labelled *primary* (something the person chose:
+  opening a site, starting an app) or *secondary* (everything that site or app pulled in), plus *background*
+  (OS and app chatter when nobody is using the device). Signals: timing bursts right after a primary DNS
+  lookup, our own "site family" map (`ytimg.com` and `googlevideo.com` belong to YouTube), ad/tracker/CDN
+  lists, and each device's learned background baseline.
+- **Group into sessions with durations:** "YouTube, 14:02-14:37 (35 min, 1.2 GB down)" instead of 400
+  lines. Active time is told apart from a tab left open (traffic shape, idle gaps).
+- **Data direction matters:** uploads are shown separately from downloads. "Uploaded 2.3 GB to a personal
+  cloud storage account at 18:40" is exactly what an auditor needs to see; "downloaded 2.3 GB" usually is not.
+
+**Views**
+- **Person timeline:** one person's day across all their devices (laptop, phone, tablet), as a readable story:
+  sites, apps, searches (when visible), blocked attempts, bypass attempts, big uploads, with zoom from
+  "day" to "hour" to the raw connections behind any entry.
+- **Device timeline:** the same for things without a person - cameras, printers, servers, IoT. Shows what is
+  normal for that device and highlights what is new (new country, new service, unusual hour, unusual volume).
+- **Live view:** what is happening on the network right now, by person, device and app.
+- **Questions in plain language:** "What did the sales laptop do on Tuesday afternoon?", "Who uploaded more
+  than 1 GB to personal storage this week?", "Which devices talked to a new country today?". The AI answers
+  with a short summary and a link to every connection it is based on, so nothing has to be taken on trust.
+- **Scheduled reports and alerts:** weekly per-department summaries, alerts on rules ("large upload to personal
+  storage", "VPN app used", "access to a high-risk category"), and anomaly alerts.
+
+**What can be seen (honest limits)**
+- Without decryption or a helper: who, which device, which site or app, when, how long, how much up and down,
+  blocked and bypass attempts. That already covers most audit questions.
+- With the browser companion (section 6) on managed devices: also full page addresses, page titles and search
+  terms - still no decryption.
+- With selective HTTPS inspection: also file names and types of uploads and downloads.
+
+**Audit-grade evidence**
+- **Tamper-evident logs:** records are chained with cryptographic hashes and signed regularly, so altering or
+  deleting history is detectable. Exports for HR or legal carry the proof (chain-of-custody report).
+- **Access to the data is itself audited:** separate roles (admin, auditor, manager limited to their own team);
+  optional "four eyes" approval before anyone opens a named person's timeline; every view is logged.
+- **Privacy and compliance controls:** retention per group (raw connections for N days, activity summaries
+  longer), pseudonymised reporting by default with named views on approval, an employee-notice page, and
+  settings meant to help with GDPR / works-council requirements.
+- **Storage:** a compact columnar store on the box's SSD (raw connections + activities), export to a SIEM or
+  an external archive for long retention.
 
 ## 1. DNS is the control plane ★
 
