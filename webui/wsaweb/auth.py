@@ -1,4 +1,7 @@
 """Sign-in with the box's own system accounts (PAM). Admins: root, and members of `wsa-admin` or `sudo`.
+Help desk (read-only): members of `wsa-viewer`. They can look at everything except secrets, and change nothing
+except their own two-step sign-in.
+Two-step sign-in (totp.py): when an account has it on, the password alone is not enough.
 
 Sessions are random tokens in an HttpOnly, SameSite=Strict cookie, kept in a root-only file so a service
 restart doesn't sign everyone out. Failed sign-ins are limited per address and per account+address.
@@ -7,6 +10,7 @@ import grp
 import json
 import os
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -20,6 +24,8 @@ SESSIONS_FILE = os.path.join(STATE_DIR, "sessions.json")
 COOKIE = "wsa_session"
 SESSION_TTL = 8 * 3600
 ADMIN_GROUPS = ("wsa-admin", "sudo")
+VIEWER_GROUPS = ("wsa-viewer",)
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 MAX_FAILS, FAIL_WINDOW = 5, 15 * 60
 
 router = APIRouter(prefix="/api/auth")
@@ -55,21 +61,41 @@ def _save() -> None:
 
 def _password_ok(user: str, pw: str) -> bool:
     if DEV:
-        return user == "admin" and pw == "admin"
+        return (user, pw) in (("admin", "admin"), ("helpdesk", "helpdesk"))
     from .pamauth import authenticate
     return authenticate(user, pw, service="login")
 
 
-def is_admin(user: str) -> bool:
-    if DEV or user == "root":
-        return True
-    for g in ADMIN_GROUPS:
+def _in_groups(user: str, groups: tuple[str, ...]) -> bool:
+    for g in groups:
         try:
             if user in grp.getgrnam(g).gr_mem:
                 return True
         except KeyError:
             pass
     return False
+
+
+def is_admin(user: str) -> bool:
+    if DEV:
+        return user == "admin"
+    return user == "root" or _in_groups(user, ADMIN_GROUPS)
+
+
+def role_of(user: str) -> str | None:
+    if is_admin(user):
+        return "admin"
+    if (DEV and user == "helpdesk") or (not DEV and _in_groups(user, VIEWER_GROUPS)):
+        return "viewer"
+    return None
+
+
+def audit(user: str, action: str, **what) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "action": action, **what}) + "\n")
+    except OSError:
+        pass
 
 
 def _client(request: Request) -> str:
@@ -95,6 +121,7 @@ def _check_and_count(keys: tuple[str, ...]) -> None:
 class Login(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=1024)
+    code: str = Field(default="", max_length=20)
 
 
 @router.post("/login")
@@ -105,40 +132,77 @@ def login(body: Login, request: Request, response: Response):
     user = body.username.strip()
     keys = (f"ip:{ip}", f"u:{user.lower()}|{ip}")
     _check_and_count(keys)
-    if not _password_ok(user, body.password) or not is_admin(user):
+    role = role_of(user) if _password_ok(user, body.password) else None
+    if not role:
         # same answer for both: don't reveal which accounts exist or are admins
+        audit(user, "sign-in", ok=False, ip=ip)
         time.sleep(1)
         raise HTTPException(401, "Wrong user name or password, or not an administrator.")
+    from . import totp
+    if totp.enabled(user):
+        if not body.code.strip():
+            with _LOCK:  # the password was right: this attempt does not count, the code comes next
+                for k in keys:
+                    if FAILS.get(k):
+                        FAILS[k].pop()
+            return {"need_code": True}
+        if not totp.check(user, body.code):
+            audit(user, "sign-in", ok=False, ip=ip, why="wrong code")
+            time.sleep(1)
+            raise HTTPException(401, "Wrong code. Use the newest code from the app, or a recovery code.")
     with _LOCK:
         for k in keys:
             FAILS.pop(k, None)
         token = secrets.token_urlsafe(32)
-        SESSIONS[token] = {"user": user, "ip": ip, "exp": time.time() + SESSION_TTL}
+        SESSIONS[token] = {"user": user, "ip": ip, "exp": time.time() + SESSION_TTL, "role": role}
         _save()
+    audit(user, "sign-in", ok=True, ip=ip, role=role)
     response.set_cookie(COOKIE, token, max_age=SESSION_TTL, httponly=True, samesite="strict",
                         secure=not DEV, path="/")
     return {"user": user}
 
 
-def current_user(request: Request) -> str:
-    """Dependency: the signed-in admin (401 otherwise). State-changing requests must also carry the
-    X-WSA header, which other sites' pages cannot add (with SameSite=Strict, a second guard against CSRF)."""
-    user = session_user(request)
-    if not user:
+def _session(request: Request) -> dict | None:
+    s = SESSIONS.get(request.cookies.get(COOKIE, ""))
+    return s if s and s["exp"] > time.time() else None
+
+
+def any_user(request: Request) -> str:
+    """Dependency: anyone signed in, help desk included (only for their own account's settings)."""
+    s = _session(request)
+    if not s:
         raise HTTPException(401, "Not signed in.")
     if request.method not in ("GET", "HEAD") and request.headers.get("x-wsa") != "1":
         raise HTTPException(403, "Missing request header.")
+    return s["user"]
+
+
+def current_user(request: Request) -> str:
+    """Dependency: the signed-in user (401 otherwise). Help desk accounts can only read. State-changing requests
+    must also carry the X-WSA header, which other sites' pages cannot add (with SameSite=Strict, a second guard
+    against CSRF)."""
+    user = any_user(request)
+    if request.method not in ("GET", "HEAD") and _session(request).get("role", "admin") != "admin":
+        raise HTTPException(403, "This account can look but not change anything (help desk).")
+    return user
+
+
+def admin_user(request: Request) -> str:
+    """Dependency: an administrator, also for reading (things that hold secrets)."""
+    user = any_user(request)
+    if _session(request).get("role", "admin") != "admin":
+        raise HTTPException(403, "Only administrators can see this.")
     return user
 
 
 def session_user(request: Request) -> str | None:
-    """The signed-in admin, or None (no error): for pages that also work without signing in."""
-    s = SESSIONS.get(request.cookies.get(COOKIE, ""))
-    return s["user"] if s and s["exp"] > time.time() else None
+    """The signed-in user, or None (no error): for pages that also work without signing in."""
+    s = _session(request)
+    return s["user"] if s else None
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, user: str = Depends(current_user)):
+def logout(request: Request, response: Response, user: str = Depends(any_user)):
     with _LOCK:
         SESSIONS.pop(request.cookies.get(COOKIE, ""), None)
         _save()
@@ -147,5 +211,85 @@ def logout(request: Request, response: Response, user: str = Depends(current_use
 
 
 @router.get("/me")
-def me(user: str = Depends(current_user)):
-    return {"user": user}
+def me(request: Request, user: str = Depends(any_user)):
+    from . import totp
+    return {"user": user, "role": _session(request).get("role", "admin"), "totp": totp.enabled(user)}
+
+
+# ---- two-step sign-in (each account sets up its own) ----
+class Code(BaseModel):
+    code: str = Field(max_length=20)
+
+
+@router.get("/totp")
+def totp_info(user: str = Depends(any_user)):
+    from . import totp
+    return totp.info(user)
+
+
+@router.post("/totp/start")
+def totp_start(user: str = Depends(any_user)):
+    from . import totp
+    if totp.enabled(user):
+        raise HTTPException(409, "Two-step sign-in is already on. Turn it off first to move it to another app.")
+    return totp.start(user, "Web filter " + socket.gethostname())
+
+
+@router.post("/totp/confirm")
+def totp_confirm(body: Code, user: str = Depends(any_user)):
+    from . import totp
+    codes = totp.confirm(user, body.code)
+    if codes is None:
+        raise HTTPException(422, "That code does not match. Check the phone's time, and type the newest code.")
+    audit(user, "two-step sign-in", what="on")
+    return {"recovery": codes}
+
+
+@router.post("/totp/off")
+def totp_off(body: Code, user: str = Depends(any_user)):
+    from . import totp
+    if not totp.check(user, body.code):
+        raise HTTPException(422, "Wrong code.")
+    totp.remove(user)
+    audit(user, "two-step sign-in", what="off")
+    return {"ok": True}
+
+
+class Account(BaseModel):
+    user: str = Field(max_length=128)
+
+
+@router.post("/totp/reset")
+def totp_reset(body: Account, user: str = Depends(current_user)):
+    """An administrator turns it off for someone who lost their phone (they set it up again)."""
+    from . import totp
+    if role_of(user) != "admin":
+        raise HTTPException(403, "Only administrators can do this.")
+    totp.remove(body.user)
+    audit(user, "two-step sign-in", what="reset", account=body.user)
+    return {"ok": True}
+
+
+def accounts() -> list[dict]:
+    """Who can sign in: administrators and help desk, by group."""
+    from . import totp
+    out = {}
+    if DEV:
+        names = {"admin": "admin", "helpdesk": "viewer"}
+    else:
+        names = {"root": "admin"}
+        for groups, role in ((VIEWER_GROUPS, "viewer"), (ADMIN_GROUPS, "admin")):
+            for g in groups:
+                try:
+                    for m in grp.getgrnam(g).gr_mem:
+                        names[m] = role
+                except KeyError:
+                    pass
+    for n, role in sorted(names.items()):
+        out[n] = {"user": n, "role": role, "totp": totp.enabled(n)}
+    return list(out.values())
+
+
+@router.get("/accounts")
+def get_accounts(user: str = Depends(admin_user)):
+    return {"accounts": accounts()}

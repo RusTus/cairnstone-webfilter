@@ -82,6 +82,8 @@ echo "--- backup"
 python3 webui/tests/test_backup_api.py "$u" "$tmp/root" "$tmp/logs" || fail=1
 echo "--- access requests"
 python3 webui/tests/test_requests.py "$u" "$tmp" "$tmp/filter.toml" || fail=1
+echo "--- help desk, two-step sign-in, admin log"
+python3 webui/tests/test_hardening.py "$u" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

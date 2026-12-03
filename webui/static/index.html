@@ -13,9 +13,11 @@
 <div id="login" class="login" hidden>
   <form class="card accent-blue login-card" id="login-form" autocomplete="on">
     <div class="login-head"><span class="brand-mark" data-icon="shield"></span><div>
-      <h1>Web filter</h1><p class="muted">Sign in with an administrator account of this box.</p></div></div>
+      <h1>Web filter</h1><p class="muted">Sign in with an administrator or help desk account of this box.</p></div></div>
     <label>User name<input name="username" autocomplete="username" required autofocus></label>
     <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="login-code-row" hidden>Code from the authenticator app<input name="code" inputmode="numeric"
+      autocomplete="one-time-code" maxlength="12" placeholder="123456"><span class="hint">Or one of the recovery codes.</span></label>
     <p class="form-error" id="login-error" hidden></p>
     <button class="btn" type="submit">Sign in</button>
   </form>
@@ -27,6 +29,8 @@
     <div class="topbar-right">
       <a class="mode-pill" id="mode-pill" href="#/policy" hidden title="The policy is not fully enforced. Change the mode in Policy.">
         <span data-icon="eyeoff"></span><span>Audit only</span></a>
+      <span class="mode-pill ro-pill" id="ro-pill" hidden title="This help desk account can look at everything but change nothing.">
+        <span data-icon="eyeoff"></span><span>Read only</span></span>
       <div class="seg" id="theme-switch" role="group" aria-label="Theme">
         <button type="button" data-theme-set="dark" title="Dark"><span data-icon="moon"></span></button>
         <button type="button" data-theme-set="light" title="Light"><span data-icon="sun"></span></button>
@@ -51,11 +55,14 @@
     <a href="#/wall" data-page="wall"><span data-icon="tv"></span><span>Wall screen</span></a>
     <a href="#/status" data-page="status"><span data-icon="server"></span><span>Status</span></a>
     <a href="#/backup" data-page="backup"><span data-icon="archive"></span><span>Backup</span></a>
+    <a href="#/accounts" data-page="accounts"><span data-icon="lock"></span><span>Sign-in</span></a>
+    <a href="#/adminlog" data-page="adminlog" data-admin><span data-icon="clock"></span><span>Admin log</span></a>
   </nav>
   <main class="main" id="main"></main>
 </div>
 <script src="/static/common.js"></script>
 <script src="/static/help.js"></script>
+<script src="/static/qr.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

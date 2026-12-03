@@ -137,6 +137,41 @@ const HELP = {
       'It costs per use, billed by the API to the key\'s account; each answer shows the tokens it used. Off by default.',
     ],
   },
+  twostep: {
+    title: 'Two-step sign-in',
+    short: 'A code from your phone as well as the password',
+    body: [
+      'Each account sets it up for itself here. Once it is on, signing in takes the password and then the 6-digit code ' +
+      'an authenticator app shows. The code changes every 30 seconds, and each code works only once.',
+      'Any app that does standard "TOTP" codes works. Scan the QR code, or type the key by hand. Nothing leaves the box: ' +
+      'the code is worked out on the phone and on the box from the same key, using the time.',
+      'You also get 8 recovery codes, shown once. Each works once, instead of a code from the app, if the phone is lost. ' +
+      'If both are lost, another administrator can reset it on this page.',
+      'Failed sign-ins are limited: after 5 wrong tries from one address, that address waits 15 minutes.',
+    ],
+  },
+  accounts: {
+    title: 'Who can sign in',
+    short: 'Administrators and help desk accounts',
+    body: [
+      'The web interface uses the box\'s own system accounts. Administrators (root, and members of sudo or wsa-admin) ' +
+      'can change everything. Help desk accounts (members of wsa-viewer) can look at every page except secrets, and ' +
+      'change nothing except their own two-step sign-in.',
+      'Reset turns off two-step sign-in for someone who lost their phone. They sign in with the password alone, and ' +
+      'should set it up again straight away.',
+    ],
+  },
+  adminlog: {
+    title: 'Admin log',
+    short: 'Who changed what, and every sign-in',
+    body: [
+      'Every change made through the web interface is kept here with the account and the time: policy, settings, ' +
+      'backups, answers to access requests, two-step sign-in. Sign-ins are listed too, failed ones with the address ' +
+      'they came from.',
+      'Only administrators can see it. Passwords and keys are never written to it. The file is ' +
+      '/var/log/wsa/admin.jsonl on the box (one JSON line per entry), rotated with the other logs.',
+    ],
+  },
   requests: {
     title: 'Access requests',
     short: 'People ask for a blocked site from the block page',

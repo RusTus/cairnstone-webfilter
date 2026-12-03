@@ -40,6 +40,11 @@ jobs:
         run: bash tests/test_assistant.sh
       - name: Intrusion detection settings with the real Suricata
         run: apt-get install -y -q suricata && bash tests/test_ids_config.sh
+      - name: QR codes read back (independent decoder, test-only)
+        run: |
+          apt-get install -y -q nodejs
+          python3 -m venv /tmp/qr && /tmp/qr/bin/pip install -q zxing-cpp pillow
+          /tmp/qr/bin/python webui/tests/test_qr.py
   guard:
     runs-on: ubuntu-24.04
     defaults:

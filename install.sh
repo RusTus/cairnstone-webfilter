@@ -75,6 +75,8 @@ install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
+# who can sign in to the web interface: root, sudo and wsa-admin (administrators); wsa-viewer (help desk, read only)
+for g in wsa-admin wsa-viewer; do getent group "$g" >/dev/null || groupadd --system "$g"; done
 mkdir -p /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
 install -m 644 "$SRC/tools/wsa-common.sh" /usr/local/lib/wsa/common.sh
 install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.service

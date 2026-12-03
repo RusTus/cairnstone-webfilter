@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .auth import STATE_DIR, current_user
+from .auth import STATE_DIR, admin_user, current_user
 
 USERS_FILE = os.path.join(STATE_DIR, "users.json")
 CERT = os.environ.get("WSA_WEB_CERT", "/etc/wsa/web.pem")
@@ -232,7 +232,7 @@ def _box(request: Request) -> str:
 
 
 @router.get("/setup")
-def setup(request: Request, user: str = Depends(current_user)):
+def setup(request: Request, user: str = Depends(admin_user)):
     with _LOCK:
         d = _load()
         if not os.path.exists(USERS_FILE):
@@ -242,7 +242,7 @@ def setup(request: Request, user: str = Depends(current_user)):
 
 
 @router.get("/script")
-def script(request: Request, user: str = Depends(current_user)):
+def script(request: Request, user: str = Depends(admin_user)):
     pin = cert_pin()
     if not pin:
         raise HTTPException(500, f"Cannot read this box's certificate ({CERT}).")

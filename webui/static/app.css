@@ -513,3 +513,23 @@ td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-e
 .req-act label { display: grid; gap: 4px; }
 .switch-row.inline { display: flex; align-items: center; gap: 10px; margin: 0; }
 @media (max-width: 700px) { .req { flex-direction: column; } .req-act { width: 100%; } }
+
+/* ---- sign-in: read only, two-step setup, admin log ---- */
+.ro-pill { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--info-ink); }
+.tf-setup { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: start; }
+.qr-box { background: #fff; padding: 6px; border-radius: 10px; line-height: 0; border: 1px solid var(--line); }
+.qr-box svg { width: 208px; height: 208px; }
+.steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 8px; }
+.secret { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
+  overflow-wrap: anywhere; letter-spacing: .04em; }
+.codes { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 22px;
+  font-size: 15px; }
+.al-changes { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+@media (max-width: 640px) {
+  .tf-setup { grid-template-columns: 1fr; justify-items: start; }
+  .codes { grid-template-columns: repeat(2, max-content); }
+}
+.inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 12px; }
+.inline-form label { display: grid; gap: 6px; color: var(--muted); }
+.inline-form input { width: 12ch; font-size: 16px; letter-spacing: .08em; }
+@media (max-width: 640px) { .ro-pill > span:last-child { display: none; } .ro-pill { padding: 6px; } }

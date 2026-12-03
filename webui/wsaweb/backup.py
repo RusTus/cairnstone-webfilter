@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .auth import current_user
+from .auth import admin_user, current_user
 
 TOOL = shlex.split(os.environ.get("WSA_BACKUP_BIN", "/usr/local/sbin/wsa-backup"))
 # going back to a previous version restarts every service, this one too: run it outside the web interface
@@ -94,7 +94,7 @@ def download(body: Passphrase, user: str = Depends(current_user)):
 
 
 @router.get("/file/{name}")
-def download_kept(name: str, user: str = Depends(current_user)):
+def download_kept(name: str, user: str = Depends(admin_user)):
     if not FILE.match(name):
         raise HTTPException(404, "No such backup.")
     try:

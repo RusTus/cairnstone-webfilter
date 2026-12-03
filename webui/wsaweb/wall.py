@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from . import policy, status
 from .activity import BLOCKED, STORE, Event
-from .auth import STATE_DIR, current_user, session_user
+from .auth import STATE_DIR, admin_user, current_user, session_user
 from .devices import Ident, site_of
 
 SETTINGS_FILE = os.path.join(STATE_DIR, "wall.json")
@@ -258,7 +258,7 @@ def _out(d: dict) -> dict:
 
 
 @router.get("/settings")
-def get_settings(user: str = Depends(current_user)):
+def get_settings(user: str = Depends(admin_user)):
     with _LOCK:
         d = load()
         if not os.path.exists(SETTINGS_FILE):

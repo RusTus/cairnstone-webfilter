@@ -57,6 +57,8 @@ if [ "$STAGE" = first ]; then
   id tester >/dev/null 2>&1 || useradd -m -G sudo tester
   pw=$(head -c 18 /dev/urandom | base64 | tr -d '/+=')
   echo "tester:$pw" | chpasswd
+  id deskuser >/dev/null 2>&1 || useradd -m -G wsa-viewer deskuser  # help desk (read only)
+  echo "deskuser:$pw" | chpasswd
   echo "$pw" > /root/tester.pw
 fi
 web=$(python3 - "$block_ip" "$(cat /root/tester.pw)" "$STAGE" <<'EOF'
@@ -90,12 +92,21 @@ if stage == "first" and st == 200:
     out.append("saved" if st == 200 else f"save-{st}")
 elif st == 200:
     out.append("kept" if "blocked.example" in p["groups"][0]["deny"] else "lost")
+# a help desk account (group wsa-viewer) signs in and can look, but not change anything
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx),
+                                 urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                 urllib.request.ProxyHandler({}))
+st1, _ = call("POST", "/api/auth/login", {"username": "deskuser", "password": pw})
+st2, p2 = call("GET", "/api/policy")
+st3, _ = call("PUT", "/api/policy", {"version": p2.get("version"), "groups": p2.get("groups")})
+out.append("viewer-ro" if (st1, st2, st3) == (200, 200, 403) else f"viewer-{st1}-{st2}-{st3}")
 print(" ".join(out))
 EOF
 )
 check "web interface: page served over HTTPS with the box's certificate" "[[ ' $web ' == *' page '* ]]"
 check "web interface: a wrong password is refused" "[[ ' $web ' == *' badpw-refused '* ]]"
 check "web interface: a sudo-group account signs in (PAM)" "[[ ' $web ' == *' login '* ]]"
+check "web interface: a help desk account (wsa-viewer) can look but not change" "[[ ' $web ' == *' viewer-ro '* ]]"
 if [ "$STAGE" = first ]; then
   check "web interface: a blocked site is saved" "[[ ' $web ' == *' saved '* ]]"
 else

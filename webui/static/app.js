@@ -11,6 +11,7 @@ function actionBadge(a) {
   return '<span class="badge ' + x[1] + '">' + esc(x[0]) + '</span>';
 }
 
+let ME = { role: 'admin' };  // the signed-in account (/api/auth/me)
 let NAMES = {}, AUTO = {};  // device address -> name given by an admin / name the device detector learned
 function devLabel(ip) { return NAMES[ip] || AUTO[ip] || ip; }
 async function loadNames() {
@@ -61,12 +62,19 @@ async function start() {
     ev.preventDefault();
     const f = ev.target, err = document.getElementById('login-error');
     err.hidden = true;
+    const codeRow = document.getElementById('login-code-row');
     try {
-      await api('/api/auth/login', { method: 'POST', noRedirect: true,
-        body: { username: f.username.value, password: f.password.value } });
-      f.password.value = '';
+      const r = await api('/api/auth/login', { method: 'POST', noRedirect: true,
+        body: { username: f.username.value, password: f.password.value, code: codeRow.hidden ? '' : f.code.value } });
+      if (r.need_code) {  // two-step sign-in: the password was right, now the code
+        codeRow.hidden = false;
+        f.code.required = true;
+        f.code.focus();
+        return;
+      }
+      f.password.value = ''; f.code.value = ''; f.code.required = false; codeRow.hidden = true;
       enter();
-    } catch (e) { err.textContent = e.message; err.hidden = false; }
+    } catch (e) { err.textContent = e.message; err.hidden = false; if (!codeRow.hidden) f.code.select(); }
   });
   document.getElementById('logout').addEventListener('click', async function () {
     try { await api('/api/auth/logout', { method: 'POST', noRedirect: true }); } catch (e) { /* ignore */ }
@@ -80,7 +88,12 @@ async function start() {
 }
 async function enter() {
   const me = await api('/api/auth/me');
+  ME = me;
   document.getElementById('user-name').textContent = me.user;
+  // help desk accounts: read only (the server refuses changes; this hides what they cannot open at all)
+  document.body.classList.toggle('viewer', me.role === 'viewer');
+  document.getElementById('ro-pill').hidden = me.role !== 'viewer';
+  document.querySelectorAll('[data-admin]').forEach(function (a) { a.hidden = me.role !== 'admin'; });
   document.getElementById('login').hidden = true;
   document.getElementById('app').hidden = false;
   await loadNames();
@@ -110,7 +123,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -1850,4 +1863,193 @@ async function requestsPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Requests' + helpTip('requests') + '</h1></div><div id="rq-root"><p class="muted">Loading…</p></div>';
   await load();
+}
+
+// ---- sign-in: two-step sign-in for your own account; who can sign in (administrators) ----
+async function accountsPage(main) {
+  main.innerHTML = '<div class="page-head"><h1>Sign-in' + helpTip('twostep') + '</h1></div>' +
+    '<div class="stack"><div id="tf-root"><p class="muted">Loading…</p></div><div id="acc-root"></div></div>';
+  function saveCodes(codes) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['Recovery codes for the web filter, account ' + ME.user + '\n' +
+      'Each works once, instead of a code from the app.\n\n' + codes.join('\n') + '\n'], { type: 'text/plain' }));
+    a.download = 'recovery-codes-' + ME.user + '.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  }
+  function grouped(secret) { return secret.replace(/(.{4})/g, '$1 ').trim(); }
+  async function drawTwoStep(extra) {
+    const root = document.getElementById('tf-root');
+    let t;
+    try { t = await api('/api/auth/totp'); } catch (e) { return; }
+    if (!root.isConnected) return;
+    let body;
+    if (extra && extra.recovery) {
+      body = '<div class="pad"><p class="form-ok">' + icon('check') + 'Two-step sign-in is on.</p>' +
+        '<p>These recovery codes are shown only now. Each works once, instead of a code from the app, if the phone ' +
+        'is lost. Keep them somewhere safe (not on the phone).</p><ul class="codes mono">' +
+        extra.recovery.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>' +
+        '<div class="btn-row"><button type="button" class="btn ghost" id="tf-save">' + icon('download') + 'Save as a file</button>' +
+        '<button type="button" class="btn" id="tf-done">Done</button></div></div>';
+    } else if (t.on) {
+      body = '<div class="pad"><dl class="kv"><dt>Two-step sign-in</dt><dd><span class="badge b-ok">On</span> since ' + esc(when(t.since)) + '</dd>' +
+        '<dt>Recovery codes left</dt><dd>' + esc(t.recovery_left) + (t.recovery_left < 3 ? ' <span class="badge b-warn">Few left</span>' : '') + '</dd></dl>' +
+        '<form class="inline-form" id="tf-off"><label>Turn it off: a code from the app<input name="code" inputmode="numeric" maxlength="12" required ' +
+        'autocomplete="one-time-code" placeholder="123456"></label><button class="btn ghost" type="submit">Turn off</button></form>' +
+        '<p class="hint">To move it to a new phone, turn it off and set it up again (new recovery codes too).</p>' +
+        '<p class="form-error" id="tf-err" hidden></p></div>';
+    } else if (extra && extra.uri) {
+      body = '<div class="pad tf-setup"><div class="qr-box">' + QR.svg(extra.uri, 208) + '</div><div>' +
+        '<ol class="steps"><li>Open an authenticator app on your phone (any app that does "TOTP" codes).</li>' +
+        '<li>Scan this code with it. Or type the key by hand:<div class="mono secret">' + esc(grouped(extra.secret)) + '</div></li>' +
+        '<li>Type the 6-digit code the app now shows:</li></ol>' +
+        '<form class="inline-form" id="tf-confirm"><input name="code" inputmode="numeric" maxlength="6" required autocomplete="one-time-code" ' +
+        'placeholder="123456" aria-label="Code from the app"><button class="btn" type="submit">' + icon('check') + 'Turn on</button>' +
+        '<button class="btn ghost" type="button" id="tf-cancel">Cancel</button></form>' +
+        '<p class="form-error" id="tf-err" hidden></p></div></div>';
+    } else {
+      body = '<div class="pad"><p>With two-step sign-in, the password alone is not enough to sign in as <b>' + esc(ME.user) + '</b>: ' +
+        'it also takes a code from an app on your phone, which changes every 30 seconds. A stolen or guessed password is then ' +
+        'not enough to change the filter.</p><div class="btn-row"><button type="button" class="btn" id="tf-start">' + icon('lock') +
+        'Set up two-step sign-in</button></div><p class="form-error" id="tf-err" hidden></p></div>';
+    }
+    root.innerHTML = card(t.on ? 'green' : 'purple', 'lock', 'Your two-step sign-in', body,
+      t.on ? '<span class="badge b-ok">On</span>' : '<span class="badge b-plain">Off</span>', 'twostep');
+    wireTwoStep(extra);
+  }
+  function err(m) { const e = document.getElementById('tf-err'); if (e) { e.textContent = m || ''; e.hidden = !m; } }
+  function wireTwoStep(extra) {
+    const on = function (id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+    on('tf-start', 'click', async function () {
+      try { drawTwoStep(await api('/api/auth/totp/start', { method: 'POST' })); } catch (e) { err(e.message); }
+    });
+    on('tf-cancel', 'click', function () { drawTwoStep(); });
+    on('tf-confirm', 'submit', async function (ev) {
+      ev.preventDefault();
+      try {
+        const r = await api('/api/auth/totp/confirm', { method: 'POST', body: { code: ev.target.code.value } });
+        drawTwoStep({ recovery: r.recovery });
+        drawAccounts();
+      } catch (e) { err(e.message); ev.target.code.select(); }
+    });
+    on('tf-save', 'click', function () { saveCodes(extra.recovery); });
+    on('tf-done', 'click', function () { drawTwoStep(); });
+    on('tf-off', 'submit', async function (ev) {
+      ev.preventDefault();
+      try {
+        await api('/api/auth/totp/off', { method: 'POST', body: { code: ev.target.code.value } });
+        drawTwoStep(); drawAccounts();
+      } catch (e) { err(e.message); }
+    });
+  }
+  async function drawAccounts() {
+    const root = document.getElementById('acc-root');
+    if (ME.role !== 'admin' || !root) return;
+    let r;
+    try { r = await api('/api/auth/accounts'); } catch (e) { return; }
+    const ROLE = { admin: ['Administrator', 'b-info'], viewer: ['Help desk (read only)', 'b-plain'] };
+    root.innerHTML = card('blue', 'users', 'Who can sign in', '<div class="table-wrap"><table><thead><tr><th>Account</th><th>Role</th>' +
+      '<th>Two-step sign-in</th><th></th></tr></thead><tbody>' + r.accounts.map(function (a) {
+        const role = ROLE[a.role] || [a.role, 'b-plain'];
+        return '<tr><td><b>' + esc(a.user) + '</b>' + (a.user === ME.user ? ' <span class="muted small">(you)</span>' : '') + '</td>' +
+          '<td><span class="badge ' + role[1] + '">' + esc(role[0]) + '</span></td>' +
+          '<td>' + (a.totp ? '<span class="badge b-ok">On</span>' : '<span class="muted">Off</span>') + '</td><td class="actions">' +
+          (a.totp && a.user !== ME.user ? '<button type="button" class="btn ghost small-btn" data-reset="' + esc(a.user) + '" ' +
+            'title="For a lost phone: they sign in with the password alone, then set it up again">' + icon('undo') + 'Reset</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div><p class="form-error pad" id="acc-err" hidden></p>' +
+      '<p class="hint pad">Accounts are this box\'s own system accounts. Administrators: root and members of the groups ' +
+      '<code>sudo</code> or <code>wsa-admin</code>. Help desk: members of <code>wsa-viewer</code>, who can look at everything ' +
+      'but change nothing. To add one, on the box: <code>adduser NAME</code>, then <code>adduser NAME wsa-viewer</code> ' +
+      '(or <code>wsa-admin</code>).</p>', '', 'accounts');
+    root.querySelectorAll('[data-reset]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('Turn off two-step sign-in for ' + b.dataset.reset + '? They then sign in with the password alone until they set it up again.')) return;
+        try { await api('/api/auth/totp/reset', { method: 'POST', body: { user: b.dataset.reset } }); drawAccounts(); }
+        catch (e) { const el = document.getElementById('acc-err'); el.textContent = e.message; el.hidden = false; }
+      });
+    });
+  }
+  drawTwoStep();
+  drawAccounts();
+}
+
+// ---- admin log: who changed what, and sign-ins ----
+async function adminLogPage(main) {
+  const LABELS = { 'sign-in': 'Sign-in', 'two-step sign-in': 'Two-step sign-in', policy: 'Policy', backup: 'Backup',
+    request: 'Access request', alerts: 'Alerts', mode: 'Policy mode', 'device-name': 'Device name', assistant: 'Assistant',
+    certificate: 'Certificate', ids: 'Intrusion detection' };
+  function change(c) {  // one policy change
+    if (c.change) return 'Group ' + c.group + ' ' + c.change;
+    const a = c.from, b = c.to;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const A = a || [], B = b || [];
+      const plus = B.filter(function (x) { return A.indexOf(x) < 0; }), minus = A.filter(function (x) { return B.indexOf(x) < 0; });
+      return c.group + ', ' + c.setting + ': ' + (plus.length ? '+ ' + plus.join(', ') : '') +
+        (plus.length && minus.length ? '; ' : '') + (minus.length ? '− ' + minus.join(', ') : '');
+    }
+    return c.group + ', ' + c.setting + ': ' + val(a) + ' → ' + val(b);
+  }
+  main.innerHTML = '<div class="page-head"><h1>Admin log' + helpTip('adminlog') + '</h1><span class="muted" id="al-count"></span></div>' +
+    '<section class="card accent-blue"><form class="filters" id="al-filters">' +
+    '<select name="who"><option value="">Any account</option></select>' +
+    '<select name="action"><option value="">Anything</option></select>' +
+    '<input type="search" name="q" placeholder="Contains…"></form>' +
+    '<div class="table-wrap" id="al-table"><p class="empty">Loading…</p></div>' +
+    '<div class="pad" id="al-more" hidden><button type="button" class="btn ghost">Older entries</button></div></section>';
+  const f = document.getElementById('al-filters');
+  let rows = [], filled = false;
+  function val(v) {
+    if (Array.isArray(v)) return v.length + (v.length === 1 ? ' change' : ' changes');
+    if (v && typeof v === 'object') return Object.keys(v).map(function (k) { return k + ' ' + val(v[k]); }).join(', ');
+    if (v === true) return 'yes';
+    if (v === false) return 'no';
+    return String(v);
+  }
+  function details(r) {
+    if (r.action === 'sign-in') {
+      return (r.ok ? '<span class="badge b-ok">OK</span>' : '<span class="badge b-bad">Failed</span>') +
+        (r.why ? ' ' + esc(r.why) : '') + (r.ip ? ' <span class="muted">from ' + esc(r.ip) + '</span>' : '') +
+        (r.role === 'viewer' ? ' <span class="muted">(help desk)</span>' : '');
+    }
+    const skip = { t: 1, user: 1, action: 1, changes: 1 };
+    let out = Object.keys(r).filter(function (k) { return !skip[k]; }).map(function (k) {
+      return '<span class="muted">' + esc(k) + ':</span> ' + esc(val(r[k]));
+    }).join(' · ');
+    if (Array.isArray(r.changes) && r.changes.length) {
+      out += (out ? '' : r.changes.length + (r.changes.length === 1 ? ' change' : ' changes')) + '<ul class="al-changes">' + r.changes.slice(0, 8).map(function (c) {
+        return '<li>' + esc(change(c)) + '</li>';
+      }).join('') + (r.changes.length > 8 ? '<li class="muted">and ' + (r.changes.length - 8) + ' more</li>' : '') + '</ul>';
+    }
+    return out;
+  }
+  function draw(more) {
+    document.getElementById('al-table').innerHTML = rows.length ? '<table><thead><tr><th>When</th><th>Account</th><th>What</th>' +
+      '<th>Details</th></tr></thead><tbody>' + rows.map(function (r) {
+        return '<tr><td class="nowrap">' + esc(when(r.t)) + '</td><td>' + esc(r.user || '') + '</td><td>' +
+          esc(LABELS[r.action] || r.action || '') + '</td><td class="wrap">' + details(r) + '</td></tr>';
+      }).join('') + '</tbody></table>' : '<p class="empty">Nothing found.</p>';
+    document.getElementById('al-more').hidden = !more;
+    document.getElementById('al-count').textContent = rows.length ? rows.length + (more ? '+' : '') + ' entries' : '';
+  }
+  async function load(older) {
+    const q = new URLSearchParams({ limit: '100', who: f.who.value, action: f.action.value, q: f.q.value.trim() });
+    if (older && rows.length) q.set('before', rows[rows.length - 1].t);
+    let r;
+    try { r = await api('/api/adminlog?' + q.toString()); } catch (e) { return; }
+    if (!f.isConnected) return;
+    if (!filled) {
+      filled = true;
+      f.who.innerHTML += r.users.map(function (u) { return '<option>' + esc(u) + '</option>'; }).join('');
+      f.action.innerHTML += r.actions.map(function (a) { return '<option value="' + esc(a) + '">' + esc(LABELS[a] || a) + '</option>'; }).join('');
+    }
+    rows = older ? rows.concat(r.rows) : r.rows;
+    draw(r.more);
+  }
+  let typing = null;
+  f.addEventListener('change', function () { load(); });
+  f.q.addEventListener('input', function () { clearTimeout(typing); typing = setTimeout(load, 300); });
+  f.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
+  document.querySelector('#al-more button').addEventListener('click', function () { load(true); });
+  load();
 }

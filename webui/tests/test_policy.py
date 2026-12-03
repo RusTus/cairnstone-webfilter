@@ -71,7 +71,7 @@ st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [p["group
 check("remove a group", st == 200 and [x["name"] for x in call("GET", "/api/policy")[1]["groups"]] == ["Everyone"], r)
 log = os.path.join(os.environ["WSA_LOG_DIR"], "admin.jsonl")
 with open(log) as f:
-    entries = [json.loads(x) for x in f]
+    entries = [e for e in map(json.loads, f) if e.get("what") == "policy"]
 check("changes in admin log", len(entries) == 2 and entries[0]["user"] == "admin"
       and any(c.get("setting") == "deny" for c in entries[0]["changes"])
       and entries[1]["changes"] == [{"group": "Guests", "change": "removed"}], entries)
