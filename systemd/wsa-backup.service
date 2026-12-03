@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily backup of the box's settings (kept on the box, in /var/lib/wsa/backups)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsa-backup auto

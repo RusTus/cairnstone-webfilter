@@ -137,6 +137,33 @@ const HELP = {
       'It costs per use, billed by the API to the key\'s account; each answer shows the tokens it used. Off by default.',
     ],
   },
+  backup: {
+    title: 'Backup and restore',
+    short: 'The settings in one file, and the daily copies kept on the box',
+    body: [
+      'A backup holds what you set up: policy groups, category lists, device names, users and sign-in reporting, the wall ' +
+      'screen, intrusion detection, identify, the assistant and the web interface\'s certificate (with its Let\'s Encrypt ' +
+      'setup). Activity logs and reports are not in it.',
+      'It holds secrets too (the certificate\'s private key, API keys), so give a passphrase when the file leaves the box: ' +
+      'it is then encrypted (AES-256 with a key made from the passphrase), and the passphrase is needed to restore it.',
+      'Restoring is for this box or a replacement. What belongs to the hardware or its place on the network stays as it ' +
+      'is: the bridge ports, the bypass and watchdog settings, Sites membership and the block page\'s address. The ' +
+      'current settings are saved first, so a restore can be undone from Kept on the box.',
+      'The box also makes a backup every night and keeps the last 14.',
+    ],
+  },
+  updates: {
+    title: 'Updates and going back',
+    short: 'Each update keeps the version it replaces',
+    body: [
+      'Update by running the install command again. Before it changes anything it keeps a copy of the installed version ' +
+      '(programs and settings). If the new version does not start, or the web interface does not answer, it puts that ' +
+      'copy back by itself and says so.',
+      'The last three versions are kept. Going back to one also puts back the settings as they were then, and restarts ' +
+      'the services: filtering pauses for a few seconds (traffic passes unfiltered meanwhile) and the web interface reloads. ' +
+      'On the box: wsa-backup rollback.',
+    ],
+  },
   sites: {
     title: 'Sites: one policy on several boxes',
     short: 'Boxes at different sites share one policy, box to box',

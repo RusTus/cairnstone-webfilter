@@ -1,0 +1,378 @@
+#!/usr/bin/python3 -I
+"""wsa-backup - the box's settings backups, and the copies of the previous version kept for rolling back an update.
+
+  wsa-backup create FILE [--passphrase-env VAR]    the settings, into FILE (encrypted when a passphrase is given)
+  wsa-backup restore FILE [--passphrase-env VAR]   put saved settings back (keeps a backup of the current ones first)
+  wsa-backup auto                                  the daily automatic backup (keeps the last KEEP_AUTO)
+  wsa-backup list                                  automatic backups and previous versions, as JSON
+  wsa-backup snapshot                              before an update: the programs and settings as they are now
+  wsa-backup rollback [ID]                         go back to a previous version (default: the newest)
+
+Settings are the admin's choices: filter policy, lists, intrusion detection, identify, assistant, web certificate
+(and its Let's Encrypt setup), device names, sign-in reporting, the wall. Things that belong to this hardware or
+this box's place on the network are left out: the bridge ports, the bypass/watchdog settings, the block page's own
+certificate, the Sites membership, and the block address in the filter (a restored box keeps its own).
+A backup holds secrets (certificate key, assistant key): give a passphrase when it leaves the box.
+Encryption: openssl enc, AES-256-CBC with PBKDF2 (600 000 rounds).
+WSA_ROOT puts every path under another directory (tests).
+"""
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ROOT = os.environ.get("WSA_ROOT", "")
+FORMAT = 1
+KEEP_AUTO = 14
+KEEP_SNAP = 3
+MAX_SIZE = 50 << 20
+SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
+            "/etc/wsa/assistant.json", "/etc/wsa/web.pem", "/etc/wsa/acme",
+            "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
+            "/var/lib/wsa/web/wall.json"]
+SECRET = {"/etc/wsa/assistant.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
+# a previous version: the programs and their service files, plus the settings as they were then
+PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/sbin/wsa-bridge",
+            "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",
+            "/usr/local/sbin/wsa-backup", "/usr/local/lib/wsa", "/etc/wsa"]
+UNITS = "/etc/systemd/system"  # only the box's own units (wsa-*)
+SKIP_IN_PROGRAMS = ("/usr/local/lib/wsa/venv",)  # big and rebuilt by the installer; keeps working across versions
+SERVICES = ["wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-sense", "wsa-identify", "wsa-web"]
+BACKUPS = "/var/lib/wsa/backups"
+SNAPSHOTS = "/var/lib/wsa/rollback"
+DNS_BIN = "/usr/local/sbin/wsa-dns"
+ID = re.compile(r"^[0-9]{8}-[0-9]{6}$")
+
+
+def p(path: str) -> str:
+    return ROOT + path
+
+
+def die(msg: str, code: int = 1):
+    print(f"Error: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def build_info() -> dict:
+    try:
+        with open(p("/etc/wsa/build")) as f:
+            return dict(line.strip().split("=", 1) for line in f if "=" in line)
+    except OSError:
+        return {}
+
+
+def _add(tar: tarfile.TarFile, path: str, skip=()) -> list[str]:
+    """Add a file, or a directory's files, under its absolute path (without the leading /)."""
+    out = []
+    full = p(path)
+    if any(path == s or path.startswith(s + "/") for s in skip) or os.path.islink(full):
+        return out
+    if os.path.isdir(full):
+        for name in sorted(os.listdir(full)):
+            out += _add(tar, path.rstrip("/") + "/" + name, skip)
+    elif os.path.isfile(full):
+        tar.add(full, arcname="files" + path, recursive=False)
+        out.append(path)
+    return out
+
+
+def _manifest(tar: tarfile.TarFile, kind: str, files: list[str]) -> None:
+    m = json.dumps({"format": FORMAT, "kind": kind, "created": int(time.time()), "box": socket.gethostname(),
+                    "build": build_info(), "files": files}, indent=1).encode()
+    ti = tarfile.TarInfo("manifest.json")
+    ti.size, ti.mtime, ti.mode = len(m), int(time.time()), 0o600
+    tar.addfile(ti, io.BytesIO(m))
+
+
+def _write_tar(out: str, kind: str, paths: list[str], skip=()) -> list[str]:
+    tmp = out + ".part"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
+        files = []
+        for path in paths:
+            files += _add(tar, path, skip)
+        _manifest(tar, kind, files)
+    os.replace(tmp, out)
+    return files
+
+
+def _openssl(args: list[str], data: bytes, passphrase: str) -> bytes:
+    env = {"PATH": "/usr/bin:/bin", "WSA_PASS": passphrase}
+    r = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-md", "sha256",
+                        *args, "-pass", "env:WSA_PASS"], input=data, capture_output=True, env=env)
+    if r.returncode != 0:
+        raise ValueError("wrong passphrase, or not a backup made by this box")
+    return r.stdout
+
+
+def _passphrase(args: list[str]) -> str:
+    if "--passphrase-env" in args:
+        var = args[args.index("--passphrase-env") + 1]
+        return os.environ.get(var, "")
+    return ""
+
+
+def create(out: str, passphrase: str = "", kind: str = "settings") -> dict:
+    files = _write_tar(out, kind, SETTINGS)
+    if passphrase:
+        with open(out, "rb") as f:
+            enc = _openssl(["-salt"], f.read(), passphrase)
+        fd = os.open(out + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(enc)
+        os.replace(out + ".part", out)
+    return {"file": out, "files": files, "encrypted": bool(passphrase)}
+
+
+def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
+    """Checks and reads a backup: (manifest, {absolute path: content}). Nothing is written."""
+    if os.path.getsize(path) > MAX_SIZE:
+        raise ValueError("too big for a settings backup")
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:8] == b"Salted__":
+        if not passphrase:
+            raise ValueError("this backup is encrypted: give its passphrase")
+        data = _openssl(["-d"], data, passphrase)
+    try:
+        tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+        members = tar.getmembers()
+    except (tarfile.TarError, OSError, EOFError):
+        raise ValueError("not a backup made by this box")
+    names = {m.name: m for m in members}
+    if "manifest.json" not in names:
+        raise ValueError("not a backup made by this box (no manifest)")
+    manifest = json.load(tar.extractfile(names["manifest.json"]))
+    if manifest.get("format") != FORMAT:
+        raise ValueError("made by a different version of the backup format")
+    files, total = {}, 0
+    for m in members:
+        if m.name == "manifest.json":
+            continue
+        path = "/" + m.name[len("files/"):] if m.name.startswith("files/") else None
+        allowed = path and ".." not in path.split("/") and m.isfile() and any(
+            path == s or path.startswith(s.rstrip("/") + "/") for s in SETTINGS)
+        if not allowed:
+            raise ValueError(f"unexpected item in the backup: {m.name}")
+        total += m.size
+        if total > MAX_SIZE:
+            raise ValueError("too big for a settings backup")
+        files[path] = tar.extractfile(m).read()
+    return manifest, files
+
+
+def _keep_block_address(new: bytes) -> bytes:
+    """The filter's block address belongs to this box (its management address): keep the current one."""
+    try:
+        with open(p("/etc/wsa/filter.toml"), "rb") as f:
+            cur = f.read()
+    except OSError:
+        return new
+    for key in (b"block_ipv4", b"block_ipv6"):
+        rx = re.compile(rb"(?m)^[ \t]*" + key + rb"[ \t]*=.*$")
+        mine = rx.search(cur)
+        if mine and rx.search(new):
+            new = rx.sub(lambda _: mine.group(0), new, count=1)
+    return new
+
+
+def _check_filter(content: bytes) -> None:
+    dns = p(DNS_BIN) if ROOT and os.path.exists(p(DNS_BIN)) else DNS_BIN
+    if not os.path.exists(dns):
+        return
+    with tempfile.NamedTemporaryFile(suffix=".toml") as t:
+        t.write(content)
+        t.flush()
+        try:
+            r = subprocess.run([dns, "--config", t.name, "check"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ValueError(f"could not check the filter settings ({e})")
+        if r.returncode != 0:
+            raise ValueError("the filter settings in the backup are not valid here: "
+                             + (r.stderr or r.stdout).strip()[-300:])
+
+
+def _put(path: str, content: bytes) -> None:
+    full = p(path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    mode = 0o600 if path in SECRET or path.startswith("/etc/wsa/acme/") else 0o644
+    tmp = full + ".restore"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(content)
+    os.chmod(tmp, mode)
+    os.replace(tmp, full)
+
+
+def _systemctl(*args: str) -> None:
+    if ROOT:  # tests
+        with open(p("/systemctl.log"), "a") as f:
+            f.write(" ".join(args) + "\n")
+        return
+    subprocess.run(["systemctl", *args], capture_output=True)
+
+
+def restore(path: str, passphrase: str = "") -> dict:
+    manifest, files = _read_archive(path, passphrase)
+    if "/etc/wsa/filter.toml" in files:
+        files["/etc/wsa/filter.toml"] = _keep_block_address(files["/etc/wsa/filter.toml"])
+        _check_filter(files["/etc/wsa/filter.toml"])
+    before = auto(kind="before-restore")
+    for f, content in sorted(files.items()):
+        _put(f, content)
+    # settings restored: let the services read them (the web interface last, a moment later, so this answer
+    # still reaches the browser)
+    _systemctl("reload-or-restart", "wsa-dns.service")
+    _systemctl("restart", "wsa-identify.service")
+    _systemctl("start", "--no-block", "wsa-lists.service")
+    _systemctl("try-restart", "wsa-ids.service")
+    if not ROOT:
+        subprocess.run(["systemd-run", "--on-active=3", "--collect", "systemctl", "restart", "wsa-web.service"],
+                       capture_output=True)
+    return {"restored": sorted(files), "from_box": manifest.get("box"), "created": manifest.get("created"),
+            "saved_before": before["id"]}
+
+
+def _list_dir(d: str) -> list[dict]:
+    out = []
+    try:
+        names = sorted(os.listdir(p(d)), reverse=True)
+    except OSError:
+        return out
+    for n in names:
+        m = re.match(r"^(?:([a-z-]+)-)?([0-9]{8}-[0-9]{6})\.tar\.gz$", n)
+        if not m:
+            continue
+        full = os.path.join(p(d), n)
+        info = {"id": m.group(2), "kind": m.group(1) or "snapshot", "file": n, "size": os.path.getsize(full),
+                "created": int(os.path.getmtime(full))}
+        if d == SNAPSHOTS:
+            try:
+                with tarfile.open(full) as t:
+                    info["build"] = json.load(t.extractfile("manifest.json")).get("build", {})
+            except (tarfile.TarError, KeyError, OSError, ValueError):
+                info["build"] = {}
+        out.append(info)
+    return out
+
+
+def _stamp() -> str:
+    return time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+
+
+def _prune(d: str, keep: int, kind: str | None = None) -> None:
+    items = [i for i in _list_dir(d) if kind is None or i["kind"] == kind]
+    for i in items[keep:]:
+        try:
+            os.unlink(os.path.join(p(d), i["file"]))
+        except OSError:
+            pass
+
+
+def auto(kind: str = "auto") -> dict:
+    os.makedirs(p(BACKUPS), mode=0o700, exist_ok=True)
+    stamp = _stamp()
+    out = os.path.join(p(BACKUPS), f"{kind}-{stamp}.tar.gz")
+    create(out, kind=kind)
+    _prune(BACKUPS, KEEP_AUTO, kind)
+    return {"id": stamp, "file": out}
+
+
+def snapshot() -> dict:
+    os.makedirs(p(SNAPSHOTS), mode=0o700, exist_ok=True)
+    stamp = _stamp()
+    out = os.path.join(p(SNAPSHOTS), f"{stamp}.tar.gz")
+    try:
+        units = [f"{UNITS}/{n}" for n in sorted(os.listdir(p(UNITS))) if n.startswith("wsa-")]
+    except OSError:
+        units = []
+    files = _write_tar(out, "snapshot", PROGRAMS + units + SETTINGS, SKIP_IN_PROGRAMS)
+    _prune(SNAPSHOTS, KEEP_SNAP)
+    return {"id": stamp, "file": out, "files": len(files)}
+
+
+def rollback(sid: str = "") -> dict:
+    snaps = _list_dir(SNAPSHOTS)
+    if not snaps:
+        die("no previous version is kept on this box")
+    snap = snaps[0] if not sid else next((s for s in snaps if s["id"] == sid), None)
+    if not snap:
+        die(f"no previous version {sid}")
+    full = os.path.join(p(SNAPSHOTS), snap["file"])
+    with tarfile.open(full) as tar:
+        members = [m for m in tar.getmembers() if m.name.startswith("files/")]
+        for m in members:
+            path = "/" + m.name[len("files/"):]
+            ok = m.isfile() and ".." not in path.split("/") and (any(
+                path == s or path.startswith(s.rstrip("/") + "/") for s in PROGRAMS + SETTINGS)
+                or re.match(r"^/etc/systemd/system/wsa-[A-Za-z0-9.@_-]+$", path))
+            if not ok:
+                die(f"unexpected item in {snap['file']}: {m.name}")
+        # programs: remove what this version added under the program directories, then put the old files back
+        for d in ("/usr/local/lib/wsa",):
+            keep = {"/" + m.name[len("files/"):] for m in members}
+            for base, _dirs, names in os.walk(p(d)):
+                rel = base[len(ROOT):]
+                if any(rel == s or rel.startswith(s + "/") for s in SKIP_IN_PROGRAMS):
+                    continue
+                for n in names:
+                    if f"{rel}/{n}" not in keep:
+                        os.unlink(os.path.join(base, n))
+        for m in members:
+            path = "/" + m.name[len("files/"):]
+            full_dst = p(path)
+            os.makedirs(os.path.dirname(full_dst), exist_ok=True)
+            tmp = full_dst + ".rollback"
+            with tar.extractfile(m) as src, open(tmp, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.chmod(tmp, m.mode & 0o7777)
+            os.replace(tmp, full_dst)
+    _systemctl("daemon-reload")
+    for s in SERVICES:
+        if s == "wsa-web":
+            continue
+        _systemctl("restart", f"{s}.service")
+    if ROOT:
+        _systemctl("restart", "wsa-web.service")
+    else:
+        subprocess.run(["systemd-run", "--on-active=3", "--collect", "systemctl", "restart", "wsa-web.service"],
+                       capture_output=True)
+    return {"rolled_back_to": snap["id"], "build": snap.get("build", {})}
+
+
+def main(argv: list[str]) -> None:
+    if os.geteuid() != 0 and not ROOT:
+        die("run as root")
+    cmd = argv[0] if argv else ""
+    try:
+        if cmd == "create" and len(argv) >= 2:
+            r = create(argv[1], _passphrase(argv))
+        elif cmd == "restore" and len(argv) >= 2:
+            r = restore(argv[1], _passphrase(argv))
+        elif cmd == "auto":
+            r = auto()
+        elif cmd == "list":
+            r = {"backups": _list_dir(BACKUPS), "versions": _list_dir(SNAPSHOTS), "build": build_info()}
+        elif cmd == "snapshot":
+            r = snapshot()
+        elif cmd == "rollback":
+            if len(argv) > 1 and not ID.match(argv[1]):
+                die("not a version id")
+            r = rollback(argv[1] if len(argv) > 1 else "")
+        else:
+            print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
+            sys.exit(2)
+    except ValueError as e:
+        die(str(e), 3)
+    print(json.dumps(r))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

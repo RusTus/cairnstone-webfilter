@@ -109,7 +109,8 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
+    backup: backupPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -1554,4 +1555,123 @@ async function reportsPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Reports</h1></div><p class="muted">Loading…</p>';
   await draw();
+}
+
+// ---- backup: settings to a file and back, the daily backups kept on the box, the previous version ----
+async function backupPage(main) {
+  let s;
+  const KIND = { auto: 'Daily', 'before-restore': 'Before a restore' };
+  function build(b) {
+    if (!b || !b.installed) return '<span class="muted">Unknown</span>';
+    return esc(when(Date.parse(b.installed) / 1000)) + (b.branch ? ' <span class="muted small">(' + esc(b.branch) + ')</span>' : '');
+  }
+  function draw() {
+    const root = document.getElementById('bk-root');
+    if (!root) return;
+    const kept = s.backups.length ? '<div class="table-wrap"><table><thead><tr><th>Made</th><th>What</th><th class="num">Size</th><th></th></tr></thead><tbody>' +
+      s.backups.map(function (b) {
+        const id = b.kind + '-' + b.id;
+        return '<tr><td>' + esc(when(b.created)) + '</td><td>' + esc(KIND[b.kind] || b.kind) + '</td><td class="num">' + esc(bytes(b.size)) +
+          '</td><td class="actions"><a class="btn ghost small-btn" href="/api/backup/file/' + encodeURIComponent(b.file) + '" download>' +
+          icon('download') + 'Download</a><button type="button" class="btn ghost small-btn" data-restore="' + esc(id) + '" data-when="' +
+          esc(when(b.created)) + '">' + icon('undo') + 'Restore</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="muted pad">None yet. The first one is made tonight.</p>';
+    const versions = s.versions.length ? '<div class="table-wrap"><table><thead><tr><th>Version installed</th><th>Replaced</th><th></th></tr></thead><tbody>' +
+      s.versions.map(function (v) {
+        return '<tr><td>' + build(v.build) + '</td><td>' + esc(when(v.created)) + '</td><td class="actions"><button type="button" ' +
+          'class="btn ghost small-btn" data-rollback="' + esc(v.id) + '">' + icon('undo') + 'Go back to this</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="muted pad">None yet. Each update keeps the version it replaces (the last three).</p>';
+    root.innerHTML = '<div class="stack"><div class="grid two">' +
+      card('blue', 'download', 'Download a backup', '<div class="card-body form-grid">' +
+        '<p>Everything you set up here, in one file: policy, category lists, devices\' names, users, wall screen, intrusion ' +
+        'detection, the assistant and the web certificate.</p>' +
+        '<label>Passphrase<input type="password" id="bk-pw" autocomplete="new-password" placeholder="Recommended (at least 8 characters)"></label>' +
+        '<p class="hint">The file holds secrets (the certificate\'s key, API keys). With a passphrase it is encrypted, and the ' +
+        'passphrase is needed to restore it. It is not stored anywhere.</p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="bk-dl">' + icon('download') + 'Download</button></div>' +
+        '<p class="form-error" id="bk-dl-err" hidden></p></div>', null, 'backup') +
+      card('purple', 'upload', 'Restore', '<div class="card-body form-grid">' +
+        '<p>Put saved settings back, on this box or on a replacement. The current settings are saved first (under Kept on the box).</p>' +
+        '<label>Backup file<input type="file" id="bk-file"></label>' +
+        '<label>Passphrase<input type="password" id="bk-rpw" autocomplete="off" placeholder="If it was encrypted"></label>' +
+        '<p class="hint">Not restored, because they belong to this box: the bridge ports, the bypass hardware, Sites membership ' +
+        'and the block page\'s address.</p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="bk-restore">' + icon('upload') + 'Restore</button></div>' +
+        '<p class="form-error" id="bk-r-err" hidden></p><p class="form-ok" id="bk-r-ok" hidden></p></div>') +
+      '</div>' +
+      card('green', 'archive', 'Kept on the box', kept + '<p class="hint pad">A backup of the settings is made every night and the last ' +
+        '14 are kept. <button type="button" class="link-btn" id="bk-now">Make one now</button></p>') +
+      card('amber', 'server', 'Updates', '<div class="card-body"><dl class="kv"><dt>Installed</dt><dd>' + build(s.build) + '</dd></dl>' +
+        '<p class="muted">To update, run the install command again on the box. If the new version does not start, the box goes ' +
+        'back to the previous one by itself.</p><pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash</pre></div>' +
+        versions + '<p class="form-error pad" id="bk-v-err" hidden></p>', null, 'updates') + '</div>';
+    wire();
+  }
+  function msg(id, m) { const e = document.getElementById(id); if (e) { e.textContent = m || ''; e.hidden = !m; } }
+  async function load() {
+    try { s = await api('/api/backup'); } catch (e) {
+      document.getElementById('bk-root').innerHTML = '<p class="form-error">' + esc(e.message) + '</p>';
+      return;
+    }
+    draw();
+  }
+  async function restore(body, errId) {
+    msg('bk-r-err', ''); msg('bk-r-ok', ''); msg(errId, '');
+    try {
+      const r = await api('/api/backup/restore', { method: 'POST', body: body });
+      await load();
+      msg('bk-r-ok', 'Restored ' + r.restored.length + ' settings files' + (r.from_box ? ' (from ' + r.from_box + ')' : '') +
+        '. The web interface restarts in a moment.');
+    } catch (e) { msg(errId, e.message); }
+  }
+  function wire() {
+    const on = function (id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+    on('bk-dl', 'click', async function () {
+      msg('bk-dl-err', '');
+      const pw = document.getElementById('bk-pw').value;
+      const r = await fetch('/api/backup/download', { method: 'POST', credentials: 'same-origin',
+        headers: { 'X-WSA': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: pw }) });
+      if (!r.ok) { const d = await r.json().catch(function () { return {}; }); msg('bk-dl-err', d.detail || ('Error ' + r.status)); return; }
+      const name = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'filter-settings.tar.gz';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+      document.getElementById('bk-pw').value = '';
+    });
+    on('bk-restore', 'click', function () {
+      const f = document.getElementById('bk-file').files[0];
+      if (!f) { msg('bk-r-err', 'Choose a backup file first.'); return; }
+      if (f.size > 10 * 1024 * 1024) { msg('bk-r-err', 'That file is too big for a settings backup.'); return; }
+      if (!confirm('Replace the settings on this box with the ones in ' + f.name + '?')) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        restore({ data: String(rd.result).split(',')[1] || '', passphrase: document.getElementById('bk-rpw').value }, 'bk-r-err');
+      };
+      rd.readAsDataURL(f);
+    });
+    on('bk-now', 'click', async function () {
+      try { await api('/api/backup/now', { method: 'POST' }); await load(); } catch (e) { alert(e.message); }
+    });
+    document.querySelectorAll('[data-restore]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (confirm('Put back the settings from ' + b.dataset.when + '?')) restore({ id: b.dataset.restore }, 'bk-r-err');
+      });
+    });
+    document.querySelectorAll('[data-rollback]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('Go back to this version? Its settings come back too, and the services restart (filtering pauses for a few ' +
+          'seconds and the web interface reloads).')) return;
+        msg('bk-v-err', '');
+        try {
+          await api('/api/backup/rollback', { method: 'POST', body: { id: b.dataset.rollback } });
+          b.closest('td').innerHTML = '<span class="badge b-info">Going back…</span>';
+          setTimeout(function () { location.reload(); }, 12000);
+        } catch (e) { msg('bk-v-err', e.message); }
+      });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Backup' + helpTip('backup') + '</h1></div><div id="bk-root"><p class="muted">Loading…</p></div>';
+  await load();
 }

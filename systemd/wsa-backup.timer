@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily backup of the box's settings
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
