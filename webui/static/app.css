@@ -436,3 +436,12 @@ tr.dim td { color: var(--muted); }
 .check-row input { width: auto; }
 @media (max-width: 900px) { .cert-body { grid-template-columns: 1fr; } }
 .cert-body .seg { display: inline-flex; width: auto; max-width: 100%; }
+
+/* sites */
+.sites-note { display: flex; gap: 8px; align-items: flex-start; margin: -4px 0 14px; color: var(--muted); }
+.sites-note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--teal, var(--blue)); }
+.sites-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.join-code { margin-top: 12px; }
+.join-code textarea { width: 100%; box-sizing: border-box; word-break: break-all; }
+.err-text { color: var(--bad-ink); word-break: break-word; max-width: 320px; }
+@media (max-width: 1000px) { .sites-grid { grid-template-columns: 1fr; } }

@@ -304,10 +304,13 @@ impl Config {
         if c.groups.is_empty() {
             return Err("at least one [[group]] is needed".into());
         }
-        for g in &c.groups {
-            if g.subnets.is_empty() && g.ad_groups.is_empty() {
-                return Err(format!("group {}: no subnets and no AD groups", g.name));
-            }
+        // A group with no subnets and no AD groups applies to nobody (a group shared from another site that
+        // has no subnets here yet), but at least one group must apply to someone.
+        if c.groups
+            .iter()
+            .all(|g| g.subnets.is_empty() && g.ad_groups.is_empty())
+        {
+            return Err("no group has subnets or AD groups".into());
         }
         Ok(c)
     }
@@ -523,6 +526,11 @@ mod tests {
             Config::parse("[[group]]\nname = \"A\"\nsubnets = []\nad_groups = [\"Staff\"]").is_ok()
         );
         assert!(Config::parse("[[group]]\nname = \"A\"\nsubnets = []").is_err());
+        // a group for nobody (shared from another site) is fine next to one that applies to someone
+        assert!(
+            Config::parse("[[group]]\nname = \"A\"\nsubnets = [\"0.0.0.0/0\"]\n[[group]]\nname = \"B\"\nsubnets = []")
+                .is_ok()
+        );
     }
 
     #[test]

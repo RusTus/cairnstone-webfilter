@@ -30,6 +30,8 @@ jobs:
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
       - name: API smoke test
         run: bash tests/test_webui.sh
+      - name: Sites sync (three boxes)
+        run: bash tests/test_sync.sh
   guard:
     runs-on: ubuntu-24.04
     defaults:

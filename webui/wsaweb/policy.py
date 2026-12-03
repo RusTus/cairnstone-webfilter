@@ -124,7 +124,8 @@ def _clean(g: Group, categories: set[str]) -> dict:
     ad = [" ".join(x.split()) for x in g.ad_groups if x.strip()]
     if any(len(x) > 256 or any(c in x for c in '"\\') for x in ad):
         raise HTTPException(422, f'Group "{name}": an Active Directory group name is too long or has " or \\ in it.')
-    if not subnets and not ad:
+    from . import sync
+    if not subnets and not ad and not sync.joined():   # with sites: a shared group may apply to nobody here
         raise HTTPException(422, f'Group "{name}": give it addresses or subnets, Active Directory groups, or both.')
     if g.quic not in ("block", "allow"):
         raise HTTPException(422, "QUIC must be block or allow.")
@@ -287,8 +288,9 @@ def save_policy(body: Save, user: str = Depends(current_user)):
         reload = _write(cfg)
         _audit(user, before, [_group_out(g) for g in cfg["group"]])
         _, new_version = _read()
-    from . import users
+    from . import sync, users
     users.write_assign()
+    sync.on_local_change(user)
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
     return {"ok": True, "version": new_version}

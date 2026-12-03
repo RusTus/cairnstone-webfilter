@@ -107,6 +107,20 @@ const HELP = {
       'without regard to case. The script looks up each user\'s groups at most once an hour.',
     ],
   },
+  sites: {
+    title: 'Sites: one policy on several boxes',
+    short: 'Boxes at different sites share one policy, box to box',
+    body: [
+      'Make a join code on one box and paste it on another. They then trust each other by their certificates\' keys and ' +
+      'share the policy groups: categories, protection switches, Always allow, Always block and Active Directory groups. ' +
+      'A change on any box is sent to the others at once; a box that was offline catches up within a minute. If two ' +
+      'boxes change the policy at the same moment, the newest change wins.',
+      'Each site keeps its own addresses (subnets) for each group, so a group added at another site applies to nobody ' +
+      'here until you give it addresses (or it uses AD groups). The mode, the certificate, devices and logs stay local, ' +
+      'and every box keeps filtering on its own if the others cannot be reached. A group renamed at one site is a new ' +
+      'group for the others.',
+    ],
+  },
   cert: {
     title: 'Box certificate',
     short: 'The certificate this web interface uses for HTTPS',

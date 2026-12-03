@@ -115,3 +115,17 @@ or RFC 2136 (TSIG key), `--cert-name wsa-web --reuse-key --key-type ecdsa`, cred
 wsa-web. Or upload your own certificate and key, or go back to the built-in one (both stop LE renewals).
 The domain controller script now pins the SHA-256 of the public key (not the whole certificate), so renewals with
 the same key keep it working; a new key means downloading the script again. Tests use webui/tests/fake_certbot.py.
+
+## Sites (multi-site sync)
+
+webui/wsaweb/sync.py, Sites page. Box-to-box, no cloud. A join code (`join1.` + base64 JSON: address, SHA-256 of
+the box's public key, one-time secret valid 1 h) is pasted on another box, which calls POST /api/sync/accept pinned
+to that key. Members then share one document in STATE_DIR/sync.json: counter, time, who, members (id, name, url,
+key pin), a shared token, and the policy groups without `subnets`. Newest document wins (counter, time, box id).
+A Policy save pushes it to the others at once; each box also pulls from the others every 60 s (WSA_SYNC_EVERY) and
+pushes back when it is ahead. Box-to-box calls: Bearer token + X-Box-Id over HTTPS pinned to the member's key.
+Removing a box changes the token (the old one works 7 more days for members that were offline; the removed box gets
+403 "not a member" and drops out). Local per site: subnets, mode, certificate, devices, logs. A group with no
+subnets and no AD groups is now allowed (applies to nobody here) as long as another group applies to someone.
+A box's new key or address is published by the box itself. Test: tests/test_sync.sh (three boxes over HTTPS).
+Not yet: device names across sites, a combined Activity view, renames (a rename is a new group elsewhere).

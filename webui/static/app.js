@@ -109,7 +109,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -489,6 +489,8 @@ async function policyPage(main) {
     main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="form-error">' + esc(e.message) + '</p>';
     return;
   }
+  let sy = null;
+  try { sy = await api('/api/sync'); } catch (e) { /* the policy page works without it */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
   const cats = p.categories.filter(function (c) { return c.category !== 'doh'; });
@@ -511,7 +513,10 @@ async function policyPage(main) {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
       return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + esc(x.name) + '</button>';
-    }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>';
+    }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>' +
+      (sy && sy.joined ? '<p class="sites-note">' + icon('globe') + '<span>Shared with ' + esc(sy.members.length - 1) +
+        (sy.members.length === 2 ? ' other site' : ' other sites') + ': changes here go to all of them. Which devices a group ' +
+        'covers (addresses) stays at each site. <a href="#/sites">Sites</a></span></p>' : '');
     const sec = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) >= 0; });
     const con = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) < 0; });
     const catsBody = '<div class="card-body"><h3 class="sub-head">Security</h3><div class="tiles">' +
@@ -529,7 +534,8 @@ async function policyPage(main) {
     const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
       '" maxlength="64"></label><label>Devices (addresses or subnets)<textarea data-f="subnets" rows="3" spellcheck="false">' +
       esc(lines(g.subnets)) + '</textarea></label><p class="hint">A device gets the group with the most specific match. ' +
-      '0.0.0.0/0 and ::/0 match every device.</p><label><span>Active Directory groups' + helpTip('ad_groups') + '</span>' +
+      '0.0.0.0/0 and ::/0 match every device.' + (!g.subnets.length && !(g.ad_groups || []).length ?
+      ' <b>Applies to nobody at this site yet.</b>' : '') + '</p><label><span>Active Directory groups' + helpTip('ad_groups') + '</span>' +
       '<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Staff">' + esc(lines(g.ad_groups || [])) +
       '</textarea></label><p class="hint">Signed-in members of these groups get this policy wherever they sit; ' +
       'it wins over addresses. Needs the domain controller script (Users page).</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
@@ -730,6 +736,98 @@ async function statusPage(main) {
     '<div class="grid one" id="cert-wrap"></div>';
   await draw();
   certCard(document.getElementById('cert-wrap'));
+  timer = setInterval(draw, 15000);
+}
+
+// ---- sites: one policy on several boxes ----
+async function sitesPage(main) {
+  let code = null;
+  async function draw() {
+    let s;
+    try { s = await api('/api/sync'); } catch (e) { return; }
+    if (!document.getElementById('sites-root')) return;
+    const box = s.box;
+    const fp = (box.pin || '').match(/.{1,4}/g) || [];
+    const me = card('blue', 'server', 'This box', '<div class="card-body form-grid"><dl class="kv"><dt>Name</dt><dd>' +
+      esc(box.name) + '</dd><dt>Key</dt><dd class="mono small">' + esc(fp.slice(0, 8).join(' ')) + '<br>' +
+      esc(fp.slice(8).join(' ')) + '</dd></dl><label>Address the other boxes use to reach this one<div class="link-row">' +
+      '<input id="s-url" class="mono" spellcheck="false" placeholder="https://10.1.0.5:8443" value="' +
+      esc(box.url || location.origin) + '"><button type="button" class="btn ghost" id="s-url-save">' + icon('check') +
+      'Save</button></div></label><p class="hint">' + (box.url ? '' : '<b>Not saved yet.</b> ') + 'Use the management ' +
+      'address or name the other sites can reach (over your VPN or WAN). Port 8443 must be open between the boxes.</p></div>',
+      null, 'sites');
+    const codeBox = code ? '<div class="join-code"><div class="field-label">Join code (works once, for one hour)</div>' +
+      '<textarea readonly rows="4" class="mono" id="s-code">' + esc(code) + '</textarea><div class="btn-row">' +
+      '<button type="button" class="btn ghost" id="s-copy">' + icon('copy') + 'Copy</button></div><p class="hint">Paste it on ' +
+      'the other box, under Sites, Join another box. It contains this box\'s address and key, and a one-time secret.</p></div>' : '';
+    const add = '<button type="button" class="btn" id="s-code-go"' + (box.url ? '' : ' disabled') + '>' + icon('plus') +
+      'Make a join code</button>' + codeBox;
+    let body;
+    if (!s.joined) {
+      body = '<div class="grid two">' + me + card('green', 'globe', 'Join sites', '<div class="card-body">' +
+        '<p class="muted">Boxes in a sites group share one policy: groups, categories, protection switches, Always allow and ' +
+        'Always block. A change on any box reaches the others within seconds. Each site keeps its own addresses for each ' +
+        'group, its mode (audit, warn, block) and its certificate, and keeps filtering on its own if the others are down.</p>' +
+        '<div class="field-label">Start a group, or let another box join this one</div>' + add +
+        '<div class="field-label">Join another box</div><textarea id="s-join" rows="3" class="mono" spellcheck="false" ' +
+        'placeholder="join1.…"></textarea><div class="btn-row"><button type="button" class="btn" id="s-join-go"' +
+        (box.url ? '' : ' disabled') + '>' + icon('plug') + 'Join</button></div><p class="hint">This box then uses the shared ' +
+        'policy instead of its own. Its addresses for groups with the same name are kept.</p></div>') + '</div>';
+    } else {
+      const v = s.version;
+      const rows = s.members.map(function (m) {
+        const st = m.me ? '<span class="badge b-info">This box</span>' : m.error && (!m.last_ok || m.last_try > m.last_ok)
+          ? '<span class="badge b-bad" title="' + esc(m.error) + '">Not reachable</span>' + (m.last_ok ? '<div class="sub">Last connected ' +
+            esc(ago(m.last_ok).toLowerCase()) + '</div>' : '') + '<div class="sub err-text">' + esc(m.error) + '</div>'
+          : m.last_ok ? '<span class="badge b-ok">Connected</span><div class="sub">' + esc(ago(m.last_ok)) + '</div>'
+            : '<span class="badge b-plain">Waiting</span>';
+        return '<tr><td><b>' + esc(m.name) + '</b></td><td class="mono small">' + esc(m.url) + '</td><td>' + st + '</td><td>' +
+          (m.me ? '' : '<button type="button" class="icon-btn small" data-rm="' + esc(m.id) + '" data-name="' + esc(m.name) +
+            '" title="Remove this box from the group">' + icon('x') + '</button>') + '</td></tr>';
+      }).join('');
+      body = (s.error ? '<p class="form-error">' + esc(s.error) + '</p>' : '') + '<div class="grid sites-grid">' +
+        card('green', 'globe', 'Sites in this group', '<div class="card-body flush"><div class="table-wrap"><table><thead><tr>' +
+          '<th>Box</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+          '<div class="card-body"><dl class="kv"><dt>Shared policy</dt><dd>Version ' + esc(v.counter) + ', changed ' +
+          esc(ago(v.t).toLowerCase()) + (v.by === 'join' ? ' when a box joined, on ' : v.by === 'sync' ? ' (a box\'s address or key), on ' :
+            ' by ' + esc(v.by) + ' on ') + esc(v.box) + '</dd><dt>Groups</dt><dd>' +
+          esc(s.groups.join(', ')) + '</dd></dl><div class="btn-row"><button type="button" class="btn ghost" id="s-now">' +
+          icon('refresh') + 'Check now</button><button type="button" class="btn btn-danger" id="s-leave">Leave the group</button>' +
+          '</div></div>', '<span class="muted small">' + esc(s.members.length) + ' boxes</span>', 'sites') +
+        '<div class="stack">' + me + card('teal', 'plus', 'Add a site', '<div class="card-body">' + add + '</div>') + '</div></div>';
+    }
+    document.getElementById('sites-root').innerHTML = body;
+    wire(s);
+  }
+  function wire(s) {
+    const on = function (id, fn) { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
+    async function act(fn) { try { await fn(); } catch (e) { alert(e.message); } draw(); }
+    on('s-url-save', function () { act(function () { return api('/api/sync/url', { method: 'PUT', body: { url: document.getElementById('s-url').value } }); }); });
+    on('s-code-go', function () { act(async function () { code = (await api('/api/sync/code', { method: 'POST' })).code; }); });
+    on('s-copy', function () {
+      const t = document.getElementById('s-code'); t.select();
+      (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).catch(function () { document.execCommand('copy'); });
+      document.getElementById('s-copy').innerHTML = icon('check') + 'Copied';
+    });
+    on('s-join-go', function () {
+      if (!confirm('Join? This box will use the shared policy instead of its own (its addresses for each group are kept).')) return;
+      act(function () { return api('/api/sync/join', { method: 'POST', body: { code: document.getElementById('s-join').value } }); });
+    });
+    on('s-now', function () { act(function () { return api('/api/sync/now', { method: 'POST' }); }); });
+    on('s-leave', function () {
+      if (!confirm('Leave the sites group? This box keeps the policy it has now, but changes no longer come and go.')) return;
+      act(function () { return api('/api/sync/leave', { method: 'POST' }); });
+    });
+    document.querySelectorAll('[data-rm]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!confirm('Remove ' + b.dataset.name + ' from the group? The shared key changes, so it stops getting changes. ' +
+          'It keeps filtering with the policy it has.')) return;
+        act(function () { return api('/api/sync/members/' + encodeURIComponent(b.dataset.rm), { method: 'DELETE' }); });
+      });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Sites' + helpTip('sites') + '</h1></div><div id="sites-root"><p class="muted">Loading…</p></div>';
+  await draw();
   timer = setInterval(draw, 15000);
 }
 
