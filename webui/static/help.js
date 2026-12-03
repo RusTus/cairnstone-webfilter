@@ -190,9 +190,11 @@ const HELP = {
     title: 'Block QUIC (HTTP/3)',
     short: 'Makes browsers use the connection type the filter can check',
     body: [
-      'QUIC is a newer, faster way to connect to websites. It hides more of the connection, which makes checking ' +
-      'harder. With this on, browsers quietly fall back to normal HTTPS, which works everywhere and which the filter ' +
-      'can check. Most people never notice a difference.',
+      'QUIC is a newer, faster way to connect to websites (HTTP/3). With this on, browsers quietly fall back to ' +
+      'normal HTTPS, which works everywhere. Most people never notice a difference.',
+      'With it off, QUIC is allowed but still checked: the filter reads the site name from the first QUIC packets ' +
+      '(their keys are public by design), blocks or warns as for HTTPS, and logs the visit. Data use of QUIC ' +
+      'connections is counted too. Blocking stays the safer choice for apps that use other QUIC versions.',
     ],
   },
   safe_search: {

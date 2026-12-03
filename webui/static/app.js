@@ -468,7 +468,7 @@ const CAT_HELP = {
 };
 const SWITCHES = [
   ['block_doh', 'Block encrypted DNS', 'Stops devices from skipping the filter with DNS over HTTPS or TLS.'],
-  ['quic', 'Block QUIC (HTTP/3)', 'Browsers fall back to HTTPS over TCP, where the site name can be checked.'],
+  ['quic', 'Block QUIC (HTTP/3)', 'Browsers use HTTPS over TCP instead. Off: QUIC is allowed and its site names are still checked.'],
   ['safe_search', 'Force SafeSearch', 'Turns on safe results on Google, Bing, DuckDuckGo and YouTube.'],
   ['strip_ech', 'Remove Encrypted Client Hello', 'Keeps site names visible to the filter on sites that hide them.'],
   ['bypass_canaries', 'Turn off browser bypass', 'Tells Firefox and iCloud Private Relay not to go around the filter.'],

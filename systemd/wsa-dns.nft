@@ -14,7 +14,7 @@ table inet wsa_dns {
 		iifname "br0" udp sport 53 queue num 0 bypass
 		# the first packets of HTTPS and DNS-over-TLS connections (site name in the TLS handshake)
 		iifname "br0" ct direction original ct original packets < 10 tcp dport { 443, 853 } queue num 1 bypass
-		# the first packets of QUIC connections
-		iifname "br0" ct direction original ct original packets < 4 udp dport 443 queue num 1 bypass
+		# the first packets of QUIC connections (site name in the Initial packets)
+		iifname "br0" ct direction original ct original packets < 8 udp dport 443 queue num 1 bypass
 	}
 }

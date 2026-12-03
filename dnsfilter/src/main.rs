@@ -14,6 +14,7 @@ mod flows;
 mod lists;
 mod packet;
 mod policy;
+mod quic;
 mod tls;
 
 use dnsrw::{Action, SafeTargets};
@@ -412,10 +413,11 @@ fn spawn_usage(open: conntrack::OpenFlows, path: PathBuf, generation: Arc<Atomic
     let mut log = open_log(&path);
     let mut seen = generation.load(Ordering::Relaxed);
     conntrack::listen(move |e| {
-        if e.proto != 6 {
-            return;
-        }
-        let Some(f) = open.lock().ok().and_then(|mut m| m.remove(&e.key)) else {
+        let Some(f) = open.lock().ok().and_then(|mut m| {
+            (m.get(&e.key)?.proto == e.proto)
+                .then(|| m.remove(&e.key))
+                .flatten()
+        }) else {
             return;
         };
         let g = generation.load(Ordering::Relaxed);
@@ -426,7 +428,7 @@ fn spawn_usage(open: conntrack::OpenFlows, path: PathBuf, generation: Arc<Atomic
         if let Some(log) = log.as_mut() {
             let line = serde_json::json!({
                 "t": now_secs(), "client": e.key.0.to_string(), "server": e.key.2.to_string(),
-                "port": e.key.3, "proto": "tls", "sni": f.sni, "group": f.group, "action": "end",
+                "port": e.key.3, "proto": if f.proto == 17 { "quic" } else { "tls" }, "sni": f.sni, "group": f.group, "action": "end",
                 "bytes_up": e.bytes_orig, "bytes_down": e.bytes_reply,
                 "secs": f.started.elapsed().as_secs(),
             });

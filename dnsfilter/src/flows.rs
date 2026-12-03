@@ -46,6 +46,13 @@ pub struct FlowEvent {
     pub category: Option<String>,
 }
 
+/// A QUIC connection whose ClientHello is still being put together.
+struct QuicPending {
+    hello: crate::quic::Assembly,
+    packets: u32,
+    since: Instant,
+}
+
 struct Pending {
     next_seq: u32,
     buf: Vec<u8>,
@@ -57,6 +64,7 @@ struct Pending {
 pub struct Flows {
     pending: HashMap<Key, Pending>,
     done: HashMap<Key, Instant>,
+    quic_pending: HashMap<Key, QuicPending>,
     recent: HashMap<(IpAddr, String, &'static str, &'static str), Instant>,
     last_gc: Option<Instant>,
     /// Allowed connections to report usage for when they end (see conntrack.rs).
@@ -210,6 +218,7 @@ impl Flows {
                                     sni: sni.clone(),
                                     group: group.name.clone(),
                                     started: now,
+                                    proto: 6,
                                 },
                             );
                         }
@@ -235,10 +244,10 @@ impl Flows {
         let Some(group) = policy.group_for(pkt.src) else {
             return (Decision::Accept, None);
         };
-        if group.quic == Quic::Allow {
-            return (Decision::Accept, None);
-        }
         let key = (pkt.src, pkt.src_port, pkt.dst, pkt.dst_port);
+        if group.quic == Quic::Allow {
+            return self.quic_inspect(key, pkt, group, policy, now);
+        }
         // log each blocked QUIC connection once (browsers retry a few packets before falling back)
         let ev = self.done.insert(key, now).is_none().then(|| FlowEvent {
             client: pkt.src,
@@ -255,6 +264,94 @@ impl Flows {
         (Decision::Block { reset: false }, ev)
     }
 
+    /// QUIC allowed: read the site name from the Initial packets and decide like for HTTPS over TCP.
+    fn quic_inspect(
+        &mut self,
+        key: Key,
+        pkt: &UdpPacket,
+        group: &crate::policy::Group,
+        policy: &Policy,
+        now: Instant,
+    ) -> (Decision, Option<FlowEvent>) {
+        if self.done.contains_key(&key) || policy.is_block_page(pkt.dst) {
+            return (Decision::Accept, None);
+        }
+        let Some(pieces) = crate::quic::initial_crypto(pkt.payload) else {
+            // not an Initial we can read (later packets, other QUIC versions): stop looking
+            if !self.quic_pending.contains_key(&key) {
+                self.done.insert(key, now);
+            }
+            return (Decision::Accept, None);
+        };
+        let p = self.quic_pending.entry(key).or_insert(QuicPending {
+            hello: Default::default(),
+            packets: 0,
+            since: now,
+        });
+        p.packets += 1;
+        let h = match p.hello.add(pieces) {
+            crate::quic::Progress::More if p.packets < 8 => return (Decision::Accept, None),
+            crate::quic::Progress::Done(h) => h,
+            _ => {
+                self.quic_pending.remove(&key);
+                self.done.insert(key, now);
+                return (Decision::Accept, None);
+            }
+        };
+        self.quic_pending.remove(&key);
+        self.done.insert(key, now);
+        let ev = |action, category| FlowEvent {
+            client: pkt.src,
+            server: pkt.dst,
+            port: pkt.dst_port,
+            proto: "quic",
+            sni: h.sni.clone(),
+            alpn: h.alpn.clone(),
+            ech: h.ech,
+            group: group.name.clone(),
+            action,
+            category,
+        };
+        let verdict = match &h.sni {
+            Some(name) => policy.decide_for(group, pkt.src, name),
+            None => Verdict::Allow,
+        };
+        match verdict {
+            Verdict::Block { category } if policy.audit => {
+                (Decision::Accept, Some(ev("audit", Some(category))))
+            }
+            // the browser falls back to HTTPS over TCP, where the warning or block page follows
+            Verdict::Block { category } => (
+                Decision::Block { reset: false },
+                Some(ev("block", Some(category))),
+            ),
+            Verdict::Warn { category } => (
+                Decision::Block { reset: false },
+                Some(ev("warn", Some(category))),
+            ),
+            v => {
+                if let (Some(open), Some(sni)) = (&self.open, &h.sni)
+                    && let Ok(mut m) = open.lock()
+                {
+                    m.insert(
+                        key,
+                        crate::conntrack::OpenFlow {
+                            sni: sni.clone(),
+                            group: group.name.clone(),
+                            started: now,
+                            proto: 17,
+                        },
+                    );
+                }
+                let cat = match v {
+                    Verdict::Passed { category } => Some(category),
+                    _ => None,
+                };
+                (Decision::Accept, Some(ev("allow", cat)))
+            }
+        }
+    }
+
     fn gc(&mut self, now: Instant) {
         if self
             .last_gc
@@ -266,6 +363,8 @@ impl Flows {
         self.pending
             .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.done.retain(|_, t| now.duration_since(*t) < DONE_TTL);
+        self.quic_pending
+            .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.recent
             .retain(|_, t| now.duration_since(*t) < REPEAT_QUIET);
         // connections whose end report never came (missed under load): forget after a day
@@ -297,6 +396,7 @@ mod tests {
             [[group]]
             name = "Open"
             subnets = ["10.0.9.0/24"]
+            block_categories = ["gambling"]
             block_doh = false
             quic = "allow"
             "#,
@@ -333,6 +433,44 @@ mod tests {
         assert_eq!(
             f.tcp(&packet::parse_tcp(&s3).unwrap(), &p, t).0,
             Decision::Accept
+        );
+    }
+
+    #[test]
+    fn quic_allowed_is_read_and_decided() {
+        let p = policy(); // group "Open" (10.0.9.0/24) allows QUIC
+        let mut f = Flows::default();
+        let t = Instant::now();
+        let hello = crate::quic::tests::hello("www.casino.example", 0);
+        let pkt = crate::quic::tests::initial(1, &[7; 8], 0, &[(0, &hello)]);
+        let q = packet::tests::v4_udp([10, 0, 9, 5], [192, 0, 2, 1], 50000, 443, &pkt);
+        let (d, ev) = f.quic(&packet::parse(&q).unwrap(), &p, t);
+        let ev = ev.unwrap();
+        assert_eq!(d, Decision::Block { reset: false });
+        assert_eq!(
+            (ev.proto, ev.action, ev.sni.as_deref()),
+            ("quic", "block", Some("www.casino.example"))
+        );
+        let hello = crate::quic::tests::hello("fine.example", 1600);
+        let (a, b) = hello.split_at(900);
+        let p1 = crate::quic::tests::initial(1, &[8; 8], 0, &[(0, a)]);
+        let p2 = crate::quic::tests::initial(1, &[8; 8], 1, &[(900, b)]);
+        let q1 = packet::tests::v4_udp([10, 0, 9, 5], [192, 0, 2, 1], 50001, 443, &p1);
+        let q2 = packet::tests::v4_udp([10, 0, 9, 5], [192, 0, 2, 1], 50001, 443, &p2);
+        assert_eq!(
+            f.quic(&packet::parse(&q1).unwrap(), &p, t),
+            (Decision::Accept, None)
+        );
+        let (d, ev) = f.quic(&packet::parse(&q2).unwrap(), &p, t);
+        let ev = ev.unwrap();
+        assert_eq!(
+            (d, ev.action, ev.sni.as_deref()),
+            (Decision::Accept, "allow", Some("fine.example"))
+        );
+        // later packets of that connection are not looked at again
+        assert_eq!(
+            f.quic(&packet::parse(&q2).unwrap(), &p, t),
+            (Decision::Accept, None)
         );
     }
 

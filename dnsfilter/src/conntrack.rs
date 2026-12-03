@@ -18,6 +18,8 @@ pub struct OpenFlow {
     pub sni: String,
     pub group: String,
     pub started: Instant,
+    /// 6 TCP (TLS), 17 UDP (QUIC)
+    pub proto: u8,
 }
 
 pub type OpenFlows = Arc<Mutex<HashMap<Key, OpenFlow>>>;

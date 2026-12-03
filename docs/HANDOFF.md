@@ -65,10 +65,8 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Wall screen: which categories alert could be a setting; real IDS (e.g. Suricata) later.
-   Indexed long-term activity store; users from domain controller logon events.
-3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
-4. Signing key from the owner -> signed releases. Hardware relay test on the real box.
+2. Real IDS (e.g. Suricata) later. Indexed long-term activity store. AD groups for policy groups.
+3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
 ## Users from domain controllers
 
@@ -88,3 +86,10 @@ Continue (signed per page with a per-process HMAC key); Continue asks the filter
 (`continue CLIENT NAME`), which logs `continue` and opens that base domain for that client for
 `warn_minutes` (default 60). Security categories, the Always block list and encrypted DNS are never only
 warned (`policy::HARD`). Visibility features (ECH removal, QUIC block, canaries) stay on in every mode.
+
+## QUIC
+
+With `quic = "allow"` the filter reads the site name from QUIC Initial packets (dnsfilter/src/quic.rs: keys
+from the client's connection ID and the public salt, RFC 9001 / RFC 9369; CRYPTO frames put back together by
+offset) and decides like for TLS over TCP. A blocked QUIC connection is dropped (ct mark); the browser falls
+back to TCP, where the block or warning page follows. The first 7 client packets are queued (wsa-dns.nft).
