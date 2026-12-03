@@ -51,7 +51,9 @@ run i2c-buses.txt      i2cdetect -l
 run superio.txt        sh -c 'modprobe -q it87 ; modprobe -q nct6775 ; modprobe -q f71882fg ; modprobe -q w83627hf ; sensors -u 2>&1 | head -40; dmesg | grep -iE "it87|nct67|f718|w836|superio" '
 
 # Every network port: driver, firmware, link, MAC, and bus address (to map front-panel labels to names).
-for nic in $(ls /sys/class/net | grep -v '^lo$'); do
+for path in /sys/class/net/*; do
+    nic=${path##*/}
+    [ "$nic" = lo ] && continue
     run "nic-$nic.txt" sh -c "ethtool -i $nic; echo; ethtool $nic; echo; ethtool -P $nic; echo; readlink -f /sys/class/net/$nic/device"
 done
 
