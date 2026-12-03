@@ -304,7 +304,7 @@ Devices page, Unnamed: a help icon and the likely reason under it (devices.unnam
 equipment, known only by address, Identify off). Named devices on the box's own ports get a "This box" badge.
 Tests: webui/tests/test_unnamed.py.
 
-## Settings page (Time, Network, Web interface)
+## Settings page (Time, Network, Web interface, Directory)
 
 tools/wsa-system (root helper, /usr/local/sbin): time (timedatectl set-timezone; NTP servers in
 /etc/systemd/timesyncd.conf.d/wsa.conf, removed for the standard servers; restarts systemd-timesyncd, which
@@ -327,4 +327,14 @@ allowed); PUT /api/settings/web refuses a list without the caller. auth.py: idle
 to /etc/wsa/web.env (read by wsa-web.service), /etc/wsa/web-pending.json, wsa-web-revert timer scheduled before the
 restart; web-keep, web-revert. GET /api/settings/pending feeds the one banner for both trials. The certificate card
 moved from Status to this tab. Tests: test_settings_api.py (web part), test_webconf.py (allowed + lock-out).
-Next tabs (owner's list): Directory (AD/LDAP), language; then proxy mode.
+Directory tab: webui/wsaweb/directory.py (ldap3 = Debian python3-ldap3), /etc/wsa/directory.json (0600, holds the
+service password; never returned; in backups as a secret). TLS through our own _Tls: ssl.create_default_context
+(+ pasted CA PEM), check_hostname on, VERIFY_X509_STRICT relaxed for AD CS certificates; no plain LDAP. Groups:
+breadth-first search on member/uniqueMember (+memberUid) so nesting works on AD, OpenLDAP and the test mock.
+Sign-in (auth.login): local PAM first, then directory.sign_in -> (uid@domain, role from admin_groups/viewer_groups),
+the user's own password checked by a bind as their DN; empty passwords refused (anonymous bind). Accounts page lists
+directory users from successful sign-ins in the admin log. users.report: logons without groups get them from the
+directory in a background thread when lookup_groups is on (groups_from: "directory"; cache 1 h). API: GET/PUT
+/api/directory, POST /test (form values, not saved), GET /groups?q (Policy finder), POST /lookup. Tests:
+webui/tests/test_directory.py with WSA_LDAP_MOCK=webui/tests/ldap_mock.json (ldap3 MOCK_SYNC; no TLS there).
+Next tabs (owner's list): language; then proxy mode.

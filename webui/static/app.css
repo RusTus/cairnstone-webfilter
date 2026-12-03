@@ -634,3 +634,16 @@ a.btn.ghost:hover { color: var(--link); }
 .net-banner > span { flex: 1 1 320px; }
 .net-banner svg.i { color: var(--amber); flex: none; }
 #st-web + #cert-wrap { margin-top: 18px; }
+.seg-row { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.st-inner { margin: 0; gap: 14px; }
+.st-ca { margin: 0; padding-left: 18px; display: grid; gap: 8px; word-break: break-all; }
+.st-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+.st-steps li { display: flex; gap: 8px; align-items: flex-start; }
+.st-steps li svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.st-steps li.ok svg { color: var(--ok-ink); }
+.st-steps li.bad svg { color: var(--bad-ink); }
+.st-who-form { display: flex; gap: 10px; margin-bottom: 12px; }
+.st-who-form input { flex: 1; max-width: 420px; }
+.st-who { margin-bottom: 10px; }
+.dir-find { display: flex; gap: 8px; align-items: center; margin-top: -4px; }
+.dir-find input { flex: 1; }

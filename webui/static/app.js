@@ -267,12 +267,50 @@ async function activity(main) {
 }
 
 // ---- settings: time and network ----
+// Policy page: find AD group names in the directory (Settings, Directory) and add them to a textarea
+let DIR_ON = null;
+async function dirFinder(ta) {
+  const box = document.getElementById('dir-find');
+  if (!box || !ta) return;
+  if (DIR_ON === null) {
+    try { const c = await api('/api/directory', { noRedirect: true }); DIR_ON = !!(c.servers.length && c.has_password); } catch (e) { DIR_ON = false; }
+  }
+  if (!DIR_ON) return;
+  box.hidden = false;
+  const q = document.getElementById('dir-find-q'), dl = document.getElementById('dir-find-list');
+  let t = null, last = '';
+  q.addEventListener('input', function () {
+    clearTimeout(t);
+    t = setTimeout(async function () {
+      const v = q.value.trim();
+      if (v.length < 2 || v === last) return;
+      last = v;
+      try {
+        const r = await api('/api/directory/groups?q=' + encodeURIComponent(v));
+        dl.innerHTML = r.groups.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+      } catch (e) { /* the box's own message shows on Settings, Directory */ }
+    }, 250);
+  });
+  const add = function () {
+    const v = q.value.trim();
+    if (!v) return;
+    const have = ta.value.split('\n').map(function (x) { return x.trim().toLowerCase(); });
+    if (have.indexOf(v.toLowerCase()) < 0) {
+      ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + v;
+      ta.dispatchEvent(new Event('input'));
+    }
+    q.value = '';
+  };
+  document.getElementById('dir-find-add').addEventListener('click', add);
+  q.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+}
+
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'web'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'web', 'directory'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -438,9 +476,121 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  async function drawDir(body) {
+    let c;
+    try { c = await api('/api/directory'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const chk = function (on) { return on ? ' checked' : ''; };
+    const caList = (c.ca_info || []).map(function (x) {
+      return '<li><b>' + esc(x.subject) + '</b><br><span class="muted small">Until ' + esc(x.expires) + ' · SHA-256 <span class="mono">' +
+        esc(x.sha256) + '</span></span></li>';
+    }).join('');
+    body.innerHTML = (c.available ? '' : '<p class="form-error">The LDAP library is missing on this box (python3-ldap3). Run the installer again.</p>') +
+      '<form id="st-dir"><div class="grid two">' +
+      card('blue', 'server', 'Directory server', '<div class="card-body form-grid">' +
+        '<div class="seg-row"><label class="radio-row"><input type="radio" name="kind" value="ad"' + chk(c.kind === 'ad') + lock + '> Active Directory</label>' +
+        '<label class="radio-row"><input type="radio" name="kind" value="ldap"' + chk(c.kind === 'ldap') + lock + '> Other LDAP (OpenLDAP, Samba, FreeIPA)</label></div>' +
+        '<label>Servers, one per line<textarea name="servers" rows="2" class="mono" spellcheck="false" placeholder="dc1.school.local&#10;dc2.school.local"' + lock + '>' +
+        esc(c.servers.join('\n')) + '</textarea><span class="hint">Their full names, as on their certificates. Tried in order.</span></label>' +
+        '<label>Connection<select name="security"' + lock + '><option value="ldaps"' + (c.security === 'ldaps' ? ' selected' : '') +
+        '>LDAPS (port 636)</option><option value="starttls"' + (c.security === 'starttls' ? ' selected' : '') + '>StartTLS (port 389)</option></select>' +
+        '<span class="hint">Always encrypted, and the server\u2019s certificate is always checked.</span></label>' +
+        '<label>Base DN<input name="base" class="mono" spellcheck="false" placeholder="Found by itself (like DC=school,DC=local)" value="' + esc(c.base) + '"' + lock + '></label>' +
+        '<label>Service account<input name="bind_user" spellcheck="false" autocomplete="off" placeholder="svc-filter@school.local" value="' + esc(c.bind_user) + '"' + lock + '>' +
+        '<span class="hint">A plain account that may read users and groups (any domain user can). Not an administrator.</span></label>' +
+        '<label>Its password<input name="bind_password" type="password" autocomplete="new-password" placeholder="' +
+        (c.has_password ? 'Saved (type to change)' : '') + '"' + lock + '></label></div>', null, 'directory') +
+      card('purple', 'lock', 'Certificate authority', '<div class="card-body form-grid">' +
+        '<label>Your organisation\u2019s CA certificate (Base-64)<textarea name="ca" rows="5" class="mono" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"' + lock + '>' +
+        esc(c.ca) + '</textarea><span class="hint">Domain controllers\u2019 certificates usually come from your own CA, which this box does not know yet. ' +
+        'Leave empty if they use a public one.</span></label>' +
+        (admin ? '<label class="btn ghost file-btn">' + icon('upload') + 'Open a .cer or .pem file<input type="file" id="dir-ca-file" accept=".cer,.crt,.pem" hidden></label>' : '') +
+        (caList ? '<ul class="st-ca">' + caList + '</ul><p class="hint">Compare the SHA-256 with the CA\u2019s own (certlm.msc on a domain computer, the certificate\u2019s Details).</p>' : '') +
+        '</div>', null, 'directory_ca') +
+      '</div><div class="grid one">' +
+      card('teal', 'users', 'Used for', '<div class="card-body form-grid">' +
+        '<label class="check-row"><input type="checkbox" name="signin"' + chk(c.signin) + lock + '> Sign in to this web interface with directory accounts</label>' +
+        '<div class="grid two st-inner"><label>Administrators: members of<textarea name="admin_groups" rows="2" spellcheck="false" placeholder="Filter Admins"' + lock + '>' +
+        esc(c.admin_groups.join('\n')) + '</textarea></label>' +
+        '<label>Help desk (read only): members of<textarea name="viewer_groups" rows="2" spellcheck="false" placeholder="IT Help Desk"' + lock + '>' +
+        esc(c.viewer_groups.join('\n')) + '</textarea></label></div>' +
+        '<span class="hint">Groups inside these groups count too. People sign in with their usual name and password and show as ' +
+        '<span class="mono">name@domain</span>. The box\u2019s own accounts keep working, so a directory outage never locks you out.</span>' +
+        '<label class="check-row"><input type="checkbox" name="lookup_groups"' + chk(c.lookup_groups) + lock + '> Look up the groups of signed-in people ' +
+        '(for policy groups by AD group) when the domain controller script does not send them</label>' +
+        '<span class="hint">The current script sends them itself; older copies do not. The Policy page can also search the directory for group names.</span>' +
+        '</div>', null, 'directory_use') +
+      '</div>' + (admin ? '<div class="btn-row"><button class="btn" type="submit" id="st-dir-save">Save</button>' +
+        '<button class="btn ghost" type="button" id="st-dir-test">' + icon('check') + 'Test connection</button>' +
+        '<span class="save-msg" id="st-dir-save-msg"></span></div>' : '<p class="hint">Only administrators can change these.</p>') +
+      '</form><div id="st-dir-result"></div>' +
+      (c.servers.length && c.has_password ? '<div class="grid one">' + card('blue', 'search', 'Check a person', '<div class="card-body">' +
+        '<form id="st-dir-who" class="st-who-form"><input name="who" placeholder="User name, like ateacher" spellcheck="false" autocomplete="off">' +
+        '<button class="btn" type="submit">Check</button></form><div id="st-dir-who-out"></div>' +
+        '<p class="hint">Their groups, and what directory sign-in would give them. Uses the saved settings.</p></div>', null, 'directory_check') + '</div>' : '');
+    const f = document.getElementById('st-dir');
+    const form = function () {
+      const ls = function (v) { return v.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean); };
+      return { kind: f.kind.value, servers: ls(f.servers.value), security: f.security.value, base: f.base.value.trim(),
+        bind_user: f.bind_user.value.trim(), bind_password: f.bind_password.value, ca: f.ca.value, signin: f.signin.checked,
+        admin_groups: ls(f.admin_groups.value), viewer_groups: ls(f.viewer_groups.value), lookup_groups: f.lookup_groups.checked };
+    };
+    const fileIn = document.getElementById('dir-ca-file');
+    if (fileIn) fileIn.addEventListener('change', function () {
+      const file = fileIn.files[0]; if (!file) return;
+      const rd = new FileReader();
+      rd.onload = function () {
+        const t = String(rd.result);
+        if (t.indexOf('-----BEGIN CERTIFICATE-----') < 0) { alert('Export the certificate as Base-64 (.cer), not DER.'); return; }
+        f.ca.value = (f.ca.value.trim() ? f.ca.value.trim() + '\n' : '') + t.trim();
+      };
+      rd.readAsText(file);
+    });
+    if (admin) {
+      f.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const msg = document.getElementById('st-dir-save-msg');
+        msg.className = 'save-msg'; msg.textContent = 'Saving…';
+        try { await api('/api/directory', { method: 'PUT', body: form() }); await drawDir(body);
+          const m2 = document.getElementById('st-dir-save-msg'); m2.className = 'save-msg ok'; m2.textContent = 'Saved.';
+        } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+      });
+      document.getElementById('st-dir-test').addEventListener('click', async function () {
+        const out = document.getElementById('st-dir-result');
+        const msg = document.getElementById('st-dir-save-msg');
+        msg.className = 'save-msg'; msg.textContent = 'Testing…';
+        try {
+          const r = await api('/api/directory/test', { method: 'POST', body: form() });
+          msg.textContent = r.ok ? '' : '';
+          out.innerHTML = '<div class="grid one">' + card(r.ok ? 'green' : 'red', r.ok ? 'check' : 'alert', r.ok ? 'Test passed' : 'Test found a problem',
+            '<div class="card-body">' + r.servers.map(function (sv) {
+              return '<h3 class="sub-head mono">' + esc(sv.server) + '</h3><ul class="st-steps">' + sv.steps.map(function (st) {
+                return '<li class="' + (st.ok ? 'ok' : 'bad') + '">' + icon(st.ok ? 'check' : 'x') + '<span>' + esc(st.what) + '</span></li>';
+              }).join('') + '</ul>';
+            }).join('') + '<p class="hint">Tested with what is on the form; press Save to keep it.</p></div>') + '</div>';
+        } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+      });
+    }
+    const who = document.getElementById('st-dir-who');
+    if (who) who.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const out = document.getElementById('st-dir-who-out');
+      if (!admin) { out.innerHTML = '<p class="hint">Only administrators can check people.</p>'; return; }
+      out.innerHTML = '<p class="muted">Looking…</p>';
+      try {
+        const r = await api('/api/directory/lookup', { method: 'POST', body: { name: who.who.value } });
+        const ROLE = { admin: 'Administrator', viewer: 'Help desk (read only)' };
+        out.innerHTML = '<dl class="kv about st-who"><dt>Name</dt><dd>' + esc(r.user) + ' <span class="muted mono small">' + esc(r.dn) + '</span></dd>' +
+          '<dt>Groups</dt><dd>' + (r.groups.length ? r.groups.map(function (g) { return '<span class="badge b-plain">' + esc(g) + '</span>'; }).join(' ') : '<span class="muted">None found</span>') + '</dd>' +
+          '<dt>Web interface</dt><dd>' + (r.role ? '<span class="badge b-info">' + ROLE[r.role] + '</span> as <span class="mono">' + esc(r.signs_in_as) + '</span>'
+            : '<span class="muted">' + (c.signin ? 'Cannot sign in (not in the administrators or help desk groups)' : 'Directory sign-in is off') + '</span>') + '</dd></dl>';
+      } catch (e) { out.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
-    if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body); else await drawTime(body);
+    if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
+    else if (tab === 'directory') await drawDir(body); else await drawTime(body);
   }
   await draw();
 }
@@ -1005,6 +1155,9 @@ async function policyPage(main) {
       '<h3 class="sub-head">Who it is for' + helpTip('ad_groups') + '</h3>' +
       '<label>Active Directory groups<textarea data-f="ad_groups" rows="2" spellcheck="false" placeholder="Mechanical Engineers">' +
       esc(lines(g.ad_groups || [])) + '</textarea></label>' +
+      '<div class="dir-find" id="dir-find" hidden><input id="dir-find-q" list="dir-find-list" placeholder="Find a group in the directory" ' +
+      'spellcheck="false" autocomplete="off"><datalist id="dir-find-list"></datalist><button type="button" class="btn ghost small-btn" id="dir-find-add">' +
+      icon('plus') + 'Add</button></div>' +
       '<label>Device names<textarea data-f="device_names" rows="2" spellcheck="false" placeholder="KIOSK-*">' +
       esc(lines(g.device_names || [])) + '</textarea></label>' +
       '<p class="hint">Signed-in members of these groups (needs the domain controller script, Users page), or devices whose ' +
@@ -1111,6 +1264,7 @@ async function policyPage(main) {
       document.getElementById('who-count').innerHTML = coverText(sel);
     }
     main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); whoChanged(); });
+    dirFinder(main.querySelector('[data-f="ad_groups"]'));
     main.querySelector('[data-f="device_names"]').addEventListener('input', function (ev) { g.device_names = unlines(ev.target.value); changed(); whoChanged(); });
     const ml = document.getElementById('move-left');
     if (ml) ml.addEventListener('click', function () {
@@ -2757,7 +2911,7 @@ async function accountsPage(main) {
       '<th>Two-step sign-in</th><th></th></tr></thead><tbody>' + r.accounts.map(function (a) {
         const role = ROLE[a.role] || [a.role, 'b-plain'];
         return '<tr><td><b>' + esc(a.user) + '</b>' + (a.user === ME.user ? ' <span class="muted small">(you)</span>' : '') + '</td>' +
-          '<td><span class="badge ' + role[1] + '">' + esc(role[0]) + '</span></td>' +
+          '<td><span class="badge ' + role[1] + '">' + esc(role[0]) + '</span>' + (a.directory ? ' <span class="muted small">directory</span>' : '') + '</td>' +
           '<td>' + (a.totp ? '<span class="badge b-ok">On</span>' : '<span class="muted">Off</span>') + '</td><td class="actions">' +
           (a.totp && a.user !== ME.user ? '<button type="button" class="btn ghost small-btn" data-reset="' + esc(a.user) + '" ' +
             'title="For a lost phone: they sign in with the password alone, then set it up again">' + icon('undo') + 'Reset</button>' : '') +
@@ -2766,7 +2920,10 @@ async function accountsPage(main) {
       '<p class="hint pad">Accounts are this box\'s own system accounts. Administrators: root and members of the groups ' +
       '<code>sudo</code> or <code>wsa-admin</code>. Help desk: members of <code>wsa-viewer</code>, who can look at everything ' +
       'but change nothing. To add one, on the box: <code>adduser NAME</code>, then <code>adduser NAME wsa-viewer</code> ' +
-      '(or <code>wsa-admin</code>).</p>', '', 'accounts');
+      '(or <code>wsa-admin</code>).</p>' + (r.directory && r.directory.signin ? '<p class="hint pad">Directory accounts can sign in too ' +
+      '(as <code>name@domain</code>): administrators in ' + esc(r.directory.admin_groups.join(', ') || 'no group') + ', help desk in ' +
+      esc(r.directory.viewer_groups.join(', ') || 'no group') + ' (<a href="#/settings?tab=directory">Settings, Directory</a>). ' +
+      'Each shows here after their first sign-in.</p>' : ''), '', 'accounts');
     root.querySelectorAll('[data-reset]').forEach(function (b) {
       b.addEventListener('click', async function () {
         if (!confirm('Turn off two-step sign-in for ' + b.dataset.reset + '? They then sign in with the password alone until they set it up again.')) return;

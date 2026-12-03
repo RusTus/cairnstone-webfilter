@@ -1,5 +1,6 @@
 """Sign-in with the box's own system accounts (PAM). Admins: root, and members of `wsa-admin` or `sudo`.
-Help desk (read-only): members of `wsa-viewer`. They can look at everything except secrets, and change nothing
+Help desk (read-only): members of `wsa-viewer`. Directory accounts too, when Settings, Directory allows it
+(directory.sign_in: by AD/LDAP group; they sign in as uid@domain). They can look at everything except secrets, and change nothing
 except their own two-step sign-in.
 Two-step sign-in (totp.py): when an account has it on, the password alone is not enough.
 
@@ -136,6 +137,12 @@ def login(body: Login, request: Request, response: Response):
     _check_and_count(keys)
     role = role_of(user) if _password_ok(user, body.password) else None
     if not role:
+        # Settings, Directory: a directory account in the administrators or help desk group (signs in as uid@domain)
+        from . import directory
+        got = directory.sign_in(user, body.password)
+        if got:
+            user, role = got
+    if not role:
         # same answer for both: don't reveal which accounts exist or are admins
         audit(user, "sign-in", ok=False, ip=ip)
         time.sleep(1)
@@ -271,10 +278,10 @@ class Account(BaseModel):
 
 
 @router.post("/totp/reset")
-def totp_reset(body: Account, user: str = Depends(current_user)):
+def totp_reset(body: Account, request: Request, user: str = Depends(current_user)):
     """An administrator turns it off for someone who lost their phone (they set it up again)."""
     from . import totp
-    if role_of(user) != "admin":
+    if role_of(user) != "admin" and SESSIONS.get(request.cookies.get(COOKIE, ""), {}).get("role") != "admin":
         raise HTTPException(403, "Only administrators can do this.")
     totp.remove(body.user)
     audit(user, "two-step sign-in", what="reset", account=body.user)
@@ -298,9 +305,32 @@ def accounts() -> list[dict]:
                     pass
     for n, role in sorted(names.items()):
         out[n] = {"user": n, "role": role, "totp": totp.enabled(n)}
+    # directory accounts that have signed in (their role comes from their groups at each sign-in)
+    for n, r in sorted(_seen_directory().items()):
+        out.setdefault(n, {"user": n, "role": r, "totp": totp.enabled(n), "directory": True})
     return list(out.values())
+
+
+def _seen_directory() -> dict[str, str]:
+    seen = {}
+    try:
+        with open(ADMIN_LOG) as f:
+            for line in f:
+                if '"sign-in"' in line and "@" in line:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get("ok") and "@" in r.get("user", "") and r.get("role"):
+                        seen[r["user"]] = r["role"]
+    except OSError:
+        pass
+    return seen
 
 
 @router.get("/accounts")
 def get_accounts(user: str = Depends(admin_user)):
-    return {"accounts": accounts()}
+    from . import directory
+    d = directory.load()
+    return {"accounts": accounts(), "directory": {"signin": d["signin"], "admin_groups": d["admin_groups"],
+                                                  "viewer_groups": d["viewer_groups"]}}

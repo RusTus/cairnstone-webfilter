@@ -1,0 +1,10 @@
+{
+ "cn=svc-filter,ou=Service,dc=school,dc=local": {"objectClass": ["user"], "sAMAccountName": "svc-filter", "userPassword": "svc-pass", "cn": "svc-filter"},
+ "cn=Ann Teacher,ou=Staff,dc=school,dc=local": {"objectClass": ["user"], "sAMAccountName": "ateacher", "userPrincipalName": "ateacher@school.local", "userPassword": "ann-pass", "cn": "Ann Teacher", "displayName": "Ann Teacher"},
+ "cn=Ian Tech,ou=Staff,dc=school,dc=local": {"objectClass": ["user"], "sAMAccountName": "itech", "userPrincipalName": "itech@school.local", "userPassword": "ian-pass", "cn": "Ian Tech"},
+ "cn=Sam Student,ou=Students,dc=school,dc=local": {"objectClass": ["user"], "sAMAccountName": "sstudent", "userPassword": "sam-pass", "cn": "Sam Student"},
+ "cn=IT Staff,ou=Groups,dc=school,dc=local": {"objectClass": ["group"], "cn": "IT Staff", "member": ["cn=Ian Tech,ou=Staff,dc=school,dc=local"]},
+ "cn=Filter Admins,ou=Groups,dc=school,dc=local": {"objectClass": ["group"], "cn": "Filter Admins", "member": ["cn=IT Staff,ou=Groups,dc=school,dc=local"]},
+ "cn=Teachers,ou=Groups,dc=school,dc=local": {"objectClass": ["group"], "cn": "Teachers", "member": ["cn=Ann Teacher,ou=Staff,dc=school,dc=local"]},
+ "cn=Students,ou=Groups,dc=school,dc=local": {"objectClass": ["group"], "cn": "Students", "member": ["cn=Sam Student,ou=Students,dc=school,dc=local"]}
+}

@@ -111,7 +111,7 @@ the top (Audit only / Warn / Block) applies to the whole box.
 Category lists are downloaded from their public sources daily (Status page, "Category lists"). Large lists (adult,
 security threats) need a few hundred MB of memory; the box refuses one when memory is short and says why.
 
-## 5a. Settings (time, network, web interface)
+## 5a. Settings (time, network, web interface, directory)
 
 **Settings** page (administrators change, help desk can look):
 
@@ -130,6 +130,15 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
   certificate (moved here from the Status page).
   Locked out anyway? From a console: `rm /etc/wsa/web.json` opens it to every address again;
   `wsa-system web-revert` undoes a port change on trial.
+- **Directory**: your Active Directory (or another LDAP directory): the servers' full names, LDAPS or StartTLS
+  (always encrypted, the certificate always checked; paste your own CA's certificate, exported as Base-64 from
+  certlm.msc), the base DN (found by itself on AD) and a read-only service account. **Test connection** tries what
+  is on the form against each server. Then:
+  - **Sign in with directory accounts**: members of the administrators groups (or help desk groups; nested groups
+    count) sign in with their usual name and password and show as `name@domain`. The box's own accounts keep working.
+  - **Look up groups** of signed-in people when the domain controller script did not send them (older copies).
+  - The Policy page's AD groups field gets **Find a group in the directory**.
+  - **Check a person** shows someone's groups and what directory sign-in would give them.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

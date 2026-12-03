@@ -27,6 +27,7 @@ check "diagnostic report runs and has every section" "( for s in Version Hardwar
 check "diagnostic report: no MAC addresses" "! printf '%s' \"\$rep\" | grep -Eq '([0-9a-f]{2}:){5}[0-9a-f]{2}'"
 check "diagnostic report: says what hardware it is" "wsa-report --hardware | python3 -c 'import json,sys; assert json.load(sys.stdin)[\"kind\"]'"
 check "settings helper installed (time, network)" "/usr/local/sbin/wsa-system --help >/dev/null"
+check "directory library for the web interface (Settings, Directory)" "/usr/local/lib/wsa/venv/bin/python3 -I -c 'import ldap3'"
 check "the block address is the management address" "[ -n '$block_ip' ] && ip -4 -o addr | grep -q ' $block_ip/'"
 
 if [ "$STAGE" = first ]; then

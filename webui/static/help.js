@@ -435,6 +435,48 @@ const HELP = {
       'link for an always-on display instead of a signed-in browser.',
     ],
   },
+  directory: {
+    title: 'Directory',
+    short: 'Your Active Directory (or other LDAP directory)',
+    body: [
+      'The box reads users and groups from it: to let IT staff sign in with their own accounts, to find people\'s groups ' +
+      'for policy groups by AD group, and to search group names on the Policy page. It never changes anything in the directory.',
+      'The service account only needs to read: an ordinary domain user with a long password that does not expire is ' +
+      'enough. Do not use an administrator account. Its password is kept on this box only (readable by root) and is ' +
+      'never shown again.',
+      'The connection is always encrypted (LDAPS or StartTLS) and the server\'s certificate is always checked, so use ' +
+      'the servers\' full names as on their certificates. Plain LDAP (unencrypted) is not offered.',
+    ],
+  },
+  directory_ca: {
+    title: 'Certificate authority',
+    short: 'So the box can trust your domain controllers',
+    body: [
+      'Domain controllers usually get their certificates from your organisation\'s own CA (Active Directory Certificate ' +
+      'Services), which no Debian box knows. Paste that CA\'s certificate here.',
+      'To get it: on a domain computer, open certlm.msc, then Trusted Root Certification Authorities, Certificates; find ' +
+      'your CA (often named after the domain), right-click, All Tasks, Export, choose Base-64 encoded X.509 (.CER). ' +
+      'Open the file here, or paste its text.',
+      'The test says when a certificate is not trusted or is for another name.',
+    ],
+  },
+  directory_use: {
+    title: 'Directory sign-in',
+    short: 'Who may sign in to this web interface with a directory account',
+    body: [
+      'Members of the administrators groups can change everything; members of the help desk groups can look but not ' +
+      'change. Groups inside these groups count too. Anyone else is refused, with the same message as a wrong password.',
+      'They sign in with their usual name (name, DOMAIN\\name or name@domain) and password; the directory checks the ' +
+      'password. Each sign-in reads their groups again, so taking someone out of the group takes effect at their next ' +
+      'sign-in. Two-step sign-in works for them as for everyone.',
+      'The box\'s own accounts (root, wsa-admin) always keep working, so a directory or network problem never locks you out.',
+    ],
+  },
+  directory_check: {
+    title: 'Check a person',
+    short: 'Their groups, and what directory sign-in gives them',
+    body: ['Uses the saved settings. Handy before turning sign-in on, and to see why a policy group by AD group does or does not apply.'],
+  },
   why: {
     title: 'Why?',
     short: 'Every step the filter takes for a device and a site',

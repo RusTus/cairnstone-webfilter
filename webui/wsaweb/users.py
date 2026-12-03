@@ -283,8 +283,41 @@ def report(body: Report, request: Request):
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
         _save()
+        missing = [ip for ip, b in d["bindings"].items() if "groups" not in b and int(time.time()) - b["t"] < 300]
     write_assign()
+    if missing:
+        _fill_groups_later(missing)
     return {"ok": True, "used": used}
+
+
+def _fill_groups_later(ips: list[str]) -> None:
+    """Settings, Directory: look up the groups the domain controller script did not send (older scripts), in the
+    background so the script's request is answered at once."""
+    from . import directory
+    d = directory.load()
+    if not d["lookup_groups"] or not directory.configured(d):
+        return
+
+    def run():
+        done = False
+        for ip in ips[:200]:
+            with _LOCK:
+                b = _load()["bindings"].get(ip)
+            if not b or "groups" in b:
+                continue
+            gs = directory.groups_for(b["user"])
+            if gs is None:
+                continue
+            with _LOCK:
+                d2 = _load()
+                b2 = d2["bindings"].get(ip)
+                if b2 and b2["user"].lower() == b["user"].lower() and "groups" not in b2:
+                    b2["groups"], b2["groups_from"] = gs[:300], "directory"
+                    _save()
+                    done = True
+        if done:
+            write_assign()
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ---- the Users page ----
