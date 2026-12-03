@@ -8,6 +8,7 @@ mDNS / Bonjour (names, models, services), NetBIOS name registrations (Windows na
 """
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -96,6 +97,14 @@ def clean(s, limit: int = MAX_STR) -> str:
         s = s.decode("utf-8", "replace")
     s = "".join(c for c in s if c.isprintable()).strip()
     return s[:limit]
+
+
+_MAC_SUFFIX = re.compile(r"\s*\[[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}\]$")
+
+
+def strip_mac(name: str) -> str:
+    """Linux (Avahi) adds the MAC to its workstation name: "ubuntu [00:0c:29:..]" -> "ubuntu"."""
+    return _MAC_SUFFIX.sub("", name)
 
 
 def is_private_mac(mac: str) -> bool:
@@ -311,6 +320,8 @@ def guess(dev: dict) -> tuple[str | None, str | None]:
         os_ = "Linux"
     elif vendor.startswith("udhcp"):
         os_, kind = "Embedded Linux", "Device"
+    elif "workstation" in services:  # Avahi publishes this on Linux desktops
+        os_, kind = "Linux", "Computer"
     if any(s in services for s in ("ipp", "ipps", "printer", "pdl-datastream", "scanner", "uscan")) or \
             "printer" in ssdp or "printer" in names:
         kind = "Printer"
@@ -336,6 +347,16 @@ class Devices:
         try:
             with open(path) as f:
                 self.data = json.load(f).get("devices", {})
+            for d in self.data.values():  # tidy records written by older versions
+                names: dict = {}
+                for n, srcs in d.get("names", {}).items():
+                    for src in srcs:
+                        names.setdefault(strip_mac(n), [])
+                        if src not in names[strip_mac(n)]:
+                            names[strip_mac(n)].append(src)
+                d["names"] = names
+                if str(d.get("dhcp_vendor", "")).startswith("PXEClient"):
+                    d["pxe"] = d.pop("dhcp_vendor")
         except (OSError, ValueError):
             pass
 
@@ -364,7 +385,7 @@ class Devices:
             self.dirty = True
 
     def _add_name(self, d: dict, name: str, source: str) -> None:
-        name = clean(name, 64)
+        name = strip_mac(clean(name, 64))
         if not name or name.lower() in ("localhost", "unknown", "(none)"):
             return
         srcs = d["names"].setdefault(name, [])
@@ -449,7 +470,12 @@ class Devices:
                 self._add_name(d, p["hostname"], "DHCP")
             if p.get("fqdn"):
                 self._add_name(d, p["fqdn"].split(".")[0], "DHCP")
-            self._set(d, "dhcp_vendor", p.get("vendor"))
+            vendor = p.get("vendor")
+            if vendor and vendor.startswith("PXEClient"):
+                # the network-boot firmware asking before the system starts - not the system itself
+                self._set(d, "pxe", vendor)
+            else:
+                self._set(d, "dhcp_vendor", vendor)
             self._set(d, "dhcp_prl", p.get("prl"))
             if p.get("ciaddr") != "0.0.0.0":
                 self._add_ip(d, p["ciaddr"], now)

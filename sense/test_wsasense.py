@@ -102,6 +102,17 @@ with tempfile.TemporaryDirectory() as tmp:
            + mac(PHONE) + socket.inet_aton("192.0.2.80") + b"\x00" * 6 + socket.inet_aton("192.0.2.1"))
     devs.frame(arp, now)
 
+    # Linux desktop: PXE firmware asks first, then the system; Avahi workstation name carries the MAC
+    LNX = "00:00:5e:00:53:50"
+    devs.frame(frame(LNX, "0.0.0.0", "255.255.255.255", 68, 67,
+                     dhcp(1, LNX, 1, opt(60, b"PXEClient:Arch:00000:UNDI:002001"))), now)
+    devs.frame(frame(LNX, "0.0.0.0", "255.255.255.255", 68, 67, dhcp(1, LNX, 3, opt(12, b"ubuntu"))), now)
+    inst = "ubuntu [00:00:5e:00:53:50]._workstation._tcp.local"
+    ws_ans = [rr("_workstation._tcp.local", 12, dns_wire(inst)),
+              rr(inst, 33, struct.pack("!HHH", 0, 0, 9) + dns_wire("ubuntu.local"))]
+    devs.frame(frame(LNX, "192.0.2.90", "224.0.0.251", 5353, 5353,
+                     struct.pack("!6H", 0, 0x8400, 0, len(ws_ans), 0, 0) + b"".join(ws_ans)), now)
+
     # garbage must not raise
     for junk in (b"", b"\x00" * 13, frame(PC, "192.0.2.50", "192.0.2.255", 5353, 5353, b"\xff" * 40),
                  frame(PC, "192.0.2.50", "192.0.2.255", 68, 67, b"\x01" * 300)):
@@ -122,6 +133,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("SSDP product", rk.get("os") == "Roku" and rk.get("kind") == "TV / media", rk)
     check("Android recognised", ph.get("os") == "Android 14" and "Galaxy-S23" in ph.get("names", {}), ph)
     check("private address noted, no maker", ph.get("private_mac") and "maker" not in ph, ph)
+    lx = d.get("00:00:5e:00:53:50", {})
+    check("MAC suffix removed from Linux names", list(lx.get("names", {})) == ["ubuntu"], lx.get("names"))
+    check("network-boot tag kept apart", "dhcp_vendor" not in lx and lx.get("pxe", "").startswith("PXEClient"), lx)
+    check("Linux desktop recognised", lx.get("os") == "Linux" and lx.get("kind") == "Computer", lx)
     check("address from ARP", "192.0.2.80" in ph.get("ips", {}), ph.get("ips"))
 
     # an address moves to the device that has it now

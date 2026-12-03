@@ -374,6 +374,7 @@ function aboutHtml(d) {
     row('Workgroup', esc(a.workgroup || ''));
     row('Services', esc((a.services || []).join(', ')));
     row('DHCP tag', a.dhcp_vendor ? '<span class="mono">' + esc(a.dhcp_vendor) + '</span>' : '');
+    row('Network boot', a.pxe ? '<span class="mono">' + esc(a.pxe) + '</span>' : '');
     row('Product', esc((a.ssdp || []).join('; ')));
     row('Addresses', esc(Object.keys(a.ips || {}).join(', ')));
     row('First seen', esc(a.first ? new Date(a.first * 1000).toLocaleString() : ''));
