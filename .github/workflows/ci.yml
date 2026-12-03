@@ -32,6 +32,8 @@ jobs:
         run: bash tests/test_webui.sh
       - name: Sites sync (three boxes)
         run: bash tests/test_sync.sh
+      - name: Intrusion detection settings with the real Suricata
+        run: apt-get install -y -q suricata && bash tests/test_ids_config.sh
   guard:
     runs-on: ubuntu-24.04
     defaults:

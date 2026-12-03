@@ -65,7 +65,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Real IDS (e.g. Suricata) later.
+2. Owner turns on intrusion detection on the real box and checks memory and alerts.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
 ## Users from domain controllers
@@ -129,3 +129,19 @@ Removing a box changes the token (the old one works 7 more days for members that
 subnets and no AD groups is now allowed (applies to nobody here) as long as another group applies to someone.
 A box's new key or address is published by the box itself. Test: tests/test_sync.sh (three boxes over HTTPS).
 Not yet: device names across sites, a combined Activity view, renames (a rename is a new group elsewhere).
+
+## Intrusion detection (Suricata)
+
+webui/wsaweb/ids.py, Intrusions page. Off by default. Suricata 7 (Debian package; its own suricata.service is
+masked) runs as wsa-ids.service, passive (AF_PACKET, sniffer-only) on the bridge's LAN port (`lan=` in
+/etc/wsa/bridge); it is never in the traffic path. Settings: our own full systemd/etc/ids.yaml (Suricata's
+`--include` merges lists, so it cannot override the stock file); HOME_NET from /etc/wsa/ids.conf (web UI) on the
+command line. Rules: suricata-update (Emerging Threats Open), wsa-ids-update.service + daily timer, then a reload.
+Turning it on with no rules starts a download first; wsa-ids starts when /var/lib/suricata/rules/suricata.rules
+exists. Alerts only, to /var/log/wsa/ids/eve.json (logrotate, 7 days kept in the UI). The UI tails eve.json,
+matches alerts to devices (HOME_NET side) and signed-in users. Wall: severity 1 critical, 2 warning; ET INFO /
+POLICY / HUNTING / GAMES / CHAT / USER_AGENTS and SURICATA decoder rules are listed but never raised; Security
+page has an "Intrusion alerts" wall level. Wall also shows "Intrusion detection" stopped when on with rules.
+Cost: about 540 MB RAM and 30 s to load ~53,600 ET Open rules. Tests: tests/test_ids_config.sh (real Suricata
+reads a pcap with our settings, a test rule fires, the UI reads it; in CI), webui/tests/test_ids.py.
+Not yet tried on a real box with live traffic.

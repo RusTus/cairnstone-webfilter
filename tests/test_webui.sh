@@ -12,6 +12,9 @@ for c in malware phishing cryptojacking gambling games dating social_networks wa
 done
 sed -e 's/@BLOCK_IPV4@/192.0.2.1/' -e "s#/var/lib/wsa/lists#$tmp/lists#" dnsfilter/filter.default.toml > "$tmp/filter.toml"
 cp systemd/etc/lists.conf "$tmp/lists.conf"
+printf 'wan=wan0\nlan=lan0\n' > "$tmp/bridge"
+printf '%s\n' 'alert tcp any any -> any any (msg:"one"; sid:1;)' '# alert tcp any any -> any any (msg:"off"; sid:2;)' \
+  'alert dns any any -> any any (msg:"two"; sid:3;)' > "$tmp/rules.src"
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=test -days 2 -keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 cat "$tmp/key.pem" "$tmp/cert.pem" > "$tmp/web.pem"; cp "$tmp/web.pem" "$tmp/builtin.pem"
 export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF="$tmp/lists.conf" \
@@ -19,7 +22,10 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_IDENTIFY_CONF="$tmp/identify.conf" WSA_IDENTIFY_AGAIN="$tmp/identify-again" \
   WSA_WEB_CERT="$tmp/web.pem" WSA_HISTORY_EVERY=0 WSA_BUILTIN_CERT="$tmp/builtin.pem" \
   WSA_ACME_DIR="$tmp/acme" WSA_LE_DIR="$tmp/le" WSA_CERTBOT="$PWD/webui/tests/fake_certbot.py" \
-  WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_WEB_RESTART="touch $tmp/restarted"
+  WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_WEB_RESTART="touch $tmp/restarted" \
+  WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_RULES="$tmp/suricata.rules" \
+  WSA_SYSTEMCTL="$PWD/webui/tests/fake_systemctl.py" FAKE_SYSTEMCTL_STATE="$tmp/systemctl.json" \
+  FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -61,6 +67,8 @@ echo "--- users"
 python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" || fail=1
 echo "--- certificate"
 python3 webui/tests/test_certs.py "$u" "$tmp" || fail=1
+echo "--- intrusion detection"
+python3 webui/tests/test_ids.py "$u" "$tmp" || fail=1
 echo "--- history"
 python3 webui/tests/test_history.py "$u" || fail=1
 echo "--- sign out"

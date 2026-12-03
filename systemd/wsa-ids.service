@@ -1,0 +1,26 @@
+[Unit]
+Description=Intrusion detection (Suricata, watches a copy of the LAN port's traffic)
+After=network.target wsa-dns.service
+# Off until turned on in the web UI (Intrusions page); needs rules (wsa-ids-update) first.
+ConditionPathExists=/var/lib/suricata/rules/suricata.rules
+
+[Service]
+# lan= (the LAN port) from the bridge settings, HOME_NET from the web UI
+EnvironmentFile=/etc/wsa/bridge
+EnvironmentFile=/etc/wsa/ids.conf
+ExecStart=/usr/bin/suricata -c /etc/wsa/ids.yaml --af-packet=${lan} --set vars.address-groups.HOME_NET=${HOME_NET}
+# new rules without a restart
+ExecReload=/bin/kill -USR2 $MAINPID
+# passive and lower priority than the filter itself
+Nice=5
+IOSchedulingClass=idle
+LogsDirectory=wsa/ids
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/log/wsa/ids
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

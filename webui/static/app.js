@@ -109,7 +109,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -739,6 +739,120 @@ async function statusPage(main) {
   timer = setInterval(draw, 15000);
 }
 
+// ---- intrusion detection (Suricata) ----
+const SEV = { 1: ['High', 'b-bad'], 2: ['Medium', 'b-warn'], 3: ['Low', 'b-plain'] };
+function timeShort(t) {
+  const d = new Date(t * 1000);
+  return (Date.now() - d < 86400000 ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ') +
+    d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+async function idsPage(main) {
+  const f = { hours: 24, sev: 0, quiet: false, device: '' };
+  async function draw() {
+    let s, r;
+    try {
+      s = await api('/api/ids');
+      const q = '?hours=' + f.hours + (f.sev ? '&sev=' + f.sev : '') + (f.quiet ? '' : '&quiet=false') +
+        (f.device ? '&device=' + encodeURIComponent(f.device) : '');
+      r = await api('/api/ids/alerts' + q);
+    } catch (e) { return; }
+    const root = document.getElementById('ids-root');
+    if (!root) return;
+    const on = s.enabled;
+    const state = !on ? '<span class="badge b-plain">Off</span>' : s.updating && !s.rules.count
+      ? '<span class="badge b-info">Downloading rules…</span>' : s.state === 'active' ? '<span class="badge b-ok">Watching</span>'
+      : '<span class="badge b-bad">' + esc(s.state === 'activating' ? 'Starting' : 'Not running') + '</span>';
+    const nm = function (ip) {
+      const n = r.names[ip] || {};
+      return '<a href="#/device?ip=' + encodeURIComponent(ip) + '">' + esc(n.name || ip) + '</a>' +
+        (n.name ? ' <span class="muted small mono">' + esc(ip) + '</span>' : '') +
+        (n.user ? '<div class="sub">' + icon('user') + esc(n.user) + '</div>' : '');
+    };
+    const settings = card('blue', 'sliders', 'Settings', '<div class="card-body form-grid"><dl class="kv"><dt>State</dt><dd>' +
+      state + '</dd><dt>Watching</dt><dd>' + esc(s.interface ? 'LAN port ' + s.interface : 'No bridge yet') + '</dd><dt>Rules</dt><dd>' +
+      (s.rules.count ? esc(num(s.rules.count)) + ' · updated ' + esc(ago(s.rules.updated).toLowerCase()) : 'Not downloaded') +
+      (s.update_failed ? ' <span class="badge b-bad">Last update failed</span>' : '') + '</dd></dl>' +
+      '<label>Your own networks (HOME_NET)<textarea id="ids-home" rows="3" class="mono" spellcheck="false">' +
+      esc(s.home.join('\n')) + '</textarea></label><p class="hint">Addresses of your devices, one per line. Rules use ' +
+      'it to tell inside from outside.</p><div class="btn-row"><button type="button" class="btn ghost" id="ids-save">' +
+      icon('check') + 'Save</button>' + (on ? '<button type="button" class="btn ghost" id="ids-update"' + (s.updating ? ' disabled' : '') +
+      '>' + icon('refresh') + (s.updating ? 'Updating…' : 'Update rules now') + '</button>' : '') + '</div></div>', null, 'ids');
+    let body;
+    if (!on) {
+      body = '<div class="grid two">' + card('purple', 'bug', 'Intrusion detection', '<div class="card-body"><p>Watches a copy ' +
+        'of the traffic on the LAN port with Suricata and the free Emerging Threats Open rules, and reports attacks, ' +
+        'infected devices calling home, exploits and scans. It only watches: it is not in the traffic path, so it never ' +
+        'slows down or stops traffic, and filtering keeps working if it stops.</p><p class="muted">Uses about 600 MB of ' +
+        'memory' + (s.memory ? ' (this box has ' + esc(bytes(s.memory)) + ')' : '') + ' and some processor time. The rules ' +
+        'download once a day from Emerging Threats.</p><div class="btn-row"><button type="button" class="btn" id="ids-on"' +
+        (s.interface ? '' : ' disabled') + '>' + icon('shield') + 'Turn on intrusion detection</button></div>' +
+        (s.interface ? '' : '<p class="hint">Set up the bridge first (Status page).</p>') + '</div>') + settings + '</div>';
+    } else {
+      const bs = r.by_sev;
+      const rows = r.alerts.map(function (a) {
+        const sv = SEV[a.sev] || SEV[3];
+        return '<tr' + (a.quiet ? ' class="dim"' : '') + '><td class="nowrap">' + esc(timeShort(a.t)) + '<div><span class="badge ' +
+          sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
+          '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') + '</td><td class="mono small">' +
+          esc((a.other || '') + (a.device === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + '<div class="sub">' +
+          esc([a.proto, a.app].filter(Boolean).join(' · ')) + '</div></td></tr>';
+      }).join('');
+      const chips = '<div class="seg text" id="ids-hours">' + [[24, '24 hours'], [168, '7 days']].map(function (x) {
+        return '<button type="button" data-h="' + x[0] + '" class="' + (f.hours === x[0] ? 'on' : '') + '">' + x[1] + '</button>';
+      }).join('') + '</div><select id="ids-sev"><option value="0">All severities</option>' + [1, 2, 3].map(function (v) {
+        return '<option value="' + v + '"' + (f.sev === v ? ' selected' : '') + '>' + SEV[v][0] + '</option>';
+      }).join('') + '</select><label class="check-row"><input type="checkbox" id="ids-quiet"' + (f.quiet ? ' checked' : '') +
+        '> Include ordinary activity (ET INFO, ET POLICY)</label>' + (f.device ? '<button type="button" class="chip" id="ids-dev">' +
+        esc((r.names[f.device] || {}).name || f.device) + icon('x') + '</button>' : '');
+      const table = r.alerts.length ? '<div class="table-wrap"><table class="ids-table"><thead><tr><th>Time</th><th>Rule</th>' +
+        '<th>Device</th><th>Other side</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        (r.total > r.alerts.length ? '<p class="hint pad">Newest ' + esc(num(r.alerts.length)) + ' of ' + esc(num(r.total)) + '.</p>' : '')
+        : '<p class="empty">' + (s.state === 'active' ? 'No alerts in this time.' : 'No alerts yet.') + '</p>';
+      const tops = '<div class="card-body"><h3 class="sub-head">Rules seen most</h3><ol class="top-list">' +
+        (r.top_rules.map(function (x) {
+          return '<li><span class="badge ' + (SEV[x.sev] || SEV[3])[1] + '">' + esc(num(x.count)) + '</span> ' + esc(x.sig) + '</li>';
+        }).join('') || '<li class="muted">None</li>') + '</ol><h3 class="sub-head">Devices</h3><ol class="top-list">' +
+        (r.top_devices.map(function (x) {
+          return '<li><button type="button" class="link-btn" data-dev="' + esc(x.ip) + '">' +
+            esc((r.names[x.ip] || {}).name || x.ip) + '</button> <span class="muted">' + esc(num(x.count)) + '</span></li>';
+        }).join('') || '<li class="muted">None</li>') + '</ol></div>';
+      body = '<div class="grid stats">' + statCard('red', 'bug', num(bs['1'] || 0), 'High severity') +
+        statCard('amber', 'alert', num(bs['2'] || 0), 'Medium') + statCard('blue', 'info', num(bs['3'] || 0), 'Low') +
+        '</div><div class="filters ids-filters">' + chips + '</div><div class="grid ids-grid">' +
+        card('red', 'bug', 'Alerts', '<div class="card-body flush">' + table + '</div>',
+          '<span class="muted small">' + esc(num(r.total)) + '</span>') +
+        '<div class="stack">' + card('purple', 'chart', 'Summary', tops) + settings +
+        '<div class="btn-row"><button type="button" class="btn ghost" id="ids-off">Turn off intrusion detection</button></div></div></div>';
+    }
+    root.innerHTML = body;
+    wire(s);
+  }
+  function homes() { return document.getElementById('ids-home').value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
+  async function put(enabled) {
+    try { await api('/api/ids', { method: 'PUT', body: { enabled: enabled, home: homes() } }); } catch (e) { alert(e.message); }
+    draw();
+  }
+  function wire(s) {
+    const on = function (id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+    on('ids-on', 'click', function () { put(true); });
+    on('ids-off', 'click', function () { if (confirm('Turn off intrusion detection?')) put(false); });
+    on('ids-save', 'click', function () { put(s.enabled); });
+    on('ids-update', 'click', async function () { try { await api('/api/ids/update', { method: 'POST' }); } catch (e) { alert(e.message); } draw(); });
+    on('ids-sev', 'change', function (ev) { f.sev = Number(ev.target.value); draw(); });
+    on('ids-quiet', 'change', function (ev) { f.quiet = ev.target.checked; draw(); });
+    on('ids-dev', 'click', function () { f.device = ''; draw(); });
+    document.querySelectorAll('#ids-hours [data-h]').forEach(function (b) {
+      b.addEventListener('click', function () { f.hours = Number(b.dataset.h); draw(); });
+    });
+    document.querySelectorAll('[data-dev]').forEach(function (b) {
+      b.addEventListener('click', function () { f.device = b.dataset.dev; draw(); });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>';
+  await draw();
+  timer = setInterval(draw, 20000);
+}
+
 // ---- sites: one policy on several boxes ----
 async function sitesPage(main) {
   let code = null;
@@ -957,6 +1071,7 @@ const ALERT_TITLES = {
   bypass: function (a) { return a.category === 'doh' ? 'Encrypted DNS blocked' : 'VPN or proxy blocked'; },
   blocked: function (a) { return (a.category === 'deny-list' ? 'Always-blocked site' : catName(a.category) + ' site') + ' blocked'; },
   new_device: function () { return 'New device on the network'; },
+  ids: function (a) { return 'Intrusion alert: ' + a.signature; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   audit: function () { return 'Audit only: the policy is not enforced'; },
@@ -1040,7 +1155,8 @@ async function wallPage(main) {
     const el = document.getElementById('wall-levels');
     const lv = set.levels;
     const opts = [['off', 'No alert'], ['info', 'Info'], ['warning', 'Warning'], ['serious', 'Serious'], ['critical', 'Critical']];
-    const names = { new_device: 'A new device joins the network', 'deny-list': 'Always-block lists (Policy)' };
+    const names = { new_device: 'A new device joins the network', 'deny-list': 'Always-block lists (Policy)',
+      ids: 'Intrusion detection (Critical: serious rules critical, others as warnings)' };
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
         '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
@@ -1049,8 +1165,8 @@ async function wallPage(main) {
         }).join('') + '</select></div>';
     }
     const keys = Object.keys(lv);
-    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0; });
-    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device'; });
+    const sec = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0 || c === 'ids'; });
+    const other = keys.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0 && c !== 'new_device' && c !== 'ids'; });
     el.innerHTML = '<div class="card-body"><p class="muted wall-intro">Choose what shows up on the wall screen and the ' +
       'Dashboard, and how loud. Problems with the box itself (a service down, filtering off) always show.</p>' +
       '<div class="levels"><div><h3 class="sub-head">Security</h3>' + sec.map(row).join('') + '<h3 class="sub-head">Devices</h3>' +

@@ -10,3 +10,16 @@
 		systemctl reload wsa-dns.service >/dev/null 2>&1 || true
 	endscript
 }
+
+/var/log/wsa/ids/eve.json {
+	daily
+	rotate 30
+	maxsize 200M
+	compress
+	delaycompress
+	missingok
+	notifempty
+	postrotate
+		systemctl kill -s HUP wsa-ids.service >/dev/null 2>&1 || true
+	endscript
+}

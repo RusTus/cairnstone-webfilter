@@ -107,6 +107,20 @@ const HELP = {
       'without regard to case. The script looks up each user\'s groups at most once an hour.',
     ],
   },
+  ids: {
+    title: 'Intrusion detection',
+    short: 'Suricata watches the LAN traffic for attacks and infected devices',
+    body: [
+      'Suricata, a well-known open-source intrusion detection engine, watches a copy of the traffic on the LAN port and ' +
+      'compares it with tens of thousands of rules from Emerging Threats Open (updated daily). An alert names the rule, the ' +
+      'device on your network and the other side. High-severity alerts also show on the wall screen and the Dashboard ' +
+      '(change this under Wall screen, Alerts).',
+      'It only watches and never blocks: it is not in the traffic path, so filtering and the fail-open bypass do not depend ' +
+      'on it. Rules named ET INFO or ET POLICY describe ordinary activity (an app checking for updates, a remote-control ' +
+      'tool) and are hidden unless you ask for them. Encrypted traffic is only seen from the outside: names, certificates ' +
+      'and patterns, not page contents.',
+    ],
+  },
   sites: {
     title: 'Sites: one policy on several boxes',
     short: 'Boxes at different sites share one policy, box to box',

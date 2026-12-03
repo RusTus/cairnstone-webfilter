@@ -53,6 +53,8 @@ function describe1(a) {
       : { icon: 'lock', title: 'VPN or proxy blocked', why: 'Someone may be trying to get around the filter.', what: true };
     case 'blocked': return { icon: 'shieldx', title: (a.category === 'deny-list' ? 'Always-blocked site' : cat + ' site') + ' blocked',
       why: a.category === 'deny-list' ? 'This site is on an Always block list.' : 'Blocked by the policy.', what: true };
+    case 'ids': return { icon: 'bug', title: 'Intrusion alert: ' + a.signature,
+      why: (a.rule_category ? a.rule_category + '. ' : '') + 'Seen in this device\'s traffic by intrusion detection.', what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

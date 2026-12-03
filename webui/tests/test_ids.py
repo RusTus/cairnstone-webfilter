@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Intrusion detection page and wall alerts (see tests/test_webui.sh; systemctl is a stand-in).
+Usage: test_ids.py URL TMPDIR"""
+import http.cookiejar
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+base, tmp = sys.argv[1], sys.argv[2]
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), urllib.request.ProxyHandler({}))
+fails = 0
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with op.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+def eve(t, sid, sig, sev, src, dst, cat="A Network Trojan was detected"):
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime(t))
+    return json.dumps({"timestamp": ts, "flow_id": 1, "event_type": "alert", "src_ip": src, "src_port": 50000,
+                       "dest_ip": dst, "dest_port": 443, "proto": "TCP", "app_proto": "tls",
+                       "alert": {"action": "allowed", "gid": 1, "signature_id": sid, "rev": 1, "signature": sig,
+                                 "category": cat, "severity": sev}})
+
+
+check("needs sign-in", call("GET", "/api/ids")[0] == 401)
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, s = call("GET", "/api/ids")
+check("off by default, no rules yet", st == 200 and not s["enabled"] and s["rules"]["count"] == 0
+      and s["interface"] == "lan0", s)
+check("a strange network is refused", call("PUT", "/api/ids", {"enabled": True, "home": ["10.0.0.300/8"]})[0] == 422)
+st, s = call("PUT", "/api/ids", {"enabled": True, "home": ["192.0.2.0/24", "10.0.0.0/8", ""]})
+check("turn on: rules downloaded, then it runs", st == 200 and s["enabled"] and s["rules"]["count"] == 2
+      and s["state"] == "active" and s["home"] == ["192.0.2.0/24", "10.0.0.0/8"], s)
+check("settings written for the service", 'HOME_NET="[192.0.2.0/24,10.0.0.0/8]"' in open(f"{tmp}/ids.conf").read())
+sysd = json.load(open(f"{tmp}/systemctl.json"))
+check("daily rule updates on", sysd["enabled"].get("wsa-ids-update.timer"), sysd)
+
+now = int(time.time()) + 10   # newer than "mark all handled" in the wall test
+os.makedirs(f"{tmp}/ids", exist_ok=True)
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    for line in (eve(now - 5, 2027865, "ET MALWARE Test Trojan Checkin", 1, "192.0.2.10", "203.0.113.9"),
+                 eve(now - 4, 2027865, "ET MALWARE Test Trojan Checkin", 1, "192.0.2.10", "203.0.113.9"),
+                 eve(now - 3, 2013028, "ET POLICY curl User-Agent Outbound", 1, "192.0.2.12", "203.0.113.20",
+                     "Potential Corporate Privacy Violation"),
+                 eve(now - 2, 2100498, "GPL ATTACK_RESPONSE id check returned root", 2, "203.0.113.30", "192.0.2.12"),
+                 eve(now - 1, 2210000, "SURICATA STREAM 3way handshake wrong seq", 3, "192.0.2.15", "203.0.113.1",
+                     "Generic Protocol Command Decode"),
+                 eve(now - 9 * 86400, 1, "ET MALWARE Old", 1, "192.0.2.10", "203.0.113.9"),
+                 '{"event_type":"stats"}', "not json"):
+        f.write(line + "\n")
+
+st, r = call("GET", "/api/ids/alerts?hours=24")
+check("alerts listed, newest first, old ones left out", st == 200 and r["total"] == 5
+      and r["alerts"][0]["sid"] == 2210000, r.get("total"))
+inbound = next(a for a in r["alerts"] if a["sid"] == 2100498)
+check("the device is the side on the home network", inbound["device"] == "192.0.2.12" and inbound["other"] == "203.0.113.30")
+check("counts by severity", r["by_sev"] == {"1": 3, "2": 1, "3": 1}, r["by_sev"])
+check("top rules", r["top_rules"][0]["sid"] == 2027865 and r["top_rules"][0]["count"] == 2, r["top_rules"])
+check("device names", "192.0.2.10" in r["names"], r["names"])
+check("filter by device", call("GET", "/api/ids/alerts?device=192.0.2.12")[1]["total"] == 2)
+check("filter by severity", call("GET", "/api/ids/alerts?sev=2")[1]["total"] == 1)
+check("hide rules about ordinary activity", call("GET", "/api/ids/alerts?quiet=false")[1]["total"] == 3)
+
+_, w = call("GET", "/api/wall/feed")
+ids = {a["signature"]: a for a in w["alerts"] if a["kind"] == "ids"}
+check("wall: serious rules are critical alerts, grouped per device", ids.get("ET MALWARE Test Trojan Checkin", {}).get("level")
+      == "critical" and ids["ET MALWARE Test Trojan Checkin"]["count"] == 2, ids)
+check("wall: severity 2 is a warning", ids.get("GPL ATTACK_RESPONSE id check returned root", {}).get("level") == "warning")
+check("wall: ordinary-activity and low rules stay off", len(ids) == 2, list(ids))
+_, ws = call("GET", "/api/wall/settings")
+check("wall settings list intrusion detection", ws["levels"].get("ids") == "critical", ws["levels"])
+call("PUT", "/api/wall/levels", {"levels": {**ws["levels"], "ids": "off"}})
+_, w = call("GET", "/api/wall/feed")
+check("wall: can be turned off", not any(a["kind"] == "ids" for a in w["alerts"]))
+call("PUT", "/api/wall/levels", {"levels": ws["levels"]})
+
+sysd = json.load(open(f"{tmp}/systemctl.json"))
+sysd["active"]["wsa-ids.service"] = False
+json.dump(sysd, open(f"{tmp}/systemctl.json", "w"))
+_, w = call("GET", "/api/wall/feed")
+check("wall: turned on but not running is a critical box alert",
+      any(a["kind"] == "service" and a["service"] == "Intrusion detection" for a in w["alerts"]))
+
+check("update rules", call("POST", "/api/ids/update")[0] == 200)
+st, s = call("PUT", "/api/ids", {"enabled": False, "home": ["192.0.2.0/24"]})
+check("turn off", st == 200 and not s["enabled"] and s["state"] == "inactive", s)
+check("update needs it on", call("POST", "/api/ids/update")[0] == 409)
+_, w = call("GET", "/api/wall/feed")
+check("off: no box alert", not any(a.get("service") == "Intrusion detection" for a in w["alerts"]))
+check("changes in the admin log", '"action": "ids"' in open(f"{tmp}/logs/admin.jsonl").read())
+
+sys.exit(1 if fails else 0)

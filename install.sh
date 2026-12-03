@@ -15,7 +15,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
   python3 openssl logrotate python3-fastapi python3-uvicorn \
-  certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136
+  certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 
 echo "==> Installing files"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa
@@ -38,6 +38,16 @@ install -m 644 "$SRC/systemd/wsa-identify.service" /etc/systemd/system/wsa-ident
 install -m 644 "$SRC/systemd/etc/modules-load-wsa.conf" /etc/modules-load.d/wsa.conf
 install -m 644 "$SRC/systemd/etc/sysctl-wsa.conf" /etc/sysctl.d/90-wsa.conf
 install -m 644 "$SRC/systemd/etc/logrotate-wsa" /etc/logrotate.d/wsa
+# Intrusion detection (off until turned on in the web UI). Debian's own suricata.service would watch the
+# management port with its default settings: keep it off; wsa-ids.service uses /etc/wsa/ids.yaml instead.
+systemctl disable --now suricata.service >/dev/null 2>&1 || true
+systemctl mask suricata.service >/dev/null 2>&1 || true
+install -m 644 "$SRC/systemd/etc/ids.yaml" /etc/wsa/ids.yaml
+[ -e /etc/wsa/ids.conf ] || printf '%s\n' '# Intrusion detection settings (Intrusions page of the web UI).' \
+  'HOME_NET="[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16]"' > /etc/wsa/ids.conf
+for u in wsa-ids.service wsa-ids-update.service wsa-ids-update.timer; do
+  install -m 644 "$SRC/systemd/$u" "/etc/systemd/system/$u"
+done
 install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
 install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
 install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.timer

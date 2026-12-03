@@ -1,0 +1,327 @@
+"""Intrusion detection: Suricata watching a copy of the LAN port's traffic (wsa-ids.service), off by default.
+
+The web UI turns it on and off, sets the home network, starts rule downloads (suricata-update, Emerging Threats
+Open by default; wsa-ids-update.service/.timer) and reads alerts from Suricata's eve.json. Alerts are matched to
+devices and signed-in users, and serious ones go to the wall screen.
+"""
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from collections import Counter, deque
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from .auth import current_user
+
+CONF = os.environ.get("WSA_IDS_CONF", "/etc/wsa/ids.conf")
+EVE = os.environ.get("WSA_IDS_EVE", "/var/log/wsa/ids/eve.json")
+RULES = os.environ.get("WSA_IDS_RULES", "/var/lib/suricata/rules/suricata.rules")
+SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl").split()
+BRIDGE = os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+SERVICE, UPDATE, TIMER = "wsa-ids.service", "wsa-ids-update.service", "wsa-ids-update.timer"
+DEFAULT_HOME = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+KEEP = 7 * 86400
+FIRST_READ = 32 << 20
+# Rules that describe ordinary activity rather than an attack: listed, but never raised on the wall screen.
+QUIET = re.compile(r"^(ET INFO|ET POLICY|ET HUNTING|ET GAMES|ET CHAT|ET USER_AGENTS|SURICATA )")
+
+router = APIRouter(prefix="/api/ids")
+_LOCK = threading.Lock()
+
+
+def _ctl(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run([*SYSTEMCTL, *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", str(e))
+
+
+def _state(unit: str, what: str) -> str:
+    return (_ctl(what, unit).stdout.strip().splitlines() or ["unknown"])[0]
+
+
+def _read_conf() -> dict:
+    out = {"home": DEFAULT_HOME}
+    try:
+        with open(CONF) as f:
+            for line in f:
+                m = re.match(r'^HOME_NET="?\[([^\]]*)\]"?\s*$', line.strip())
+                if m:
+                    out["home"] = [x for x in m[1].split(",") if x]
+    except OSError:
+        pass
+    return out
+
+
+def _write_conf(home: list[str]) -> None:
+    tmp = CONF + ".new"
+    with open(tmp, "w") as f:
+        f.write("# Intrusion detection settings (Intrusions page of the web UI).\n")
+        f.write(f'HOME_NET="[{",".join(home)}]"\n')
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONF)
+
+
+def _lan() -> str | None:
+    try:
+        with open(BRIDGE) as f:
+            m = re.search(r"^lan=(\S+)", f.read(), re.M)
+            return m[1] if m else None
+    except OSError:
+        return None
+
+
+_rules_cache: tuple = (None, 0)
+
+
+def _rules() -> dict:
+    global _rules_cache
+    try:
+        st = os.stat(RULES)
+    except OSError:
+        return {"count": 0, "updated": None}
+    key = (st.st_mtime, st.st_size)
+    if _rules_cache[0] != key:
+        n = 0
+        with open(RULES, "rb") as f:
+            for line in f:
+                if line[:5] in (b"alert", b"drop ", b"rejec", b"pass "):
+                    n += 1
+        _rules_cache = (key, n)
+    return {"count": _rules_cache[1], "updated": int(st.st_mtime)}
+
+
+def _audit(user: str, what: dict) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "action": "ids", **what}) + "\n")
+    except OSError:
+        pass
+
+
+# ---- alerts from eve.json ----
+class _Alerts:
+    def __init__(self):
+        self.inode, self.pos, self.rest = None, 0, b""
+        self.items: deque = deque(maxlen=50000)
+
+    def refresh(self) -> list[dict]:
+        with _LOCK:
+            try:
+                st = os.stat(EVE)
+            except OSError:
+                return list(self.items)
+            if st.st_ino != self.inode or st.st_size < self.pos:
+                first = self.inode is None
+                self.inode, self.rest = st.st_ino, b""
+                self.pos = max(0, st.st_size - FIRST_READ) if first else 0
+            if st.st_size > self.pos:
+                with open(EVE, "rb") as f:
+                    f.seek(self.pos)
+                    data = self.rest + f.read(st.st_size - self.pos)
+                self.pos = st.st_size
+                lines = data.split(b"\n")
+                self.rest = lines.pop()
+                for raw in lines:
+                    a = _parse(raw)
+                    if a:
+                        self.items.append(a)
+            cut = time.time() - KEEP
+            while self.items and self.items[0]["t"] < cut:
+                self.items.popleft()
+            return list(self.items)
+
+
+def _parse(raw: bytes) -> dict | None:
+    if b'"alert"' not in raw:
+        return None
+    try:
+        e = json.loads(raw)
+        if e.get("event_type") != "alert":
+            return None
+        al = e["alert"]
+        t = datetime.fromisoformat(e["timestamp"]).timestamp()
+        return {"t": int(t), "sid": int(al.get("signature_id", 0)), "sig": str(al.get("signature", ""))[:300],
+                "cat": str(al.get("category", ""))[:120], "sev": int(al.get("severity", 3)),
+                "src": e.get("src_ip"), "sport": e.get("src_port"), "dst": e.get("dest_ip"), "dport": e.get("dest_port"),
+                "proto": e.get("proto"), "app": e.get("app_proto"), "action": al.get("action")}
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
+ALERTS = _Alerts()
+
+
+def _home_nets() -> list:
+    nets = []
+    for x in _read_conf()["home"]:
+        try:
+            nets.append(ipaddress.ip_network(x, strict=False))
+        except ValueError:
+            pass
+    return nets
+
+
+def _inside(ip, nets) -> bool:
+    try:
+        a = ipaddress.ip_address(ip)
+    except (ValueError, TypeError):
+        return False
+    return any(a in n for n in nets)
+
+
+def _device_of(a: dict, nets) -> tuple[str | None, str | None]:
+    """(device on our network, the other side)."""
+    if _inside(a["src"], nets):
+        return a["src"], a["dst"]
+    if _inside(a["dst"], nets):
+        return a["dst"], a["src"]
+    return None, a["dst"]
+
+
+def level(a: dict) -> str | None:
+    """Wall level for one alert, or None (not raised)."""
+    if QUIET.match(a["sig"]) or a["sev"] >= 3:
+        return None
+    return "critical" if a["sev"] == 1 else "warning"
+
+
+def wall_groups(since: int, setting: str = "critical") -> list[dict]:
+    """Alert groups for the wall screen (per device and rule). setting "off" turns them off."""
+    if setting == "off":
+        return []
+    nets = _home_nets()
+    groups: dict[str, dict] = {}
+    for a in ALERTS.refresh():
+        if a["t"] < since:
+            continue
+        lv = level(a)
+        if not lv:
+            continue
+        dev, other = _device_of(a, nets)
+        aid = f"ids|{dev or other}|{a['sid']}"
+        g = groups.get(aid)
+        if not g:
+            g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
+                               "device": dev, "signature": a["sig"], "category": "ids", "rule_category": a["cat"],
+                               "other": other, "site": other, "count": 0, "first": a["t"], "last": a["t"]}
+        g["count"] += 1
+        g["last"] = max(g["last"], a["t"])
+    return list(groups.values())
+
+
+def enabled() -> bool:
+    return _state(SERVICE, "is-enabled") == "enabled"
+
+
+def box_alert(now: int) -> list[dict]:
+    """Turned on, has rules, but not running."""
+    if not enabled() or not _rules()["count"]:
+        return []
+    st = _state(SERVICE, "is-active")
+    if st in ("active", "activating", "reloading"):
+        return []
+    return [{"id": "svc|wsa-ids", "kind": "service", "level": "critical", "service": "Intrusion detection",
+             "state": st, "last": now, "box": True}]
+
+
+# ---- API ----
+def _status() -> dict:
+    from .status import system
+    on = enabled()
+    upd = _state(UPDATE, "is-active")
+    return {"enabled": on, "state": _state(SERVICE, "is-active"), "rules": _rules(),
+            "updating": upd in ("activating", "active"), "update_failed": _state(UPDATE, "is-failed") == "failed",
+            "home": _read_conf()["home"], "interface": _lan(), "memory": system().get("mem_total")}
+
+
+@router.get("")
+def get_ids(user: str = Depends(current_user)):
+    return _status()
+
+
+class Settings(BaseModel):
+    enabled: bool
+    home: list[str] = Field(default=DEFAULT_HOME, min_length=1, max_length=100)
+
+
+@router.put("")
+def put_ids(body: Settings, user: str = Depends(current_user)):
+    home = []
+    for x in body.home:
+        x = x.strip()
+        if not x:
+            continue
+        try:
+            home.append(str(ipaddress.ip_network(x, strict=False)))
+        except ValueError:
+            raise HTTPException(422, f'"{x}" is not an address or subnet (example: 10.0.0.0/8).')
+    if not home:
+        raise HTTPException(422, "Give at least one network for your own devices.")
+    was = _status()
+    _write_conf(list(dict.fromkeys(home)))
+    if body.enabled:
+        if not was["interface"]:
+            raise HTTPException(409, "The bridge is not set up yet, so there is no LAN port to watch.")
+        _ctl("enable", "--now", TIMER)
+        _ctl("enable", SERVICE)
+        if not _rules()["count"]:
+            _ctl("start", "--no-block", UPDATE)       # starts wsa-ids when the rules are in
+        elif was["enabled"] and home != was["home"]:
+            _ctl("restart", "--no-block", SERVICE)
+        else:
+            _ctl("start", "--no-block", SERVICE)
+    else:
+        _ctl("disable", "--now", SERVICE, TIMER)
+    if body.enabled != was["enabled"] or home != was["home"]:
+        _audit(user, {"enabled": body.enabled, "home": home})
+    return _status()
+
+
+@router.post("/update")
+def update_rules(user: str = Depends(current_user)):
+    if not enabled():
+        raise HTTPException(409, "Turn intrusion detection on first.")
+    _ctl("start", "--no-block", UPDATE)
+    _audit(user, {"what": "update rules"})
+    return _status()
+
+
+@router.get("/alerts")
+def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(None, max_length=64),
+               sev: int | None = Query(None, ge=1, le=3), quiet: bool = True, limit: int = Query(300, ge=1, le=2000),
+               user: str = Depends(current_user)):
+    from .devices import Ident
+    ident = Ident()
+    nets = _home_nets()
+    since = time.time() - hours * 3600
+    rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
+    for a in ALERTS.refresh():
+        if a["t"] < since:
+            continue
+        dev, other = _device_of(a, nets)
+        if device and dev != device:
+            continue
+        if not quiet and QUIET.match(a["sig"]):
+            continue
+        by_sev[a["sev"]] += 1
+        if sev and a["sev"] != sev:
+            continue
+        sigs[(a["sid"], a["sig"], a["sev"])] += 1
+        if dev:
+            devs[dev] += 1
+        rows.append({**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"]))})
+    rows.reverse()
+    names = {}
+    for ip in {r["device"] for r in rows[:limit] if r["device"]} | set(dict(devs.most_common(8))):
+        names[ip] = {"name": ident.admin_name(ip) or ident.auto_name(ip), "user": ident.user(ip)}
+    return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
+            "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n} for (s, g, v), n in sigs.most_common(8)],
+            "top_devices": [{"ip": ip, "count": n} for ip, n in devs.most_common(8)], "names": names}

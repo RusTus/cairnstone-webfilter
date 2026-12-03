@@ -1,0 +1,11 @@
+[Unit]
+Description=Download intrusion detection rules (suricata-update)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# checks the new rules with this box's Suricata settings before using them
+ExecStart=/usr/bin/suricata-update --suricata-conf /etc/wsa/ids.yaml --no-reload
+ExecStartPost=/bin/sh -c 'systemctl is-enabled -q wsa-ids.service && systemctl reload-or-restart wsa-ids.service || true'
+Nice=10

@@ -29,7 +29,7 @@ SECURITY = {"malware", "phishing", "cryptojacking", "threats"}
 LEVELS = {"critical": 0, "serious": 1, "warning": 2, "info": 3}
 # which blocked categories raise an alert, and how loud; the admin can change these ("off": no alert)
 DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking": "critical", "threats": "critical",
-                  "adult": "serious", "vpn": "warning", "new_device": "info"}
+                  "adult": "serious", "vpn": "warning", "new_device": "info", "ids": "critical"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
 
@@ -89,7 +89,7 @@ def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
 
 
 def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
-           box: dict | None = None, levels: dict | None = None) -> list[dict]:
+           box: dict | None = None, levels: dict | None = None, extra: list[dict] | None = None) -> list[dict]:
     levels = DEFAULT_LEVELS if levels is None else levels
     since = now - WINDOW
     groups: dict[str, dict] = {}
@@ -126,6 +126,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         groups[aid] = {"id": aid, "kind": "new_device", "level": new_level, "device": ip, "mac": mac,
                        "maker": rec.get("maker"), "what": " · ".join(x for x in (rec.get("kind"), rec.get("os")) if x),
                        "count": 1, "first": first, "last": first}
+    for a in extra or ():   # already grouped elsewhere (intrusion detection)
+        groups[a["id"]] = a
     out = []
     for a in groups.values():
         if a["last"] <= max(handled_all, int(handled.get(a["id"], 0))):
@@ -206,7 +208,10 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
                "bridge": status.bridge(), "mode": policy.mode()}
-    al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"])
+    from . import ids
+    extra = ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical"))
+    al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
+    al = sorted(al + ids.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
     names = {}
     for r in s["recent"]:
