@@ -32,6 +32,11 @@ ip -n wsa-c addr add 10.9.0.5/24 dev c0 && ip -n wsa-c link set c0 up
 ip -n wsa-r addr add 10.9.0.1/24 dev r0 && ip -n wsa-r link set r0 up
 ip netns exec wsa-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
 ip netns exec wsa-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
+# forget finished connections quickly, so their usage is reported within the test
+ip netns exec wsa-f sysctl -qw net.netfilter.nf_conntrack_tcp_timeout_time_wait=1 \
+  net.netfilter.nf_conntrack_tcp_timeout_close=1 net.netfilter.nf_conntrack_tcp_timeout_fin_wait=1 \
+  net.netfilter.nf_conntrack_tcp_timeout_last_ack=1 net.netfilter.nf_conntrack_tcp_timeout_close_wait=1 \
+  2>/dev/null || true
 
 # The firewall rules that send traffic to the filter (production uses nftables; fall back to iptables
 # where the kernel lacks nftables' queue support, as in some sandboxes).
@@ -140,7 +145,10 @@ check "connections are logged" \
 check "blocked connection is logged with category" \
   "$(grep '"sni":"www.casino.example"' "$T/flows.jsonl" | grep -o '"category":"gambling"' | head -1)" \
   '"category":"gambling"'
-sleep 2
+# the kernel reports ended connections when its connection table clean-up runs (up to about a minute)
+usage() { grep '"action":"end"' "$T/flows.jsonl" | grep '"sni":"fine.example"' | grep -o '"bytes_down":[1-9]' | head -1; }
+for _ in $(seq 75); do [ -n "$(usage)" ] && break; sleep 1; done
+check "usage (bytes) logged when a connection ends" "$([ -n "$(usage)" ] && echo yes)" "yes"
 check "heartbeat written" "$([ -s "$T/heartbeat" ] && echo yes)" "yes"
 
 kill "$DNS_PID"; wait "$DNS_PID" 2>/dev/null || true; DNS_PID=

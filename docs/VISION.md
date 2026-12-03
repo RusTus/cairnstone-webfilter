@@ -177,6 +177,13 @@ that sits next to whatever firewall the customer already has. Full router/firewa
 - **Explain, don't just log:** daily summaries ("3 devices tried VPN apps; one new device appeared on the staff
   network"), anomaly alerts (a camera suddenly talking to a new country), safeguarding alerts for schools
   (self-harm, violence search terms - needs the browser companion or inspection to see searches).
+- **Ask the activity (assistant in the web UI):** "what did the 3rd-floor printer talk to last night?",
+  "who used the most bandwidth this week and on what?", "why can't Sam reach the supplier portal?". The
+  assistant answers by calling the box's own read-only API (searches of the activity store, policy "why"
+  lookups) rather than being sent raw logs, so only the rows a question needs leave the box. It shows what
+  it looked up. Uses a hosted model through the vendor's API with the organisation's own key (an API key,
+  separate from chat subscriptions); the model is a setting, not hard-coded. Admin-only, opt-in, with an
+  option to replace user names and addresses with placeholders before anything is sent.
 - Privacy first: off by default where it sends anything off the box; clear retention limits.
 
 ## 9. Modern operations ★

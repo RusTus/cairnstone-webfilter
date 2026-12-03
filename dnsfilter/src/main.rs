@@ -8,6 +8,7 @@
 //!   handshake is checked against the same policy; blocked connections are dropped and the client gets a
 //!   TCP reset. Every connection is logged. Together: the raw material of the activity timeline.
 
+mod conntrack;
 mod dnsrw;
 mod flows;
 mod lists;
@@ -247,6 +248,19 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     let resets = ResetSender::open();
     let mut lan = lan_ifindex(&cfg);
     let mut flows = flows::Flows::default();
+    let log_generation = Arc::new(AtomicU64::new(0));
+    let open: conntrack::OpenFlows = Default::default();
+    if spawn_usage(
+        Arc::clone(&open),
+        cfg.flow_log_file.clone(),
+        Arc::clone(&log_generation),
+    ) {
+        flows.open = Some(open);
+    } else {
+        eprintln!(
+            "wsa-dns: no conntrack events (nf_conntrack_netlink); bytes per connection not logged"
+        );
+    }
 
     spawn_safe_resolver(Arc::clone(&safe));
     spawn_socket(cfg.socket.clone(), Arc::clone(&policy));
@@ -269,6 +283,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                     lan = lan_ifindex(&c);
                     log = open_log(&cfg.log_file); // also reopens after log rotation
                     flow_log = open_log(&cfg.flow_log_file);
+                    log_generation.fetch_add(1, Ordering::Relaxed);
                     eprintln!("wsa-dns: config reloaded");
                 }
                 Err(e) => eprintln!("wsa-dns: reload failed, keeping the old config: {e}"),
@@ -355,6 +370,35 @@ fn handle(
         let _ = writeln!(log, "{line}");
     }
     out.rewritten.map(|b| udp.with_payload(&b))
+}
+
+/// Log bytes and duration of allowed connections when they end. The listener has its own handle on the
+/// connection log, reopened when `generation` changes (reload / log rotation).
+fn spawn_usage(open: conntrack::OpenFlows, path: PathBuf, generation: Arc<AtomicU64>) -> bool {
+    let mut log = open_log(&path);
+    let mut seen = generation.load(Ordering::Relaxed);
+    conntrack::listen(move |e| {
+        if e.proto != 6 {
+            return;
+        }
+        let Some(f) = open.lock().ok().and_then(|mut m| m.remove(&e.key)) else {
+            return;
+        };
+        let g = generation.load(Ordering::Relaxed);
+        if g != seen {
+            seen = g;
+            log = open_log(&path);
+        }
+        if let Some(log) = log.as_mut() {
+            let line = serde_json::json!({
+                "t": now_secs(), "client": e.key.0.to_string(), "server": e.key.2.to_string(),
+                "port": e.key.3, "proto": "tls", "sni": f.sni, "group": f.group, "action": "end",
+                "bytes_up": e.bytes_orig, "bytes_down": e.bytes_reply,
+                "secs": f.started.elapsed().as_secs(),
+            });
+            let _ = writeln!(log, "{line}");
+        }
+    })
 }
 
 /// Check one queued connection packet (client to server); true: block the connection.

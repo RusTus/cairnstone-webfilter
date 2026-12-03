@@ -59,6 +59,8 @@ pub struct Flows {
     done: HashMap<Key, Instant>,
     recent: HashMap<(IpAddr, String, &'static str, &'static str), Instant>,
     last_gc: Option<Instant>,
+    /// Allowed connections to report usage for when they end (see conntrack.rs).
+    pub open: Option<crate::conntrack::OpenFlows>,
 }
 
 impl Flows {
@@ -180,6 +182,18 @@ impl Flows {
                         (Decision::Block { reset: true }, Some(ev))
                     }
                     _ => {
+                        if let (Some(open), Some(sni)) = (&self.open, &h.sni)
+                            && let Ok(mut m) = open.lock()
+                        {
+                            m.insert(
+                                key,
+                                crate::conntrack::OpenFlow {
+                                    sni: sni.clone(),
+                                    group: group.name.clone(),
+                                    started: now,
+                                },
+                            );
+                        }
                         let ev = event(h.sni, h.alpn, h.ech, "allow", None);
                         (Decision::Accept, Some(ev))
                     }
@@ -232,6 +246,10 @@ impl Flows {
         self.done.retain(|_, t| now.duration_since(*t) < DONE_TTL);
         self.recent
             .retain(|_, t| now.duration_since(*t) < REPEAT_QUIET);
+        // connections whose end report never came (missed under load): forget after a day
+        if let Some(Ok(mut m)) = self.open.as_ref().map(|o| o.lock()) {
+            m.retain(|_, f| now.duration_since(f.started) < Duration::from_secs(86400));
+        }
     }
 
     #[cfg(test)]
