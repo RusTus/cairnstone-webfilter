@@ -184,6 +184,14 @@ that sits next to whatever firewall the customer already has. Full router/firewa
   it looked up. Uses a hosted model through the vendor's API with the organisation's own key (an API key,
   separate from chat subscriptions); the model is a setting, not hard-coded. Admin-only, opt-in, with an
   option to replace user names and addresses with placeholders before anything is sent.
+- **Several sites, one policy (box-to-box sync, no cloud needed):** an office with three sites joins its
+  boxes once (paste a join code from one box into the others; they pin each other's certificates). Groups,
+  categories, allow/block lists, schedules and device names then change everywhere when changed on any box.
+  Per-site parts stay local: which subnets a group covers, ports and bridge, the box's own certificate - a
+  group says *what* the rules are, each site says *who* it applies to (or the domain group, once users come
+  from Active Directory, which is the same at every site). Every change is versioned with who made it, and
+  a box that was offline catches up when it is back. Later: one combined Activity and Devices view across
+  all sites. Each box keeps filtering on its own if the others are unreachable.
 - Privacy first: off by default where it sends anything off the box; clear retention limits.
 
 ## 9. Modern operations ★
