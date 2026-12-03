@@ -416,3 +416,12 @@ tr.dim td { color: var(--muted); }
 .mode-pick { display: flex; align-items: center; gap: 8px; }
 .mode-seg button.on.m-audit, .mode-seg button.on.m-warn { background: color-mix(in srgb, var(--amber) 22%, var(--card));
   color: var(--warn-ink); }
+
+/* ---- reports ---- */
+.report-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 18px; }
+.report-filters input { flex: 0 1 280px; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font: inherit;
+  font-size: 13px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.chip svg { width: 12px; height: 12px; color: var(--muted); }
+.chip:hover { background: var(--hover); }
+.inline-select { padding: 1px 4px; font-size: 12px; }

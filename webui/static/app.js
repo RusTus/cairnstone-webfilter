@@ -109,7 +109,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage };
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -963,4 +963,103 @@ async function usersPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Users</h1></div><p class="muted">Loading…</p>';
   await draw();
   timer = setInterval(function () { if (!main.contains(document.activeElement) || document.activeElement === document.body) draw(); }, 30000);
+}
+
+// ---- reports (long-term history, see wsaweb/history.py) ----
+const REPORT_RANGES = [[1, '24 hours'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, 'A year']];
+async function reportsPage(main) {
+  const f = { days: 7, client: '', user: '', site: '', category: '', only: '' };
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  Object.keys(f).forEach(function (k) { if (q.get(k)) f[k] = k === 'days' ? (parseInt(q.get(k), 10) || 7) : q.get(k); });
+  function query() {
+    return Object.keys(f).filter(function (k) { return f[k]; }).map(function (k) {
+      return k + '=' + encodeURIComponent(f[k]);
+    }).join('&');
+  }
+  function set(k, v) {
+    f[k] = v;
+    history.replaceState(null, '', '#/reports?' + query());
+    window.scrollTo(0, 0);
+    draw();
+  }
+  async function draw() {
+    let r;
+    try { r = await api('/api/history?' + query()); } catch (e) {
+      main.innerHTML = '<div class="page-head"><h1>Reports</h1></div><p class="form-error">' + esc(e.message) + '</p>'; return;
+    }
+    // even spacing: fill the buckets with no activity
+    const pts = {}, step = r.step;
+    r.series.forEach(function (s) { pts[s.t] = s; });
+    const hours = [];
+    const tz = new Date().getTimezoneOffset() * 60;
+    let t0 = step === 86400 ? Math.floor((r.since - tz) / step) * step + tz : Math.floor(r.since / step) * step;
+    for (let t = t0; t < r.until; t += step) hours.push(pts[t] || { t: t, lookups: 0, blocks: 0 });
+    const tot = r.totals;
+    const devName = function (k) { const d = r.devices.find(function (x) { return x.key === k; }); return (d && d.name) || devLabel(k); };
+    const chips = [['client', 'Device', devName], ['user', 'User'], ['site', 'Site'], ['category', 'Category', catName],
+      ['only', 'Showing', function (v) { return v === 'blocked' ? 'Blocked or warned' : 'Continued past a warning'; }]]
+      .filter(function (c) { return f[c[0]]; }).map(function (c) {
+        return '<button type="button" class="chip" data-clear="' + c[0] + '">' + esc(c[1]) + ': <b>' +
+          esc(c[2] ? c[2](f[c[0]]) : f[c[0]]) + '</b>' + icon('x') + '</button>';
+      }).join('');
+    const range = '<div class="seg text" id="r-range">' + REPORT_RANGES.map(function (x) {
+      return '<button type="button" data-days="' + x[0] + '"' + (x[0] === f.days ? ' class="on"' : '') + '>' + x[1] + '</button>';
+    }).join('') + '</div>';
+    const filters = '<div class="report-filters"><input id="r-site" placeholder="Site, e.g. example.com" value="' + esc(f.site) +
+      '" spellcheck="false"><select id="r-only"><option value="">Everything</option><option value="blocked"' +
+      (f.only === 'blocked' ? ' selected' : '') + '>Blocked or warned</option><option value="continued"' +
+      (f.only === 'continued' ? ' selected' : '') + '>Continued past a warning</option></select>' + chips + '</div>';
+    const n = function (v) { return num(v); };
+    const card2 = function (accent, ic, title, items, fmt, nameFmt, link, help) {
+      return card(accent, ic, title, '<div class="card-body">' + bars(items, fmt, nameFmt, link) + '</div>', null, help);
+    };
+    const pair = function (list, field) { return list.map(function (x) { return [x.key, x[field]]; }).filter(function (x) { return x[1] > 0; }); };
+    main.innerHTML = '<div class="page-head"><h1>Reports' + helpTip('reports') + '</h1><div class="head-actions">' + range +
+      '<a class="btn ghost" id="r-csv" href="/api/history/csv?' + esc(query()) + '" download>' + icon('download') +
+      'Export CSV</a></div></div>' + filters +
+      '<div class="grid stats">' +
+      statCard('blue', 'globe', num(tot.lookups), 'Lookups') +
+      statCard('red', 'shieldx', num(tot.blocks + tot.warns), tot.warns ? 'Blocked or warned' : 'Blocked') +
+      statCard('amber', 'data', bytes(tot.bytes), 'Data (HTTPS)') +
+      statCard('teal', 'monitor', num(tot.devices), tot.devices === 1 ? 'Device' : 'Devices') +
+      (tot.continues ? statCard('purple', 'alert', num(tot.continues), 'Continued past a warning') : '') + '</div>' +
+      '<div class="grid one">' + card('blue', 'activity', step === 86400 ? 'Activity by day' : 'Activity by hour',
+        hourChart({ hours: hours, bucket_secs: step })) + '</div>' +
+      '<div class="grid two">' +
+      card2('teal', 'globe', 'Top sites', pair(r.sites, 'lookups'), n, null, 'rsite') +
+      card2('red', 'shieldx', 'Most blocked sites', pair(r.blocked_sites, 'blocks'), n, null, 'rsite') +
+      card2('green', 'monitor', 'Devices', pair(r.devices, 'lookups'), n, devName, 'rclient') +
+      card2('purple', 'users', 'Users', pair(r.users, 'lookups'), n, null, 'ruser', 'users') +
+      card2('red', 'tag', 'Blocked categories', r.categories.filter(function (c) { return c.blocks > 0; })
+        .map(function (c) { return [c.key, c.blocks]; }), n, catName, 'rcategory') +
+      card2('amber', 'data', 'Most data', pair(r.data_sites, 'bytes'), bytes, null, 'rsite') + '</div>' +
+      '<p class="hint">Activity is kept for <select id="r-keep" class="inline-select">' + [30, 90, 180, 365, 730, 1095]
+        .map(function (d) { return '<option value="' + d + '"' + (d === r.keep_days ? ' selected' : '') + '>' +
+          (d % 365 === 0 ? d / 365 + (d === 365 ? ' year' : ' years') : d + ' days') + '</option>'; }).join('') +
+      '</select>, summed per hour' + (r.first ? ', since ' + esc(new Date(r.first * 1000).toLocaleDateString()) : '') +
+      '. New activity shows within a minute.</p>';
+    sizeBars(main); sizeChart(main);
+    main.querySelectorAll('#r-range [data-days]').forEach(function (b) {
+      b.addEventListener('click', function () { set('days', parseInt(b.dataset.days, 10)); });
+    });
+    ['rsite', 'rclient', 'ruser', 'rcategory'].forEach(function (k) {
+      main.querySelectorAll('[data-' + k + ']').forEach(function (b) {
+        b.addEventListener('click', function () { set(k.slice(1), b.dataset[k]); });
+      });
+    });
+    main.querySelectorAll('[data-clear]').forEach(function (b) {
+      b.addEventListener('click', function () { set(b.dataset.clear, ''); });
+    });
+    const site = document.getElementById('r-site');
+    site.addEventListener('change', function () { set('site', site.value.trim().toLowerCase()); });
+    document.getElementById('r-only').addEventListener('change', function (ev) { set('only', ev.target.value); });
+    document.getElementById('r-keep').addEventListener('change', async function (ev) {
+      const d = parseInt(ev.target.value, 10);
+      if (d < r.keep_days && !confirm('Keep activity for ' + ev.target.selectedOptions[0].textContent +
+        '? Older activity is deleted within a day.')) { ev.target.value = r.keep_days; return; }
+      try { await api('/api/history/keep', { method: 'PUT', body: { days: d } }); } catch (e) { alert(e.message); }
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Reports</h1></div><p class="muted">Loading…</p>';
+  await draw();
 }

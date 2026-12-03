@@ -74,6 +74,16 @@ const HELP = {
       'checks msftconnecttest.com and Apple devices check captive.apple.com).',
     ],
   },
+  reports: {
+    title: 'Reports',
+    short: 'Activity over weeks and months, by site, device, user and category',
+    body: [
+      'The box keeps a summary of all activity for a long time (a year unless you change it below the page): per ' +
+      'hour, device and site, how many lookups, blocks, warnings and continues, how much data, and who was signed in.',
+      'Click a site, device, user or category to narrow the report to it; click a filter to remove it. Export CSV ' +
+      'gives every matching hourly row for a spreadsheet.',
+    ],
+  },
   users: {
     title: 'Users',
     short: 'Who is signed in at each device, from your domain controllers',

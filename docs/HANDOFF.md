@@ -65,7 +65,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Real IDS (e.g. Suricata) later. Indexed long-term activity store. AD groups for policy groups.
+2. Real IDS (e.g. Suricata) later. AD groups for policy groups.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
 
 ## Users from domain controllers
@@ -93,3 +93,10 @@ With `quic = "allow"` the filter reads the site name from QUIC Initial packets (
 from the client's connection ID and the public salt, RFC 9001 / RFC 9369; CRYPTO frames put back together by
 offset) and decides like for TLS over TCP. A blocked QUIC connection is dropped (ct mark); the browser falls
 back to TCP, where the block or warning page follows. The first 7 client packets are queued (wsa-dns.nft).
+
+## Reports (long-term history)
+
+webui/wsaweb/history.py: a thread in the web UI reads new log lines every minute into STATE_DIR/history.db
+(SQLite, one row per hour, device, site and signed-in user; indexed by device, site, user, category). Log
+positions are saved with the data, so restarts neither lose nor double-count. Kept 365 days by default
+(setting on the Reports page). /api/history (report), /api/history/csv (export).

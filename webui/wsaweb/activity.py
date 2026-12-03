@@ -69,7 +69,7 @@ class Tail:
         self.pos = 0
         self.rest = b""
 
-    def read_new(self) -> list[Event]:
+    def read_new(self, limit: int | None = None) -> list[Event]:
         try:
             st = os.stat(self.path)
         except OSError:
@@ -82,7 +82,7 @@ class Tail:
             return []
         with open(self.path, "rb") as f:
             f.seek(self.pos)
-            data = f.read(st.st_size - self.pos)
+            data = f.read(st.st_size - self.pos if limit is None else min(limit, st.st_size - self.pos))
         self.pos += len(data)
         data = self.rest + data
         lines = data.split(b"\n")
