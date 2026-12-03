@@ -28,6 +28,14 @@ pub struct Config {
     pub socket: PathBuf,
     #[serde(default = "d_heartbeat")]
     pub heartbeat_file: PathBuf,
+    /// Queue for the first packets of HTTPS / QUIC / DNS-over-TLS connections (site names).
+    #[serde(default = "d_flow_queue")]
+    pub flow_queue: u16,
+    #[serde(default = "d_flow_log")]
+    pub flow_log_file: PathBuf,
+    /// The bridge port facing the users. Only connections started from this side are checked.
+    /// Default: the `lan=` port in /etc/wsa/bridge (written by wsa-bridge).
+    pub lan_port: Option<String>,
     #[serde(default, rename = "list")]
     pub lists: Vec<ListCfg>,
     #[serde(rename = "group")]
@@ -59,7 +67,55 @@ pub struct GroupCfg {
     /// Tell browsers / phones not to bypass this DNS (Firefox DoH, iCloud Private Relay canary names).
     #[serde(default = "d_true")]
     pub bypass_canaries: bool,
+    /// Block encrypted DNS that would bypass the filter: known DNS-over-HTTPS servers and DNS-over-TLS.
+    #[serde(default = "d_true")]
+    pub block_doh: bool,
+    /// QUIC (HTTP/3): "block" makes browsers fall back to HTTPS over TCP, where the site name is checked.
+    #[serde(default)]
+    pub quic: Quic,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quic {
+    #[default]
+    Block,
+    Allow,
+}
+
+/// Public DNS-over-HTTPS / DNS-over-TLS service names (blocked when a group has block_doh).
+pub const DOH_SERVERS: &[&str] = &[
+    "dns.google",
+    "dns.google.com",
+    "8888.google",
+    "cloudflare-dns.com",
+    "one.one.one.one",
+    "1dot1dot1dot1.cloudflare-dns.com",
+    "dns.quad9.net",
+    "dns9.quad9.net",
+    "dns10.quad9.net",
+    "dns11.quad9.net",
+    "doh.opendns.com",
+    "dns.opendns.com",
+    "doh.familyshield.opendns.com",
+    "dns.adguard.com",
+    "dns.adguard-dns.com",
+    "dns.nextdns.io",
+    "doh.cleanbrowsing.org",
+    "doh.mullvad.net",
+    "dns.mullvad.net",
+    "doh.dns.sb",
+    "dns.controld.com",
+    "freedns.controld.com",
+    "doh.libredns.gr",
+    "dns.switch.ch",
+    "chrome.cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "doh.xfinity.com",
+    "dns.alidns.com",
+    "doh.pub",
+    "dns.twnic.tw",
+];
 
 fn d_ttl() -> u32 {
     60
@@ -76,6 +132,12 @@ fn d_socket() -> PathBuf {
 fn d_heartbeat() -> PathBuf {
     "/run/wsa/filter.heartbeat".into()
 }
+fn d_flow_queue() -> u16 {
+    1
+}
+fn d_flow_log() -> PathBuf {
+    "/var/log/wsa/flows.jsonl".into()
+}
 fn d_true() -> bool {
     true
 }
@@ -89,11 +151,14 @@ pub struct Group {
     pub safe_search: bool,
     pub strip_ech: bool,
     pub bypass_canaries: bool,
+    pub block_doh: bool,
+    pub quic: Quic,
 }
 
 pub struct Policy {
     pub groups: Vec<Group>,
     pub lists: DomainLists,
+    pub doh: DomainLists,
     pub block_ipv4: Option<std::net::Ipv4Addr>,
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     pub block_ttl: u32,
@@ -158,12 +223,17 @@ impl Config {
                     safe_search: g.safe_search,
                     strip_ech: g.strip_ech,
                     bypass_canaries: g.bypass_canaries,
+                    block_doh: g.block_doh,
+                    quic: g.quic,
                 }
             })
             .collect();
+        let mut doh = DomainLists::default();
+        DOH_SERVERS.iter().for_each(|d| doh.add_domain("doh", d));
         Policy {
             groups,
             lists,
+            doh,
             block_ipv4: self.block_ipv4,
             block_ipv6: self.block_ipv6,
             block_ttl: self.block_ttl,
@@ -193,6 +263,11 @@ impl Policy {
         if group.deny.lookup(name).is_some() {
             return Verdict::Block {
                 category: "deny-list".into(),
+            };
+        }
+        if group.block_doh && self.doh.lookup(name).is_some() {
+            return Verdict::Block {
+                category: "doh".into(),
             };
         }
         match self.lists.lookup(name) {
@@ -277,6 +352,13 @@ mod tests {
         assert_eq!(p.decide(students, "fine.example"), Verdict::Allow);
         assert_eq!(p.decide(staff, "casino.example"), Verdict::Allow);
         assert_eq!(p.decide(staff, "evil.example"), Verdict::Allow); // staff blocks nothing in this config
+        assert_eq!(p.decide(students, "dns.google"), block("doh"));
+        assert_eq!(
+            p.decide(students, "mozilla.cloudflare-dns.com"),
+            block("doh")
+        );
+        assert_eq!(p.decide(students, "google.com"), Verdict::Allow);
+        assert_eq!(students.quic, Quic::Block);
     }
 
     #[test]

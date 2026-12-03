@@ -1,9 +1,10 @@
 #!/bin/bash
-# End-to-end DNS filter test on a simulated network (needs root; uses network namespaces):
+# End-to-end filter test on a simulated network (needs root; uses network namespaces):
 #
-#   client (10.9.0.5) ── [ br0 in "filter" ] ── router (10.9.0.1, dnsmasq as the DNS server)
+#   client (10.9.0.5) ── [ br0 in "filter" ] ── router (10.9.0.1: dnsmasq DNS server, TLS web server)
 #
-# The client asks the router for names; the answers cross the filter's bridge, where wsa-dns rewrites them.
+# The client asks the router for names (the answers cross the filter's bridge, where wsa-dns rewrites them)
+# and opens HTTPS connections (checked by the site name in the TLS handshake).
 # Usage: sudo tests/e2e_dns.sh path/to/wsa-dns
 set -euo pipefail
 BIN=$(readlink -f "${1:?usage: e2e_dns.sh path/to/wsa-dns}")
@@ -12,6 +13,7 @@ NS="wsa-c wsa-f wsa-r"
 cleanup() {
   [ -n "${DNS_PID:-}" ] && kill "$DNS_PID" 2>/dev/null || true
   [ -n "${MASQ_PID:-}" ] && kill "$MASQ_PID" 2>/dev/null || true
+  [ -n "${TLS_PID:-}" ] && kill "$TLS_PID" 2>/dev/null || true
   for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
   rm -rf "$T"
 }
@@ -29,14 +31,24 @@ for i in lan wan br0; do ip -n wsa-f link set "$i" up; done
 ip -n wsa-c addr add 10.9.0.5/24 dev c0 && ip -n wsa-c link set c0 up
 ip -n wsa-r addr add 10.9.0.1/24 dev r0 && ip -n wsa-r link set r0 up
 ip netns exec wsa-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
+ip netns exec wsa-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 
-# The firewall rule that sends DNS answers to the filter (production uses nftables; fall back to iptables
+# The firewall rules that send traffic to the filter (production uses nftables; fall back to iptables
 # where the kernel lacks nftables' queue support, as in some sandboxes).
 if ip netns exec wsa-f nft -f "$(dirname "$0")/../systemd/wsa-dns.nft" 2>/dev/null; then
-  echo "rule: nftables"
+  echo "rules: nftables"
 else
-  ip netns exec wsa-f iptables -I FORWARD -i br0 -p udp --sport 53 -j NFQUEUE --queue-num 0 --queue-bypass
-  echo "rule: iptables (nftables queue not available here)"
+  ipt() { ip netns exec wsa-f iptables "$@"; }
+  first() { echo "-m conntrack --ctdir ORIGINAL -m connbytes --connbytes 0:$1 --connbytes-dir original --connbytes-mode packets"; }
+  ipt -A FORWARD -m connmark --mark 0x5753 -j DROP
+  ipt -A FORWARD -m mark --mark 0x5753 -j CONNMARK --set-mark 0x5753
+  ipt -A FORWARD -m mark --mark 0x5753 -j DROP
+  ipt -A FORWARD -i br0 -p udp --sport 53 -j NFQUEUE --queue-num 0 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p tcp -m multiport --dports 443,853 $(first 9) -j NFQUEUE --queue-num 1 --queue-bypass
+  # shellcheck disable=SC2046
+  ipt -A FORWARD -i br0 -p udp --dport 443 $(first 3) -j NFQUEUE --queue-num 1 --queue-bypass
+  echo "rules: iptables (nftables queue not available here)"
 fi
 
 # The "router": a DNS server with test names
@@ -50,6 +62,15 @@ ip netns exec wsa-r dnsmasq --no-daemon --no-resolv --no-hosts --addn-hosts="$T/
   --listen-address=10.9.0.1 --bind-interfaces --port=53 --log-facility=/dev/null &
 MASQ_PID=$!
 
+# The "router" also serves HTTPS (any name; the client skips certificate checks - only the name matters)
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test -keyout "$T/key.pem" -out "$T/cert.pem" 2>/dev/null
+ip netns exec wsa-r python3 -c "
+import http.server, ssl
+srv = http.server.ThreadingHTTPServer(('10.9.0.1', 443), http.server.SimpleHTTPRequestHandler)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain('$T/cert.pem', '$T/key.pem')
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False); srv.serve_forever()" </dev/null >/dev/null 2>&1 &
+TLS_PID=$!
+
 cat > "$T/gambling.txt" <<EOF
 # test list
 casino.example
@@ -60,6 +81,8 @@ block_ipv4 = "10.9.0.250"
 log_file = "$T/dns.jsonl"
 socket = "$T/dns.sock"
 heartbeat_file = "$T/heartbeat"
+flow_log_file = "$T/flows.jsonl"
+lan_port = "lan"
 [[list]]
 category = "gambling"
 path = "$T/gambling.txt"
@@ -70,6 +93,16 @@ block_categories = ["gambling"]
 allow = ["school-lesson.example"]
 EOF
 
+# HTTPS from the client: prints the HTTP status ("000" if the connection failed)
+https() { ip netns exec wsa-c curl -sk --noproxy '*' --max-time 5 --resolve "$1:443:10.9.0.1" -o /dev/null -w '%{http_code}' \
+  "https://$1/" || true; }
+# a QUIC-like UDP packet to port 443: did the router get it?
+quic() {
+  ip netns exec wsa-r timeout 3 python3 -c "import socket;s=socket.socket(2,2);s.bind(('10.9.0.1',443));print('got' if s.recv(99) else '')" > "$T/quic" 2>/dev/null &
+  local rp=$!; sleep 0.5
+  ip netns exec wsa-c python3 -c "import socket;s=socket.socket(2,2);[s.sendto(b'quic',('10.9.0.1',443)) for _ in range(3)]"
+  wait "$rp" 2>/dev/null || true; cat "$T/quic"
+}
 ask() { ip netns exec wsa-c dig +short +time=2 +tries=2 @10.9.0.1 "$1" A | tail -1; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
@@ -94,11 +127,25 @@ check "block page lookup socket" \
      | grep -o '"blocked":true' || echo "why 10.9.0.5 casino.example" | python3 -c "
 import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect('$T/dns.sock'); s.sendall(sys.stdin.read().encode()); print(s.recv(4096).decode())" \
      | grep -o '"blocked":true')" '"blocked":true'
+
+check "HTTPS to an allowed site works" "$(https fine.example)" "200"
+start=$(date +%s)
+check "HTTPS to a listed site is blocked (by its TLS name)" "$(https www.casino.example)" "000"
+check "blocked HTTPS fails at once (TCP reset, no timeout)" "$([ $(( $(date +%s) - start )) -le 2 ] && echo yes)" "yes"
+check "HTTPS to an allow-listed name works" "$(https school-lesson.example)" "200"
+check "DNS-over-HTTPS server is blocked" "$(https dns.google)" "000"
+check "QUIC is blocked" "$(quic)" ""
+check "connections are logged" \
+  "$(grep '"sni":"fine.example"' "$T/flows.jsonl" | grep -o '"action":"allow"' | head -1)" '"action":"allow"'
+check "blocked connection is logged with category" \
+  "$(grep '"sni":"www.casino.example"' "$T/flows.jsonl" | grep -o '"category":"gambling"' | head -1)" \
+  '"category":"gambling"'
 sleep 2
 check "heartbeat written" "$([ -s "$T/heartbeat" ] && echo yes)" "yes"
 
 kill "$DNS_PID"; wait "$DNS_PID" 2>/dev/null || true; DNS_PID=
 check "fail-open again after the filter stops" "$(ask casino.example)" "198.51.100.7"
+check "HTTPS fail-open after the filter stops" "$(https www.casino.example)" "200"
 
 if [ $fail != 0 ]; then echo "--- wsa-dns stderr"; cat "$T/wsa-dns.err"; fi
 exit $fail

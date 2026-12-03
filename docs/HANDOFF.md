@@ -29,6 +29,11 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - dnsfilter/ (wsa-dns, Rust): NFQUEUE on DNS answers crossing br0; categories, per-subnet groups,
   allow/deny, SafeSearch, ECH stripping, CNAME-chain blocking, JSONL activity log, `why` socket, heartbeat
   (checked by the guard). Fail-open via nft `queue ... bypass`. Netns end-to-end test (tests/e2e_dns.sh, in CI).
+- Phase 3 (in wsa-dns, queue 1): TLS ClientHello SNI (multi-segment) checked against the same policy;
+  blocked connections get a TCP reset sent out of the LAN port and are dropped via ct mark 0x5753. QUIC
+  blocked per group (browsers fall back to TCP). DoH servers (built-in list) and DoT (853) blocked with
+  `block_doh`. Firefox/iCloud canaries answered NXDOMAIN. Connection log /var/log/wsa/flows.jsonl. Only
+  connections from the LAN port (`lan=` in /etc/wsa/bridge) are checked. e2e test covers all of it.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
@@ -38,6 +43,7 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tests `get.sh` on the VMware VM, then `wsa-bridge apply`; fix what breaks.
-2. Phase 3: TLS SNI / QUIC SNI flow attribution, DoH/DoT bypass blocking.
+2. Phase 3 rest: QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`;
+   bytes/duration per connection (conntrack events); categories source (see docs/PLAN.md).
 3. Web UI (FastAPI, docs/DESIGN.md look): dashboard, activity, policy, lists.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

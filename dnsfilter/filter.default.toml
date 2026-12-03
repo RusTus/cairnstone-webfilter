@@ -22,3 +22,7 @@ allow = []
 deny = []
 safe_search = false
 strip_ech = true
+# Block DNS-over-HTTPS / DNS-over-TLS services, so devices cannot skip the filter's DNS
+block_doh = true
+# QUIC (HTTP/3): "block" makes browsers use HTTPS over TCP, where the site name is checked
+quic = "block"

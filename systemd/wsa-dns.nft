@@ -1,11 +1,20 @@
-# DNS answers crossing the bridge go to the filter (wsa-dns, queue 0).
-# "bypass": if wsa-dns is not running, answers pass unchanged (fail-open).
-# Needs br_netfilter with net.bridge.bridge-nf-call-iptables=1 so bridged packets reach this hook.
+# Traffic crossing the bridge that the filter (wsa-dns) checks. "bypass": if wsa-dns is not running,
+# packets pass unchanged (fail-open).
+# Needs br_netfilter with net.bridge.bridge-nf-call-iptables=1 so bridged packets reach this hook, and
+# net.netfilter.nf_conntrack_acct=1 so only the first packets of each connection are queued.
 table inet wsa_dns
 delete table inet wsa_dns
 table inet wsa_dns {
-	chain answers {
+	chain filter {
 		type filter hook forward priority -10; policy accept;
+		# connections the filter blocked: drop the rest of them, both directions
+		ct mark 0x5753 drop
+		meta mark 0x5753 ct mark set 0x5753 drop
+		# DNS answers
 		iifname "br0" udp sport 53 queue num 0 bypass
+		# the first packets of HTTPS and DNS-over-TLS connections (site name in the TLS handshake)
+		iifname "br0" ct direction original ct original packets < 10 tcp dport { 443, 853 } queue num 1 bypass
+		# the first packets of QUIC connections
+		iifname "br0" ct direction original ct original packets < 4 udp dport 443 queue num 1 bypass
 	}
 }

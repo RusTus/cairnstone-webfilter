@@ -1,14 +1,19 @@
-//! wsa-dns: the DNS filter.
+//! wsa-dns: the DNS and connection filter.
 //!
-//! DNS answers crossing the bridge are queued to this program by the firewall (nftables `queue ... bypass`,
-//! so if this program is not running, answers simply pass: fail-open). Each answer is checked against the
-//! client's policy and, when needed, rewritten (block page / SafeSearch / ECH stripped). Every lookup is
-//! logged as one JSON line - the raw material of the activity timeline.
+//! The firewall queues two kinds of packets crossing the bridge to this program (nftables `queue ... bypass`,
+//! so if this program is not running, everything simply passes: fail-open):
+//! - DNS answers (queue 0): checked against the client's policy and, when needed, rewritten (block page /
+//!   SafeSearch / ECH stripped). Every lookup is logged as one JSON line.
+//! - The first packets of HTTPS / QUIC / DNS-over-TLS connections (queue 1): the site name in the TLS
+//!   handshake is checked against the same policy; blocked connections are dropped and the client gets a
+//!   TCP reset. Every connection is logged. Together: the raw material of the activity timeline.
 
 mod dnsrw;
+mod flows;
 mod lists;
 mod packet;
 mod policy;
+mod tls;
 
 use dnsrw::{Action, SafeTargets};
 use policy::{Config, Policy, Verdict};
@@ -21,7 +26,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Packet mark for "block this connection": the firewall re-checks the packet, marks the connection and
+/// drops it and everything after it.
+const BLOCK_MARK: u32 = 0x5753;
 
 const DEFAULT_CONFIG: &str = "/etc/wsa/filter.toml";
 
@@ -37,6 +46,25 @@ fn load(path: &Path) -> Result<(Config, Policy), String> {
     let cfg = Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let policy = cfg.build(&mut |m| eprintln!("wsa-dns: {m}"));
     Ok((cfg, policy))
+}
+
+/// Interface index of the LAN-side bridge port (None: unknown, check connections from both sides).
+fn lan_ifindex(cfg: &Config) -> Option<u32> {
+    let name = match &cfg.lan_port {
+        Some(n) => n.clone(),
+        None => fs::read_to_string("/etc/wsa/bridge")
+            .ok()?
+            .lines()
+            .find_map(|l| l.strip_prefix("lan=").map(|v| v.trim().to_string()))?,
+    };
+    let c = std::ffi::CString::new(name.clone()).ok()?;
+    // SAFETY: a valid NUL-terminated string.
+    let i = unsafe { libc::if_nametoindex(c.as_ptr()) };
+    if i == 0 {
+        eprintln!("wsa-dns: LAN port {name} not found; checking connections from both sides");
+        return None;
+    }
+    Some(i)
 }
 
 fn main() -> ExitCode {
@@ -207,29 +235,40 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(e) = queue.bind(cfg.queue) {
-        eprintln!("wsa-dns: cannot bind queue {}: {e}", cfg.queue);
-        return ExitCode::FAILURE;
+    for q in [cfg.queue, cfg.flow_queue] {
+        if let Err(e) = queue.bind(q) {
+            eprintln!("wsa-dns: cannot bind queue {q}: {e}");
+            return ExitCode::FAILURE;
+        }
+        // if we fall behind, the kernel lets packets through instead of dropping them
+        let _ = queue.set_fail_open(q, true);
     }
-    // if we fall behind, the kernel lets packets through instead of dropping them
-    let _ = queue.set_fail_open(cfg.queue, true);
     queue.set_nonblocking(true);
+    let resets = ResetSender::open();
+    let mut lan = lan_ifindex(&cfg);
+    let mut flows = flows::Flows::default();
 
     spawn_safe_resolver(Arc::clone(&safe));
     spawn_socket(cfg.socket.clone(), Arc::clone(&policy));
     spawn_heartbeat(cfg.heartbeat_file.clone(), Arc::clone(&last_loop));
     let mut log = open_log(&cfg.log_file);
-    eprintln!("wsa-dns: filtering DNS answers on queue {}", cfg.queue);
+    let mut flow_log = open_log(&cfg.flow_log_file);
+    eprintln!(
+        "wsa-dns: DNS answers on queue {}, connections on queue {}",
+        cfg.queue, cfg.flow_queue
+    );
 
     while !stop.load(Ordering::Relaxed) {
         last_loop.store(now_secs(), Ordering::Relaxed);
         if reload.swap(false, Ordering::Relaxed) {
             match load(&path) {
-                Ok((_, p)) => {
+                Ok((c, p)) => {
                     if let Ok(mut w) = policy.write() {
                         *w = p;
                     }
+                    lan = lan_ifindex(&c);
                     log = open_log(&cfg.log_file); // also reopens after log rotation
+                    flow_log = open_log(&cfg.flow_log_file);
                     eprintln!("wsa-dns: config reloaded");
                 }
                 Err(e) => eprintln!("wsa-dns: reload failed, keeping the old config: {e}"),
@@ -253,11 +292,30 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                     break;
                 }
             };
-            let new = handle(msg.get_payload(), &policy, &safe, log.as_mut());
-            if let Some(bytes) = new {
-                msg.set_payload(bytes);
+            if msg.get_queue_num() == cfg.flow_queue {
+                // only connections started from the LAN side (not visitors to your own servers)
+                let from_lan = lan.is_none_or(|l| msg.get_physindev() == l);
+                let block = from_lan
+                    && handle_flow(
+                        &msg,
+                        &policy,
+                        &mut flows,
+                        flow_log.as_mut(),
+                        resets.as_ref(),
+                    );
+                if block {
+                    msg.set_nfmark(BLOCK_MARK);
+                    msg.set_verdict(nfq::Verdict::Repeat);
+                } else {
+                    msg.set_verdict(nfq::Verdict::Accept);
+                }
+            } else {
+                let new = handle(msg.get_payload(), &policy, &safe, log.as_mut());
+                if let Some(bytes) = new {
+                    msg.set_payload(bytes);
+                }
+                msg.set_verdict(nfq::Verdict::Accept);
             }
-            msg.set_verdict(nfq::Verdict::Accept);
             if let Err(e) = queue.verdict(msg) {
                 eprintln!("wsa-dns: verdict failed: {e}");
             }
@@ -297,4 +355,111 @@ fn handle(
         let _ = writeln!(log, "{line}");
     }
     out.rewritten.map(|b| udp.with_payload(&b))
+}
+
+/// Check one queued connection packet (client to server); true: block the connection.
+fn handle_flow(
+    msg: &nfq::Message,
+    policy: &RwLock<Policy>,
+    flows: &mut flows::Flows,
+    log: Option<&mut LineWriter<fs::File>>,
+    resets: Option<&ResetSender>,
+) -> bool {
+    let Ok(p) = policy.read() else {
+        return false;
+    };
+    let pkt = msg.get_payload();
+    let now = Instant::now();
+    let (decision, event, seg) = if let Some(seg) = packet::parse_tcp(pkt) {
+        let (d, e) = flows.tcp(&seg, &p, now);
+        (d, e, Some(seg))
+    } else if let Some(udp) = packet::parse(pkt) {
+        let (d, e) = flows.quic(&udp, &p, now);
+        (d, e, None)
+    } else {
+        return false;
+    };
+    if let (Some(log), Some(e)) = (log, event) {
+        let line = serde_json::json!({
+            "t": now_secs(), "client": e.client.to_string(), "server": e.server.to_string(),
+            "port": e.port, "proto": e.proto, "sni": e.sni, "alpn": e.alpn, "ech": e.ech,
+            "group": e.group, "action": e.action, "category": e.category,
+        });
+        let _ = writeln!(log, "{line}");
+    }
+    match decision {
+        flows::Decision::Accept => false,
+        flows::Decision::Block { reset } => {
+            if let (true, Some(seg), Some(r)) = (reset, seg, resets) {
+                let port = match msg.get_physindev() {
+                    0 => msg.get_indev(),
+                    i => i,
+                };
+                if let Some(mac) = msg.get_hw_addr() {
+                    r.send(port, mac, &packet::tcp_reset_reply(&seg));
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Sends TCP resets straight out of the bridge port the client is on (the bridge has no IP address, so
+/// the normal network stack cannot).
+struct ResetSender {
+    fd: std::os::fd::OwnedFd,
+}
+
+impl ResetSender {
+    fn open() -> Option<Self> {
+        use std::os::fd::FromRawFd;
+        // SAFETY: plain socket(2); the result is checked before use and owned from then on.
+        let fd = unsafe { libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) };
+        if fd < 0 {
+            eprintln!(
+                "wsa-dns: no raw socket for resets ({}); blocked connections will time out instead",
+                std::io::Error::last_os_error()
+            );
+            return None;
+        }
+        // SAFETY: fd is a fresh, valid descriptor we own.
+        Some(Self {
+            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+        })
+    }
+
+    fn send(&self, ifindex: u32, dst_mac: &[u8], ip_packet: &[u8]) {
+        if ifindex == 0 || dst_mac.len() < 6 || ip_packet.is_empty() {
+            return;
+        }
+        let proto: u16 = if ip_packet[0] >> 4 == 6 {
+            0x86dd
+        } else {
+            0x0800
+        };
+        // SAFETY: sockaddr_ll is plain data; all-zero is a valid starting value.
+        let mut addr: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
+        addr.sll_family = libc::AF_PACKET as u16;
+        addr.sll_protocol = proto.to_be();
+        addr.sll_ifindex = ifindex as i32;
+        addr.sll_halen = 6;
+        addr.sll_addr[..6].copy_from_slice(&dst_mac[..6]);
+        // SAFETY: valid fd, buffer and address with their exact lengths.
+        let n = unsafe {
+            libc::sendto(
+                self.fd.as_raw_fd(),
+                ip_packet.as_ptr().cast(),
+                ip_packet.len(),
+                0,
+                (&addr as *const libc::sockaddr_ll).cast(),
+                std::mem::size_of::<libc::sockaddr_ll>() as u32,
+            )
+        };
+        if n < 0 {
+            eprintln!(
+                "wsa-dns: reset not sent: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
 }

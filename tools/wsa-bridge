@@ -123,6 +123,8 @@ cmd_apply() {
   systemctl restart systemd-networkd
   networkctl reload 2>/dev/null || true
   printf 'wan=%s\nlan=%s\nconfirmed=no\n' "$wan" "$lan" > "$STATE"
+  # the filter checks connections started from the LAN port
+  systemctl reload wsa-dns.service 2>/dev/null || true
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
   systemd-run -q --unit=wsa-bridge-revert --on-active="$REVERT_SECS" \
     /usr/local/sbin/wsa-bridge remove --reverted
