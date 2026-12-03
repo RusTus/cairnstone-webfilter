@@ -56,6 +56,9 @@ pub struct GroupCfg {
     pub safe_search: bool,
     #[serde(default = "d_true")]
     pub strip_ech: bool,
+    /// Tell browsers / phones not to bypass this DNS (Firefox DoH, iCloud Private Relay canary names).
+    #[serde(default = "d_true")]
+    pub bypass_canaries: bool,
 }
 
 fn d_ttl() -> u32 {
@@ -85,6 +88,7 @@ pub struct Group {
     pub deny: DomainLists,
     pub safe_search: bool,
     pub strip_ech: bool,
+    pub bypass_canaries: bool,
 }
 
 pub struct Policy {
@@ -153,6 +157,7 @@ impl Config {
                     deny,
                     safe_search: g.safe_search,
                     strip_ech: g.strip_ech,
+                    bypass_canaries: g.bypass_canaries,
                 }
             })
             .collect();

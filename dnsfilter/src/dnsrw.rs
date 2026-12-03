@@ -17,10 +17,23 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Pass,
-    Block { category: String },
+    Block {
+        category: String,
+    },
     SafeSearch,
     EchStripped,
+    /// A vendor "is DNS filtered here?" check answered "yes" (NXDOMAIN), so the device keeps using this DNS.
+    Canary,
 }
+
+/// Names that browsers and phones look up to decide whether to bypass local DNS. The vendors document that
+/// an NXDOMAIN answer means "this network filters DNS - don't bypass it":
+/// Firefox DNS-over-HTTPS (use-application-dns.net), Apple iCloud Private Relay (mask*.icloud.com).
+pub const CANARIES: &[&str] = &[
+    "use-application-dns.net",
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+];
 
 #[derive(Debug)]
 pub struct Outcome {
@@ -135,6 +148,16 @@ pub fn process(
         answers: answer_summary(&msg),
         rewritten: None,
     };
+
+    // 0. Bypass canaries: answer "no such name".
+    if group.bypass_canaries && CANARIES.contains(&qname.as_str()) {
+        let mut m = msg.clone();
+        reset_sections(&mut m);
+        m.metadata.response_code = ResponseCode::NXDomain;
+        out.action = Action::Canary;
+        out.rewritten = m.to_vec().ok();
+        return Some(out);
+    }
 
     // 1. Block: the name asked for, or any name in its CNAME chain.
     let mut names = vec![qname.clone()];
@@ -331,6 +354,22 @@ mod tests {
             m.answers[0].data,
             RData::A(A("192.0.2.10".parse().unwrap()))
         );
+    }
+
+    #[test]
+    fn bypass_canaries_get_nxdomain() {
+        let p = policy();
+        for name in ["use-application-dns.net.", "mask.icloud.com."] {
+            let r = response(name, RecordType::A, vec![]);
+            let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+            assert_eq!(o.action, Action::Canary);
+            let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
+            assert_eq!(m.metadata.response_code, ResponseCode::NXDomain);
+            assert!(m.answers.is_empty());
+        }
+        let r = response("www.icloud.com.", RecordType::A, vec![]);
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::Pass);
     }
 
     #[test]
