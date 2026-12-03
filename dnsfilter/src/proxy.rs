@@ -1188,8 +1188,19 @@ mod tests {
                         break;
                     }
                     got.extend_from_slice(&buf[..n]);
-                    if got.windows(4).any(|w| w == b"\r\n\r\n") && answer != b"" {
-                        break;
+                    // a whole request: the head and its Content-Length body
+                    if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n")
+                        && answer != b""
+                    {
+                        let head = String::from_utf8_lossy(&got[..i]).to_ascii_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got.len() >= i + 4 + len {
+                            break;
+                        }
                     }
                 }
                 let _ = s.write_all(answer);

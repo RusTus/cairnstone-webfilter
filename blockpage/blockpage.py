@@ -454,7 +454,8 @@ def client_of(peer: str, forwarded: str | None) -> str:
     peer = peer.removeprefix("::ffff:")
     if forwarded and peer in ("127.0.0.1", "::1"):
         try:
-            return str(ipaddress.ip_address(forwarded.strip())).removeprefix("::ffff:")
+            ip = ipaddress.ip_address(forwarded.strip())
+            return str(getattr(ip, "ipv4_mapped", None) or ip)
         except ValueError:
             pass
     return peer
