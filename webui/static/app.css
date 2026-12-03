@@ -221,6 +221,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
 .small { font-size: 12px; }
 .view-pick { display: flex; align-items: center; gap: 8px; }
 td .sub { color: var(--muted); font-size: 12px; }
+.sites-grid td .wrap { white-space: normal; min-width: 220px; max-width: 360px; }
 .kv.about { grid-template-columns: 120px 1fr; }
 .kv.about dd { overflow-wrap: anywhere; }
 .clue-head { margin-top: 16px; }

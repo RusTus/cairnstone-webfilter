@@ -892,8 +892,11 @@ async function sitesPage(main) {
       const rows = s.members.map(function (m) {
         const st = m.me ? '<span class="badge b-info">This box</span>' : m.error && (!m.last_ok || m.last_try > m.last_ok)
           ? '<span class="badge b-bad" title="' + esc(m.error) + '">Not reachable</span>' + (m.last_ok ? '<div class="sub">Last connected ' +
-            esc(ago(m.last_ok).toLowerCase()) + '</div>' : '') + '<div class="sub err-text">' + esc(m.error) + '</div>'
-          : m.last_ok ? '<span class="badge b-ok">Connected</span><div class="sub">' + esc(ago(m.last_ok)) + '</div>'
+            esc(ago(m.last_ok).toLowerCase()) + '</div>' : '') + '<div class="sub err-text">' + esc(m.error) + '</div>' +
+            (m.current ? '' : '<div class="sub wrap">Does not have the latest policy yet. It gets it as soon as it can be reached ' +
+              '(tried every ' + esc(s.retry) + ' s).</div>')
+          : m.last_ok ? (m.current ? '<span class="badge b-ok">Up to date</span>' : '<span class="badge b-warn">Catching up</span>') +
+            '<div class="sub">Connected ' + esc(ago(m.last_ok).toLowerCase()) + '</div>'
             : '<span class="badge b-plain">Waiting</span>';
         return '<tr><td><b>' + esc(m.name) + '</b></td><td class="mono small">' + esc(m.url) + '</td><td>' + st + '</td><td>' +
           (m.me ? '' : '<button type="button" class="icon-btn small" data-rm="' + esc(m.id) + '" data-name="' + esc(m.name) +

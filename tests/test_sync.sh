@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$tmp"; }
+# each box has a start script (the test stops and starts boxes to take them offline); its PID goes in $d/pid
+cleanup() { for p in "$tmp"/*/pid; do kill "$(cat "$p")" 2>/dev/null || true; done; rm -rf "$tmp"; }
 trap cleanup EXIT
 python3 webui/tests/sample_logs.py "$tmp/logs" 1 >/dev/null
 base=${PORT:-18600}
@@ -17,16 +17,21 @@ for n in a b c; do
     -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
   cat "$d/key.pem" "$d/cert.pem" > "$d/web.pem"
   port=$((base + ${#urls[@]}))
-  WSA_DEV=1 WSA_STATE_DIR="$d/state" WSA_FILTER="$d/filter.toml" WSA_RELOAD=true WSA_LOG_DIR="$d/logs" \
-    WSA_WEB_CERT="$d/web.pem" WSA_LISTS_DIR="$d/lists" WSA_LISTS_CONF="$d/lists.conf" WSA_HISTORY_EVERY=0 \
-    WSA_SENSE_STATE="$d/sense.json" WSA_SYNC_EVERY=1 WSA_BOX_NAME="site-$n" \
-    WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" \
-    python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" \
-    --ssl-certfile "$d/web.pem" >"$d/log" 2>&1 &
-  pids+=($!)
+  cat > "$d/start.sh" <<EOS
+#!/bin/bash
+cd "$PWD"
+WSA_DEV=1 WSA_STATE_DIR="$d/state" WSA_FILTER="$d/filter.toml" WSA_RELOAD=true WSA_LOG_DIR="$d/logs" \\
+  WSA_WEB_CERT="$d/web.pem" WSA_LISTS_DIR="$d/lists" WSA_LISTS_CONF="$d/lists.conf" WSA_HISTORY_EVERY=0 \\
+  WSA_SENSE_STATE="$d/sense.json" WSA_SYNC_EVERY=1 WSA_BOX_NAME="site-$n" \\
+  WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" \\
+  python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" \\
+  --ssl-certfile "$d/web.pem" >>"$d/log" 2>&1 &
+echo \$! > "$d/pid"
+EOS
+  bash "$d/start.sh"
   urls+=("https://127.0.0.1:$port")
 done
 for u in "${urls[@]}"; do
   for _ in $(seq 50); do curl -sk --noproxy '*' -o /dev/null "$u/" && break; sleep 0.2; done
 done
-python3 webui/tests/test_sync.py "$tmp" "${urls[@]}" || { tail -20 "$tmp"/*/log; exit 1; }
+python3 webui/tests/test_sync.py "$tmp" "${urls[@]}" || { tail -n 20 "$tmp"/*/log; exit 1; }

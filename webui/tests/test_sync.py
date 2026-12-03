@@ -3,7 +3,10 @@
 import base64
 import http.cookiejar
 import json
+import os
+import signal
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -56,6 +59,30 @@ def soon(fn, secs=12):
     return False
 
 
+def stop(x):
+    with open(f"{tmp}/{x.name}/pid") as f:
+        os.kill(int(f.read()), signal.SIGTERM)
+    soon(lambda: not up(x), 10)
+
+
+def start(x):
+    subprocess.run(["bash", f"{tmp}/{x.name}/start.sh"], check=True)
+    soon(lambda: up(x), 15)
+    x.call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+
+
+def up(x):
+    try:
+        x.op.open(x.url + "/", timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def member(x, name):
+    return next(m for m in x.call("GET", "/api/sync")[1]["members"] if m["name"] == name)
+
+
 A, B, C = (Box(n, u) for n, u in zip("abc", urls))
 for x in (A, B, C):
     x.call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
@@ -106,15 +133,70 @@ check("all three see each other", soon(lambda: all(
 _, s = A.call("GET", "/api/sync")
 check("status shows who changed what", s["version"]["by"] == "admin" and s["version"]["box"] == "site-a", s["version"])
 
+check("everyone is up to date", soon(lambda: all(m["current"] for m in A.call("GET", "/api/sync")[1]["members"])))
+
+# a box that is offline gets a change as soon as it is back
+stop(C)
+st, r = A.save(lambda gs: [dict(x, deny=x["deny"] + ["offline.example"]) if x["name"] == "Staff" else x for x in gs])
+check("A changes while C is offline", st == 200, r)
+check("B gets it", soon(lambda: "offline.example" in B.groups()["Staff"]["deny"]))
+check("A shows C as not reachable and not up to date",
+      soon(lambda: (lambda m: m.get("error") and not m["current"])(member(A, "site-c"))))
+start(C)
+t0 = time.time()
+check("C gets the change when it is back", soon(lambda: "offline.example" in C.groups()["Staff"]["deny"], 10))
+print(f"     (took {time.time() - t0:.1f} s)")
+check("A shows C up to date again", soon(lambda: member(A, "site-c")["current"]))
+
+# the latest change wins, not the box that made the most changes while cut off
+stop(B)
+for i in range(3):
+    st, r = C.save(lambda gs: [dict(x, allow=x["allow"] + [f"c{i}.example"]) if x["name"] == "Staff" else x for x in gs])
+time.sleep(1.5)
+stop(C)
+st, r = A.save(lambda gs: [dict(x, allow=["latest.example"]) if x["name"] == "Staff" else x for x in gs])
+check("A's change is the latest", st == 200, r)
+start(B)
+check("B (offline for C's changes too) gets A's latest change", soon(lambda: B.groups()["Staff"]["allow"] == ["latest.example"]))
+start(C)
+check("C, which made three changes before, also ends on A's latest change",
+      soon(lambda: C.groups()["Staff"]["allow"] == ["latest.example"]))
+time.sleep(3)
+check("and A keeps it", A.groups()["Staff"]["allow"] == ["latest.example"])
+
 cid = next(m["id"] for m in s["members"] if m["name"] == "site-c")
+stop(B)            # B is offline while the token changes, and stays away longer than the 7-day grace
 st, r = A.call("DELETE", f"/api/sync/members/{cid}")
 check("A removes C", st == 200 and len(r["members"]) == 2, r)
+
+
+def expire_grace():
+    path = f"{tmp}/a/state/sync.json"
+    for _ in range(20):
+        with open(path) as f:
+            st_ = json.load(f)
+        if st_["prev_token"]["until"] < time.time():
+            return True
+        st_["prev_token"]["until"] = time.time() - 1
+        with open(path + ".t", "w") as f:
+            json.dump(st_, f)
+        os.replace(path + ".t", path)
+        time.sleep(0.5)
+    return False
+
+
+check("(the old token's 7 days are over on A)", expire_grace())
 check("C finds out it was removed", soon(lambda: not C.call("GET", "/api/sync")[1]["joined"]))
-check("B no longer lists C", soon(lambda: len(B.call("GET", "/api/sync")[1]["members"]) == 2))
 st, r = A.save(lambda gs: [dict(x, allow=["example.net"]) if x["name"] == "Staff" else x for x in gs])
-check("after the token change, A and B still sync", soon(lambda: B.groups()["Staff"]["allow"] == ["example.net"]))
+start(B)
+check("B, offline through the token change, still gets the change when back",
+      soon(lambda: B.groups()["Staff"]["allow"] == ["example.net"]))
+check("B no longer lists C", soon(lambda: len(B.call("GET", "/api/sync")[1]["members"]) == 2))
+check("B has the new token: B's changes reach A",
+      B.save(lambda gs: [dict(x, safe_search=False) if x["name"] == "Staff" else x for x in gs])[0] == 200
+      and soon(lambda: not A.groups()["Staff"]["safe_search"]))
 time.sleep(2)
-check("C no longer gets changes", C.groups()["Staff"]["allow"] == [])
+check("C no longer gets changes", C.groups()["Staff"]["allow"] == ["latest.example"])
 
 st, r = B.call("POST", "/api/sync/leave")
 check("B leaves", st == 200 and not r["joined"], r)

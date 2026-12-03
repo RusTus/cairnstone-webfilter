@@ -3,11 +3,14 @@
 One box makes a join code (its address, the SHA-256 of its public key, a one-time secret); another box pastes it,
 connects to the first one pinned to that key, and both then share one document:
   {counter, t, by, box, token, members: [{id, name, url, pin}], groups: [policy groups without "subnets"]}
-The newest document wins (counter, then time, then box id). A change on any box (Policy page) is pushed to the
-others right away; every box also pulls from the others every minute, so a box that was offline catches up.
+The latest change wins (time of the change, then counter, then box id; a box's new change is always later than the
+version it had). A change on any box (Policy page) is pushed to the others right away. Every box also pulls from
+the others every minute, and every 10 s while one of them is unreachable, so a box that was offline or cut off gets
+the change as soon as it can be reached again, from either side.
 Per-site parts stay local: which subnets a group covers, the mode (audit/warn/block), the box's certificate.
 Box-to-box calls use the shared token over HTTPS pinned to each member's public key; removing a box changes the
-token (the old one still works for 7 days for boxes that were offline, never for the removed box).
+token (the old one still works for 7 days for boxes that were offline, never for the removed box). A box that
+was offline longer than that is sent the new document using the token it still has (never to the removed box).
 """
 import base64
 import copy
@@ -32,6 +35,7 @@ from .auth import STATE_DIR, current_user
 
 STATE = os.environ.get("WSA_SYNC_STATE", os.path.join(STATE_DIR, "sync.json"))
 EVERY = float(os.environ.get("WSA_SYNC_EVERY", "60"))
+RETRY = min(EVERY, float(os.environ.get("WSA_SYNC_RETRY", "10")))
 BOX_NAME = os.environ.get("WSA_BOX_NAME") or socket.gethostname()
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 CODE_TTL = 3600
@@ -57,6 +61,7 @@ def _load() -> dict:
     s.setdefault("doc", None)
     s.setdefault("joins", [])
     s.setdefault("peers", {})
+    s.setdefault("old_tokens", [])
     return s
 
 
@@ -83,7 +88,7 @@ def joined() -> bool:
 
 
 def _key(doc: dict) -> tuple:
-    return (doc.get("counter", 0), doc.get("t", 0), doc.get("box", ""))
+    return (doc.get("t", 0), doc.get("counter", 0), doc.get("box", ""))
 
 
 def _me(s: dict) -> dict:
@@ -160,8 +165,10 @@ def _call(url: str, pin: str, method: str, path: str, body=None, token: str = ""
         conn.close()
 
 
-def _peer(s: dict, mid: str, ok: bool, err: str = "") -> None:
+def _peer(s: dict, mid: str, ok: bool, err: str = "", has: dict | None = None) -> None:
     p = s["peers"].setdefault(mid, {})
+    if has:
+        p["has"] = list(_key(has))
     p["last_try"] = int(time.time())
     if ok:
         p["last_ok"] = p["last_try"]
@@ -171,22 +178,28 @@ def _peer(s: dict, mid: str, ok: bool, err: str = "") -> None:
 
 
 def _push(doc: dict, token: str, to: list[dict], me: str) -> None:
+    with _LOCK:
+        old = [t for t in _load()["old_tokens"] if t != token]
     for m in to:
         try:
-            st, r = _call(m["url"], m["pin"], "POST", "/api/sync/doc", doc, token, me)
-            ok, err = st == 200, "" if st == 200 else f"refused ({st}): {(r or {}).get('detail', '')}"
+            for tok in [token, *reversed(old)]:
+                st, r = _call(m["url"], m["pin"], "POST", "/api/sync/doc", doc, tok, me)
+                if not (st == 401 and isinstance(r, dict) and r.get("detail") == "wrong token"):
+                    break           # 401 "wrong token": it was offline when the token changed; try the older ones
+            detail = r.get("detail", "") if isinstance(r, dict) else ""
+            ok, err = st == 200, "" if st == 200 else f"refused ({st}): {detail}"
         except (OSError, PinMismatch, http.client.HTTPException) as e:
             ok, err = False, str(e)
         with _LOCK:
             s = _load()
-            _peer(s, m["id"], ok, err)
+            _peer(s, m["id"], ok, err, doc if ok else None)
             _save(s)
 
 
 def _publish(s: dict, doc: dict, user: str, token: str | None = None) -> dict:
     """Make doc the newest version (from this box) and send it to the other members. s is saved here."""
     doc["counter"] = max(doc.get("counter", 0), (s["doc"] or {}).get("counter", 0)) + 1
-    doc["t"] = time.time()
+    doc["t"] = max(time.time(), (s["doc"] or {}).get("t", 0) + 0.001)   # later than what this box had
     doc["by"] = user
     doc["box"] = s["id"]
     send_token = token or doc["token"]
@@ -224,6 +237,10 @@ def _receive(doc: dict, via: str) -> dict:
             s["doc"] = None
             _save(s)
             return doc
+        old = s["doc"]["token"]
+        if doc["token"] != old:        # a box was removed: members that were offline still use the old token
+            s["prev_token"] = {"token": old, "until": time.time() + PREV_TOKEN_DAYS * 86400}
+            s["old_tokens"] = [*s["old_tokens"], old][-10:]
         s["doc"] = doc
         _save(s)
     err = _apply(doc, f"{doc.get('by', '?')} (at another site)")
@@ -265,6 +282,12 @@ def sync_once() -> None:
     for m in others:
         try:
             st, r = _call(m["url"], m["pin"], "GET", "/api/sync/doc", None, token, me_id)
+            if st == 401 and isinstance(r, dict) and r.get("detail") == "wrong token":
+                with _LOCK:
+                    ours = _load()["doc"]
+                if ours:          # it missed a token change while offline: send it ours with the token it has
+                    _push(copy.deepcopy(ours), ours["token"], [m], me_id)
+                continue
             if st == 403 and (r or {}).get("detail") == "not a member":
                 with _LOCK:
                     s = _load()
@@ -277,7 +300,7 @@ def sync_once() -> None:
             got = _receive(r, m["id"])
             with _LOCK:
                 s = _load()
-                _peer(s, m["id"], True)
+                _peer(s, m["id"], True, has=r)
                 _save(s)
                 ours = s["doc"]
             if ours and got is not None and _key(ours) > _key(r):   # they are behind: send ours
@@ -289,14 +312,28 @@ def sync_once() -> None:
                 _save(s)
 
 
+def _behind() -> bool:
+    """Is any other member unreachable or not yet on our version?"""
+    with _LOCK:
+        s = _load()
+    doc = s["doc"]
+    if not doc:
+        return False
+    ours = list(_key(doc))
+    return any(s["peers"].get(m["id"], {}).get("error") or s["peers"].get(m["id"], {}).get("has") != ours
+               for m in doc["members"] if m["id"] != s["id"])
+
+
 def _loop() -> None:
+    wait = min(RETRY, 2.0)                 # catch up soon after the box (or the web UI) starts
     while True:
-        _wake.wait(EVERY)
+        _wake.wait(wait)
         _wake.clear()
         try:
             sync_once()
+            wait = RETRY if _behind() else EVERY
         except Exception:  # noqa: BLE001 - keep the loop alive
-            pass
+            wait = EVERY
 
 
 def start() -> None:
@@ -375,11 +412,13 @@ def _status() -> dict:
         s = _load()
     doc = s["doc"]
     me = _me(s)
-    out = {"joined": bool(doc), "box": me, "error": s.get("error"), "every": EVERY,
+    out = {"joined": bool(doc), "box": me, "error": s.get("error"), "every": EVERY, "retry": RETRY,
            "codes": len([j for j in s["joins"] if j["until"] > time.time()])}
     if doc:
         names = {m["id"]: m["name"] for m in doc["members"]}
+        ours = list(_key(doc))
         out["members"] = [{"id": m["id"], "name": m["name"], "url": m["url"], "me": m["id"] == s["id"],
+                           "current": m["id"] == s["id"] or s["peers"].get(m["id"], {}).get("has") == ours,
                            **{k: v for k, v in s["peers"].get(m["id"], {}).items() if k in ("last_ok", "last_try", "error")}}
                           for m in doc["members"]]
         out["version"] = {"counter": doc["counter"], "t": doc.get("t"), "by": doc.get("by"),
@@ -487,10 +526,11 @@ def leave(user: str = Depends(current_user)):
         token = doc["token"]
         if doc["members"]:
             doc["counter"] = s["doc"]["counter"] + 1
-            doc.update(t=time.time(), by=user, box=s["id"])
+            doc.update(t=max(time.time(), s["doc"].get("t", 0) + 0.001), by=user, box=s["id"])
             threading.Thread(target=_push, args=(doc, token, doc["members"], s["id"]), daemon=True).start()
         s["doc"] = None
         s["peers"] = {}
+        s["old_tokens"] = []
         s.pop("error", None)
         _save(s)
     _audit(user, {"what": "left"})
@@ -513,6 +553,7 @@ def remove(mid: str, user: str = Depends(current_user)):
         doc["members"] = [m for m in doc["members"] if m["id"] != mid]
         doc["token"] = secrets.token_urlsafe(32)
         s["prev_token"] = {"token": old, "until": time.time() + PREV_TOKEN_DAYS * 86400}
+        s["old_tokens"] = [*s["old_tokens"], old][-10:]     # only ever sent out, to members that missed the change
         s["peers"].pop(mid, None)
         # the removed box is not told: it finds out when it next calls (403 "not a member")
         doc_members = doc["members"]

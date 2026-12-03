@@ -121,11 +121,16 @@ the same key keep it working; a new key means downloading the script again. Test
 webui/wsaweb/sync.py, Sites page. Box-to-box, no cloud. A join code (`join1.` + base64 JSON: address, SHA-256 of
 the box's public key, one-time secret valid 1 h) is pasted on another box, which calls POST /api/sync/accept pinned
 to that key. Members then share one document in STATE_DIR/sync.json: counter, time, who, members (id, name, url,
-key pin), a shared token, and the policy groups without `subnets`. Newest document wins (counter, time, box id).
+key pin), a shared token, and the policy groups without `subnets`. Latest change wins (time, counter, box id; a
+box's new version is always later than the one it had, so several changes made while cut off do not beat a later
+one).
 A Policy save pushes it to the others at once; each box also pulls from the others every 60 s (WSA_SYNC_EVERY) and
 pushes back when it is ahead. Box-to-box calls: Bearer token + X-Box-Id over HTTPS pinned to the member's key.
 Removing a box changes the token (the old one works 7 more days for members that were offline; the removed box gets
-403 "not a member" and drops out). Local per site: subnets, mode, certificate, devices, logs. A group with no
+403 "not a member" and drops out). Catch-up: each box syncs 2 s after start, then every 60 s, every 10 s (WSA_SYNC_RETRY)
+while any member is unreachable or not on its version (per-peer `has` = version seen). A member offline through a
+token change and past the 7 days is sent the new document with the old token it still has (`old_tokens`, kept on
+every member, only ever sent to current members). Sites page: Up to date / Catching up / Not reachable. Local per site: subnets, mode, certificate, devices, logs. A group with no
 subnets and no AD groups is now allowed (applies to nobody here) as long as another group applies to someone.
 A box's new key or address is published by the box itself. Test: tests/test_sync.sh (three boxes over HTTPS).
 Not yet: device names across sites, a combined Activity view, renames (a rename is a new group elsewhere).
