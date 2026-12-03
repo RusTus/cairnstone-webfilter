@@ -12,7 +12,7 @@ jobs:
         run: |
           set -e
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
-          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge tools/wsa-lists
+          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge tools/wsa-lists tools/wsa-cert-deploy
       - name: Port detection test
         run: bash tests/test_ports.sh
       - name: Block page compiles

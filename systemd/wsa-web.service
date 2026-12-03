@@ -6,15 +6,16 @@ After=network.target wsa-dns.service
 # Runs as root: it signs administrators in through PAM and reads service state.
 WorkingDirectory=/usr/local/lib/wsa/web
 ExecStart=/usr/bin/python3 -I -m uvicorn wsaweb.main:app --app-dir /usr/local/lib/wsa/web \
-  --host 0.0.0.0 --port 8443 --ssl-certfile /etc/wsa/blockpage.pem --no-server-header \
+  --host 0.0.0.0 --port 8443 --ssl-certfile /etc/wsa/web.pem --no-server-header \
   --no-access-log
 EnvironmentFile=-/etc/wsa/web.env
 StateDirectory=wsa/web
 StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
-# writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off
-ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists
+# writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off;
+# certbot's folders for the box's Let's Encrypt certificate (Status page)
+ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
 ProtectHome=yes
 PrivateTmp=yes
 Restart=always

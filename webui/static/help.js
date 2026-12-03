@@ -107,6 +107,19 @@ const HELP = {
       'without regard to case. The script looks up each user\'s groups at most once an hour.',
     ],
   },
+  cert: {
+    title: 'Box certificate',
+    short: 'The certificate this web interface uses for HTTPS',
+    body: [
+      'Out of the box the web interface uses a self-signed certificate, so browsers warn. Give the box a name in your ' +
+      'domain (like filter.example.com) and get a free Let\'s Encrypt certificate for it: the box proves the name is yours ' +
+      'by adding a short-lived DNS record through your DNS provider (DNS-01), so it does not have to be reachable from the ' +
+      'internet. It renews itself, keeping the same key.',
+      'Or upload a certificate from your own certificate authority. The domain controller script trusts this box by the ' +
+      'certificate\'s key: when the key changes (first Let\'s Encrypt certificate, an upload, going back to built-in), ' +
+      'download the script again from the Users page.',
+    ],
+  },
   users_dc: {
     title: 'Connecting domain controllers',
     short: 'Install the reporter script once on each domain controller',

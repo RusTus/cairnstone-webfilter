@@ -60,8 +60,9 @@ public static class WebFilterPin {
     public static string Pin;
     public static bool Check(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) {
         if (cert == null || String.IsNullOrEmpty(Pin)) return false;
+        // The pin is the SHA-256 of the box's public key, which stays the same when its certificate is renewed.
         using (SHA256 h = SHA256.Create()) {
-            string got = BitConverter.ToString(h.ComputeHash(cert.GetRawCertData())).Replace("-", "");
+            string got = BitConverter.ToString(h.ComputeHash(cert.GetPublicKey())).Replace("-", "");
             return String.Equals(got, Pin, StringComparison.OrdinalIgnoreCase);
         }
     }

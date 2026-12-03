@@ -14,7 +14,8 @@ echo "==> Installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl \
-  python3 openssl logrotate python3-fastapi python3-uvicorn
+  python3 openssl logrotate python3-fastapi python3-uvicorn \
+  certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136
 
 echo "==> Installing files"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa
@@ -44,6 +45,8 @@ install -m 644 "$SRC/systemd/wsa-lists.timer" /etc/systemd/system/wsa-lists.time
 systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
+install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
+mkdir -p /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
 install -m 644 "$SRC/tools/wsa-common.sh" /usr/local/lib/wsa/common.sh
 install -m 644 "$SRC/systemd/wsa-guard.service" /etc/systemd/system/wsa-guard.service
 # keep an existing config (the admin may have enabled hardware in it)
@@ -83,6 +86,8 @@ if [ ! -e /etc/wsa/blockpage.pem ]; then
     cat /etc/wsa/blockpage.key /etc/wsa/blockpage.crt > /etc/wsa/blockpage.pem
     rm -f /etc/wsa/blockpage.key )
 fi
+# The web interface's certificate: the built-in one until a Let's Encrypt or own certificate is set (Status page)
+[ -e /etc/wsa/web.pem ] || install -m 600 /etc/wsa/blockpage.pem /etc/wsa/web.pem
 
 echo "==> Starting services"
 systemctl enable --now wsa-lists.timer >/dev/null 2>&1

@@ -7,8 +7,6 @@ installed on the PCs and no domain password is stored on the box.
 
 The newest logon at an address wins; a binding older than USER_TTL is shown as earlier, not current.
 """
-import base64
-import hashlib
 import ipaddress
 import json
 import os
@@ -25,7 +23,7 @@ from pydantic import BaseModel, Field
 from .auth import STATE_DIR, current_user
 
 USERS_FILE = os.path.join(STATE_DIR, "users.json")
-CERT = os.environ.get("WSA_WEB_CERT", "/etc/wsa/blockpage.pem")
+CERT = os.environ.get("WSA_WEB_CERT", "/etc/wsa/web.pem")
 SCRIPT = os.path.join(os.path.dirname(__file__), "logon_reporter.ps1")
 # address -> policy group, for devices whose signed-in user is in a group's AD groups (read by the filter)
 ASSIGN_FILE = os.environ.get("WSA_ASSIGN_FILE", os.path.join(STATE_DIR, "assign.json"))
@@ -221,15 +219,9 @@ def get_users(user: str = Depends(current_user)):
 
 
 def cert_pin() -> str | None:
-    try:
-        with open(CERT) as f:
-            pem = f.read()
-    except OSError:
-        return None
-    m = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", pem, re.S)
-    if not m:
-        return None
-    return hashlib.sha256(base64.b64decode("".join(m[1].split()))).hexdigest().upper()
+    """SHA-256 of the box certificate's public key: stays the same when Let's Encrypt renews it."""
+    from .certs import pin
+    return pin(CERT)
 
 
 def _box(request: Request) -> str:

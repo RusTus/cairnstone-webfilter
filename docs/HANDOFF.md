@@ -105,3 +105,13 @@ webui/wsaweb/history.py: a thread in the web UI reads new log lines every minute
 (SQLite, one row per hour, device, site and signed-in user; indexed by device, site, user, category). Log
 positions are saved with the data, so restarts neither lose nor double-count. Kept 365 days by default
 (setting on the Reports page). /api/history (report), /api/history/csv (export).
+
+## Box certificate (Let's Encrypt)
+
+webui/wsaweb/certs.py, Status page card. The web interface now uses /etc/wsa/web.pem (the installer copies the
+built-in self-signed blockpage.pem there once). Let's Encrypt: certbot with DNS-01 through Cloudflare (API token)
+or RFC 2136 (TSIG key), `--cert-name wsa-web --reuse-key --key-type ecdsa`, credentials root-only in
+/etc/wsa/acme. certbot's own timer renews; its deploy hook tools/wsa-cert-deploy writes web.pem and restarts
+wsa-web. Or upload your own certificate and key, or go back to the built-in one (both stop LE renewals).
+The domain controller script now pins the SHA-256 of the public key (not the whole certificate), so renewals with
+the same key keep it working; a new key means downloading the script again. Tests use webui/tests/fake_certbot.py.

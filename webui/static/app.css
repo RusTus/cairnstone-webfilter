@@ -425,3 +425,14 @@ tr.dim td { color: var(--muted); }
 .chip svg { width: 12px; height: 12px; color: var(--muted); }
 .chip:hover { background: var(--hover); }
 .inline-select { padding: 1px 4px; font-size: 12px; }
+
+/* box certificate (Status page) */
+.cert-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 28px; align-items: start; }
+.cert-form { margin-top: 16px; }
+.cert-job { margin-top: 16px; display: grid; gap: 8px; justify-items: start; }
+.cert-log { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; width: 100%; box-sizing: border-box; font-size: 12px; }
+.two-col { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.check-row { display: flex !important; align-items: center; gap: 8px; color: var(--text) !important; }
+.check-row input { width: auto; }
+@media (max-width: 900px) { .cert-body { grid-template-columns: 1fr; } }
+.cert-body .seg { display: inline-flex; width: auto; max-width: 100%; }

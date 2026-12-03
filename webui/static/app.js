@@ -714,7 +714,9 @@ async function statusPage(main) {
       esc(bytes(sys.mem_total)) + '</dd>' + (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' +
       esc(sys.build.installed) + '</dd>' : '') + '</dl>';
     const lists = listsTable(L, sys);
-    main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid two">' +
+    const body = document.getElementById('st-body');
+    if (!body) return;
+    body.innerHTML = '<div class="grid two">' +
       card('blue', 'server', 'Services', '<div class="card-body">' + svc + '</div>', null, 'services') +
       card('green', 'network', 'Bridge and fail-open', '<div class="card-body">' + br + '</div>', null, 'failopen') +
       card('amber', 'cpu', 'System', '<div class="card-body">' + sy + '</div>') +
@@ -724,9 +726,109 @@ async function statusPage(main) {
         icon('refresh') + 'Download now</button>', 'lists') + '</div>';
     wireLists(main, L, draw);
   }
-  main.innerHTML = '<div class="page-head"><h1>Status</h1></div><p class="muted">Loading…</p>';
+  main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
+    '<div class="grid one" id="cert-wrap"></div>';
   await draw();
+  certCard(document.getElementById('cert-wrap'));
   timer = setInterval(draw, 15000);
+}
+
+// ---- the box's certificate (Status page; drawn apart from the 15 s refresh so typing is not lost) ----
+const CERT_KINDS = { letsencrypt: ["Let's Encrypt", 'b-ok'], own: ['Your own', 'b-info'], builtin: ['Built-in (self-signed)', 'b-warn'] };
+async function certCard(wrap, tab) {
+  let c;
+  try { c = await api('/api/cert'); } catch (e) { return; }
+  if (!document.body.contains(wrap)) return;
+  const cur = c.current, le = c.letsencrypt, job = c.job || {};
+  tab = tab || (cur.kind === 'builtin' ? 'letsencrypt' : cur.kind);
+  const kind = CERT_KINDS[cur.kind] || CERT_KINDS.builtin;
+  const days = cur.not_after ? Math.floor((cur.not_after * 1000 - Date.now()) / 86400000) : null;
+  const exp = days === null ? '-' : esc(new Date(cur.not_after * 1000).toLocaleDateString()) + ' <span class="badge ' +
+    (days < 14 ? 'b-bad' : days < 30 ? 'b-warn' : 'b-plain') + '">' + esc(days < 0 ? 'expired' : days === 0 ? 'today' : 'in ' + days + (days === 1 ? ' day' : ' days')) + '</span>';
+  const issuer = (cur.issuer || '').match(/CN=([^,]+)/);
+  const now = '<dl class="kv"><dt>In use</dt><dd><span class="badge ' + kind[1] + '">' + esc(kind[0]) + '</span></dd>' +
+    '<dt>Names</dt><dd>' + esc((cur.names || []).join(', ') || '-') + '</dd><dt>Issued by</dt><dd>' +
+    esc(cur.self_signed ? 'This box' : issuer ? issuer[1] : cur.issuer || '-') + '</dd><dt>Expires</dt><dd>' + exp + '</dd>' +
+    (cur.kind === 'letsencrypt' ? '<dt>Renewal</dt><dd>Automatic, about 30 days before it expires</dd>' : '') + '</dl>';
+  let status = '';
+  if (job.running) status = '<div class="cert-job"><span class="badge b-info">Asking Let\'s Encrypt…</span> <span class="muted">' +
+    esc(job.name) + '. This takes a minute or two (the DNS record has to reach the internet first).</span></div>';
+  else if (job.finished && Date.now() / 1000 - job.finished < 900) status = '<div class="cert-job"><span class="badge ' +
+    (job.ok ? 'b-ok">Done' : 'b-bad">Failed') + '</span> ' + esc(job.message) + (job.ok || !job.log || !job.log.length ? '' :
+    '<pre class="mono code cert-log">' + esc(job.log.join('\n')) + '</pre>') + '</div>';
+  const tabs = [['letsencrypt', "Let's Encrypt"], ['own', 'Upload your own'], ['builtin', 'Built-in']];
+  let form;
+  if (tab === 'letsencrypt') {
+    const r2 = le.rfc2136, cf = le.cloudflare;
+    form = '<div class="form-grid cert-form"><label>The box\'s name<input id="le-name" class="mono" placeholder="filter.example.com" ' +
+      'value="' + esc(le.name) + '" maxlength="253" spellcheck="false"></label>' +
+      '<label>Email for expiry notices (optional)<input id="le-email" type="email" value="' + esc(le.email) + '" maxlength="254"></label>' +
+      '<label>Your public DNS is at<select id="le-provider"><option value="cloudflare">Cloudflare</option>' +
+      '<option value="rfc2136"' + (le.provider === 'rfc2136' ? ' selected' : '') + '>A DNS server with dynamic updates (RFC 2136: BIND, Knot, PowerDNS)</option>' +
+      '</select></label><div id="le-cf" class="form-grid"' + (le.provider === 'rfc2136' ? ' hidden' : '') + '><label>Cloudflare API token' +
+      '<input id="le-token" type="password" autocomplete="off" placeholder="' + (cf.saved ? 'Saved (leave empty to keep it)' : 'Zone · DNS · Edit') + '"></label>' +
+      '<p class="hint">Make one in Cloudflare under My Profile, API Tokens, with Zone, DNS, Edit for this zone only.</p></div>' +
+      '<div id="le-r2" class="form-grid"' + (le.provider === 'rfc2136' ? '' : ' hidden') + '><div class="two-col">' +
+      '<label>DNS server<input id="le-server" class="mono" value="' + esc(r2.server) + '" placeholder="ns1.example.com"></label>' +
+      '<label>Port<input id="le-port" type="number" min="1" max="65535" value="' + esc(r2.port) + '"></label></div>' +
+      '<div class="two-col"><label>TSIG key name<input id="le-key" class="mono" value="' + esc(r2.key_name) + '"></label>' +
+      '<label>Algorithm<select id="le-alg">' + ['hmac-sha256', 'hmac-sha512', 'hmac-sha384', 'hmac-sha224', 'hmac-sha1', 'hmac-md5']
+        .map(function (a) { return '<option' + (a === r2.algorithm ? ' selected' : '') + '>' + a + '</option>'; }).join('') +
+      '</select></label></div><label>TSIG secret<input id="le-secret" type="password" autocomplete="off" class="mono" placeholder="' +
+      (r2.saved ? 'Saved (leave empty to keep it)' : 'base64, from the key file') + '"></label></div>' +
+      '<label class="check-row"><input type="checkbox" id="le-staging"' + (le.staging ? ' checked' : '') + '> Try it first with ' +
+      'Let\'s Encrypt\'s test service (browsers will not trust that certificate)</label>' +
+      '<div class="btn-row"><button type="button" class="btn" id="le-go"' + (job.running ? ' disabled' : '') + '>' + icon('lock') +
+      'Get the certificate</button></div><p class="hint">Uses the DNS-01 check, so the box does not need to be reachable from the ' +
+      'internet. The name must point to this box in your own DNS. DNS credentials stay on this box and are never shown again.</p></div>';
+  } else if (tab === 'own') {
+    form = '<div class="form-grid cert-form"><label>Certificate (PEM, with any intermediate certificates after it)' +
+      '<textarea id="own-cert" rows="5" class="mono" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>' +
+      '<label>Private key (PEM, not password-protected)<textarea id="own-key" rows="4" class="mono" spellcheck="false" ' +
+      'placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label><div class="btn-row"><button type="button" class="btn" id="own-go">' +
+      icon('check') + 'Use this certificate</button></div><p class="hint">For example from your company\'s certificate ' +
+      'authority (AD CS). You renew it yourself.</p></div>';
+  } else {
+    form = '<div class="cert-form"><p class="muted">The self-signed certificate made when the box was installed. Browsers ' +
+      'show a warning until you trust it.</p>' + (cur.kind === 'builtin' ? '' : '<div class="btn-row"><button type="button" ' +
+      'class="btn ghost" id="bi-go">' + icon('refresh') + 'Use the built-in certificate</button></div>') + '</div>';
+  }
+  wrap.innerHTML = card('teal', 'lock', 'Box certificate', '<div class="card-body cert-body"><div>' + now + status + '</div><div>' +
+    '<div class="seg text" id="cert-tabs">' + tabs.map(function (t) {
+      return '<button type="button" data-ct="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + esc(t[1]) + '</button>';
+    }).join('') + '</div>' + form + '</div></div>', null, 'cert');
+  const KEYNOTE = '\n\nThe web interface restarts. If the key changes, download the domain controller script again ' +
+    '(Users page) and install it on each domain controller.';
+  wrap.querySelectorAll('[data-ct]').forEach(function (b) {
+    b.addEventListener('click', function () { certCard(wrap, b.dataset.ct); });
+  });
+  const prov = document.getElementById('le-provider');
+  if (prov) prov.addEventListener('change', function () {
+    document.getElementById('le-cf').hidden = prov.value !== 'cloudflare';
+    document.getElementById('le-r2').hidden = prov.value !== 'rfc2136';
+  });
+  function v(id) { return document.getElementById(id).value; }
+  async function go(path, body, msg) {
+    if (!confirm(msg + KEYNOTE)) return;
+    try { await api(path, { method: 'POST', body: body }); } catch (e) { alert(e.message); return; }
+    certCard(wrap, tab);
+  }
+  const leGo = document.getElementById('le-go');
+  if (leGo) leGo.addEventListener('click', function () {
+    go('/api/cert/letsencrypt', { name: v('le-name'), email: v('le-email'), provider: v('le-provider'), token: v('le-token'),
+      server: v('le-server'), port: Number(v('le-port')) || 53, key_name: v('le-key'), algorithm: v('le-alg'),
+      secret: v('le-secret'), staging: document.getElementById('le-staging').checked },
+    'Get a Let\'s Encrypt certificate for ' + v('le-name') + '?');
+  });
+  const ownGo = document.getElementById('own-go');
+  if (ownGo) ownGo.addEventListener('click', function () {
+    go('/api/cert/upload', { cert: v('own-cert'), key: v('own-key') }, 'Use this certificate for the web interface?');
+  });
+  const biGo = document.getElementById('bi-go');
+  if (biGo) biGo.addEventListener('click', function () {
+    go('/api/cert/builtin', {}, 'Go back to the built-in self-signed certificate? Let\'s Encrypt renewals stop.');
+  });
+  if (job.running) setTimeout(function () { if (document.body.contains(wrap)) certCard(wrap, tab); }, 3000);
 }
 
 // ---- wall screen (settings and alerts; the screen itself is wall.html) ----

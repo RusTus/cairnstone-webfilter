@@ -1,0 +1,11 @@
+#!/bin/sh
+# certbot deploy hook: puts the box's new certificate in place for the web interface.
+# certbot runs it after each new or renewed certificate (RENEWED_LINEAGE is the certificate's folder).
+set -eu
+dir=${RENEWED_LINEAGE:?RENEWED_LINEAGE is not set}
+out=${WSA_WEB_CERT:-/etc/wsa/web.pem}
+umask 077
+cat "$dir/privkey.pem" "$dir/fullchain.pem" > "$out.new"
+mv "$out.new" "$out"
+# The web interface restarts itself when it asked for the certificate; on renewals, restart it here.
+[ -n "${WSA_NO_RESTART:-}" ] || systemctl restart --no-block wsa-web.service
