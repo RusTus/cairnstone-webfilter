@@ -122,6 +122,9 @@ fi
 
 for _ in $(seq 1 20); do [ "$(dig_c blocked.example)" = "$block_ip" ] && break; sleep 0.5; done
 check "the blocked site is answered with the block page's address" "[ \"\$(dig_c blocked.example)\" = '$block_ip' ]"
+why=$(python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect("/run/wsa/dns.sock"); s.sendall(b"explain 10.9.0.5 www.blocked.example\n"); print(s.makefile().readline())' 2>&1 || true)
+check "Why?: the filter explains the block step by step (Always block, entry blocked.example)" \
+  "printf '%s' '$why' | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d[\"steps\"][-1]; assert d[\"verdict\"]==\"block\" and s[\"step\"]==\"deny\" and s[\"entry\"]==\"blocked.example\", d'"
 check "other sites are untouched" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]"
 check "the lookup is in the activity log" "grep -q blocked.example /var/log/wsa/dns.jsonl"
 check "block page answers" "curl -s -o /dev/null -w '%{http_code}' http://$block_ip/ | grep -q 200"

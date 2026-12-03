@@ -356,6 +356,20 @@ const HELP = {
       'turned off in the Wi-Fi settings ("Private Wi-Fi address" or "Random hardware address").',
     ],
   },
+  why: {
+    title: 'Why?',
+    short: 'Every step the filter takes for a device and a site',
+    body: [
+      'The filter answers itself, with the same code that decides, so this is exactly what it does: the policy group ' +
+      'and why (who is signed in, which device-name pattern matched, or which address range), then each check in order - ' +
+      'Always allow, Always block, filter bypass (encrypted DNS), then the security and content category lists - and ' +
+      'where it stopped.',
+      'For a list match it names the entry that matched (often a parent domain: facebook.com covers m.facebook.com), its ' +
+      'line in the downloaded list, and where that list comes from. For your own lists, the line on the Policy page.',
+      'It uses today\'s settings. From the Activity page (the magnifier at the end of each row) it also says when the ' +
+      'result at the time was different.',
+    ],
+  },
   timeline: {
     title: 'Timeline',
     short: 'What this device did, visit by visit',

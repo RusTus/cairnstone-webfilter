@@ -105,8 +105,16 @@ fn main() -> ExitCode {
             }
             Err(_) => ExitCode::from(2),
         },
+        ["explain", ip, name] => match ip.parse::<IpAddr>() {
+            Ok(ip) => {
+                policy.assign.load(&cfg.assign_file);
+                println!("{}", policy.explain(ip, name));
+                ExitCode::SUCCESS
+            }
+            Err(_) => ExitCode::from(2),
+        },
         _ => {
-            eprintln!("usage: wsa-dns [--config FILE] [check | why CLIENT-IP NAME]");
+            eprintln!("usage: wsa-dns [--config FILE] [check | why | explain CLIENT-IP NAME]");
             ExitCode::from(2)
         }
     }
@@ -202,11 +210,15 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
                         Ok(ip) => why(&p, ip, name),
                         Err(_) => r#"{"error":"bad address"}"#.into(),
                     },
+                    (["explain", ip, name], Ok(p)) => match ip.parse() {
+                        Ok(ip) => p.explain(ip, name).to_string(),
+                        Err(_) => r#"{"error":"bad address"}"#.into(),
+                    },
                     (["continue", ip, name], Ok(p)) => match ip.parse() {
                         Ok(ip) => continue_to(&p, ip, name, &log_file),
                         Err(_) => r#"{"error":"bad address"}"#.into(),
                     },
-                    _ => r#"{"error":"usage: why|continue CLIENT-IP NAME"}"#.into(),
+                    _ => r#"{"error":"usage: why|explain|continue CLIENT-IP NAME"}"#.into(),
                 };
                 let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
             });

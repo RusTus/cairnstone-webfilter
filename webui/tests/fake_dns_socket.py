@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Stand-in for the filter's local socket in tests (the real filter needs root and netfilter). For `explain`, it
+runs the real binary (`wsa-dns --config FILTER explain CLIENT NAME`) when FAKE_DNS_REAL names one; otherwise it
+answers with a fixed example. Usage: fake_dns_socket.py SOCKET FILTER"""
+import json
+import os
+import socket
+import subprocess
+import sys
+
+path, filt = sys.argv[1], sys.argv[2]
+real = os.environ.get("FAKE_DNS_REAL", "")
+try:
+    os.unlink(path)
+except FileNotFoundError:
+    pass
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(path)
+srv.listen(8)
+
+
+def answer(line: str) -> str:
+    parts = line.split()
+    if len(parts) != 3 or parts[0] != "explain":
+        return json.dumps({"error": "usage"})
+    _, ip, name = parts
+    if real:
+        r = subprocess.run([real, "--config", filt, "explain", ip, name], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() or json.dumps({"error": r.stderr.strip()})
+    return json.dumps({"name": name, "group": "Everyone", "how": "subnet", "by_who": [],
+                       "subnets": [{"group": "Everyone", "subnet": "0.0.0.0/0"}], "verdict": "block",
+                       "category": "malware", "audit": False, "warn_mode": False, "steps": [
+                           {"step": "allow", "entry": None, "result": "pass"},
+                           {"step": "deny", "entry": None, "result": "pass"},
+                           {"step": "doh", "on": True, "entry": None, "source": None, "result": "pass"},
+                           {"step": "categories", "entry": "malware-1.example", "category": "malware",
+                            "group_blocks": ["malware"], "result": "stop"}]})
+
+
+while True:
+    conn, _ = srv.accept()
+    with conn:
+        try:
+            line = conn.makefile().readline()
+            conn.sendall((answer(line) + "\n").encode())
+        except OSError:
+            pass

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); port=${PORT:-18443}
-cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; rm -rf "$tmp"; }
+cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${sockpid:-}" ] && kill "$sockpid" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 python3 webui/tests/sample_logs.py "$tmp/logs" 2 >/dev/null
 mkdir -p "$tmp/lists"
@@ -30,6 +30,8 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_REQUESTS_DIR="$tmp/requests" WSA_REQUESTS_CONF="$tmp/requests.json" WSA_MEMINFO="$tmp/meminfo" \
   WSA_REPORT_BIN="python3 $PWD/webui/tests/fake_report.py" FAKE_REPORT_DIR="$tmp/hw" \
   WSA_BRANDING="$tmp/branding.json" WSA_BRANDING_LOGO="$tmp/branding-logo"
+python3 webui/tests/fake_dns_socket.py "$tmp/dns.sock" "$tmp/filter.toml" & sockpid=$!
+export WSA_DNS_SOCKET="$tmp/dns.sock"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -82,6 +84,8 @@ echo "--- intrusion detection"
 python3 webui/tests/test_ids.py "$u" "$tmp" || fail=1
 echo "--- diagnostic report"
 python3 webui/tests/test_report_api.py "$u" || fail=1
+echo "--- why (explain)"
+python3 webui/tests/test_explain.py "$u" || fail=1
 echo "--- branding"
 python3 webui/tests/test_branding.py "$u" || fail=1
 echo "--- history"

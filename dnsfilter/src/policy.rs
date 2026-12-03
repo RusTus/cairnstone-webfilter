@@ -415,6 +415,117 @@ impl Policy {
             .map(|(_, g)| g)
     }
 
+    /// Every step `group_for` and `decide_for` take for `client` and `name`, for people (the web UI's
+    /// "Why?"). Mirrors them exactly; the tests check both give the same answer.
+    pub fn explain(&self, client: IpAddr, name: &str) -> serde_json::Value {
+        use serde_json::json;
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let assigned = self
+            .assign
+            .0
+            .read()
+            .ok()
+            .and_then(|m| m.get(&client).cloned())
+            .filter(|n| self.groups.iter().any(|g| &g.name == n));
+        // address groups containing the client, most specific first (on a tie, the later group first)
+        let mut by_addr: Vec<(usize, &Group, &IpNet)> = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| !g.by_members)
+            .flat_map(|(i, g)| {
+                g.subnets
+                    .iter()
+                    .filter(|n| n.contains(&client))
+                    .map(move |n| (i, g, n))
+            })
+            .collect();
+        by_addr.sort_by_key(|(i, _, n)| std::cmp::Reverse((n.prefix_len(), *i)));
+        let subnets: Vec<_> = by_addr
+            .iter()
+            .map(|(_, g, n)| json!({"group": g.name, "subnet": n.to_string()}))
+            .collect();
+        let by_who: Vec<&str> = self
+            .groups
+            .iter()
+            .filter(|g| g.by_members)
+            .map(|g| g.name.as_str())
+            .collect();
+        let (group, how) = match &assigned {
+            Some(n) => (self.groups.iter().find(|g| &g.name == n), "assigned"),
+            None => (by_addr.first().map(|(_, g, _)| *g), "subnet"),
+        };
+        let Some(g) = group else {
+            return json!({"name": name, "group": null, "subnets": subnets, "by_who": by_who,
+                "verdict": "allow", "steps": [], "audit": self.audit, "warn_mode": self.warn});
+        };
+        let mut steps = Vec::new();
+        let mut verdict: Option<(&str, String)> = None;
+        let allow = g.allow.lookup_entry(&name);
+        steps.push(
+            json!({"step": "allow", "entry": allow.as_ref().map(|e| &e.0),
+            "result": if allow.is_some() { "stop" } else { "pass" }}),
+        );
+        if allow.is_some() {
+            verdict = Some(("allowlisted", String::new()));
+        }
+        if verdict.is_none() {
+            let deny = g.deny.lookup_entry(&name);
+            steps.push(json!({"step": "deny", "entry": deny.as_ref().map(|e| &e.0),
+                "result": if deny.is_some() { "stop" } else { "pass" }}));
+            if deny.is_some() {
+                verdict = Some(("block", "deny-list".into()));
+            }
+        }
+        if verdict.is_none() {
+            let hit = if g.block_doh {
+                self.doh
+                    .lookup_entry(&name)
+                    .map(|e| (e.0, "built-in list"))
+                    .or_else(|| {
+                        self.lists
+                            .lookup_entry(&name)
+                            .filter(|e| e.1 == "doh")
+                            .map(|e| (e.0, "doh list"))
+                    })
+            } else {
+                None
+            };
+            steps.push(json!({"step": "doh", "on": g.block_doh, "entry": hit.as_ref().map(|e| &e.0),
+                "source": hit.as_ref().map(|e| e.1),
+                "result": if !g.block_doh { "off" } else if hit.is_some() { "stop" } else { "pass" }}));
+            if hit.is_some() {
+                verdict = Some(("block", "doh".into()));
+            }
+        }
+        if verdict.is_none() {
+            let hit = self.lists.lookup_entry(&name);
+            let blocked = hit.as_ref().is_some_and(|e| g.block.contains(e.1));
+            let mut cats: Vec<&String> = g.block.iter().collect();
+            cats.sort();
+            steps.push(
+                json!({"step": "categories", "entry": hit.as_ref().map(|e| &e.0),
+                "category": hit.as_ref().map(|e| e.1), "group_blocks": cats,
+                "result": if blocked { "stop" } else { "pass" }}),
+            );
+            if let (true, Some(e)) = (blocked, hit) {
+                verdict = Some(("block", e.1.to_string()));
+            }
+        }
+        let (mut v, category) = verdict.unwrap_or(("allow", String::new()));
+        if v == "block" && self.warn {
+            let hard = HARD.contains(&category.as_str());
+            let passed = !hard && self.passes.has(client, &name);
+            steps.push(json!({"step": "warn", "hard": hard, "continued": passed}));
+            if !hard {
+                v = if passed { "passed" } else { "warn" };
+            }
+        }
+        json!({"name": name, "group": g.name, "how": how, "subnets": subnets, "by_who": by_who,
+            "verdict": v, "category": if category.is_empty() { None } else { Some(category) },
+            "steps": steps, "audit": self.audit, "warn_mode": self.warn})
+    }
+
     /// `decide`, then warn mode for this client: Warn, or Passed when they chose to continue.
     pub fn decide_for(&self, group: &Group, client: IpAddr, name: &str) -> Verdict {
         match self.decide(group, name) {
@@ -486,6 +597,41 @@ mod tests {
             .add_domain("gambling", "school-casino-lesson.example");
         p.lists.add_domain("malware", "evil.example");
         p
+    }
+
+    #[test]
+    fn explain_agrees_with_decide() {
+        let p = policy();
+        for (ip, name) in [
+            ("10.1.9.7", "casino.example"),
+            ("10.1.9.7", "www.casino.example"),
+            ("10.1.9.7", "school-casino-lesson.example"),
+            ("10.1.9.7", "distraction.example"),
+            ("10.1.9.7", "evil.example"),
+            ("10.1.5.7", "casino.example"),
+            ("10.1.5.7", "fine.example"),
+            ("192.168.1.2", "evil.example"),
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            let e = p.explain(ip, name);
+            let g = p.group_for(ip).unwrap();
+            assert_eq!(e["group"], g.name.as_str(), "{ip} {name}");
+            let (v, cat) = match p.decide_for(g, ip, name) {
+                Verdict::Allow => ("allow", None),
+                Verdict::AllowListed => ("allowlisted", None),
+                Verdict::Block { category } => ("block", Some(category)),
+                Verdict::Warn { category } => ("warn", Some(category)),
+                Verdict::Passed { category } => ("passed", Some(category)),
+            };
+            assert_eq!(e["verdict"], v, "{ip} {name}");
+            assert_eq!(e["category"].as_str(), cat.as_deref(), "{ip} {name}");
+        }
+        let e = p.explain("10.1.9.7".parse().unwrap(), "www.casino.example");
+        let last = e["steps"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["entry"], "casino.example");
+        assert_eq!(last["category"], "gambling");
+        assert_eq!(e["subnets"][0]["subnet"], "10.1.0.0/16");
+        assert_eq!(e["subnets"][1]["group"], "Default");
     }
 
     #[test]

@@ -55,6 +55,7 @@ svg.i { width: 18px; height: 18px; flex: none; vertical-align: -4px; }
 }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 700; font-size: 16px; }
 .brand:hover { color: var(--ink); }
+img.brand-mark { background: none; object-fit: contain; }
 .brand-mark {
   display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
   background: color-mix(in srgb, var(--blue) var(--tint), var(--card)); color: var(--blue);
@@ -592,3 +593,27 @@ a.btn.ghost:hover { color: var(--link); }
 .bd-save { margin-top: 16px; align-items: center; }
 .warn-text { color: var(--warn-ink, var(--amber)); display: inline-flex; gap: 6px; align-items: flex-start; }
 .warn-text svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+/* "Why?" panel: every step the filter takes */
+#why { position: fixed; inset: 0; z-index: 50; }
+#why[hidden] { display: none; }
+.why-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
+.why-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;
+  background: var(--card); border-top: 4px solid var(--blue); box-shadow: -4px 0 18px rgba(0, 0, 0, .3); --accent: var(--blue); }
+.why-panel .card-head h2 { flex: 1; }
+.why-btn { color: var(--muted); }
+.trail { list-style: none; margin: 14px 0 0; padding: 0; }
+.trail li { position: relative; display: flex; gap: 12px; padding: 0 0 16px; }
+.trail li:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--line); }
+.t-dot { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--c, var(--muted)) var(--tint), var(--card)); color: var(--c, var(--muted)); }
+.t-dot svg.i { width: 15px; height: 15px; }
+.t-pass, .t-ok { --c: var(--green); } .t-stop { --c: var(--red); } .t-off { --c: var(--muted); } .t-info, .t-result { --c: var(--blue); }
+.t-off b { color: var(--muted); font-weight: 600; }
+.t-body { color: var(--muted); margin-top: 3px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.t-stop .t-body, .t-result .t-body { color: var(--ink); }
+.why-panel .notice { margin: 10px 0 0; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--amber);
+  background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
+.why-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.why-form input { flex: 1 1 260px; }
+.why-form .hint { flex-basis: 100%; margin: 0; }

@@ -143,6 +143,31 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     return out
 
 
+def why_assigned(ip: str, now: int | None = None) -> dict:
+    """How `assignments` treats one address, for the "Why?" trail: who is signed in (and their AD groups), the
+    device's names, and each group chosen by who - whether it matched, on what, and whether it applies here."""
+    import fnmatch
+    from .devices import Ident
+    now = now or int(time.time())
+    with _LOCK:
+        b = dict(_load()["bindings"]).get(ip)
+    current = b if b and now - b["t"] <= USER_TTL else None
+    mine = {x.lower() for x in (current or {}).get("groups") or []}
+    mynames = sorted(device_names(Ident()).get(ip, set()))
+    groups, chosen = [], None
+    for g in _policy_groups():
+        ad = sorted(mine & g["ad"])
+        name = next(([n, p] for p in g["dev"] for n in mynames if fnmatch.fnmatchcase(n, p)), None)
+        within = _within(ip, g)
+        hit = bool(ad or name) and within and chosen is None
+        if hit:
+            chosen = g["name"]
+        groups.append({"group": g["name"], "ad_groups": sorted(g["ad"]), "device_names": g["dev"], "ad_match": ad,
+                       "name_match": name, "within": within, "limited": bool(g["nets"]), "chosen": hit})
+    return {"user": user_at(current, now), "user_groups": sorted((current or {}).get("groups") or []),
+            "names": mynames, "groups": groups, "chosen": chosen}
+
+
 def write_assign() -> None:
     """Rewrite the filter's assignment file when it changes."""
     with _ASSIGN_LOCK:

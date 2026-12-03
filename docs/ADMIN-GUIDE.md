@@ -118,6 +118,11 @@ security threats) need a few hundred MB of memory; the box refuses one when memo
 - **Reports**: long-term history (365 days by default), export to CSV.
 - **Devices**: every device seen, with names it learned or you gave.
 - **Users**: who is signed in where (with the domain controller script).
+- **Why?**: the magnifier at the end of each Activity row, or "Check a site" on a device's page, shows every step
+  the filter takes for that device and site: the policy group and why (signed-in user's AD group, device-name
+  pattern, or address range), then Always allow, Always block, filter bypass (encrypted DNS) and the category lists,
+  with the list entry that matched, its line in the list and where the list comes from. Hover the magnifier for a
+  one-line summary. It uses today's settings and says when the result at the time was different.
 - **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory).
 - **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
 - **Admin log**: who changed what, and every sign-in (administrators only).

@@ -105,13 +105,14 @@ async function enter() {
 }
 
 // The organisation's name and logo (Branding page): in the top bar and on the sign-in page.
+const PRODUCT = 'Cynthology Web Filter';  // the product's own name; Branding's organisation name and logo go first
 async function loadBrand() {
   let b;
   try { b = await api('/api/branding/public', { noRedirect: true }); } catch (e) { return; }
   const logo = b.logo ? '<img class="brand-logo" src="/api/branding/logo?v=' + encodeURIComponent(b.v) + '" alt="">' : '';
   const top = document.querySelector('.topbar .brand');
-  top.innerHTML = (logo || '<span class="brand-mark">' + icon('shield') + '</span>') +
-    '<span class="brand-name">' + esc(b.name || 'Web filter') + '</span>' + (b.name ? '<span class="brand-sub">Web filter</span>' : '');
+  top.innerHTML = (logo || '<img class="brand-mark" src="/static/favicon.svg" alt="">') +
+    '<span class="brand-name">' + esc(b.name || PRODUCT) + '</span>' + (b.name ? '<span class="brand-sub">' + PRODUCT + '</span>' : '');
   top.classList.toggle('has-logo', !!b.logo);
   const lh = document.querySelector('.login-head');
   lh.querySelector('.brand-mark').hidden = !!b.logo;
@@ -120,7 +121,7 @@ async function loadBrand() {
     if (!li) { li = document.createElement('img'); li.className = 'brand-logo'; li.alt = ''; lh.prepend(li); }
     li.src = '/api/branding/logo?v=' + encodeURIComponent(b.v);
   } else if (li) li.remove();
-  lh.querySelector('h1').textContent = b.name || 'Web filter';
+  lh.querySelector('h1').textContent = b.name || PRODUCT;
 }
 
 // ---- pages ----
@@ -243,15 +244,17 @@ async function activity(main) {
     const t = document.getElementById('act-table');
     if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
     t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Site</th><th>What</th><th>Result</th>' +
-      '<th>Category</th><th>Policy</th><th class="num">Data</th></tr></thead><tbody>' + rows.map(function (e) {
+      '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
         const what = e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
         return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
           '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
-          '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td></tr>';
+          '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
+          (e.site ? whyBtn(e.client, e.site, e) : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
+    wireWhy(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
       b.addEventListener('click', function () { form.client.value = b.dataset.device; load(); });
     });
@@ -260,6 +263,149 @@ async function activity(main) {
   form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   await load();
   timer = setInterval(load, 15000);
+}
+
+// ---- "Why?": every step the filter takes for a device and a site ----
+function whySummary(e) {
+  const a = (ACTIONS[e.action] || [e.action])[0];
+  return a + (e.category ? ' · ' + catName(e.category) : '') + (e.group ? ' · policy ' + e.group : '') +
+    '. Click for every step.';
+}
+function whyBtn(client, site, e) {
+  return '<button type="button" class="icon-btn small why-btn" data-why-client="' + esc(client) + '" data-why-site="' +
+    esc(site) + '"' + (e ? ' data-why-then="' + esc(JSON.stringify({ t: e.t, action: e.action, category: e.category || '',
+      group: e.group || '' })) + '" title="' + esc(whySummary(e)) + '"' : ' title="Why?"') + ' aria-label="Why?">' +
+    icon('search') + '</button>';
+}
+function wireWhy(root) {
+  root.querySelectorAll('[data-why-client]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      showWhy(b.dataset.whyClient, b.dataset.whySite, b.dataset.whyThen ? JSON.parse(b.dataset.whyThen) : null);
+    });
+  });
+}
+function lineOf(n, what) { return n ? ' (line ' + num(n) + ' of ' + what + ')' : ''; }
+function whyStep(cls, title, body) {
+  const ic = { pass: 'check', stop: 'ban', off: 'eyeoff', info: 'info', ok: 'check' }[cls] || 'info';
+  return '<li class="t-' + cls + '"><span class="t-dot">' + icon(ic) + '</span><div><b>' + esc(title) + '</b>' +
+    '<div class="t-body">' + body + '</div></div></li>';
+}
+function whyHtml(d, then) {
+  const site = '<span class="mono">' + esc(d.name) + '</span>';
+  const grp = d.group ? '<b>' + esc(d.group) + '</b>' : '';
+  const out = [];
+  const w = d.who || {};
+  // 1. the device
+  out.push(whyStep('info', 'Device', esc(d.device ? d.device + ' (' + d.client + ')' : d.client) + '. ' +
+    (w.user ? 'Signed in: <b>' + esc(w.user) + '</b>' + (w.user_groups.length ? ' (AD groups: ' +
+      esc(w.user_groups.slice(0, 8).join(', ')) + (w.user_groups.length > 8 ? '…' : '') + ')' : '') + '.'
+      : 'Not signed in (no domain sign-in seen for this address).') +
+    (w.names && w.names.length ? ' Names: ' + esc(w.names.slice(0, 4).join(', ')) + '.' : '')));
+  // 2. which policy group, and why
+  let g;
+  const others = (w.groups || []).filter(function (x) { return x.group !== d.group; }).map(function (x) {
+    const why = !x.ad_match.length && !x.name_match
+      ? (x.ad_groups.length && !w.user ? 'not signed in' : x.ad_groups.length && !x.device_names.length ? 'not in its AD groups'
+        : x.device_names.length && !x.ad_groups.length ? 'no name matching ' + x.device_names.join(', ') : 'no match')
+      : !x.within ? 'matches, but the group does not apply on this network'
+        : x.chosen ? 'matches; the filter takes this up within 30 seconds' : 'matches, but an earlier group comes first';
+    return esc(x.group) + ': ' + esc(why);
+  });
+  if (!d.group) {
+    g = whyStep('stop', 'Policy group', 'No group covers this address, so it is not filtered.');
+  } else if (d.how === 'assigned') {
+    const c = (w.groups || []).filter(function (x) { return x.group === d.group; })[0];
+    const because = c && c.ad_match.length ? 'the signed-in user is in AD group <b>' + esc(c.ad_match[0]) + '</b>'
+      : c && c.name_match ? 'the device name <span class="mono">' + esc(c.name_match[0]) + '</span> matches <span class="mono">' +
+        esc(c.name_match[1]) + '</span>' : 'of who it is (the assignment is refreshed every 30 seconds)';
+    g = whyStep('pass', 'Policy group: ' + d.group, 'Chosen by who: ' + because + '.' +
+      (c && c.limited ? ' The group is limited to some networks, and this address is inside them.' : ''));
+  } else {
+    const s = d.subnets || [];
+    g = whyStep('pass', 'Policy group: ' + d.group, 'By address: <span class="mono">' + esc(s[0] ? s[0].subnet : '') +
+      '</span> is the most specific match' + (s.length > 1 ? ' (also inside: ' + s.slice(1, 4).map(function (x) {
+        return esc(x.group) + ' <span class="mono">' + esc(x.subnet) + '</span>';
+      }).join(', ') + ')' : '') + '.');
+  }
+  out.push(g);
+  if (others.length) out.push(whyStep('off', 'Groups chosen by who, not used', others.join('<br>')));
+  // 3. the checks, in the filter's order
+  (d.steps || []).forEach(function (st) {
+    const at = st.entry && st.entry !== d.name ? ' as <span class="mono">' + esc(st.entry) + '</span>' : '';
+    const parent = st.entry && st.entry !== d.name ? ' The entry is a parent domain, so every name under it counts.' : '';
+    if (st.step === 'allow') {
+      out.push(st.result === 'stop'
+        ? whyStep('ok', 'Always allow', 'On this group’s Always allow list' + at + lineOf(st.line, 'the list') +
+          '. Allowed; nothing else is checked.' + parent)
+        : whyStep('pass', 'Always allow', 'Not on this group’s list.'));
+    } else if (st.step === 'deny') {
+      out.push(st.result === 'stop'
+        ? whyStep('stop', 'Always block', 'On this group’s Always block list' + at + lineOf(st.line, 'the list') + '. Blocked.' + parent)
+        : whyStep('pass', 'Always block', 'Not on this group’s list.'));
+    } else if (st.step === 'doh') {
+      out.push(st.result === 'off' ? whyStep('off', 'Filter bypass (encrypted DNS)', 'Off for ' + grp + '.')
+        : st.result === 'stop' ? whyStep('stop', 'Filter bypass (encrypted DNS)', site + ' is an encrypted DNS server' + at +
+          (st.source === 'built-in list' ? ' (built-in list)' : lineOf(st.line, 'the Encrypted DNS list')) +
+          '. Blocked: devices could use it to go around the filter.')
+        : whyStep('pass', 'Filter bypass (encrypted DNS)', 'Not an encrypted DNS server.'));
+    } else if (st.step === 'categories') {
+      const sec = SECURITY_CATS.indexOf(st.category) >= 0;
+      const title = sec ? 'Security check' : 'Content categories';
+      if (!st.category) {
+        out.push(whyStep('pass', 'Security and content categories', 'Not in any category list.'));
+      } else {
+        const where = 'Listed in <b>' + esc(catName(st.category)) + '</b>' + at + (st.line ? ', line ' + num(st.line) +
+          ' of that list' : '') + (st.sources && st.sources.length ? ' (from ' + esc(st.sources.join(', ')) + ')' : '') + '.' + parent;
+        out.push(st.result === 'stop'
+          ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.')
+          : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.'));
+      }
+    } else if (st.step === 'warn') {
+      out.push(whyStep(st.hard ? 'stop' : 'info', 'Warn mode', st.hard ? 'Security categories are always blocked, also in warn mode.'
+        : st.continued ? 'They chose Continue on the warning page, so it is let through for a while.'
+          : 'Shows the warning page; they can choose Continue.'));
+    }
+  });
+  const V = { block: ['Blocked', 'b-bad'], warn: ['Warning page', 'b-warn'], passed: ['Allowed (continued)', 'b-serious'],
+    allow: ['Allowed', 'b-ok'], allowlisted: ['Allowed (Always allow)', 'b-ok'] }[d.verdict] || [d.verdict, 'b-plain'];
+  let res = '<span class="badge ' + V[1] + '">' + esc(V[0]) + '</span>' + (d.category ? ' ' + esc(catName(d.category === 'deny-list'
+    ? 'Always block' : d.category)) : '');
+  if (d.audit && (d.verdict === 'block' || d.verdict === 'warn')) res += '<div class="t-body">Audit only is on: nothing is blocked; it is logged as “Would block”.</div>';
+  out.push('<li class="t-result"><span class="t-dot">' + icon('shield') + '</span><div><b>Result</b><div class="t-body">' + res + '</div></div></li>');
+  let note = '';
+  if (then) {
+    const was = then.action === 'block' || then.action === 'warn' || then.action === 'audit';
+    const now = d.verdict === 'block' || d.verdict === 'warn';
+    if (was !== now || (then.group && then.group !== d.group) || (was && then.category && then.category !== d.category)) {
+      note = '<p class="notice">At the time (' + esc(when(then.t)) + ') it was: ' + esc((ACTIONS[then.action] || [then.action])[0]) +
+        (then.category ? ', ' + esc(catName(then.category)) : '') + (then.group ? ', policy ' + esc(then.group) : '') +
+        '. Settings, lists or the device have changed since; the steps show how it is treated now.</p>';
+    }
+  }
+  return '<p class="muted">' + site + ' for ' + esc(d.device || d.client) + ', with today’s settings:</p>' + note +
+    '<ol class="trail">' + out.join('') + '</ol>';
+}
+async function showWhy(client, site, then) {
+  let el = document.getElementById('why');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'why';
+    el.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Why"><div class="card-head">' +
+      '<span class="i">' + icon('search') + '</span><h2>Why?</h2><button type="button" class="icon-btn why-x" title="Close">' +
+      icon('x') + '</button></div><div class="card-body" id="why-body"></div></aside>';
+    document.body.appendChild(el);
+    const close = function () { el.hidden = true; };
+    el.querySelector('.why-back').addEventListener('click', close);
+    el.querySelector('.why-x').addEventListener('click', close);
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') close(); });
+  }
+  el.hidden = false;
+  const body = document.getElementById('why-body');
+  body.innerHTML = '<p class="muted">Asking the filter…</p>';
+  try {
+    const d = await api('/api/explain?client=' + encodeURIComponent(client) + '&name=' + encodeURIComponent(site));
+    body.innerHTML = whyHtml(d, then);
+  } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
 }
 
 // ---- devices ----
@@ -467,13 +613,22 @@ async function devicePage(main) {
       '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
       card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
-        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
+        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline') +
+      card('blue', 'search', 'Why? Check a site for this device', '<form class="card-body why-form" id="why-form">' +
+        '<input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
+        '<button class="btn" type="submit">Check</button><p class="hint">Shows every step the filter takes for this ' +
+        'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why');
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
         '&site=' + encodeURIComponent(b.dataset.site); });
     });
-    main.querySelectorAll('#range button').forEach(function (b) {
+    document.getElementById('why-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      const v = ev.target.site.value.trim().replace(/^https?:\/\//, '').split('/')[0];
+      if (v) showWhy(ip, v, null);
+    });
+        main.querySelectorAll('#range button').forEach(function (b) {
       b.addEventListener('click', function () { hours = Number(b.dataset.h); shown = 60; draw(); });
     });
     const more = document.getElementById('more');
@@ -532,7 +687,8 @@ async function policyPage(main) {
   try {
     const devs = await api('/api/devices?within=7');
     SEEN = devs.map(function (d) { return d.ip; }).filter(function (a) { return ip4(a) !== null; });
-    SEEN_NAMES = {};
+    SEEN_NAMES = {}; SEEN_USERS = {};
+    devs.forEach(function (d) { if (d.user) SEEN_USERS[d.ip] = d.user; });
     devs.forEach(function (d) { const n = [d.name, d.auto_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
   } catch (e) { SEEN = []; }
   let groups = JSON.parse(JSON.stringify(p.groups));
@@ -561,11 +717,14 @@ async function policyPage(main) {
         ((x.ad_groups || []).length ? 'Signed-in members of the AD groups get it too (the Users page shows who is where).' : '');
     }
     const byAddr = groups.filter(function (y) { return !isByWho(y); });
-    const n = all.filter(function (a) { return groupOf(byAddr, a) === byAddr.indexOf(x); }).length;
+    const mine = all.filter(function (a) { return groupOf(byAddr, a) === byAddr.indexOf(x); });
+    const n = mine.length, anon = mine.filter(function (a) { return !SEEN_USERS[a]; }).length;
     if (byAddr.length > 1 && n === all.length)
       return '<span class="warn-text">' + icon('alert') + 'Every device seen this week (' + esc(num(n)) + ') gets this group. Say who it ' +
         'is for above (AD groups or device names), or narrow the addresses to this group\'s devices, like 172.16.1.0/24.</span>';
-    return 'This group gets ' + esc(num(n)) + ' of the ' + esc(num(all.length)) + ' devices seen this week.';
+    return 'This group gets ' + esc(num(n)) + ' of the ' + esc(num(all.length)) + ' devices seen this week' +
+      (n ? ': ' + esc(num(n - anon)) + ' signed in, ' + esc(num(anon)) + ' not signed in' : '') + '.' +
+      (n && anon && n - anon ? ' Signed-in devices go to a group chosen by who first, when one covers them.' : '');
   }
   const cats = p.categories.filter(function (c) { return c.category !== 'doh'; });
   leaveCheck = function () { return !dirty || confirm('You have unsaved changes. Leave without saving?'); };
@@ -815,7 +974,7 @@ function net4(n) {  // "10.0.0.0/24" or "10.0.0.5" -> [base, bits]
   const mask = bits ? (0xFFFFFFFF << (32 - bits)) >>> 0 : 0;
   return [(base & mask) >>> 0, bits, mask];
 }
-let SEEN = [], SEEN_NAMES = {};  // addresses of the devices seen in the last week, and their names (Policy page)
+let SEEN = [], SEEN_NAMES = {}, SEEN_USERS = {};  // devices seen in the last week: addresses, names, signed-in users (Policy page)
 function seenIPs() { return SEEN; }
 function groupOf(groups, ip) {
   const x = ip4(ip); let best = -1, bits = -1;

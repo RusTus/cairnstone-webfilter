@@ -74,6 +74,19 @@ impl DomainLists {
         self.map.len()
     }
 
+    /// Like `lookup`, also giving the listed entry that matched (the name itself or a parent domain).
+    pub fn lookup_entry(&self, name: &str) -> Option<(String, &str)> {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let mut rest = name.as_str();
+        loop {
+            if let Some(&id) = self.map.get(rest) {
+                return Some((rest.to_string(), &self.categories[id as usize]));
+            }
+            let i = rest.find('.')?;
+            rest = &rest[i + 1..];
+        }
+    }
+
     /// Category of `name` or of the nearest listed parent domain.
     pub fn lookup(&self, name: &str) -> Option<&str> {
         let name = name.trim_end_matches('.').to_ascii_lowercase();

@@ -101,7 +101,7 @@ runs `pip check`).
 2. Owner turns on intrusion detection on the real box and checks memory and alerts.
    Owner tries the Assistant with the organisation's API key.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
-4. Owner decides the public name and the licence.
+4. Owner decides the licence. (Public name chosen: Cynthology Web Filter; the mark is the Cynthology favicon.)
 
 Back burner (owner to revisit):
 - Assistant with a local model server: an open-source model on a separate machine at the site (Ollama or
@@ -285,3 +285,16 @@ with 409 unless twice its memory plus 100 MB is free (the UI offers to go ahead 
 a serious box alert, under 5% / 100 MB critical.
 
 Admin guide for the owner and customers: docs/ADMIN-GUIDE.md.
+
+## Why? (explain)
+
+`wsa-dns explain CLIENT NAME` (CLI, and `explain` on the local socket) returns JSON with every step of `group_for`
+and `decide_for`: assigned or subnet (all containing subnets, most specific first), then allow, deny, doh and
+categories steps with the matched entry (`DomainLists::lookup_entry`), warn mode. A Rust test checks it agrees with
+`decide_for`. The web UI (`wsaweb/explain.py`, GET /api/explain, any signed-in user) adds users.why_assigned (signed-in
+user, AD groups, names, each by-who group's match), the line of the entry in the downloaded list (cached by mtime) and
+its sources from lists.conf, and the line in the group's own lists. UI: magnifier on Activity rows (title = summary of
+the logged row; panel notes when today's result differs), "Check a site" card on the device page. Tests:
+webui/tests/test_explain.py against webui/tests/fake_dns_socket.py (FAKE_DNS_REAL=path runs the real binary).
+
+Policy page, address groups: "N of M devices seen this week: X signed in, Y not signed in".
