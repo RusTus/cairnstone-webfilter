@@ -6,8 +6,14 @@ tmp=$(mktemp -d); port=${PORT:-18443}
 cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 python3 webui/tests/sample_logs.py "$tmp/logs" 2 >/dev/null
-WSA_DEV=1 WSA_LOG_DIR="$tmp/logs" WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" \
-  python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
+mkdir -p "$tmp/lists"
+for c in malware phishing cryptojacking gambling games dating social_networks warez filehosting vpn doh; do
+  printf '%s-1.example\n%s-2.example\n' "$c" "$c" > "$tmp/lists/$c.txt"
+done
+sed -e 's/@BLOCK_IPV4@/192.0.2.1/' -e "s#/var/lib/wsa/lists#$tmp/lists#" dnsfilter/filter.default.toml > "$tmp/filter.toml"
+export WSA_LOG_DIR="$tmp/logs"
+WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
+  WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
 u="http://127.0.0.1:$port"
 for _ in $(seq 50); do curl -s --noproxy '*' -o /dev/null "$u/" && break; sleep 0.2; done
@@ -31,6 +37,9 @@ n=$(curl -s --noproxy '*' -b "$tmp/jar" "$u/api/activity/summary?hours=24" \
 check "summary counts sample lookups" "$n" True
 hdr=$(curl -s --noproxy '*' -D - -o /dev/null "$u/")
 case "$hdr" in *"content-security-policy"*) check "security headers" yes yes ;; *) check "security headers" no yes ;; esac
+echo "--- policy"
+python3 webui/tests/test_policy.py "$u" "$tmp/filter.toml" || fail=1
+echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401
 [ $fail = 0 ] || { echo "--- server log"; cat "$tmp/log"; exit 1; }

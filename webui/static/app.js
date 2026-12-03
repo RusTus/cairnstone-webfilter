@@ -1,4 +1,4 @@
-// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, status.
+// Web UI: plain JavaScript, no build step. Pages: dashboard, activity, policy, status.
 'use strict';
 
 // ---- icons (Lucide style, ISC licence: 24x24, 2px strokes) ----
@@ -18,6 +18,11 @@ const ICONS = {
   list: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
   network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
   cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+  sliders: '<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
 };
 function icon(name) {
@@ -81,7 +86,10 @@ async function api(path, opts) {
   });
   if (r.status === 401 && !opts.noRedirect) { showLogin(); throw new Error('signed out'); }
   const data = await r.json().catch(function () { return {}; });
-  if (!r.ok) throw new Error(data.detail || ('Error ' + r.status));
+  if (!r.ok) {
+    const d = data.detail;
+    throw new Error(Array.isArray(d) ? d.map(function (x) { return x.msg; }).join('; ') : (d || ('Error ' + r.status)));
+  }
   return data;
 }
 
@@ -137,11 +145,15 @@ async function enter() {
 
 // ---- pages ----
 let timer = null;
+let leaveCheck = null;  // set by a page with unsaved changes
 function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 function route() {
   stopTimer();
+  if (leaveCheck && !leaveCheck()) { history.replaceState(null, '', '#/policy'); return; }
+  leaveCheck = null;
+  window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
-  const pages = { dashboard: dashboard, activity: activity, status: statusPage };
+  const pages = { dashboard: dashboard, activity: activity, policy: policyPage, status: statusPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (pages[page] ? page : 'dashboard'));
@@ -249,6 +261,152 @@ async function activity(main) {
   form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   await load();
   timer = setInterval(load, 15000);
+}
+
+// ---- policy ----
+const SECURITY_CATS = ['malware', 'phishing', 'cryptojacking', 'threats'];
+const CAT_HELP = {
+  malware: 'Sites that spread malicious software', phishing: 'Fake log-in and scam pages',
+  cryptojacking: 'Hidden crypto mining in web pages', threats: 'Wider threat-intelligence list',
+  gambling: 'Betting, casinos and poker', games: 'Online games', dating: 'Dating sites and apps',
+  social_networks: 'Facebook, Instagram, TikTok and similar', warez: 'Pirated software, films and music',
+  filehosting: 'File sharing and upload sites', vpn: 'VPN and proxy services that hide traffic',
+  adult: 'Adult content',
+};
+const SWITCHES = [
+  ['block_doh', 'Block encrypted DNS', 'Stops devices from skipping the filter with DNS over HTTPS or TLS.'],
+  ['quic', 'Block QUIC (HTTP/3)', 'Browsers fall back to HTTPS over TCP, where the site name can be checked.'],
+  ['safe_search', 'Force SafeSearch', 'Turns on safe results on Google, Bing, DuckDuckGo and YouTube.'],
+  ['strip_ech', 'Remove Encrypted Client Hello', 'Keeps site names visible to the filter on sites that hide them.'],
+  ['bypass_canaries', 'Turn off browser bypass', 'Tells Firefox and iCloud Private Relay not to go around the filter.'],
+];
+
+async function policyPage(main) {
+  main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="muted">Loading…</p>';
+  let p;
+  try { p = await api('/api/policy'); } catch (e) {
+    main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="form-error">' + esc(e.message) + '</p>';
+    return;
+  }
+  let groups = JSON.parse(JSON.stringify(p.groups));
+  let version = p.version, sel = 0, dirty = false, saving = false;
+  const cats = p.categories.filter(function (c) { return c.category !== 'doh'; });
+  leaveCheck = function () { return !dirty || confirm('You have unsaved changes. Leave without saving?'); };
+  window.onbeforeunload = function () { return dirty ? true : undefined; };
+
+  function lines(a) { return a.join('\n'); }
+  function unlines(t) { return t.split(/[\s,]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  function catTile(c, g) {
+    const on = g.block_categories.indexOf(c.category) >= 0;
+    const off = !c.downloaded && !on;
+    return '<label class="tile' + (on ? ' on' : '') + (off ? ' disabled' : '') + '"><input type="checkbox" data-cat="' +
+      esc(c.category) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="tile-box">' + icon('check') +
+      '</span><span class="tile-text"><b>' + esc(catName(c.category)) + '</b><small>' +
+      esc(CAT_HELP[c.category] || '') + '</small><small class="muted">' +
+      (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded (turn on in /etc/wsa/lists.conf)') +
+      '</small></span></label>';
+  }
+  function draw() {
+    const g = groups[sel];
+    const tabs = '<div class="tabs">' + groups.map(function (x, i) {
+      return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + esc(x.name) + '</button>';
+    }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button></div>';
+    const sec = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) >= 0; });
+    const con = cats.filter(function (c) { return SECURITY_CATS.indexOf(c.category) < 0; });
+    const catsBody = '<div class="card-body"><h3 class="sub-head">Security</h3><div class="tiles">' +
+      sec.map(function (c) { return catTile(c, g); }).join('') + '</div><h3 class="sub-head">Content</h3><div class="tiles">' +
+      con.map(function (c) { return catTile(c, g); }).join('') + '</div></div>';
+    const sw = '<div class="card-body switches">' + SWITCHES.map(function (s) {
+      const on = s[0] === 'quic' ? g.quic === 'block' : !!g[s[0]];
+      return '<label class="switch-row"><span><b>' + esc(s[1]) + '</b><small class="muted">' + esc(s[2]) +
+        '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
+    }).join('') + '</div>';
+    const allow = '<div class="card-body"><textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
+      esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories.</p></div>';
+    const deny = '<div class="card-body"><textarea data-list="deny" rows="7" spellcheck="false" placeholder="example.com">' +
+      esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site.</p></div>';
+    const who = '<div class="card-body form-grid"><label>Group name<input data-f="name" value="' + esc(g.name) +
+      '" maxlength="64"></label><label>Devices (addresses or subnets)<textarea data-f="subnets" rows="3" spellcheck="false">' +
+      esc(lines(g.subnets)) + '</textarea></label><p class="hint">A device gets the group with the most specific match. ' +
+      '0.0.0.0/0 and ::/0 match every device.</p>' + (groups.length > 1 && g.subnets.indexOf('0.0.0.0/0') < 0 ?
+      '<div><button type="button" class="btn btn-danger" id="del-group">Remove this group</button></div>' : '') + '</div>';
+    main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions"><span class="save-msg" id="save-msg"></span>' +
+      '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
+      '</button></div></div>' + tabs +
+      '<div class="grid policy">' +
+      card('purple', 'tag', 'Blocked categories', catsBody,
+        esc(g.block_categories.filter(function (c) { return c !== 'doh'; }).length) + ' on') +
+      '<div class="stack">' + card('blue', 'shield', 'Protection', sw) +
+      card('teal', 'users', 'Applies to', who) + '</div>' +
+      card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites') +
+      card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites') + '</div>';
+    wire();
+  }
+  function changed() {
+    dirty = true;
+    const b = document.getElementById('save');
+    b.disabled = false;
+    document.getElementById('save-msg').textContent = 'Unsaved changes';
+    document.getElementById('save-msg').className = 'save-msg';
+  }
+  function wire() {
+    const g = groups[sel];
+    main.querySelectorAll('[data-tab]').forEach(function (b) {
+      b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
+    });
+    document.getElementById('add-group').addEventListener('click', function () {
+      groups.push({ name: 'New group', subnets: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
+        safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
+        quic: g.quic });
+      sel = groups.length - 1; dirty = true; draw();
+      main.querySelector('[data-f="name"]').select();
+    });
+    const del = document.getElementById('del-group');
+    if (del) del.addEventListener('click', function () {
+      if (!confirm('Remove the group "' + g.name + '"? Its devices move to the next matching group.')) return;
+      groups.splice(sel, 1); sel = 0; dirty = true; draw();
+    });
+    main.querySelectorAll('[data-cat]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        const c = cb.dataset.cat;
+        g.block_categories = g.block_categories.filter(function (x) { return x !== c; });
+        if (cb.checked) g.block_categories.push(c);
+        cb.closest('.tile').classList.toggle('on', cb.checked);
+        changed();
+      });
+    });
+    main.querySelectorAll('[data-sw]').forEach(function (cb) {
+      cb.addEventListener('change', function () {
+        if (cb.dataset.sw === 'quic') g.quic = cb.checked ? 'block' : 'allow'; else g[cb.dataset.sw] = cb.checked;
+        changed();
+      });
+    });
+    main.querySelectorAll('[data-list]').forEach(function (t) {
+      t.addEventListener('input', function () { g[t.dataset.list] = unlines(t.value); changed(); });
+    });
+    main.querySelector('[data-f="name"]').addEventListener('input', function (ev) {
+      g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
+    });
+    main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) { g.subnets = unlines(ev.target.value); changed(); });
+    document.getElementById('save').addEventListener('click', save);
+  }
+  async function save() {
+    saving = true; draw();
+    let msg, ok = false;
+    try {
+      const r = await api('/api/policy', { method: 'PUT', body: { version: version, groups: groups } });
+      version = r.version; ok = true; dirty = false;
+      const fresh = await api('/api/policy');
+      groups = fresh.groups; version = fresh.version;
+      if (sel >= groups.length) sel = 0;
+      msg = 'Saved. The filter is using the new settings.';
+    } catch (e) { msg = e.message; }
+    saving = false; draw();
+    const m = document.getElementById('save-msg');
+    m.textContent = msg; m.className = 'save-msg ' + (ok ? 'ok' : 'bad');
+    if (!ok) document.getElementById('save').disabled = false;
+  }
+  draw();
 }
 
 async function statusPage(main) {

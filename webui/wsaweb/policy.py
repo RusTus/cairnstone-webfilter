@@ -1,0 +1,216 @@
+"""Filter policy (/etc/wsa/filter.toml): read it, change the groups, write it back safely.
+
+A save is checked by the filter itself (`wsa-dns check`) before it replaces the live file, the old file is
+kept as filter.toml.bak, the filter reloads, and the change is written to the admin log.
+Comments in the file are not kept (the file says so at the top); settings the UI does not show are.
+"""
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import tomllib
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from .auth import current_user
+from .status import lists as downloaded_lists
+
+FILTER = os.environ.get("WSA_FILTER", "/etc/wsa/filter.toml")
+DNS_BIN = os.environ.get("WSA_DNS_BIN", "/usr/local/sbin/wsa-dns")
+RELOAD = os.environ.get("WSA_RELOAD", "systemctl reload wsa-dns").split()
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+
+router = APIRouter(prefix="/api/policy")
+_LOCK = threading.Lock()
+
+GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
+              "bypass_canaries", "block_doh", "quic")
+HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
+HEADER = ("# Filter settings. Managed by the web interface: comments here are not kept when it saves.\n"
+          "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
+
+
+def _read() -> tuple[dict, str]:
+    try:
+        with open(FILTER, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        raise HTTPException(503, "The filter settings file is missing.")
+    try:
+        return tomllib.loads(raw.decode()), hashlib.sha256(raw).hexdigest()[:16]
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise HTTPException(500, f"The filter settings file is not valid: {e}")
+
+
+# ---- TOML output (only the shapes this file uses: scalars, string lists, arrays of tables) ----
+def _val(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)  # JSON strings are valid TOML basic strings
+    if isinstance(v, list):
+        return "[" + ", ".join(_val(x) for x in v) + "]"
+    raise ValueError(f"cannot write {type(v).__name__}")
+
+
+def dumps(cfg: dict) -> str:
+    out = [HEADER]
+    for k, v in cfg.items():
+        if not isinstance(v, (list, dict)) or (isinstance(v, list) and not (v and isinstance(v[0], dict))):
+            out.append(f"{k} = {_val(v)}\n")
+    for k, v in cfg.items():
+        if isinstance(v, list) and v and isinstance(v[0], dict):
+            for table in v:
+                out.append(f"\n[[{k}]]\n")
+                for tk, tv in table.items():
+                    out.append(f"{tk} = {_val(tv)}\n")
+    return "".join(out)
+
+
+# ---- request model and checks ----
+class Group(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    subnets: list[str] = Field(min_length=1, max_length=256)
+    block_categories: list[str] = Field(default=[], max_length=100)
+    allow: list[str] = Field(default=[], max_length=5000)
+    deny: list[str] = Field(default=[], max_length=5000)
+    safe_search: bool = False
+    strip_ech: bool = True
+    bypass_canaries: bool = True
+    block_doh: bool = True
+    quic: str = "block"
+
+
+class Save(BaseModel):
+    version: str
+    groups: list[Group] = Field(min_length=1, max_length=100)
+
+
+def _domain(d: str) -> str:
+    d = d.strip().lower()
+    d = re.sub(r"^[a-z][a-z0-9+.-]*://", "", d).split("/")[0].split(":")[0]
+    # "*.example.com" and "www.example.com" both mean the whole site (entries include subdomains)
+    d = d.removeprefix("*.").strip(".")
+    if d.startswith("www.") and d.count(".") >= 2:
+        d = d[4:]
+    if not HOST.match(d) or "." not in d:
+        raise HTTPException(422, f'"{d or "(empty)"}" is not a site name (example: example.com).')
+    return d
+
+
+def _clean(g: Group, categories: set[str]) -> dict:
+    name = g.name.strip()
+    if not name or any(c in name for c in "\n\r\t\"\\"):
+        raise HTTPException(422, "Group name: use letters, numbers and spaces.")
+    subnets = []
+    for s in g.subnets:
+        try:
+            subnets.append(str(ipaddress.ip_network(s.strip(), strict=False)))
+        except ValueError:
+            raise HTTPException(422, f'Group "{name}": "{s}" is not an address or subnet (example: 10.0.5.0/24).')
+    unknown = [c for c in g.block_categories if c not in categories]
+    if unknown:
+        raise HTTPException(422, f"Unknown category: {', '.join(unknown)}.")
+    if g.quic not in ("block", "allow"):
+        raise HTTPException(422, "QUIC must be block or allow.")
+    dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731 - keep order, drop repeats
+    return {"name": name, "subnets": dedupe(subnets), "block_categories": dedupe(g.block_categories),
+            "allow": dedupe(_domain(d) for d in g.allow if d.strip()),
+            "deny": dedupe(_domain(d) for d in g.deny if d.strip()),
+            "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
+            "block_doh": g.block_doh, "quic": g.quic}
+
+
+def _audit(user: str, before: list[dict], after: list[dict]) -> None:
+    changes = []
+    old = {g["name"]: g for g in before}
+    for g in after:
+        o = old.pop(g["name"], None)
+        if o is None:
+            changes.append({"group": g["name"], "change": "added"})
+            continue
+        for k in GROUP_KEYS:
+            if o.get(k) != g.get(k):
+                changes.append({"group": g["name"], "setting": k, "from": o.get(k), "to": g.get(k)})
+    changes += [{"group": n, "change": "removed"} for n in old]
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "what": "policy", "changes": changes}) + "\n")
+    except OSError:
+        pass
+
+
+def _categories(cfg: dict) -> list[dict]:
+    have = {x["category"]: x for x in downloaded_lists()}
+    out = []
+    for lst in cfg.get("list", []):
+        c = lst.get("category")
+        if c and c not in (x["category"] for x in out):
+            d = have.get(c)
+            out.append({"category": c, "domains": d["domains"] if d else 0, "downloaded": bool(d)})
+    return out
+
+
+def _group_out(g: dict) -> dict:
+    defaults = Group(name="x", subnets=["0.0.0.0/0"]).model_dump()
+    return {k: g.get(k, defaults[k]) for k in GROUP_KEYS}
+
+
+@router.get("")
+def get_policy(user: str = Depends(current_user)):
+    cfg, version = _read()
+    return {"version": version, "groups": [_group_out(g) for g in cfg.get("group", [])],
+            "categories": _categories(cfg)}
+
+
+@router.put("")
+def save_policy(body: Save, user: str = Depends(current_user)):
+    with _LOCK:
+        cfg, version = _read()
+        if body.version != version:
+            raise HTTPException(409, "The settings were changed somewhere else meanwhile. Reload the page and try again.")
+        cats = {c["category"] for c in _categories(cfg)}
+        cats |= {c for g in cfg.get("group", []) for c in g.get("block_categories", [])}
+        groups = [_clean(g, cats) for g in body.groups]
+        names = [g["name"].lower() for g in groups]
+        if len(set(names)) != len(names):
+            raise HTTPException(422, "Two groups have the same name.")
+        before = [_group_out(g) for g in cfg.get("group", [])]
+        # keep settings the UI does not show (in an existing group of the same name, or at the top level)
+        old = {g.get("name"): g for g in cfg.get("group", [])}
+        cfg["group"] = [{**{k: v for k, v in old.get(g["name"], {}).items() if k not in GROUP_KEYS}, **g}
+                        for g in groups]
+        text = dumps(cfg)
+        d = os.path.dirname(os.path.abspath(FILTER))
+        fd, tmp = tempfile.mkstemp(prefix=".filter-", suffix=".toml", dir=d)
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.chmod(tmp, 0o644)
+            try:
+                r = subprocess.run([DNS_BIN, "--config", tmp, "check"], capture_output=True, text=True, timeout=120)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise HTTPException(500, f"Could not check the settings: {e}")
+            if r.returncode != 0:
+                raise HTTPException(422, "The filter refused these settings: " + (r.stderr or r.stdout).strip()[-400:])
+            shutil.copy2(FILTER, FILTER + ".bak")
+            os.replace(tmp, FILTER)
+            tmp = None
+        finally:
+            if tmp:
+                os.unlink(tmp)
+        reload = subprocess.run(RELOAD, capture_output=True, text=True, timeout=30)
+        _audit(user, before, [_group_out(g) for g in cfg["group"]])
+        _, new_version = _read()
+    if reload.returncode != 0:
+        raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return {"ok": True, "version": new_version}

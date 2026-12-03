@@ -38,7 +38,9 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 - webui/ (wsa-web, FastAPI + vanilla JS, no build step): https://BOX:8443/, PAM sign-in for root, wsa-admin
   or sudo members. Dashboard (lookups, devices, data, blocks; top lists), Activity (filterable table),
   Status (services, bridge, guard, lists, system). Reads the JSONL logs in memory (200k newest events).
-  tests/test_webui.sh in CI on Debian trixie packages.
+  Policy page: per-group categories, protection switches, always allow/block, groups by subnet. Saves are
+  checked by `wsa-dns check` before replacing filter.toml (old copy: filter.toml.bak), then the filter
+  reloads; changes are logged to /var/log/wsa/admin.jsonl. tests/test_webui.sh in CI on Debian trixie packages.
 - blockpage/: stdlib Python block page on 80/443 (self-signed cert from the installer), Dark/Light/Auto.
 - tools/wsa-lists + daily timer: downloads category lists from /etc/wsa/lists.conf (malware, phishing).
 - docs/VM-TESTING.md: VMware setup (E1000 adapters; filter VM mgmt/WAN/LAN + a client VM on wsa-lan).
@@ -48,6 +50,6 @@ and whether the relay board has its own watchdog: still to test (commands in HAR
 ## Next
 
 1. Owner tries the web UI on the VM.
-2. Web UI: policy and list editing; device names; per-device timeline; indexed long-term activity store.
+2. Web UI: turning list downloads on/off (lists.conf); device names; per-device timeline; indexed long-term activity store.
 3. QUIC Initial SNI (decrypt Initial with the public keys) for `quic = "inspect"`.
 4. Signing key from the owner -> signed releases. Hardware relay test on the real box.

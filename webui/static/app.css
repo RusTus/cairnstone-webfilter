@@ -173,6 +173,69 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
 .filters input[type="search"] { flex: 1 1 180px; }
 .filters select { flex: 0 1 auto; }
 
+/* ---- policy ---- */
+.head-actions { display: flex; align-items: center; gap: 14px; }
+.save-msg { color: var(--muted); font-size: 13px; }
+.save-msg.ok { color: var(--ok-ink); } .save-msg.bad { color: var(--bad-ink); }
+.btn:disabled { opacity: .5; cursor: default; filter: none; }
+.btn-danger { background: var(--red); border-color: color-mix(in srgb, var(--red) 80%, #000); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.tab {
+  font: inherit; display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: none; border: 0;
+  border-bottom: 3px solid transparent; margin-bottom: -1px; color: var(--muted); cursor: pointer;
+}
+.tab:hover { color: var(--ink); }
+.tab.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--blue); }
+.tab.add svg.i { width: 16px; height: 16px; }
+.grid.policy { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); align-items: start; }
+.stack { display: grid; gap: 18px; min-width: 0; }
+.sub-head { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .4px;
+  margin: 4px 0 10px; }
+.sub-head ~ .sub-head { margin-top: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.tile {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 6px; cursor: pointer; background: var(--card);
+}
+.tile:hover { border-color: var(--input-line); background: var(--hover); }
+.tile.on { border-color: var(--purple); background: color-mix(in srgb, var(--purple) 9%, var(--card)); }
+.tile.disabled { opacity: .55; cursor: default; }
+.tile input { position: absolute; opacity: 0; width: 0; height: 0; }
+.tile:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
+.tile-box {
+  display: grid; place-items: center; width: 18px; height: 18px; margin-top: 2px; flex: none; border-radius: 4px;
+  border: 1.5px solid var(--input-line); color: transparent;
+}
+.tile.on .tile-box { background: var(--purple); border-color: var(--purple); color: #fff; }
+.tile-box svg.i { width: 13px; height: 13px; stroke-width: 3; vertical-align: 0; }
+.tile-text { display: grid; gap: 1px; min-width: 0; }
+.tile-text small { font-size: 12px; line-height: 1.35; }
+.switches { display: grid; gap: 2px; padding-top: 6px; padding-bottom: 6px; }
+.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0;
+  cursor: pointer; }
+.switch-row + .switch-row { border-top: 1px solid var(--line); }
+.switch-row span { display: grid; }
+.switch-row small { font-size: 12px; }
+input.switch {
+  appearance: none; flex: none; width: 38px; height: 22px; padding: 0; border-radius: 11px; cursor: pointer;
+  background: var(--input-line); border: 0; position: relative; transition: background .15s;
+}
+input.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; transition: left .15s;
+}
+input.switch:checked { background: var(--blue); }
+input.switch:checked::after { left: 19px; }
+textarea {
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); background: var(--input);
+  border: 1px solid var(--input-line); border-radius: 4px; padding: 8px 10px; width: 100%; resize: vertical;
+}
+textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.form-grid { display: grid; gap: 12px; }
+.form-grid label { display: grid; gap: 6px; color: var(--muted); }
+.form-grid .hint { margin-top: -6px; }
+
 /* ---- login ---- */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .login-card { width: 100%; max-width: 400px; padding: 24px; display: grid; gap: 14px; }
@@ -191,5 +254,5 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
   .sidebar a:hover, .sidebar a.active { border-bottom-color: var(--blue); }
   .main { padding: 16px; }
   .user { display: none; }
-  .grid.two { grid-template-columns: 1fr; }
+  .grid.two, .grid.policy { grid-template-columns: 1fr; }
 }

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Policy API test against a running dev server (see tests/test_webui.sh). Usage: test_policy.py URL FILTER_TOML"""
+import http.cookiejar
+import json
+import os
+import sys
+import tomllib
+import urllib.error
+import urllib.request
+
+base, filter_path = sys.argv[1], sys.argv[2]
+jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                  urllib.request.ProxyHandler({}))
+fails = 0
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with jar.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, p = call("GET", "/api/policy")
+check("read policy", st == 200 and p["groups"][0]["name"] == "Everyone", p)
+cats = {c["category"]: c for c in p["categories"]}
+check("categories listed with download state", cats["gambling"]["downloaded"] and not cats["threats"]["downloaded"], cats)
+
+g = p["groups"][0]
+g["block_categories"].append("gambling")
+g["deny"] = ["https://www.Facebook.com/some/page", "*.tiktok.com"]
+g["allow"] = ["debian.org"]
+guests = dict(g, name="Guests", subnets=["10.0.50.0/24"], block_categories=["malware", "games"], safe_search=True)
+body = {"version": p["version"], "groups": [g, guests]}
+st, r = call("PUT", "/api/policy", body)
+check("save", st == 200, r)
+with open(filter_path, "rb") as f:
+    cfg = tomllib.load(f)
+saved = {x["name"]: x for x in cfg["group"]}
+check("saved file has both groups", set(saved) == {"Everyone", "Guests"}, saved.keys())
+check("site names cleaned", saved["Everyone"]["deny"] == ["facebook.com", "tiktok.com"], saved["Everyone"]["deny"])
+check("category saved", "gambling" in saved["Everyone"]["block_categories"])
+check("other settings kept", cfg["block_ipv4"] and len(cfg["list"]) >= 10)
+check("backup kept", os.path.exists(filter_path + ".bak"))
+
+st, r = call("PUT", "/api/policy", body)
+check("stale version refused", st == 409, (st, r))
+
+st, p = call("GET", "/api/policy")
+for bad, what in ((dict(guests, subnets=["10.0.500.0/24"]), "bad subnet"),
+                  (dict(guests, deny=["not a site!"]), "bad site name"),
+                  (dict(guests, block_categories=["nonsense"]), "unknown category"),
+                  (dict(guests, name="Everyone"), "duplicate group name"),
+                  (dict(guests, quic="maybe"), "bad QUIC value")):
+    st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [p["groups"][0], bad]})
+    check(f"{what} refused", st == 422 and isinstance(r.get("detail"), (str, list)), (st, r))
+st, p2 = call("GET", "/api/policy")
+check("refused saves change nothing", p2["version"] == p["version"])
+
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [p["groups"][0]]})
+check("remove a group", st == 200 and [x["name"] for x in call("GET", "/api/policy")[1]["groups"]] == ["Everyone"], r)
+log = os.path.join(os.environ["WSA_LOG_DIR"], "admin.jsonl")
+with open(log) as f:
+    entries = [json.loads(x) for x in f]
+check("changes in admin log", len(entries) == 2 and entries[0]["user"] == "admin"
+      and any(c.get("setting") == "deny" for c in entries[0]["changes"])
+      and entries[1]["changes"] == [{"group": "Guests", "change": "removed"}], entries)
+sys.exit(1 if fails else 0)

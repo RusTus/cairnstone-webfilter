@@ -1,5 +1,5 @@
-# DNS filter config. After editing:  sudo systemctl reload wsa-dns
-# (The web UI will manage this file later.)
+# DNS filter config. After editing:  systemctl reload wsa-dns
+# The web interface (Policy page) also edits this file; it does not keep comments when it saves.
 
 # Blocked names point here: the block page on this box (set by the installer to the management address).
 block_ipv4 = "@BLOCK_IPV4@"
