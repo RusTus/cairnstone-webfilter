@@ -707,7 +707,12 @@ function wireLists(main, L, redraw) {
       if (!ok) { cb.checked = !cb.checked; return; }
       cb.disabled = true;
       try { await api('/api/lists/' + encodeURIComponent(cat), { method: 'PUT', body: { enabled: cb.checked } }); }
-      catch (e) { alert(e.message); }
+      catch (e) {
+        if (/of memory free/.test(e.message) && confirm(e.message + '\n\nTurn it on anyway?')) {
+          try { await api('/api/lists/' + encodeURIComponent(cat), { method: 'PUT', body: { enabled: true, force: true } }); }
+          catch (e2) { alert(e2.message); }
+        } else if (!/of memory free/.test(e.message)) alert(e.message);
+      }
       redraw();
     });
   });
@@ -1266,6 +1271,7 @@ const ALERT_TITLES = {
   ids: function (a) { return 'Intrusion alert: ' + a.signature; },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
+  memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
   audit: function () { return 'Audit only: the policy is not enforced'; },
 };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };

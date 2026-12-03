@@ -161,6 +161,13 @@ def box_alerts(box: dict, now: int) -> list[dict]:
                     "last": now, "box": True})
     if box.get("mode") == "audit":
         out.append({"id": "audit", "kind": "audit", "level": "info", "last": now, "box": True})
+    mem = box.get("memory")
+    if mem:
+        avail, total = mem["available_mb"], mem["total_mb"]
+        level = "critical" if avail < max(100, total * 0.05) else "serious" if avail < max(250, total * 0.10) else None
+        if level:
+            out.append({"id": "memory", "kind": "memory", "level": level, "available_mb": avail, "total_mb": total,
+                        "last": now, "box": True})
     lists = box.get("lists") or []
     stale = [x["category"] for x in lists if now - x["updated"] > LIST_STALE]
     if stale:
@@ -208,7 +215,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
         d = load()
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
-               "bridge": status.bridge(), "mode": policy.mode()}
+               "bridge": status.bridge(), "mode": policy.mode(), "memory": status.memory()}
     from . import ids
     from . import requests
     extra = ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])

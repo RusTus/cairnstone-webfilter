@@ -56,6 +56,10 @@ box = {"services": {"wsa-dns": "failed", "wsa-web": "active"}, "guard": {"mode":
 a = alerts(evs, 1000, FakeIdent(), {}, 0, box)
 kinds = [x["kind"] for x in a]
 check("alert kinds and order", kinds == ["service", "security", "adult", "lists_old", "bypass", "new_device"], kinds)
+low = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "memory": {"total_mb": 2000, "available_mb": 80}})
+check("low memory is a critical box alert", any(x["kind"] == "memory" and x["level"] == "critical" for x in low))
+ok = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "memory": {"total_mb": 2000, "available_mb": 900}})
+check("enough memory: no alert", not any(x["kind"] == "memory" for x in ok))
 sec = a[1]
 check("repeats grouped by device and site", sec["count"] == 2 and sec["site"] == "bad.example" and sec["name"] == "Front desk", sec)
 check("ordinary blocks are not alerts", "gambling" not in [x.get("category") for x in a])

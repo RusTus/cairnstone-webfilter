@@ -65,6 +65,8 @@ function describe1(a) {
       why: 'Traffic is passing through unfiltered (fail-open).' + (a.reason ? ' Reason: ' + a.reason : '') };
     case 'lists_old': return { icon: 'list', title: 'Category lists are out of date',
       why: 'Last updated ' + ago(a.updated).toLowerCase() + '. Check the box\'s internet connection.' };
+    case 'memory': return { icon: 'cpu', title: 'The box is low on memory',
+      why: a.available_mb + ' MB free of ' + a.total_mb + ' MB. Large category lists use the most: turn one off on the Status page, or add memory.' };
     case 'audit': return { icon: 'eyeoff', title: 'Audit only: nothing is being blocked',
       why: 'The policy is not enforced. What would be blocked is shown, but let through.' };
     default: return { icon: 'alert', title: cat, why: '' };

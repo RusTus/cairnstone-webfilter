@@ -113,6 +113,7 @@ def get_lists(user: str = Depends(current_user)):
 
 class Switch(BaseModel):
     enabled: bool
+    force: bool = False  # turn a large list on although the box seems short of memory
 
 
 @router.put("/{category}")
@@ -122,6 +123,15 @@ def set_list(category: str, body: Switch, user: str = Depends(current_user)):
         conf = parse(text)
         if category not in conf:
             raise HTTPException(404, "Unknown category.")
+        big = BIG.get(category)
+        if body.enabled and big and not conf[category]["enabled"] and not body.force:
+            from .status import memory
+            mem = memory()
+            need = big[1] * 2 + 100  # while it reloads the filter holds the old and the new lists
+            if mem and mem["available_mb"] < need:
+                raise HTTPException(409, f"This box has {mem['available_mb']} MB of memory free; the "
+                                         f"{category} list needs about {need} MB while it loads. The filter could run "
+                                         "out of memory (traffic then passes unfiltered).")
         if conf[category]["enabled"] != body.enabled:
             _write(toggle(text, category, body.enabled))
             _audit(user, what="list", category=category, enabled=body.enabled)

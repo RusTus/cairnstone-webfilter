@@ -86,6 +86,20 @@ def system() -> dict:
     return info
 
 
+MEMINFO = os.environ.get("WSA_MEMINFO", "/proc/meminfo")
+
+
+def memory() -> dict | None:
+    """Total and available memory in MB (None if unknown)."""
+    try:
+        m = _kv_space(MEMINFO)
+    except OSError:
+        return None
+    if not m.get("MemTotal") or "MemAvailable" not in m:
+        return None
+    return {"total_mb": m["MemTotal"] // 1024, "available_mb": m["MemAvailable"] // 1024}
+
+
 def _kv_space(path: str) -> dict[str, int]:
     out = {}
     with open(path) as f:

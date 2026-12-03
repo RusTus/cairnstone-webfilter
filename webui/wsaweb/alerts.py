@@ -122,6 +122,9 @@ def describe(a: dict) -> str:
         return "Traffic is passing unfiltered (fail-open)" + (f": {a['reason']}" if a.get("reason") else "")
     if k == "audit":
         return "Audit mode: nothing is being blocked"
+    if k == "memory":
+        return (f"The box is low on memory: {a.get('available_mb')} MB free of {a.get('total_mb')} MB "
+                "(the filter could be stopped; large category lists use the most)")
     if k == "lists_old":
         return "Category lists have not updated for days: " + ", ".join(a.get("categories") or [])
     return f"{k}: {a.get('site') or a.get('device') or ''}".strip()
