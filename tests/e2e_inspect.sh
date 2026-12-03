@@ -166,7 +166,16 @@ if [ $fail != 0 ]; then
   ip netns exec wsi-f "$BIN" --config "$T/filter.toml" 2> "$T/wsa-dns2.err" &
   DNS_PID=$!
   for _ in $(seq 20); do grep -q "inspection on the bridge (LAN" "$T/wsa-dns2.err" && break; sleep 0.5; done
+  ip netns exec wsi-f nft insert rule bridge wsa_inspect pre meta nftrace set 1
+  ip netns exec wsi-f nft add table inet wsi_trace
+  ip netns exec wsi-f nft add chain inet wsi_trace raw '{ type filter hook prerouting priority -400; }'
+  ip netns exec wsi-f nft add rule inet wsi_trace raw tcp dport '{ 443, 15443 }' meta nftrace set 1
+  ip netns exec wsi-f nft add chain inet wsi_trace out '{ type filter hook output priority -400; }'
+  ip netns exec wsi-f nft add rule inet wsi_trace out tcp sport '{ 443, 15443 }' meta nftrace set 1
+  ip netns exec wsi-f timeout 12 nft monitor trace > "$T/trace" 2>&1 &
+  sleep 1
   get "$T/ca.pem" fine.example /diag; get "$T/ca.pem" fine.example /diag2
+  sleep 1; echo "--- trace"; grep -v "^$" "$T/trace" | head -80
   uname -r; ip netns exec wsi-f sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.br0.rp_filter net.ipv4.conf.default.rp_filter
   ip netns exec wsi-f nft list ruleset; ip -n wsi-f rule; ip -n wsi-f route show table all | grep -v "^local\|^broadcast\|fe80\|ff00"
   ip -n wsi-f neigh; ip netns exec wsi-f ss -tan; ip netns exec wsi-f nstat -az 2>/dev/null | grep -E "Tcp(Passive|OutRsts|InSegs|OutSegs)|InNoRoutes|InAddrErrors|InDiscards|OutNoRoutes|ListenDrops"

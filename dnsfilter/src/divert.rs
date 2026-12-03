@@ -44,8 +44,16 @@ const SET_TIMEOUT: &str = "8h";
 /// A device's first connections are dropped (to be retried and diverted) only this long after it was added.
 const SETTLE: Duration = Duration::from_secs(3);
 
-/// The firewall rules for the LAN port `lan`.
-pub fn ruleset(lan: &str) -> String {
+/// The bridge's own MAC address (frames to it are delivered to this box).
+fn bridge_mac() -> Option<String> {
+    std::fs::read_to_string("/sys/class/net/br0/address")
+        .ok()
+        .map(|m| m.trim().to_string())
+        .filter(|m| m.len() == 17 && m.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'))
+}
+
+/// The firewall rules for the LAN port `lan` (`mac`: the bridge's own address).
+pub fn ruleset(lan: &str, mac: &str) -> String {
     format!(
         r#"table inet {TABLE}
 delete table inet {TABLE}
@@ -64,7 +72,7 @@ table bridge {TABLE} {{
 	map mac4 {{ type ipv4_addr : ether_addr; flags dynamic,timeout; timeout {SET_TIMEOUT}; }}
 	chain pre {{
 		type filter hook prerouting priority -300; policy accept;
-		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @mac4 {{ ip saddr : ether saddr }} counter
+		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @mac4 {{ ip saddr : ether saddr }} ether daddr set {mac} counter
 	}}
 	chain hold {{
 		type filter hook forward priority -300; policy accept;
@@ -110,7 +118,7 @@ fn run(cmd: &str, args: &[&str], input: Option<&str>) -> Result<(), String> {
 }
 
 /// Routing for the answers, the arrival address, and the rules.
-fn setup(lan: &str) -> Result<(), String> {
+fn setup(lan: &str, mac: &str) -> Result<(), String> {
     let table = MARK.to_string();
     let mark = format!("{MARK:#x}");
     run(
@@ -156,7 +164,7 @@ fn setup(lan: &str) -> Result<(), String> {
     )?;
     // answers come in on the bridge for an address the routing table has elsewhere (loose check is fine)
     let _ = std::fs::write("/proc/sys/net/ipv4/conf/br0/rp_filter", "0");
-    run("nft", &["-f", "-"], Some(&ruleset(lan)))
+    run("nft", &["-f", "-"], Some(&ruleset(lan, mac)))
 }
 
 /// Remove the rules (nothing is diverted any more).
@@ -272,6 +280,7 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
     let sh2 = Arc::clone(&sh);
     std::thread::spawn(move || {
         let mut listening = false;
+        let mut mac_used = String::new();
         let mut last = Instant::now() - Duration::from_secs(60);
         loop {
             match rx.recv_timeout(Duration::from_secs(1)) {
@@ -300,7 +309,8 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
             let on = dd.on.load(Ordering::Relaxed);
             if want && !on {
                 // (the arrival address must exist before the listener can bind it: rules first)
-                match setup(&lan) {
+                mac_used = bridge_mac().unwrap_or_default();
+                match setup(&lan, &mac_used) {
                     Ok(()) => {
                         if !listening {
                             match listen(Arc::clone(&sh2)) {
@@ -332,6 +342,10 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
                     k.clear();
                 }
                 eprintln!("wsa-dns: HTTPS inspection on the bridge off");
+            } else if on && bridge_mac().unwrap_or_default() != mac_used {
+                // the bridge's address changed (ports added or replaced): load the rules again
+                dd.on.store(false, Ordering::Relaxed);
+                last = Instant::now() - Duration::from_secs(60);
             } else if on {
                 // devices whose group changed (or is no longer inspected) leave the sets
                 let gone: Vec<IpAddr> = dd
@@ -559,8 +573,9 @@ mod tests {
 
     #[test]
     fn rules_name_the_lan_port() {
-        let r = ruleset("enp3s0");
+        let r = ruleset("enp3s0", "02:00:00:00:00:09");
         assert!(r.contains(r#"iifname "enp3s0" ip saddr @clients4 tcp dport 443 update @mac4"#));
+        assert!(r.contains("ether daddr set 02:00:00:00:00:09 counter"));
         assert!(r.contains("counter dnat ip to 169.254.87.2:15443"));
         assert!(r.contains(r#"meta mark 0x5756 oifname != "enp3s0" counter drop"#));
         let c = set_cmd("add", "10.1.2.3".parse().unwrap());
