@@ -801,3 +801,19 @@ a.btn.ghost:hover { color: var(--link); }
 .side-tag { margin-left: 4px; font-size: 11px; padding: 0 7px; vertical-align: 1px; }
 .swap-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .swap-row.swap-warn { border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); border-radius: 6px; padding: 12px 14px; background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
+
+/* ---- ready to go live (Getting started) ---- */
+.gl { margin-bottom: 16px; }
+.gl .card-head .right { display: inline-flex; gap: 8px; align-items: center; }
+.gl-list { list-style: none; margin: 0; padding: 4px 16px; }
+.gl-list li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.gl-list li:first-child { border-top: 0; }
+.gl-list li > div { display: grid; gap: 2px; min-width: 0; }
+.gl-list li > div span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.gl-i { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+  background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--ci); }
+.gl-i svg { width: 14px; height: 14px; }
+.gl-ok { --c: var(--green); --ci: var(--ok-ink); } .gl-warn { --c: var(--amber); --ci: var(--warn-ink); }
+.gl-bad { --c: var(--red); --ci: var(--bad-ink); } .gl-info { --c: var(--blue); --ci: var(--info-ink); }
+.gl-bad b { color: var(--bad-ink); }
+.gl-foot { margin: 0; padding: 0 16px 14px; }

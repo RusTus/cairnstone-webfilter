@@ -1,0 +1,199 @@
+"""Ready to go live? One list of what to check before the box goes inline on a production network (or before
+switching from Audit only to Block). Read-only: every line is read live from the box; nothing is changed here.
+
+Each check: {id, state, title, detail, link}. state is ok, warn (worth a look, does not stop going live), bad (fix
+first) or info. ready = no bad."""
+import glob
+import os
+import time
+
+from fastapi import APIRouter, Depends
+
+from .auth import current_user
+
+router = APIRouter(prefix="/api/golive")
+SECURITY = ("malware", "phishing")
+LIST_FRESH = 3 * 86400
+BACKUP_FRESH = 2 * 86400
+
+
+def _c(id_: str, state: str, title: str, detail: str, link: str = "") -> dict:
+    return {"id": id_, "state": state, "title": title, "detail": detail, "link": link}
+
+
+def _ago(secs: float) -> str:
+    secs = max(0, int(secs))
+    if secs < 120:
+        return "just now"
+    if secs < 3600:
+        return f"{secs // 60} minutes ago"
+    if secs < 2 * 86400:
+        return f"{secs // 3600} hours ago"
+    return f"{secs // 86400} days ago"
+
+
+def _bridge(br: dict) -> dict:
+    if br.get("up") and br.get("confirmed"):
+        return _c("bridge", "ok", "Network bridge set up",
+                  f"WAN {br.get('wan')} (to the router), LAN {br.get('lan')} (to the network).", "#/status")
+    if br.get("up"):
+        return _c("bridge", "bad", "Network bridge not confirmed",
+                  "Once the network works through the box, run sudo wsa-bridge confirm on the box. Until then it "
+                  "undoes itself.", "#/status")
+    return _c("bridge", "bad", "No network bridge",
+              "Set it up on the box with sudo wsa-bridge apply WAN LAN, then sudo wsa-bridge confirm.", "#/status")
+
+
+def _orientation(o: dict | None) -> dict:
+    if o is None:
+        return _c("ports", "warn", "WAN and LAN not checked", "Needs the bridge first.", "#/status")
+    if o.get("suspect"):
+        why = (f"The router ({o['router']['ip']}) is heard on the LAN port." if o.get("why") == "router"
+               else f"{o['wan_devices']} devices on the WAN side and {o['lan_devices']} on the LAN side.")
+        return _c("ports", "bad", "WAN and LAN look the wrong way round",
+                  why + " Check the cables, or press Swap ports on the Status page (Ports).", "#/status")
+    if o.get("router"):
+        return _c("ports", "ok", "WAN and LAN the right way round",
+                  f"The router ({o['router']['ip']}) is on the WAN side.", "#/status")
+    return _c("ports", "warn", "WAN and LAN not confirmed yet",
+              "The router has not been heard yet (it shows within a few minutes of traffic). Check that the router "
+              "cable is in the WAN port.", "#/status")
+
+
+def _path(p: dict) -> dict:
+    way = p.get("way")
+    if way == "filter":
+        return _c("path", "ok", "Traffic goes through the filter", "Both ports have a link and the filter is inline.",
+                  "#/status")
+    if way == "relays":
+        return _c("path", "warn", "On hardware bypass",
+                  "The relays join WAN and LAN: the network works, nothing is filtered. Check both cables and the Ports card on "
+                  "the Status page.", "#/status")
+    if way == "unfiltered":
+        return _c("path", "bad", "The filter has stepped aside",
+                  f"Traffic passes unfiltered ({p.get('reason') or 'fail-open'}). See the Status page.", "#/status")
+    if way == "nolink":
+        return _c("path", "bad", "No link on the bridge ports", "Check both cables.", "#/status")
+    return _c("path", "bad", "Nothing goes through the box", "The bridge is not up.", "#/status")
+
+
+def _services(sv: dict) -> dict:
+    need = ("wsa-dns", "wsa-guard", "wsa-blockpage")
+    down = [s for s in need if sv.get(s) != "active"]
+    if down:
+        return _c("services", "bad", "Filter services not running",
+                  ", ".join(down) + " not running. The Status page shows them; sudo systemctl status NAME on the box "
+                  "says why.", "#/status")
+    if sv.get("wsa-sense") != "active":
+        return _c("services", "warn", "Device detector not running",
+                  "The filter runs, but devices are not detected (wsa-sense).", "#/status")
+    return _c("services", "ok", "Filter services running", "Filter, guard, block page and device detector.", "#/status")
+
+
+def _last_bypass_test() -> dict | None:
+    from .adminlog import _tail
+    tests = [r for r in _tail() if r.get("action") == "hardware-bypass" and r.get("test")]
+    return tests[-1] if tests else None
+
+
+def _bypass(b: dict, now: float) -> dict:
+    last = _last_bypass_test()
+    when = f" Last test: {last['test']}, {_ago(now - last.get('t', 0))}." if last else ""
+    if b.get("enabled"):
+        return _c("bypass", "ok", "Hardware bypass on",
+                  "If the box fails or loses power, the relays join WAN and LAN." + when, "#/status")
+    if b.get("available"):
+        return _c("bypass", "warn", "Hardware bypass off",
+                  "This box has a relay board. Test it and turn it on, so the network keeps working if the box "
+                  "fails." + when, "#/status")
+    return _c("bypass", "info", "No hardware bypass",
+              "No relay board: if the box fails or loses power, the network stops until it is back or bypassed by "
+              "hand. (If the filter fails, the box still lets traffic through.)", "#/status")
+
+
+def _security(have: dict, blocked: set, now: float) -> dict:
+    missing = [c for c in SECURITY if c not in have]
+    stale = [c for c in SECURITY if c in have and now - have[c] > LIST_FRESH]
+    off = [c for c in SECURITY if c not in blocked]
+    if missing or off:
+        what = []
+        if missing:
+            what.append("not downloaded: " + ", ".join(missing))
+        if off:
+            what.append("not blocked: " + ", ".join(off))
+        return _c("security", "bad", "Threat lists not ready", "; ".join(what).capitalize() + ". Getting started, "
+                  "step 2, does both.", "#/setup")
+    if stale:
+        return _c("security", "warn", "Threat lists out of date",
+                  ", ".join(stale).capitalize() + " not updated for over 3 days. Check Category lists on the Status page.", "#/status")
+    newest = min(have[c] for c in SECURITY)
+    return _c("security", "ok", "Threat lists downloaded and blocked",
+              f"Malware and phishing, updated {_ago(now - newest)}.", "#/status")
+
+
+def _mode(m: str) -> dict:
+    text = {"audit": ("Audit only", "Nothing is blocked; what would be is logged. Safe to go live like this, then "
+                      "check Reports for a few days before Block."),
+            "warn": ("Warn", "People see a warning page and can carry on. Security threats stay blocked."),
+            "block": ("Block", "The policy is enforced from the moment the box is inline.")}.get(m, (m, ""))
+    return _c("mode", "info", "Mode: " + text[0], text[1], "#/setup")
+
+
+def _clock() -> dict:
+    from .settings import _show
+    s = _show("show")
+    if not s:
+        return _c("clock", "warn", "Clock not checked", "timedatectl did not answer.", "#/settings?tab=time")
+    zone = s.get("Timezone") or "?"
+    if s.get("NTPSynchronized") == "yes":
+        return _c("clock", "ok", "Clock synchronised",
+                  f"Time zone {zone}. Schedules and reports use this clock.", "#/settings?tab=time")
+    return _c("clock", "warn", "Clock not synchronised",
+              f"Time zone {zone}. Schedules, reports and certificates need the right time: check the time servers "
+              "in Settings.", "#/settings?tab=time")
+
+
+def _backup(now: float) -> dict:
+    from .backup import BACKUPS
+    from .setup import _backup_downloaded
+    autos = sorted(glob.glob(os.path.join(BACKUPS, "auto-*.tar.gz")))
+    newest = max((os.path.getmtime(p) for p in autos), default=0)
+    got = _backup_downloaded()
+    if newest and now - newest <= BACKUP_FRESH and got:
+        return _c("backup", "ok", "Settings backed up", f"Last daily backup {_ago(now - newest)}; one downloaded.",
+                  "#/backup")
+    if newest and now - newest <= BACKUP_FRESH:
+        return _c("backup", "warn", "No backup off the box",
+                  f"Last daily backup {_ago(now - newest)}, but none downloaded. Download one before going live.",
+                  "#/backup")
+    return _c("backup", "warn", "No recent daily backup",
+              "Make one now and download it on the Backup page." + ("" if got else " None downloaded yet."),
+              "#/backup")
+
+
+def _hardware() -> dict:
+    from .health import disks, problems, sensors, space
+    ps = problems(sensors(), disks(), space())
+    if not ps:
+        return _c("hardware", "ok", "Hardware healthy", "Temperatures, fans and disks.", "#/status")
+    worst = "bad" if any(p["level"] == "critical" for p in ps) else "warn"
+    return _c("hardware", worst, ps[0]["title"], "; ".join(p["detail"] for p in ps[:3]), "#/status")
+
+
+def checks(now: float | None = None) -> list[dict]:
+    from . import bypass, health, policy, status
+    now = now or time.time()
+    br = status.bridge()
+    have = {x["category"]: x["updated"] for x in status.lists()}
+    cfg, _ = policy._read()
+    groups = cfg.get("group", [])
+    blocked = set(groups[0].get("block_categories", [])) if groups else set()
+    return [_bridge(br), _orientation(health.orientation(now)), _path(health.path()), _services(status.services()),
+            _bypass(bypass._state(), now), _security(have, blocked, now), _clock(), _backup(now), _hardware(),
+            _mode(policy.mode())]
+
+
+@router.get("")
+def get_golive(user: str = Depends(current_user)):
+    cs = checks()
+    return {"ready": not any(c["state"] == "bad" for c in cs), "checks": cs, "time": int(time.time())}

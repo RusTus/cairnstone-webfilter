@@ -4096,7 +4096,7 @@ async function setupPage(main) {
       ['warn', 'Warn', 'People see a warning page and can carry on.'], ['block', 'Block', 'The policy is enforced.']];
     const all = [s.bridge.ok, secOk, true, s.alerts, s.twostep, s.backup];
     const left = all.filter(function (x) { return !x; }).length;
-    root.innerHTML = '<p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
+    root.innerHTML = '<div id="gl-root"></div><p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
       (left ? '<b>' + left + ' to do.</b>' : '<b>All done.</b>') + '</p><div class="stack">' +
       step(1, s.bridge.ok, 'Network bridge', s.bridge.ok
         ? '<p>Traffic passes through the filter between <b>' + esc(s.bridge.wan) + '</b> (to the router) and <b>' + esc(s.bridge.lan) +
@@ -4127,6 +4127,27 @@ async function setupPage(main) {
       '</div><div class="btn-row su-finish"><button type="button" class="btn" id="su-done">' + icon('check') + 'Finish</button>' +
       '<span class="muted small">' + (left ? 'You can finish now and do the rest later.' : '') + '</span></div>';
     wire();
+    goLive();
+  }
+  async function goLive() {
+    let g;
+    try { g = await api('/api/golive'); } catch (e) { return; }
+    const el = document.getElementById('gl-root');
+    if (!el) return;
+    const ICON = { ok: 'check', warn: 'alert', bad: 'x', info: 'info' };
+    const bad = g.checks.filter(function (c) { return c.state === 'bad'; }).length;
+    const warn = g.checks.filter(function (c) { return c.state === 'warn'; }).length;
+    const badge = bad ? '<span class="badge b-bad">' + bad + ' to fix</span>'
+      : warn ? '<span class="badge b-warn">Ready · ' + warn + ' to look at</span>' : '<span class="badge b-ok">Ready</span>';
+    el.innerHTML = '<section class="card gl accent-' + (bad ? 'red' : warn ? 'amber' : 'green') + '"><div class="card-head">' + icon('shield') +
+      '<h2>Ready to go live?' + helpTip('golive') + '</h2><span class="right">' + badge +
+      ' <button type="button" class="btn ghost" id="gl-again">' + icon('refresh') + 'Check again</button></span></div>' +
+      '<ul class="gl-list">' + g.checks.map(function (c) {
+        return '<li class="gl-' + c.state + '"><span class="gl-i">' + icon(ICON[c.state] || 'info') + '</span><div><b>' + esc(c.title) +
+          '</b><span>' + esc(c.detail) + (c.link ? ' <a href="' + esc(c.link) + '">Open</a>' : '') + '</span></div></li>';
+      }).join('') + '</ul><p class="hint gl-foot">' + (bad ? 'Fix the red lines before putting the box inline.'
+        : 'Nothing stops going live. Amber lines are worth a look.') + ' Checked ' + esc(timeShort(g.time)) + '.</p></section>';
+    document.getElementById('gl-again').addEventListener('click', goLive);
   }
   function wire() {
     document.getElementById('su-block').addEventListener('click', async function () {

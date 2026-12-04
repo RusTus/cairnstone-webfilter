@@ -189,6 +189,18 @@ const HELP = {
       '/var/log/wsa/admin.jsonl on the box (one JSON line per entry), rotated with the other logs.',
     ],
   },
+  golive: {
+    title: 'Ready to go live?',
+    short: 'What to check before the box goes inline',
+    body: [
+      'One list read live from the box: the bridge, which way round WAN and LAN are, whether traffic goes through the ' +
+      'filter, the services, the hardware bypass, the threat lists, the clock, a recent backup and the hardware. ' +
+      'Nothing here changes anything.',
+      'Red lines stop going live: fix them first. Amber lines are worth a look but do not stop it. Going live in ' +
+      'Audit only is the safe start: nothing is blocked, and Reports show what would be. docs/GO-LIVE.md has the ' +
+      'steps, a quick test and how to go back.',
+    ],
+  },
   setup: {
     title: 'Getting started',
     short: 'The steps to finish after installing',

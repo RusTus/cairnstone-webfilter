@@ -91,6 +91,12 @@ The first time an administrator signs in, the **Getting started** checklist open
 
 Press **Finish** when done (you can finish early). It can be opened again from the bottom of the Status page.
 
+Above the steps, **Ready to go live?** checks everything that matters before the box goes inline on a production
+network (or moves from Audit only to Block): the bridge, WAN and LAN the right way round, traffic through the filter,
+the services, the hardware bypass, the threat lists, the clock, a recent backup and the hardware. Red lines stop going
+live; amber lines are worth a look. It only reads. The full checklist, with a quick test and how to go back, is in
+[GO-LIVE.md](GO-LIVE.md).
+
 ## 5. The policy
 
 **Policy** page. One or more groups; a device can be put in a group two ways ("Applies to"):
