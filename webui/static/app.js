@@ -1989,15 +1989,125 @@ async function statusPage(main) {
         icon('refresh') + 'Download now</button>', 'lists') + '</div>';
     wireLists(main, L, draw);
   }
-  main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
+  main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid one" id="ports-wrap"></div>' +
+    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
+  portsCard(document.getElementById('ports-wrap'));
+  healthCard(document.getElementById('health-wrap'));
   await draw();
   if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); }
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
+}
+
+// Ports: each port's role, link, speed and live traffic, and which way WAN-LAN traffic goes now. Redraws every
+// 3 s while the page is open.
+function rate(b) {
+  if (b == null) return '–';
+  const bits = b * 8;
+  return bits >= 1e9 ? (bits / 1e9).toFixed(1) + ' Gb/s' : bits >= 1e6 ? (bits / 1e6).toFixed(1) + ' Mb/s'
+    : bits >= 1e3 ? Math.round(bits / 1e3) + ' kb/s' : Math.round(bits) + ' b/s';
+}
+function speedText(m) { return m ? (m >= 1000 ? m / 1000 + ' Gb/s' : m + ' Mb/s') : ''; }
+const PORT_ROLE = { wan: 'WAN', lan: 'LAN', mgmt: 'Management' };
+function jack(p) {
+  const busy = p.link && p.rate && (p.rate.rx + p.rate.tx) > 2000;
+  return '<span class="jack' + (p.link ? ' on' : '') + (busy ? ' busy' : '') + '" aria-hidden="true">' +
+    '<svg viewBox="0 0 40 32"><path class="jack-body" d="M3 6h34v23H3z"/><path class="jack-hole" d="M9 13h22v12H26v3H14v-3H9z"/>' +
+    '<g class="jack-pins"><path d="M12 14v4M15 14v4M18 14v4M21 14v4M24 14v4M27 14v4"/></g>' +
+    '<circle class="jack-link" cx="8" cy="3.4" r="2.4"/><circle class="jack-act" cx="32" cy="3.4" r="2.4"/></svg></span>';
+}
+function portTile(p, way) {
+  const out = way === 'relays' && (p.role === 'wan' || p.role === 'lan');
+  const state = !p.up ? '<span class="badge b-plain">Off</span>' : p.link ? '<span class="badge b-ok">' + esc(speedText(p.speed) || 'Link') + '</span>'
+    : out ? '<span class="badge b-plain" title="The bypass relays have disconnected this port">Switched out</span>' : '<span class="badge b-warn">No cable</span>';
+  return '<div class="port-tile role-' + esc(p.role || 'other') + '">' + jack(p) + '<div class="port-text"><b>' +
+    esc(PORT_ROLE[p.role] || 'Port') + '</b> <span class="mono small muted">' + esc(p.name) + '</span><div>' + state + '</div>' +
+    (p.link && p.rate ? '<div class="port-rate small"><span title="In">↓ ' + esc(rate(p.rate.rx)) + '</span><span title="Out">↑ ' +
+      esc(rate(p.rate.tx)) + '</span></div>' : '') + '</div></div>';
+}
+async function portsCard(root) {
+  if (!root || !document.body.contains(root)) return;
+  let v;
+  try { v = await api('/api/health/ports'); } catch (e) { return; }
+  if (!document.body.contains(root)) return;
+  const pa = v.path || {}, by = {};
+  v.ports.forEach(function (p) { if (p.role) by[p.role] = p; });
+  const way = pa.way;
+  const label = way === 'filter' ? '<span class="badge b-ok">Through the filter</span>'
+    : way === 'relays' ? '<span class="badge b-warn">Around the filter, on the bypass relays</span>'
+    : way === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
+    : '<span class="badge b-plain">Bridge not set up</span>';
+  const end = function (p, role) {
+    return '<div class="path-end">' + (p ? jack(p) : '') + '<b>' + role + '</b><span class="mono small muted">' + esc(p ? p.name : 'not set') + '</span>' +
+      (p && p.link && p.rate ? '<span class="small">↓ ' + esc(rate(p.rate.rx)) + ' · ↑ ' + esc(rate(p.rate.tx)) + '</span>'
+        : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? 'Switched out' : 'No cable') + '</span>' : '') + '</div>';
+  };
+  const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
+  const diagram = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
+    '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
+    (pa.hardware_bypass ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
+    '</div>' + end(by.lan, 'LAN') + '</div>' +
+    '<p class="path-why">' + label + (pa.reason && way !== 'filter' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
+    (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
+  const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
+  root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + '</div>', null, 'ports');
+  setTimeout(function () { portsCard(root); }, 3000);
+}
+
+// Hardware health: temperatures, fans, disks. Redraws every 30 s while the page is open.
+async function healthCard(root) {
+  if (!root || !document.body.contains(root)) return;
+  let v;
+  try { v = await api('/api/health'); } catch (e) { return; }
+  if (!document.body.contains(root)) return;
+  const bar = function (val, max, warn) {
+    const pct = Math.max(2, Math.min(100, Math.round(val * 100 / max)));
+    return '<span class="meter' + (warn === 2 ? ' bad' : warn ? ' warn' : '') + '"><span style="width:' + pct + '%"></span></span>';
+  };
+  const temps = v.temps.slice(0, 6).map(function (t) {
+    const lim = t.crit || t.max || 100, w = t.crit && t.c >= t.crit ? 2 : t.c >= lim - 5 ? 1 : 0;
+    return '<dt>' + esc(t.label) + '</dt><dd>' + bar(t.c, lim, w) + '<span class="meter-val">' + esc(t.c.toFixed(0)) + ' °C</span></dd>';
+  }).join('');
+  const fans = v.fans.map(function (f) {
+    return '<dt>' + esc(f.label) + '</dt><dd>' + (f.stopped ? '<span class="badge b-bad">Stopped</span>' : esc(num(f.rpm)) + ' RPM') + '</dd>';
+  }).join('');
+  const sp = v.space;
+  const disks = v.disks.map(function (d) {
+    const s = d.smart || {};
+    const bits = [esc(bytes(d.size)) + (d.ssd ? ' SSD' : ' disk')];
+    if (s.hours != null) bits.push(esc(num(s.hours)) + ' hours');
+    if (s.wear != null) bits.push(esc(s.wear) + '% worn');
+    if (s.reallocated) bits.push(esc(num(s.reallocated)) + ' reallocated sectors');
+    if (s.temp != null) bits.push(esc(s.temp) + ' °C');
+    const st = d.smart == null ? '<span class="badge b-plain">No health data</span>'
+      : s.passed === false ? '<span class="badge b-bad">Failing</span>'
+      : (s.pending || s.uncorrectable || s.media_errors) ? '<span class="badge b-warn">Unreadable sectors</span>'
+      : '<span class="badge b-ok">Healthy</span>';
+    return '<div class="disk-row"><div><b>' + esc(d.model || d.name) + '</b> ' + st + '</div><div class="sub">' + bits.join(' · ') + '</div></div>';
+  }).join('');
+  const space = sp ? '<div class="disk-row"><div class="muted">Space used</div><div class="nowrap">' +
+    bar(sp.used, sp.total, sp.used / sp.total >= 0.97 ? 2 : sp.used / sp.total >= 0.9 ? 1 : 0) + '<span class="meter-val">' +
+    esc(Math.round(sp.used * 100 / sp.total)) + '%</span> <span class="muted small">' + esc(bytes(sp.free)) + ' free of ' +
+    esc(bytes(sp.total)) + '</span></div></div>' : '';
+  const probs = v.problems.length ? '<div class="health-probs">' + v.problems.map(function (p) {
+    return '<p><span class="badge ' + (p.level === 'critical' ? 'b-bad' : 'b-warn') + '">' + esc(p.title) + '</span> ' + esc(p.detail) + '</p>';
+  }).join('') + '</div>' : '';
+  const col = function (title, inner, empty, plain) {
+    return '<div class="health-col"><h3>' + title + '</h3>' + (inner ? (plain ? inner : '<dl class="kv">' + inner + '</dl>')
+      : '<p class="muted small">' + empty + '</p>') + '</div>';
+  };
+  root.innerHTML = card('amber', 'cpu', 'Hardware health', '<div class="card-body">' + probs + '<div class="health-grid">' +
+    col('Temperatures', temps, 'No temperature sensors found (normal in a virtual machine).') +
+    col('Fans', fans, 'No fan speeds reported.') +
+    col('Disks', disks + space, 'No disks found.', true) + '</div>' +
+    (v.smartctl ? '' : '<p class="hint">Disk health needs smartmontools (installed by the installer).</p>') + '</div>',
+    v.problems.length ? '<span class="badge ' + (v.problems.some(function (p) { return p.level === 'critical'; }) ? 'b-bad' : 'b-warn') + '">' +
+      v.problems.length + ' problem' + (v.problems.length > 1 ? 's' : '') + '</span>' : '<span class="badge b-ok">All good</span>', 'health');
+  setTimeout(function () { healthCard(root); }, 30000);
 }
 
 // Hardware bypass: offered only on hardware with a known relay board (opt-in: test first, then turn on).
@@ -2796,6 +2906,7 @@ const ALERT_TITLES = {
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
+  hardware: function (a) { return a.title; },
   audit: function () { return 'Audit only: the policy is not enforced'; },
 };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };

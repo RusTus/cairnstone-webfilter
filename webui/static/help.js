@@ -835,6 +835,27 @@ const HELP = {
       'is passing straight through right now.',
     ],
   },
+  ports: {
+    title: 'Ports',
+    short: 'Which network ports are connected, and which way traffic goes',
+    body: [
+      'The picture shows the way traffic between the internet (WAN) and your network (LAN) takes right now: through ' +
+      'the filter (normal), around it on the bypass relays (appliances, when the filter or the box has a problem), ' +
+      'or through the box without filtering (the filter stepped aside).',
+      'Below it, every wired port: its job, whether a cable with a working device on the other end is plugged in, ' +
+      'its speed, and how much is going in and out right now. The lights on each jack: left = link, right = traffic.',
+    ],
+  },
+  health: {
+    title: 'Hardware health',
+    short: 'Temperatures, fans and disks',
+    body: [
+      'Read from the box\'s own sensors and the disks\' self-checks (SMART). Problems also show on the wall screen: ' +
+      'overheating, a fan that stopped, a disk that is failing or nearly full.',
+      'Reallocated sectors are spots the disk has replaced with spares. A few, staying the same, are normal on an ' +
+      'older disk; a growing number, or unreadable sectors, means it is time to replace it.',
+    ],
+  },
   bypass: {
     title: 'Hardware bypass',
     short: 'The relay board that keeps the network running if the box fails',

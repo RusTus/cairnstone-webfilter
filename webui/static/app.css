@@ -728,3 +728,53 @@ a.btn.ghost:hover { color: var(--link); }
 .inline-num { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .inline-num input { width: 90px; }
 #scan-root { margin-top: 16px; }
+
+/* Ports: the WAN - filter - LAN path, and one tile per port */
+.path { display: flex; align-items: center; gap: 14px; margin: 4px 0 10px; }
+.path-end { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 120px; text-align: center; }
+.path-mid { flex: 1; display: flex; flex-direction: column; gap: 14px; }
+.path-line { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.path-line > span { flex: 1; height: 3px; border-radius: 2px; background: var(--line); }
+.path-filter, .path-relay { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--stripe); font-weight: 600; white-space: nowrap; }
+.path-filter svg, .path-relay svg { width: 16px; height: 16px; }
+.way-filter .through > span { background: var(--green); }
+.way-filter .path-filter { color: var(--ok-ink); border-color: var(--green); background: color-mix(in srgb, var(--green) var(--tint), var(--card)); }
+.way-unfiltered .through > span { background: var(--amber); }
+.way-unfiltered .path-filter { color: var(--warn-ink); border-color: var(--amber); }
+.way-relays .around > span { background: var(--amber); }
+.way-relays .path-relay { color: var(--warn-ink); border-color: var(--amber); background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
+.path-why { margin: 0 0 14px; }
+.port-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.port-tile { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--stripe); }
+.port-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.port-rate { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); }
+.port-rate span { white-space: nowrap; }
+.jack svg { width: 44px; height: 35px; display: block; }
+.jack-body { fill: var(--card); stroke: var(--muted); stroke-width: 1.5; }
+.jack-hole { fill: var(--bg); stroke: var(--muted); stroke-width: 1; }
+.jack-pins path { stroke: var(--muted); stroke-width: 1.2; }
+.jack.on .jack-pins path { stroke: var(--amber); }
+.jack-link, .jack-act { fill: var(--line); }
+.jack.on .jack-link { fill: var(--green); }
+.jack.busy .jack-act { fill: var(--amber); animation: jack-blink .5s steps(2) infinite; }
+@keyframes jack-blink { 50% { fill: var(--line); } }
+@media (prefers-reduced-motion: reduce) { .jack.busy .jack-act { animation: none; } }
+@media (max-width: 700px) {
+  .path { flex-direction: column; align-items: stretch; }
+  .path-end { flex-direction: row; justify-content: center; gap: 8px; min-width: 0; }
+  .path-end .jack { display: none; }
+}
+
+/* Hardware health */
+.health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 28px; }
+.health-col h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.health-probs p { margin: 0 0 8px; }
+.meter { display: inline-block; vertical-align: middle; width: 110px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-right: 10px; }
+.meter > span { display: block; height: 100%; background: var(--green); border-radius: 4px; }
+.meter.warn > span { background: var(--amber); } .meter.bad > span { background: var(--red); }
+.meter-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.health-col .kv dd { white-space: nowrap; }
+.disk-row { margin-bottom: 12px; } .disk-row .badge { margin-left: 6px; }
+.path-end span { white-space: nowrap; }
+.disk-row .nowrap { white-space: nowrap; }

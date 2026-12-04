@@ -1,0 +1,285 @@
+"""The box's ports and hardware health, read-only.
+
+Ports: each wired port's role (WAN / LAN from the bridge, management = the default route's port), link, speed and
+live traffic (from the kernel's counters), and which way traffic goes now: through the filter (inline), around it
+on the relays (hardware bypass) or straight through the bridge.
+
+Health: temperatures and fans from the kernel's sensor drivers (/sys/class/hwmon), and the disks: space, and
+SMART (smartctl, read-only, at most every 30 minutes). Problems become box alerts on the wall screen: overheating,
+a fan that stopped, a failing or nearly full disk.
+"""
+import glob
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+
+from fastapi import APIRouter, Depends
+
+from .auth import current_user
+
+SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
+HWMON = os.environ.get("WSA_HWMON", "/sys/class/hwmon")
+SYS_BLOCK = os.environ.get("WSA_SYS_BLOCK", "/sys/block")
+SMARTCTL = shlex.split(os.environ.get("WSA_SMARTCTL", "smartctl"))
+ROOT_FS = os.environ.get("WSA_ROOT_FS", "/")
+SMART_EVERY = 1800
+
+router = APIRouter(prefix="/api/health")
+_lock = threading.Lock()
+_rates: dict[str, tuple[float, int, int]] = {}      # port -> (time, rx bytes, tx bytes) at the last look
+_spinning: set[str] = set()                         # fans seen turning (unused headers read 0 all the time)
+_smart: dict[str, tuple[float, dict | None]] = {}   # disk -> (when, SMART summary)
+
+
+def _read(path: str, default: str = "") -> str:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def _int(path: str) -> int | None:
+    try:
+        return int(_read(path))
+    except ValueError:
+        return None
+
+
+# ---- ports ----
+
+def mgmt_port() -> str:
+    if os.environ.get("WSA_MGMT") is not None:
+        return os.environ["WSA_MGMT"]
+    try:
+        out = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"\bdev (\S+)", out)
+    return m.group(1) if m else ""
+
+
+def ports(now: float | None = None) -> list[dict]:
+    from .status import _kv
+    now = now or time.time()
+    conf = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
+    mg = mgmt_port()
+    out = []
+    try:
+        names = sorted(os.listdir(SYS_NET))
+    except OSError:
+        names = []
+    rows = []
+    for n in names:
+        p = os.path.join(SYS_NET, n)
+        if n == "lo" or not os.path.exists(os.path.join(p, "device")) or os.path.isdir(os.path.join(p, "wireless")) \
+                or os.path.isdir(os.path.join(p, "bridge")) or _read(os.path.join(p, "type")) != "1":
+            continue
+        rows.append((os.path.realpath(os.path.join(p, "device")), n, p))
+    for _, n, p in sorted(rows):
+        role = "wan" if conf.get("wan") == n else "lan" if conf.get("lan") == n else "mgmt" if n == mg else None
+        carrier = _int(os.path.join(p, "carrier"))
+        speed = _int(os.path.join(p, "speed")) if carrier else None
+        rx, tx = _int(os.path.join(p, "statistics", "rx_bytes")) or 0, _int(os.path.join(p, "statistics", "tx_bytes")) or 0
+        with _lock:
+            last = _rates.get(n)
+            _rates[n] = (now, rx, tx)
+        rate = None
+        if last and now - last[0] >= 0.5 and rx >= last[1] and tx >= last[2]:
+            dt = now - last[0]
+            rate = {"rx": int((rx - last[1]) / dt), "tx": int((tx - last[2]) / dt)}
+        up = (int(_read(os.path.join(p, "flags"), "0"), 16) & 1) == 1 if _read(os.path.join(p, "flags")) else False
+        out.append({"name": n, "role": role, "up": up, "link": bool(carrier) if up else False,
+                    "speed": speed if speed and speed > 0 else None, "duplex": _read(os.path.join(p, "duplex")) or None,
+                    "driver": os.path.basename(os.path.realpath(os.path.join(p, "device", "driver"))) or None,
+                    "rx": rx, "tx": tx, "rate": rate,
+                    "in_bridge": os.path.basename(os.path.realpath(os.path.join(p, "master"))) == "br0"
+                    if os.path.exists(os.path.join(p, "master")) else False})
+    return out
+
+
+def path() -> dict:
+    """Which way WAN-LAN traffic goes now."""
+    from .status import GUARD_STATE, _kv, bridge
+    from .bypass import configured
+    g = _kv(GUARD_STATE)
+    hw = configured() != "none"
+    br = bridge()
+    mode = g.get("mode") or "unknown"
+    if not br.get("up"):
+        way = "none"            # no bridge: the box filters nothing on WAN-LAN
+    elif hw and mode == "bypass":
+        way = "relays"          # the relay board joins WAN and LAN; the filter is out of the path
+    elif mode == "bypass":
+        way = "unfiltered"      # through the bridge, but the filter steps aside (software fail-open)
+    else:
+        way = "filter"
+    return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up"))}
+
+
+# ---- health ----
+
+def _chip_kind(name: str) -> str:
+    n = name.lower()
+    if n in ("coretemp", "k10temp", "zenpower", "cpu_thermal"):
+        return "CPU"
+    if n in ("nvme", "drivetemp"):
+        return "Disk"
+    if n.startswith(("nct", "it87", "w83", "f71", "acpitz", "pch_")):
+        return "Board"
+    return name
+
+
+def sensors() -> dict:
+    temps, fans = [], []
+    for h in sorted(glob.glob(os.path.join(HWMON, "hwmon*"))):
+        chip = _read(os.path.join(h, "name")) or os.path.basename(h)
+        kind = _chip_kind(chip)
+        for f in sorted(glob.glob(os.path.join(h, "temp*_input"))):
+            base = f[:-len("_input")]
+            v = _int(f)
+            if v is None or v <= -40000 or v >= 150000:
+                continue
+            mx, crit = _int(base + "_max"), _int(base + "_crit")
+            temps.append({"id": f"{chip}/{os.path.basename(base)}", "chip": kind,
+                          "label": _read(base + "_label") or kind, "c": round(v / 1000, 1),
+                          "max": round(mx / 1000) if mx and 20000 < mx < 150000 else None,
+                          "crit": round(crit / 1000) if crit and 20000 < crit < 150000 else None})
+        for f in sorted(glob.glob(os.path.join(h, "fan*_input"))):
+            base = f[:-len("_input")]
+            rpm = _int(f)
+            if rpm is None:
+                continue
+            fid = f"{chip}/{os.path.basename(base)}"
+            with _lock:
+                if rpm > 0:
+                    _spinning.add(fid)
+                seen = fid in _spinning
+            if rpm == 0 and not seen:
+                continue        # an unused fan header
+            fans.append({"id": fid, "label": _read(base + "_label") or f"Fan {os.path.basename(base)[3:]}",
+                         "rpm": rpm, "stopped": rpm == 0})
+    # the CPU's package temperature first, then the hottest of the rest
+    temps.sort(key=lambda t: (t["chip"] != "CPU", "package" not in t["label"].lower(), -t["c"]))
+    return {"temps": temps, "fans": fans}
+
+
+def _smart_of(dev: str) -> dict | None:
+    try:
+        r = subprocess.run([*SMARTCTL, "-j", "-H", "-A", "-i", f"/dev/{dev}"], capture_output=True, text=True, timeout=20)
+        d = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not d.get("smart_status") and not d.get("ata_smart_attributes") and not d.get("nvme_smart_health_information_log"):
+        return None
+    attrs = {a.get("id"): a for a in (d.get("ata_smart_attributes") or {}).get("table", [])}
+
+    def raw(i):
+        a = attrs.get(i)
+        return (a.get("raw") or {}).get("value") if a else None
+
+    nv = d.get("nvme_smart_health_information_log") or {}
+    wear = None
+    if nv.get("percentage_used") is not None:
+        wear = nv["percentage_used"]
+    else:
+        for i in (177, 231, 233, 202):          # SSD life left (normalised value counts down from 100)
+            if i in attrs and isinstance(attrs[i].get("value"), int) and 0 < attrs[i]["value"] <= 100:
+                wear = 100 - attrs[i]["value"]
+                break
+    return {"passed": (d.get("smart_status") or {}).get("passed"),
+            "hours": (d.get("power_on_time") or {}).get("hours") or nv.get("power_on_hours"),
+            "reallocated": raw(5), "pending": raw(197), "uncorrectable": raw(198),
+            "media_errors": nv.get("media_errors"), "wear": wear,
+            "temp": (d.get("temperature") or {}).get("current")}
+
+
+def disks(now: float | None = None) -> list[dict]:
+    now = now or time.time()
+    out = []
+    for b in sorted(glob.glob(os.path.join(SYS_BLOCK, "*"))):
+        dev = os.path.basename(b)
+        if re.match(r"(loop|ram|zram|dm-|sr|md|nbd)", dev) or not os.path.exists(os.path.join(b, "device")):
+            continue
+        size = (_int(os.path.join(b, "size")) or 0) * 512
+        if not size:
+            continue
+        with _lock:
+            when, sm = _smart.get(dev, (0.0, None))
+        if now - when >= SMART_EVERY:
+            sm = _smart_of(dev) if shutil.which(SMARTCTL[0]) else None
+            with _lock:
+                _smart[dev] = (now, sm)
+        out.append({"name": dev, "model": _read(os.path.join(b, "device", "model")) or None, "size": size,
+                    "ssd": _read(os.path.join(b, "queue", "rotational")) == "0", "smart": sm})
+    return out
+
+
+def space() -> dict | None:
+    try:
+        u = shutil.disk_usage(ROOT_FS)
+    except OSError:
+        return None
+    return {"total": u.total, "used": u.used, "free": u.free}
+
+
+def problems(s: dict, ds: list[dict], sp: dict | None) -> list[dict]:
+    """[{id, level, title, detail}] for the wall screen and the cards."""
+    out = []
+    for t in s["temps"]:
+        lim = t["crit"] or t["max"]
+        if t["crit"] and t["c"] >= t["crit"]:
+            out.append({"id": "temp|" + t["id"], "level": "critical", "title": f"{t['label']} is overheating",
+                        "detail": f"{t['c']:.0f} °C (its limit is {t['crit']} °C). Check the fans and the air flow."})
+        elif lim and t["c"] >= lim - 5:
+            out.append({"id": "temp|" + t["id"], "level": "serious", "title": f"{t['label']} is running hot",
+                        "detail": f"{t['c']:.0f} °C (its limit is {lim} °C). Check the fans and the air flow."})
+    for f in s["fans"]:
+        if f["stopped"]:
+            out.append({"id": "fan|" + f["id"], "level": "critical", "title": f"{f['label']} has stopped",
+                        "detail": "It was turning earlier. The box can overheat: check the fan."})
+    for d in ds:
+        sm = d.get("smart") or {}
+        name = d["model"] or d["name"]
+        if sm.get("passed") is False:
+            out.append({"id": "disk|" + d["name"], "level": "critical", "title": f"Disk {d['name']} is failing",
+                        "detail": f"{name}: its own health check says it is failing. Back up the settings (Settings, "
+                                  "Backup) and replace the disk."})
+        elif (sm.get("pending") or 0) > 0 or (sm.get("uncorrectable") or 0) > 0 or (sm.get("media_errors") or 0) > 0:
+            out.append({"id": "disk|" + d["name"], "level": "serious", "title": f"Disk {d['name']} has unreadable sectors",
+                        "detail": f"{name}: a sign it is wearing out. Back up the settings and plan to replace it."})
+        elif sm.get("wear") is not None and sm["wear"] >= 90:
+            out.append({"id": "disk|" + d["name"], "level": "warning", "title": f"Disk {d['name']} is nearly worn out",
+                        "detail": f"{name}: {sm['wear']}% of its rated life used. Plan to replace it."})
+    if sp and sp["total"]:
+        pct = sp["used"] * 100 / sp["total"]
+        if pct >= 90:
+            out.append({"id": "space", "level": "critical" if pct >= 97 else "serious", "title": "The disk is nearly full",
+                        "detail": f"{pct:.0f}% used. Logs are kept here: shorten how long they are kept, or use a "
+                                  "bigger disk."})
+    return out
+
+
+def box_alert(now: int) -> list[dict]:
+    try:
+        s, ds, sp = sensors(), disks(), space()
+    except Exception:       # never let a sensor quirk break the wall screen
+        return []
+    return [{"id": "hw|" + p["id"], "kind": "hardware", "level": p["level"], "title": p["title"],
+             "detail": p["detail"], "last": now, "box": True} for p in problems(s, ds, sp)]
+
+
+@router.get("/ports")
+def get_ports(user: str = Depends(current_user)):
+    return {"ports": ports(), "path": path(), "time": int(time.time())}
+
+
+@router.get("")
+def get_health(user: str = Depends(current_user)):
+    s, ds, sp = sensors(), disks(), space()
+    return {**s, "disks": ds, "space": sp, "problems": problems(s, ds, sp), "smartctl": bool(shutil.which(SMARTCTL[0]))}

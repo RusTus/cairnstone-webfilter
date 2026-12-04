@@ -81,6 +81,13 @@ if ! dpkg -s clamav-daemon >/dev/null 2>&1 || ! dpkg -s clamav-freshclam >/dev/n
   [ -z "$norc" ] || rm -f /usr/sbin/policy-rc.d
 fi
 install -m 644 "$SRC/systemd/wsa-scan.path" /etc/systemd/system/wsa-scan.path
+# Disk health on the Status page (smartctl, read-only, when the page asks). Without its recommended mail
+# server, and without smartd's own background checks.
+if ! dpkg -s smartmontools >/dev/null 2>&1; then
+  apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 smartmontools \
+    || echo "Warning: could not install smartmontools (the Status page shows no disk health; the rest works)." >&2
+  systemctl disable --now smartmontools.service smartd.service >/dev/null 2>&1 || true
+fi
 if ! grep -Eq '"on": *true' /etc/wsa/scan.json 2>/dev/null; then
   for u in wsa-scan.path clamav-daemon.socket clamav-daemon.service clamav-freshclam.service; do
     systemctl disable --now "$u" >/dev/null 2>&1 || true

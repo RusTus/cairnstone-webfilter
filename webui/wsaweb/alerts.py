@@ -162,6 +162,8 @@ def describe(a: dict) -> str:
     if k == "memory":
         return (f"The box is low on memory: {a.get('available_mb')} MB free of {a.get('total_mb')} MB "
                 "(the filter could be stopped; large category lists use the most)")
+    if k == "hardware":
+        return f"{a.get('title')}: {a.get('detail')}"
     if k == "lists_old":
         return "Category lists have not updated for days: " + ", ".join(a.get("categories") or [])
     return f"{k}: {a.get('site') or a.get('device') or ''}".strip()

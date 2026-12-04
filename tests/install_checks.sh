@@ -20,6 +20,8 @@ check "intrusion detection installed but off (Debian's own suricata.service mask
   "[ \"\$(systemctl is-enabled suricata.service 2>&1)\" = masked ] && ! systemctl is-active -q wsa-ids"
 check "virus scanning installed but off (ClamAV not running)" \
   "dpkg -s clamav-daemon >/dev/null && ! systemctl is-active -q clamav-daemon clamav-freshclam && ! systemctl is-enabled -q clamav-freshclam"
+check "disk health tool installed, its background checks off" \
+  "command -v smartctl >/dev/null && ! systemctl is-active -q smartmontools smartd"
 check "hardware not probed or enabled (VM guard config)" "! grep -Eq '^ *enabled *= *true' /etc/wsa/guard.toml"
 check "the web UI's Python packages agree (no h11/httpcore conflict)" \
   "! /usr/local/lib/wsa/venv/bin/pip check 2>&1 | grep -Eqi 'h11|httpcore|anthropic'"

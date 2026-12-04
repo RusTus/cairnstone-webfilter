@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Ports and hardware health: roles, link, speed and live traffic from a fake /sys/class/net; which way traffic goes;
+temperatures and fans from a fake /sys/class/hwmon; disks with SMART from a stand-in smartctl; the wall alerts.
+Against a running dev server (see tests/test_webui.sh). Usage: test_health.py URL TMP"""
+import http.cookiejar
+import json
+import os
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+
+base, tmp = sys.argv[1], sys.argv[2]
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                 urllib.request.ProxyHandler({}))
+fails = 0
+NET, HW, BLK, SM = (os.path.join(tmp, x) for x in ("sysnet", "hwmon", "block", "smart"))
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with op.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+def w(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(str(text) + "\n")
+
+
+def port(name, bus, carrier, speed, rx, tx, up=True):
+    d = os.path.join(NET, name)
+    os.makedirs(os.path.join(tmp, "pci", bus), exist_ok=True)
+    os.makedirs(d, exist_ok=True)
+    if not os.path.exists(os.path.join(d, "device")):
+        os.symlink(os.path.join(tmp, "pci", bus), os.path.join(d, "device"))
+    w(os.path.join(d, "type"), 1)
+    w(os.path.join(d, "flags"), "0x1003" if up else "0x1002")
+    w(os.path.join(d, "carrier"), carrier)
+    w(os.path.join(d, "speed"), speed)
+    w(os.path.join(d, "statistics", "rx_bytes"), rx)
+    w(os.path.join(d, "statistics", "tx_bytes"), tx)
+
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+bconf = os.path.join(tmp, "bridge")
+bsaved = open(bconf).read()
+w(bconf, "wan=enp1s0\nlan=enp2s0")
+port("enp1s0", "0000:01:00.0", 1, 1000, 1000, 500)
+port("enp2s0", "0000:02:00.0", 1, 1000, 2000, 900)
+port("enp3s0", "0000:03:00.0", 1, 100, 10, 10)
+port("enp4s0", "0000:04:00.0", 0, -1, 0, 0)
+os.makedirs(os.path.join(NET, "wlan0", "wireless"), exist_ok=True)         # Wi-Fi: not a port here
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, v = call("GET", "/api/health/ports")
+names = [p["name"] for p in v["ports"]]
+by = {p["name"]: p for p in v["ports"]}
+check("wired ports listed, in bus order", st == 200 and names == ["enp1s0", "enp2s0", "enp3s0", "enp4s0"], names)
+check("roles from the bridge and the default route", by["enp1s0"]["role"] == "wan" and by["enp2s0"]["role"] == "lan"
+      and by["enp3s0"]["role"] == "mgmt" and by["enp4s0"]["role"] is None, [p["role"] for p in v["ports"]])
+check("link and speed", by["enp1s0"]["link"] and by["enp1s0"]["speed"] == 1000 and not by["enp4s0"]["link"]
+      and by["enp4s0"]["speed"] is None)
+check("no bridge: traffic does not go through the filter", v["path"]["way"] == "none", v["path"])
+time.sleep(0.6)
+w(os.path.join(NET, "enp1s0", "statistics", "rx_bytes"), 1000 + 1_000_000)
+st, v = call("GET", "/api/health/ports")
+r = {p["name"]: p for p in v["ports"]}["enp1s0"]["rate"]
+check("live traffic from the counters", r and 500_000 < r["rx"] < 1_700_000 and r["tx"] == 0, r)
+
+br = os.path.join(NET, "br0")
+os.makedirs(os.path.join(br, "bridge"), exist_ok=True)
+os.makedirs(os.path.join(br, "brif"), exist_ok=True)
+w(os.path.join(br, "operstate"), "up")
+gs = os.path.join(tmp, "guard.state")
+w(gs, "mode=inline\nreason=healthy")
+check("inline: through the filter", call("GET", "/api/health/ports")[1]["path"]["way"] == "filter")
+w(gs, "mode=bypass\nreason=heartbeat old")
+p = call("GET", "/api/health/ports")[1]["path"]
+check("software fail-open: through the box, unfiltered", p["way"] == "unfiltered" and p["reason"] == "heartbeat old", p)
+conf = os.path.join(tmp, "guard.toml")
+saved = open(conf).read()
+w(conf, saved.replace('[relay]\nkind = "none"', '[relay]\nkind = "parallel"\ninline_byte = 0\nbypass_byte = 0\nfeed_mask = 16'))
+p = call("GET", "/api/health/ports")[1]["path"]
+check("hardware bypass: around the filter on the relays", p["way"] == "relays" and p["hardware_bypass"], p)
+w(conf, saved.rstrip("\n"))
+os.unlink(gs)
+shutil.rmtree(br)
+
+# sensors: a CPU package, a board chip with one running fan and one unused header; disks
+check("no sensors: empty, no problems", call("GET", "/api/health")[1]["temps"] == [])
+h0, h1 = os.path.join(HW, "hwmon0"), os.path.join(HW, "hwmon1")
+w(os.path.join(h0, "name"), "coretemp")
+w(os.path.join(h0, "temp1_label"), "Package id 0")
+w(os.path.join(h0, "temp1_input"), 41000)
+w(os.path.join(h0, "temp1_max"), 80000)
+w(os.path.join(h0, "temp1_crit"), 100000)
+w(os.path.join(h0, "temp2_label"), "Core 0")
+w(os.path.join(h0, "temp2_input"), 39000)
+w(os.path.join(h1, "name"), "nct6793")
+w(os.path.join(h1, "temp1_input"), 30000)
+w(os.path.join(h1, "fan1_input"), 2400)
+w(os.path.join(h1, "fan2_input"), 0)
+w(os.path.join(BLK, "sda", "size"), 976773168)
+os.makedirs(os.path.join(BLK, "sda", "device"), exist_ok=True)
+w(os.path.join(BLK, "sda", "device", "model"), "Example SSD 500GB")
+w(os.path.join(BLK, "sda", "queue", "rotational"), 0)
+os.makedirs(os.path.join(BLK, "loop0", "device"), exist_ok=True)
+w(os.path.join(BLK, "loop0", "size"), 100)
+w(os.path.join(SM, "sda.json"), json.dumps({
+    "smart_status": {"passed": True}, "power_on_time": {"hours": 8012}, "temperature": {"current": 31},
+    "ata_smart_attributes": {"table": [{"id": 5, "value": 100, "raw": {"value": 14}},
+                                       {"id": 177, "value": 93, "raw": {"value": 120}},
+                                       {"id": 197, "value": 100, "raw": {"value": 0}}]}}))
+st, v = call("GET", "/api/health")
+check("CPU package temperature first", st == 200 and v["temps"][0]["label"] == "Package id 0" and v["temps"][0]["c"] == 41
+      and v["temps"][0]["crit"] == 100 and v["temps"][0]["chip"] == "CPU", v["temps"][:1])
+check("running fan shown, unused header hidden", [f["rpm"] for f in v["fans"]] == [2400], v["fans"])
+d = v["disks"]
+check("disk with SMART: hours, wear, reallocated", len(d) == 1 and d[0]["model"] == "Example SSD 500GB" and d[0]["ssd"]
+      and d[0]["smart"]["hours"] == 8012 and d[0]["smart"]["wear"] == 7 and d[0]["smart"]["reallocated"] == 14, d)
+check("space of the system disk", v["space"]["total"] > 0)
+check("healthy: no problems", [x for x in v["problems"] if x["id"] != "space"] == [], v["problems"])
+feed = call("GET", "/api/wall/feed")[1]
+check("healthy: no hardware alert on the wall",
+      not any(a["kind"] == "hardware" and a["id"] != "hw|space" for a in feed["alerts"]))
+
+w(os.path.join(h0, "temp1_input"), 101000)
+w(os.path.join(h1, "fan1_input"), 0)
+v = call("GET", "/api/health")[1]
+ids = {p["id"]: p for p in v["problems"]}
+check("overheating CPU: critical", ids.get("temp|coretemp/temp1", {}).get("level") == "critical", v["problems"])
+check("a fan that stopped: critical", ids.get("fan|nct6793/fan1", {}).get("level") == "critical"
+      and any(f["stopped"] for f in v["fans"]), v["fans"])
+feed = call("GET", "/api/wall/feed")[1]
+hw = [a for a in feed["alerts"] if a["kind"] == "hardware" and a["id"] != "hw|space"]
+check("on the wall screen", len(hw) == 2 and all(a["box"] for a in hw) and "overheating" in " ".join(a["title"] for a in hw),
+      [a.get("title") for a in hw])
+from wsaweb.alerts import describe  # noqa: E402
+check("alert text", describe(hw[0]).startswith(hw[0]["title"] + ": "), describe(hw[0]))
+
+# a failing disk (a new disk: SMART is read the first time it is seen)
+w(os.path.join(BLK, "sdb", "size"), 1000)
+os.makedirs(os.path.join(BLK, "sdb", "device"), exist_ok=True)
+w(os.path.join(SM, "sdb.json"), json.dumps({"smart_status": {"passed": False}}))
+v = call("GET", "/api/health")[1]
+check("failing disk: critical", any(p["id"] == "disk|sdb" and p["level"] == "critical" for p in v["problems"]), v["problems"])
+w(bconf, bsaved.rstrip("\n"))
+for x in (HW, BLK, SM):
+    shutil.rmtree(x)
+for n in ("enp1s0", "enp2s0", "enp3s0", "enp4s0", "wlan0"):
+    shutil.rmtree(os.path.join(NET, n))
+sys.exit(1 if fails else 0)

@@ -373,3 +373,11 @@ you ask:
 
 The relay board itself cannot be detected (it has no ID), so the card goes by the motherboard and network chips,
 and the test confirms the board is there and works. The parallel port must be on in the BIOS.
+
+## Ports and hardware health (Status page)
+
+**Ports** shows the way WAN-LAN traffic takes right now (through the filter, around it on the bypass relays, or
+through the box unfiltered) and every wired port: its job, link, speed and live traffic. **Hardware health** shows
+temperatures, fans and the disks (space, and SMART: hours, wear, reallocated sectors). Overheating, a fan that
+stopped, a failing or nearly full disk also show on the wall screen. All read-only; smartd's own background checks
+stay off.

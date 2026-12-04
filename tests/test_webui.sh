@@ -33,7 +33,9 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_DIRECTORY_CONF="$tmp/directory.json" WSA_LANGUAGE="$tmp/language.json" WSA_PROXY_CONF="$tmp/proxy.json" WSA_PROXY_PAC="$tmp/proxy.pac" WSA_BLOCKPAGE_ENV="$tmp/blockpage.env" WSA_INSPECT_CONF="$tmp/inspect.json" WSA_SEARCHES_CONF="$tmp/searches.json" WSA_APPS_LOCAL="$tmp/apps-local.json" WSA_DOWNLOADS_LOCAL="$tmp/downloads.json" WSA_SCAN_CONF="$tmp/scan.json" WSA_CLAMD_SOCKET="$tmp/clamd.sock" WSA_DETECT_CONF="$tmp/detect.json" WSA_INSPECT_CA="$tmp/inspect-ca.pem" WSA_INSPECT_KEY="$tmp/inspect-ca.key" WSA_BANKING_LIST="$tmp/lists/banking.txt" WSA_LDAP_MOCK="$PWD/webui/tests/ldap_mock.json" \
   WSA_SYSFS="$tmp/sysnet" WSA_GUARD_CONF="$tmp/guard.toml" WSA_GUARD_BIN="python3 $PWD/webui/tests/fake_guard.py" \
   FAKE_GUARD_LOG="$tmp/guard.log" WSA_MODPROBE=true WSA_MODULES_LOAD="$tmp/modules-bypass.conf" \
-  WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports"
+  WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports" \
+  WSA_HWMON="$tmp/hwmon" WSA_SYS_BLOCK="$tmp/block" WSA_SMARTCTL="python3 $PWD/webui/tests/fake_smartctl.py" \
+  FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state"
 mkdir -p "$tmp/sysnet"; cp guard/guard.vm.toml "$tmp/guard.toml"
 # a fake root for the Settings page's helper (wsa-system): Debian's network and time files
 mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"
@@ -128,6 +130,8 @@ echo "--- virus scanning"
 python3 webui/tests/test_scan.py "$u" "$tmp" || fail=1
 echo "--- hardware bypass"
 python3 webui/tests/test_bypass.py "$u" "$tmp" || fail=1
+echo "--- ports and hardware health"
+python3 webui/tests/test_health.py "$u" "$tmp" || fail=1
 echo "--- backup"
 python3 webui/tests/test_backup_api.py "$u" "$tmp/root" "$tmp/logs" || fail=1
 echo "--- access requests"

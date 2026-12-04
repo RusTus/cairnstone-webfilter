@@ -284,8 +284,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     extra = (ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
              + detect.wall_groups(events, now, d["levels"], d["handled"]))
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
-    from . import scan
-    al = sorted(al + ids.box_alert(now) + scan.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
+    from . import scan, health
+    al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
     names = {}
     for r in s["recent"]:
