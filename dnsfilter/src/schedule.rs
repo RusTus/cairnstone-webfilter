@@ -198,7 +198,15 @@ pub fn week_minute() -> u32 {
     m
 }
 
+unsafe extern "C" {
+    fn tzset();
+}
+
 fn local_week_minute(t: libc::time_t) -> u32 {
+    // localtime_r reads the time zone only once; tzset picks up a change (Settings, Time zone) without a restart. It
+    // re-reads /etc/localtime only when the file changed, and runs at most twice a minute (see week_minute).
+    // SAFETY: tzset only updates libc's own time zone state.
+    unsafe { tzset() };
     // SAFETY: localtime_r writes only into `tm`, which we own.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
@@ -303,5 +311,21 @@ mod tests {
     fn local_time_is_a_week_minute() {
         assert!(week_minute() < WEEK);
         assert_eq!(week_minute(), week_minute());
+        // A time zone change is seen without a restart. Monday 2026-11-30 12:00 UTC (no DST in either zone).
+        let t: libc::time_t = 1_796_040_000;
+        // SAFETY: the only test that changes the environment, and nothing else reads TZ here.
+        unsafe { std::env::set_var("TZ", "UTC") };
+        assert_eq!(local_week_minute(t), at(0, 12, 0));
+        unsafe { std::env::set_var("TZ", "IST-5:30") };
+        assert_eq!(local_week_minute(t), at(0, 17, 30));
+        unsafe { std::env::set_var("TZ", "NZST-12") };
+        assert_eq!(local_week_minute(t), at(1, 0, 0)); // already Tuesday there
+        unsafe { std::env::set_var("TZ", "HST10") };
+        assert_eq!(local_week_minute(t), at(0, 2, 0));
+        unsafe { std::env::set_var("TZ", "EST5EDT,M3.2.0,M11.1.0") };
+        // Sunday 2026-11-01: 05:59 UTC is 01:59 EDT, 06:00 UTC is 01:00 EST (the clocks go back)
+        assert_eq!(local_week_minute(1_793_512_740), at(6, 1, 59));
+        assert_eq!(local_week_minute(1_793_512_800), at(6, 1, 0));
+        unsafe { std::env::remove_var("TZ") };
     }
 }

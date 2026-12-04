@@ -286,6 +286,7 @@ def _group_out(g: dict) -> dict:
 @router.get("")
 def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
+    time.tzset()  # a time zone changed in Settings shows without a restart
     t = time.localtime()
     return {"version": version, "mode": _mode_of(cfg),
             "groups": [_group_out(g) for g in cfg.get("group", [])],
