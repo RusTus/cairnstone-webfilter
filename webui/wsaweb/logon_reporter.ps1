@@ -46,6 +46,7 @@ if ($Install) {
         -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings `
         -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
+    Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue  # an update: the old copy stops, the new one starts
     Start-ScheduledTask -TaskName $Task
     Write-Host "Installed and started. It reports to $Box"
     return
