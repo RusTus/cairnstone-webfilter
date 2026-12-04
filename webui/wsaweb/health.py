@@ -18,9 +18,9 @@ import subprocess
 import threading
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
-from .auth import current_user
+from .auth import admin_user, audit, current_user
 
 SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
 HWMON = os.environ.get("WSA_HWMON", "/sys/class/hwmon")
@@ -28,6 +28,10 @@ SYS_BLOCK = os.environ.get("WSA_SYS_BLOCK", "/sys/block")
 SMARTCTL = shlex.split(os.environ.get("WSA_SMARTCTL", "smartctl"))
 ROOT_FS = os.environ.get("WSA_ROOT_FS", "/")
 SMART_EVERY = 1800
+
+# swapping WAN and LAN runs the root tool through systemd-run (outside the web interface's sandbox)
+BRIDGE_SWAP = shlex.split(os.environ.get("WSA_BRIDGE_SWAP",
+                                         "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge swap"))
 
 router = APIRouter(prefix="/api/health")
 _lock = threading.Lock()
@@ -291,3 +295,21 @@ def get_ports(user: str = Depends(current_user)):
 def get_health(user: str = Depends(current_user)):
     s, ds, sp = sensors(), disks(), space()
     return {**s, "disks": ds, "space": sp, "problems": problems(s, ds, sp), "smartctl": bool(shutil.which(SMARTCTL[0]))}
+
+
+@router.post("/swap")
+def swap_ports(user: str = Depends(admin_user)):
+    """The cables are the other way round: the other bridge port is WAN. The bridge stays up (no interruption)."""
+    from .status import bridge
+    b = bridge()
+    if not b.get("members"):
+        raise HTTPException(409, "The bridge is not set up.")
+    try:
+        r = subprocess.run(BRIDGE_SWAP, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, f"Could not swap the ports: {e}")
+    if r.returncode:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        raise HTTPException(500, (msg[-1] if msg else "Swapping failed.").removeprefix("Error: "))
+    audit(user, "bridge-swap", result=r.stdout.strip()[-200:])
+    return {"ok": True, "message": r.stdout.strip()}

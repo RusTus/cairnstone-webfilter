@@ -61,6 +61,11 @@ if [ "$STAGE" = first ]; then
   wsa-bridge confirm >/dev/null
   st=$(wsa-bridge status)
   check "confirmed" "[[ \"\$st\" != *WAITING* ]] && grep -q confirmed=yes /etc/wsa/bridge"
+  wsa-bridge swap >/dev/null
+  check "wsa-bridge swap: the other port is LAN, still confirmed, bridge untouched" \
+    "grep -qx lan=wan1 /etc/wsa/bridge && grep -qx wan=lan1 /etc/wsa/bridge && grep -q confirmed=yes /etc/wsa/bridge && [ -d /sys/class/net/br0/brif/lan1 ]"
+  wsa-bridge swap >/dev/null
+  check "wsa-bridge swap back" "grep -qx lan=lan1 /etc/wsa/bridge && grep -qx wan=wan1 /etc/wsa/bridge"
   for _ in $(seq 1 30); do [ "$(dig_c allowed.example)" = 10.9.0.80 ] && break; sleep 1; done
 fi
 

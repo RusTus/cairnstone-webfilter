@@ -2190,8 +2190,21 @@ async function portsCard(root) {
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
-  root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + '</div>', null, 'ports');
-  setTimeout(function () { portsCard(root); }, 3000);
+  const swap = ME.role === 'admin' && by.wan && by.lan ? '<div class="swap-row"><span class="muted small">WAN and LAN the wrong way round? ' +
+    'Unplug one cable for a moment: its port goes dark above.</span><button type="button" class="btn ghost small-btn" id="port-swap">' +
+    icon('refresh') + 'Swap WAN and LAN</button></div>' : '';
+  root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + '</div>', null, 'ports');
+  const sb = document.getElementById('port-swap');
+  if (sb) sb.addEventListener('click', async function () {
+    if (!confirm('Swap WAN and LAN?\n\n' + by.lan.name + ' becomes WAN and ' + by.wan.name + ' becomes LAN. Do this when the ' +
+      'cable to your router is in the port shown as LAN. The bridge stays up: traffic keeps flowing. The filter then checks ' +
+      'connections started from the other port.')) return;
+    sb.disabled = true;
+    try { await api('/api/health/swap', { method: 'POST' }); } catch (e) { alert(e.message); }
+    portsCard(root);
+  });
+  clearTimeout(root._t);
+  root._t = setTimeout(function () { portsCard(root); }, 3000);
 }
 
 // Hardware health: temperatures, fans, disks. Redraws every 30 s while the page is open.

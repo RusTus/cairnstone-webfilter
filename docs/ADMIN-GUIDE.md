@@ -393,3 +393,9 @@ through the box unfiltered) and every wired port: its job, link, speed and live 
 temperatures, fans and the disks (space, and SMART: hours, wear, reallocated sectors). Overheating, a fan that
 stopped, a failing or nearly full disk also show on the wall screen. All read-only; smartd's own background checks
 stay off.
+
+**WAN and LAN the wrong way round?** Which of the two bridge ports is WAN is a guess from the order the ports are found
+in, and add-in cards can sit in either order. Unplug one cable for a moment and watch which port goes dark on the Ports
+card. If the cable to your router is on the port shown as LAN, press **Swap WAN and LAN** (administrators; or on the
+box: `sudo wsa-bridge swap`). The bridge stays up, so traffic keeps flowing; the filter then checks connections from
+the other port. Swapping the two cables at the box does the same.

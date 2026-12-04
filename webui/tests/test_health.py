@@ -86,6 +86,12 @@ w(os.path.join(br, "operstate"), "up")
 gs = os.path.join(tmp, "guard.state")
 w(gs, "mode=inline\nreason=healthy")
 check("inline: through the filter", call("GET", "/api/health/ports")[1]["path"]["way"] == "filter")
+st, r = call("POST", "/api/health/swap")
+check("swap WAN and LAN: refused while the bridge has no ports", st == 409 and not os.path.exists(os.path.join(tmp, "swapped")), (st, r))
+for n in ("enp1s0", "enp2s0"):
+    os.makedirs(os.path.join(br, "brif", n), exist_ok=True)
+st, r = call("POST", "/api/health/swap")
+check("swap WAN and LAN: runs the bridge tool", st == 200 and os.path.exists(os.path.join(tmp, "swapped")), (st, r))
 w(gs, "mode=bypass\nreason=heartbeat old")
 p = call("GET", "/api/health/ports")[1]["path"]
 check("software fail-open: through the box, unfiltered", p["way"] == "unfiltered" and p["reason"] == "heartbeat old", p)
