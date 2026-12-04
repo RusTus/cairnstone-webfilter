@@ -9,6 +9,7 @@
 #   sudo bash relaytest.sh 3          third round: the control lines (0x37A: strobe, autofeed, init, select-in)
 #   sudo bash relaytest.sh 4          fourth round, automatic: which settings give the WAN/LAN network ports a link
 #   sudo bash relaytest.sh 5          fifth round, automatic: for settings that give a link, what the cards are linked to
+#   sudo bash relaytest.sh 6          sixth round: inline with a temporary bridge (laptop Wi-Fi off), then without
 #
 # For each step it asks what you heard and saw: c = click, s = ping stopped, b = ping came back, n = nothing.
 set -u
@@ -54,7 +55,50 @@ run() {  # run <description> <command...>
     ask
 }
 
-if [ "$ROUND" = 5 ]; then
+if [ "$ROUND" = 6 ]; then
+# Round 6. Round 5 on a 410 v3: D3 on or D4 fed links both cards to the jacks (frames from the network arrive,
+# none pass card to card). The ping never stopped, probably because the laptop pinged over Wi-Fi. Now with a
+# temporary bridge (wsatest0, no address) between the cards: inline + bridge should pass the ping through the
+# box (the cards' sent counters rise), inline without the bridge should stop it, and stopping the D4 heartbeat
+# should drop back to bypass. The bridge is removed at the end.
+mapfile -t NICS < <(for n in /sys/class/net/*; do
+    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
+[ ${#NICS[@]} = 2 ] || { echo "Expected two igb network cards, found: ${NICS[*]}"; exit 1; }
+A=${NICS[0]}; B=${NICS[1]}; BR=wsatest0
+for n in $A $B; do [ -e /sys/class/net/$n/master ] && { echo "$n is already in a bridge; stopping"; exit 1; }; done
+echo "Turn the laptop's Wi-Fi OFF so its ping can only go over the cable."
+was_up=()
+for n in $A $B; do (( $(cat /sys/class/net/$n/flags) & 1 )) && was_up+=("$n"); done
+C=$((BASE + 2)); c0=$((0x$startc & 0xdf))
+car() { cat /sys/class/net/$1/carrier 2>/dev/null || echo 0; }
+tx() { cat /sys/class/net/$1/statistics/tx_packets; }
+FEED=""
+feed_on() { ( while :; do wr $BASE $(($1 | 0x10)); sleep 0.25; wr $BASE $(($1 & ~0x10 & 0xff)); sleep 0.25; done ) & FEED=$!; }
+feed_off() { [ -n "$FEED" ] && { kill $FEED; wait $FEED 2>/dev/null; FEED=""; }; }
+br_up() { ip link add $BR type bridge 2>/dev/null; ip link set $BR addrgenmode none 2>/dev/null
+          for n in $A $B; do ip link set $n master $BR; ip link set $n up; done; ip link set $BR up; }
+br_down() { ip link del $BR 2>/dev/null; }
+cleanup() { feed_off; br_down; wr $BASE 0x00; wr $C $c0
+    for n in $A $B; do case " ${was_up[*]} " in *" $n "*) ;; *) ip link set "$n" down;; esac; done; }
+trap 'cleanup; exit 1' INT TERM
+# watch <seconds>: links and frames sent by each card (the bridge forwarding) over that time
+watch() {
+    local ta=$(tx $A) tb=$(tx $B) la="" lb="" i
+    for i in $(seq $(($1 * 2))); do sleep 0.5; la+=$(car $A); lb+=$(car $B); done
+    note "   link every 0.5 s: $A $la  $B $lb"
+    note "   frames sent: $A $(( $(tx $A) - ta )), $B $(( $(tx $B) - tb ))  (forwarded by the bridge when inline)"
+}
+p1() { br_up; feed_on 0x00; watch 20; }
+p2() { br_down; for n in $A $B; do ip link set $n up; done; watch 15; }
+p3() { br_up; feed_off; wr $BASE 0x00; watch 15; }
+p4() { wr $BASE 0x08; watch 20; wr $BASE 0x00; }
+run "Bridge up and D4 fed, 20 s: the ping should go through the box (expect a 2-3 s gap as it switches)" p1
+run "Bridge removed, D4 still fed, 15 s: the ping should STOP" p2
+run "Bridge back, D4 heartbeat stopped, 15 s: back to bypass after a few seconds, the ping comes back" p3
+run "D3 on with the bridge, 20 s: does D3 alone also pass the ping through the box?" p4
+cleanup
+note "Bridge removed, network cards put back."
+elif [ "$ROUND" = 5 ]; then
 # Round 5, automatic. Round 4 on a 410 v3: D3, D5 and a fed D4 gave both cards a link, yet the ping across WAN-LAN
 # never stopped. So where do the cards' cables go? Either to each other (bypass keeps the cards linked) or to the
 # jacks as a tap. For each setting: wait until no card has a link (so nothing carries over from the step before),

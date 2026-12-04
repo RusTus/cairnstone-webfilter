@@ -53,3 +53,11 @@ Relay test round 4 (automatic, judged by the I210 cards' carrier; each setting h
 - The ping across WAN-LAN never stopped, even while both cards had a link. So the cards were not put inline
   between the jacks: they are probably wired to each other in bypass (or tap the jacks). Next: round 5
   (waits for no link before each step; sends test frames card to card; counts frames from outside).
+
+Relay test round 5 (automatic; waits for no link before each step, then 10 s per setting):
+- D3 on, D3+D5, D4 fed, D4 fed+D3, D4 fed+D5: both cards link at 1000 Mb/s within 2-3 s.
+- Rest, D5 alone, D4 steady, control bits 2 and 3: no link (round 4's D5 and control-line links carried over).
+- Test frames card to card: 0/20 in every setting (the cards are not wired to each other).
+- Frames from the network: enp1s0 6-15 in 3 s (the WAN jack, house network), enp2s0 0 (the LAN jack, laptop).
+So D3 on, or D4 fed (watchdog), switches the jacks onto the cards: inline. The ping never stopping is most
+likely the laptop's Wi-Fi. Next: round 6, with a temporary bridge and the laptop's Wi-Fi off.
