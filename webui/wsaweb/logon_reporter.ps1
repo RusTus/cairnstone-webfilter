@@ -9,7 +9,10 @@
   certificate (pinned by its SHA-256 fingerprint below).
 
   Install on each domain controller, in an administrator PowerShell:
+      Unblock-File .\webfilter-logons.ps1
       powershell -ExecutionPolicy Bypass -File .\webfilter-logons.ps1 -Install
+  (Unblock-File clears the "downloaded from the internet" mark, which a Group Policy asking for signed scripts
+  refuses even with -ExecutionPolicy Bypass. Where the policy is AllSigned, sign it: Set-AuthenticodeSignature.)
   Check the connection:      ... -File .\webfilter-logons.ps1 -Test
   Remove:                    ... -File .\webfilter-logons.ps1 -Uninstall
 
@@ -58,6 +61,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 public static class WebFilterPin {
     public static string Pin;
+    // Made here: Windows PowerShell 5.1 cannot turn a method into the callback itself.
+    public static RemoteCertificateValidationCallback Callback() {
+        return new RemoteCertificateValidationCallback(Check);
+    }
     public static bool Check(object sender, X509Certificate cert, X509Chain chain, SslPolicyErrors errors) {
         if (cert == null || String.IsNullOrEmpty(Pin)) return false;
         // The pin is the SHA-256 of the box's public key, which stays the same when its certificate is renewed.
@@ -70,7 +77,7 @@ public static class WebFilterPin {
 '@
 }
 [WebFilterPin]::Pin = $Pin
-[Net.ServicePointManager]::ServerCertificateValidationCallback = [Net.Security.RemoteCertificateValidationCallback][WebFilterPin]::Check
+[Net.ServicePointManager]::ServerCertificateValidationCallback = [WebFilterPin]::Callback()
 
 function Send-Logons($events) {
     $body = @{ dc = $env:COMPUTERNAME; events = @($events) } | ConvertTo-Json -Depth 4 -Compress

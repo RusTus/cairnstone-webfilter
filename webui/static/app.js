@@ -3297,7 +3297,9 @@ async function usersPage(main) {
     }).join('') + '</ul>' : '<p class="muted">None yet.</p>';
     const steps = '<ol class="steps"><li>Download the script (it holds this box\'s address, a token and the fingerprint of ' +
       'this box\'s certificate).</li><li>Copy it to each domain controller.</li><li>In an administrator PowerShell there, run:' +
-      '<div class="mono code">powershell -ExecutionPolicy Bypass -File .\\webfilter-logons.ps1 -Install</div></li>' +
+      '<div class="mono code">Unblock-File .\\webfilter-logons.ps1<br>powershell -ExecutionPolicy Bypass -File .\\webfilter-logons.ps1 -Install</div>' +
+      '<span class="hint">Unblock-File clears the "downloaded from the internet" mark; without it, a Group Policy that ' +
+      'asks for signed scripts refuses it.</span></li>' +
       '<li>It shows up here within a minute. <span class="mono">-Test</span> checks the connection, ' +
       '<span class="mono">-Uninstall</span> removes it.</li></ol>';
     main.innerHTML = '<div class="page-head"><h1>Users' + helpTip('users') + '</h1><div class="head-actions">' +
