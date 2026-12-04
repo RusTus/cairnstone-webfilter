@@ -421,8 +421,9 @@ class Devices:
                 cur.append(it)
                 self.dirty = True
 
-    # one frame that came in on a bridge port; `side`: "lan" or "wan", the port it came in on
-    def frame(self, buf: bytes, now: int, side: str = "lan") -> None:
+    # one frame that came in on a bridge port; `side`: "lan" or "wan", the port it came in on; `port`: its name
+    # (kept too, so the web interface follows a WAN/LAN swap at once: the side comes from the port's role now)
+    def frame(self, buf: bytes, now: int, side: str = "lan", port: str | None = None) -> None:
         if len(buf) < 14:
             return
         src = mac_str(buf[6:12])
@@ -432,8 +433,10 @@ class Devices:
             self._frame(buf, src, now)
         finally:
             d = self.data.get(src)
-            if d is not None and src not in self.own and d.get("side") != side:
+            if d is not None and src not in self.own and (d.get("side") != side or (port and d.get("port") != port)):
                 d["side"] = side
+                if port:
+                    d["port"] = port
                 self.dirty = True
 
     def _frame(self, buf: bytes, src: str, now: int) -> None:
@@ -692,7 +695,7 @@ def main() -> None:
                     break
                 # only what comes in on the port: the side it came from (frames the box sends are not news)
                 if addr[2] != socket.PACKET_OUTGOING:
-                    devices.frame(buf, int(time.time()), side=socks[sock])
+                    devices.frame(buf, int(time.time()), side=socks[sock], port=want[socks[sock]])
                 quiet = False
             if time.monotonic() - last_save > SAVE_EVERY:
                 last_save = time.monotonic()

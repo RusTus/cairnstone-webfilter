@@ -50,6 +50,27 @@ PROC_ROUTE = os.environ.get("WSA_PROC_ROUTE", "/proc/net/route")
 SYS_NET = os.environ.get("WSA_SYS_NET", "/sys/class/net")
 
 
+def port_roles() -> dict[str, str]:
+    """Bridge port -> "wan" / "lan", from the bridge settings now."""
+    out = {}
+    try:
+        with open(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in ("wan", "lan") and v:
+                    out[v] = k
+    except OSError:
+        pass
+    return out
+
+
+def side_of(rec: dict, roles: dict[str, str] | None = None) -> str | None:
+    """The side a device was heard on: from the port it came in on and that port's role now (so a WAN/LAN swap
+    shows at once), else what the detector noted."""
+    roles = port_roles() if roles is None else roles
+    return roles.get(rec.get("port") or "") or rec.get("side")
+
+
 def gateways() -> set[str]:
     """This box's default gateways (IPv4), from the kernel's routing table."""
     out = set()
@@ -391,7 +412,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
             devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
                         "group": None, "sites": set()}
     out = []
-    gw, mine, identify = gateways(), own_macs(), identify_enabled()
+    gw, mine, identify, roles = gateways(), own_macs(), identify_enabled(), port_roles()
     for d in devs.values():
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
@@ -399,7 +420,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["user"] = ident.user(d["ip"])
         rec = ident.record(d["ip"]) or {}
         d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os"),
-                  "side": rec.get("side"), "gateway": d["ip"] in gw})
+                  "side": side_of(rec, roles) if rec else None, "gateway": d["ip"] in gw})
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
         d["this_box"] = bool(d["mac"] and d["mac"].lower() in mine)
         if not d["name"] and not d["auto_name"]:
@@ -525,7 +546,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             down += e.bytes_down
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
-        "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ident.record(ip),
+        "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip),
         "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,

@@ -146,8 +146,8 @@ with tempfile.TemporaryDirectory() as tmp:
     devs.frame(frame(NEW, "192.0.2.99", "192.0.2.255", 137, 137, nb.replace(nb_encode("ACCT-PC-07", 0x00), nb_encode("SWITCH-CAM", 0x00))),
                now, side="wan")
     check("heard from outside: WAN side", devs.data[NEW].get("side") == "wan", devs.data[NEW])
-    devs.frame(frame(NEW, "192.0.2.99", "192.0.2.255", 137, 137, nb), now)
-    check("moved inside: LAN side", devs.data[NEW].get("side") == "lan")
+    devs.frame(frame(NEW, "192.0.2.99", "192.0.2.255", 137, 137, nb), now, side="lan", port="eth1")
+    check("moved inside: LAN side, and the port is kept", devs.data[NEW].get("side") == "lan" and devs.data[NEW].get("port") == "eth1")
     devs.own = {PC}
     devs.frame(frame(PC, "10.0.0.50", "10.0.0.255", 137, 137, nb), now, side="wan")
     check("the box itself gets no new side", devs.data[PC].get("side") == "lan")

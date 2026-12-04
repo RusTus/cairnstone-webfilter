@@ -118,6 +118,21 @@ check("router on the LAN side: wrong way round", o and o["suspect"] and o["why"]
 st, feed = call("GET", "/api/wall/feed")
 sw = [a for a in feed.get("alerts", []) if a.get("id") == "ports|swapped"] if st == 200 else []
 check("wrong way round: on the wall screen", len(sw) == 1 and "192.0.2.1" in sw[0]["detail"], (st, sw))
+# the detector notes the port too: a swap shows at once, without waiting to hear the router again
+bconf_saved = open(os.path.join(tmp, "bridge")).read() if os.path.exists(os.path.join(tmp, "bridge")) else None
+w(os.path.join(tmp, "bridge"), "wan=enp1s0\nlan=enp2s0\nconfirmed=yes")
+d = json.load(open(sense))
+d["devices"]["00:00:5e:00:53:01"]["port"] = "enp2s0"
+w(sense, json.dumps(d)); time.sleep(0.05)
+o1 = call("GET", "/api/health/ports")[1]["orientation"]
+w(os.path.join(tmp, "bridge"), "wan=enp2s0\nlan=enp1s0\nconfirmed=yes")
+o2 = call("GET", "/api/health/ports")[1]["orientation"]
+check("after a swap the warning goes at once (side from the port's role now)", o1["suspect"] and not o2["suspect"]
+      and o2["router"]["side"] == "wan", (o1, o2))
+if bconf_saved is None:
+    os.unlink(os.path.join(tmp, "bridge"))
+else:
+    w(os.path.join(tmp, "bridge"), bconf_saved)
 o = sense_with(None, ["wan"] * 8 + ["lan"])
 check("router not heard, nearly everything outside: wrong way round", o and o["suspect"] and o["why"] == "devices", o)
 o = sense_with(None, ["wan"] * 3 + ["lan"] * 3)

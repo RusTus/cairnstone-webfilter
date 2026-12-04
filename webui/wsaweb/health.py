@@ -146,17 +146,20 @@ def orientation(now: float | None = None) -> dict | None:
     sense = devices.sense_devices()
     gw = devices.gateways()
     mine = devices.own_macs()
+    roles = devices.port_roles()
     router = None
     for mac, rec in sense.items():
-        if mac in mine or not rec.get("side") or (rec.get("last") or 0) < recent:
+        side = devices.side_of(rec, roles)
+        if mac in mine or not side or (rec.get("last") or 0) < recent:
             continue
         if gw & set(rec.get("ips") or {}):
-            router = {"ip": sorted(gw & set(rec["ips"]))[0], "side": rec["side"]}
+            router = {"ip": sorted(gw & set(rec["ips"]))[0], "side": side}
             break
     count = {"lan": 0, "wan": 0}
     for mac, rec in sense.items():
-        if mac not in mine and rec.get("side") in count and (rec.get("last") or 0) >= recent:
-            count[rec["side"]] += 1
+        side = devices.side_of(rec, roles)
+        if mac not in mine and side in count and (rec.get("last") or 0) >= recent:
+            count[side] += 1
     if router:
         suspect = router["side"] == "lan"
         why = "router" if suspect else None
