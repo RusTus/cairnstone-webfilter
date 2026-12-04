@@ -110,6 +110,7 @@ cmd_status() {
   elif grep -qx 'confirmed=yes' "$STATE" 2>/dev/null; then
     echo "Confirmed (kept after a restart)."
   fi
+  [ -s "$STATE" ] && echo "WAN (to the router): $(sed -n 's/^wan=//p' "$STATE"), LAN (to the network): $(sed -n 's/^lan=//p' "$STATE")"
   [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
   return 0
 }
