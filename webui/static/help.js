@@ -189,6 +189,20 @@ const HELP = {
       '/var/log/wsa/admin.jsonl on the box (one JSON line per entry), rotated with the other logs.',
     ],
   },
+  m365_tenants: {
+    title: 'Microsoft 365 tenant restriction',
+    short: 'Only your organisation’s Microsoft 365 accounts',
+    body: [
+      'Stops people signing in to personal Microsoft accounts or other organisations’ Microsoft 365 from your devices, ' +
+      'a common way data leaves an organisation. The box adds Microsoft’s tenant restriction headers to sign-in requests; ' +
+      'Microsoft then refuses accounts from tenants that are not listed, with its own error page.',
+      'It needs HTTPS inspection for the group (the devices must trust the CA): login.microsoftonline.com, ' +
+      'login.microsoft.com and login.windows.net are then inspected even though sign-in is a built-in exception. ' +
+      'Listing one of them under your own exceptions turns the restriction off for it.',
+      'v1 needs the allowed tenants and your directory ID. v2 (optional) is the policy made in Entra, Cross-tenant ' +
+      'access settings. Leave everything empty to turn it off. Try it with one group first.',
+    ],
+  },
   golive: {
     title: 'Ready to go live?',
     short: 'What to check before the box goes inline',

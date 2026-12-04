@@ -762,6 +762,25 @@ async function settingsPage(main) {
         name + '"' + (on ? ' checked' : '') + lock + '></label>';
     };
     const step = function (title, text) { return '<li>' + icon('check') + '<span><b>' + title + '</b> ' + text + '</span></li>'; };
+    function tenantCard() {
+      const on = (I.m365_tenants.length && I.m365_context) || I.m365_policy;
+      const badge = !on ? '<span class="badge b-plain">Off</span>'
+        : I.enabled ? '<span class="badge b-ok">On</span>' : '<span class="badge b-warn">Set, but inspection is off</span>';
+      return '<div class="grid one">' + card('blue', 'lock', 'Microsoft 365 tenant restriction', '<div class="card-body form-grid">' +
+        '<p class="st-cur">' + badge + ' <span class="muted">Only your organisation’s Microsoft 365 (and any partners you list) can be ' +
+        'signed in to from inspected devices: personal and other organisations’ accounts are refused by Microsoft.</span></p>' +
+        '<div class="grid two"><label>Tenants people may sign in to, one per line<textarea name="m365_tenants" rows="3" class="mono" ' +
+        'placeholder="contoso.onmicrosoft.com&#10;contoso.com"' + lock + '>' + esc(I.m365_tenants.join('\n')) + '</textarea>' +
+        '<span class="hint">Domains or tenant IDs. Your own first.</span></label>' +
+        '<div class="form-grid"><label>Your directory (tenant) ID<input name="m365_context" class="mono" maxlength="80" ' +
+        'placeholder="00000000-0000-0000-0000-000000000000" value="' + esc(I.m365_context) + '"' + lock + '>' +
+        '<span class="hint">Entra admin center, Overview. Its sign-in logs show what was refused.</span></label>' +
+        '<label>Tenant restrictions v2 policy (optional)<input name="m365_policy" class="mono" maxlength="160" ' +
+        'placeholder="TENANT-ID:POLICY-ID" value="' + esc(I.m365_policy) + '"' + lock + '>' +
+        '<span class="hint">From Entra, Cross-tenant access settings, Tenant restrictions.</span></label></div></div>' +
+        '<p class="hint">Works for the inspected groups only (their devices trust the CA): Microsoft’s sign-in pages are then inspected ' +
+        'to add the restriction. Empty: off.</p></div>', null, 'm365_tenants') + '</div>';
+    }
     let ca;
     if (I.ca) {
       ca = '<dl class="kv about st-cert"><dt>Name</dt><dd class="mono">' + esc(I.ca.subject) + '</dd>' +
@@ -812,7 +831,7 @@ async function settingsPage(main) {
         '<label>Your own, one per line<textarea name="exempt" rows="4" class="mono" placeholder="healthportal.example"' + lock + '>' +
         esc(I.exempt.join('\n')) + '</textarea><span class="hint">Each with everything under it. Health, HR or legal sites, for example.</span></label></div>',
         null, 'inspect_exempt') +
-      '</div>' + saveRow('st-insp-save') + '</form>' +
+      '</div>' + tenantCard() + saveRow('st-insp-save') + '</form>' +
       '<div class="grid two">' +
       card('amber', 'settings', 'Putting the CA on devices', '<div class="card-body"><ul class="st-steps">' +
         step('Group Policy:', 'Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies, ' +
@@ -853,7 +872,9 @@ async function settingsPage(main) {
         await api('/api/settings/inspection', { method: 'PUT', body: { enabled: f.enabled.checked,
           groups: Array.prototype.map.call(f.querySelectorAll('[name=grp]:checked'), function (x) { return x.value; }),
           exempt: f.exempt.value.split(/[\s,]+/).filter(Boolean), built_in: f.built_in.checked, log_paths: f.log_paths.checked,
-          log_searches: f.log_searches.checked, bridge: f.bridge.checked } });
+          log_searches: f.log_searches.checked, bridge: f.bridge.checked,
+          m365_tenants: f.m365_tenants.value.split(/[\s,]+/).filter(Boolean), m365_context: f.m365_context.value,
+          m365_policy: f.m365_policy.value } });
         await drawInspect(body);
         const m2 = document.getElementById('st-insp-save-msg'); m2.className = 'save-msg ok';
         m2.textContent = 'Saved. The filter picks it up within a few seconds.';

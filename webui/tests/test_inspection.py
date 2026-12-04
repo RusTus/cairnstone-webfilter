@@ -99,6 +99,25 @@ conf = json.load(open(f"{tmp}/inspect.json"))
 check("on the bridge too", st == 200 and I["bridge"] is True and conf["bridge"] is True and "bridge_on" in I, I)
 check("settings for the filter", conf["enabled"] and conf["ca_cert"] == pem and conf["ca_key"] == key
       and oct(os.stat(f"{tmp}/inspect.json").st_mode & 0o777) == "0o644", conf)
+check("tenant restriction off by default", conf["m365_tenants"] == [] and conf["m365_context"] == ""
+      and conf["m365_policy"] == "", conf)
+CTX = "0000AAAA-0000-0000-0000-000000000001"
+bad = [({"m365_tenants": ["contoso.example"]}, "tenants without the directory ID"),
+       ({"m365_context": CTX}, "directory ID without tenants"),
+       ({"m365_tenants": ["contoso.example"], "m365_context": "not-a-guid"}, "a bad directory ID"),
+       ({"m365_tenants": ["contoso.example\r\nX: y"], "m365_context": CTX}, "a tenant with a line break"),
+       ({"m365_tenants": ["intranet"], "m365_context": CTX}, "a tenant without a dot"),
+       ({"m365_policy": CTX}, "a v2 policy without its policy ID")]
+for extra, what in bad:
+    check("refused: " + what, call(ad, "PUT", "/api/settings/inspection", {**on, **extra})[0] == 422, extra)
+st, I = call(ad, "PUT", "/api/settings/inspection", {**on, "m365_tenants": [" Contoso.example ", "contoso.example", CTX],
+                                                     "m365_context": CTX, "m365_policy": f"{CTX}:{CTX}"})
+conf = json.load(open(f"{tmp}/inspect.json"))
+check("tenant restriction saved, tidied", st == 200 and conf["m365_tenants"] == ["contoso.example", CTX.lower()]
+      and conf["m365_context"] == CTX.lower() and conf["m365_policy"] == f"{CTX}:{CTX}".lower(), conf)
+st, I = call(ad, "PUT", "/api/settings/inspection", on)
+conf = json.load(open(f"{tmp}/inspect.json"))
+check("and off again", st == 200 and conf["m365_tenants"] == [] and conf["m365_policy"] == "", conf)
 check("the CA is not replaced while on", call(ad, "POST", "/api/settings/inspection/ca", {"mode": "own", "name": "X"})[0] == 409)
 st, I = call(ad, "DELETE", "/api/settings/inspection/ca")
 check("removing the CA turns inspection off", st == 200 and I["ca"] is None and not I["enabled"] and not os.path.exists(key), I)

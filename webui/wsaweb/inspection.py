@@ -6,7 +6,8 @@ makes a key and a certificate request, the admin has it signed and pastes the ce
 private key is made on the box, stays in KEY (mode 600) and is never shown or downloaded.
 
 CONF (JSON, 644; read by the filter): enabled, groups, exempt, built_in, log_paths, log_searches, bridge (also on the bridge, for
-devices that do not use the proxy), and where the CA files are.
+devices that do not use the proxy), the Microsoft 365 tenant restriction (m365_tenants and m365_context, or m365_policy for
+v2; off while empty) and where the CA files are.
 """
 import json
 import os
@@ -30,13 +31,16 @@ PENDING_CSR = os.path.join(os.path.dirname(KEY), "inspect-ca.csr")
 BANKING = os.environ.get("WSA_BANKING_LIST", "/var/lib/wsa/lists/banking.txt")
 BRIDGE = os.environ.get("WSA_BRIDGE_CONF", os.path.join(ETC, "bridge"))
 DEFAULTS = {"enabled": False, "groups": [], "exempt": [], "built_in": True, "log_paths": True, "log_searches": True,
-            "bridge": False}
+            "bridge": False, "m365_tenants": [], "m365_context": "", "m365_policy": ""}
 # the same list as the filter's (dnsfilter/src/inspect.rs BUILT_IN), shown on the page
 BUILT_IN = ["windowsupdate.com", "update.microsoft.com", "delivery.mp.microsoft.com", "login.microsoftonline.com",
             "login.live.com", "login.windows.net", "msftconnecttest.com", "apple.com", "icloud.com", "mzstatic.com",
             "push.apple.com", "teams.microsoft.com", "skype.com", "zoom.us", "webex.com", "whatsapp.com",
             "whatsapp.net", "signal.org", "outlook.office365.com", "outlook.office.com"]
 PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
+GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+GUID_RE = re.compile(f"^{GUID}$")
+POLICY_RE = re.compile(f"^{GUID}:{GUID}$")
 NAME = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
 
 router = APIRouter(prefix="/api/settings/inspection")
@@ -153,6 +157,35 @@ class InspectIn(BaseModel):
     log_paths: bool = True
     log_searches: bool = True
     bridge: bool = False
+    # Microsoft 365 tenant restriction (off while empty)
+    m365_tenants: list[str] = Field(default_factory=list, max_length=50)
+    m365_context: str = Field("", max_length=80)
+    m365_policy: str = Field("", max_length=160)
+
+
+def _tenants(d: dict) -> None:
+    """Check and tidy the tenant restriction: v1 needs both the tenants and the context, v2 a tenant:policy pair."""
+    ts = []
+    for t in d["m365_tenants"]:
+        t = t.strip().lower()
+        if not t:
+            continue
+        if not (GUID_RE.match(t) or (NAME.match(t) and "." in t)):
+            raise HTTPException(422, f"Not a tenant domain or ID: {t}")
+        ts.append(t)
+    d["m365_tenants"] = list(dict.fromkeys(ts))
+    d["m365_context"] = d["m365_context"].strip().lower()
+    d["m365_policy"] = d["m365_policy"].strip().lower()
+    if d["m365_context"] and not GUID_RE.match(d["m365_context"]):
+        raise HTTPException(422, "Your directory (tenant) ID looks like 8-4-4-4-12 hex digits.")
+    if bool(d["m365_tenants"]) != bool(d["m365_context"]):
+        raise HTTPException(422, "Tenant restriction needs both the allowed tenants and your directory (tenant) ID.")
+    if d["m365_policy"] and not POLICY_RE.match(d["m365_policy"]):
+        raise HTTPException(422, "Tenant restrictions v2 is your tenant ID and the policy ID, as TENANT:POLICY.")
+
+
+def tenant_on(d: dict) -> bool:
+    return bool((d["m365_tenants"] and d["m365_context"]) or d["m365_policy"])
 
 
 @router.put("")
@@ -175,12 +208,13 @@ def put_inspection(body: InspectIn, user: str = Depends(admin_user)):
         ex.append(x)
     d["exempt"] = list(dict.fromkeys(ex))
     d["groups"] = list(dict.fromkeys(d["groups"]))
+    _tenants(d)
     before = load()
     save(d)
     changed = sorted(k for k in DEFAULTS if before[k] != d[k])
     if changed:
         audit(user, "settings", what="https-inspection", changed=changed,
-              **{k: d[k] for k in changed if k in ("enabled", "groups", "log_paths", "log_searches", "bridge")})
+              **{k: d[k] for k in changed if k in ("enabled", "groups", "log_paths", "log_searches", "bridge", "m365_tenants")})
     return get_inspection(user)
 
 

@@ -256,6 +256,13 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   a device's first connection after it is added waits about a second; the sites then see the box's management
   address. Turning it off, or the filter stopping, puts the bridge back as it was at once. Sites signed by your own
   CA (an intranet in the cloud): put that CA in `/etc/wsa/inspect-trust.pem` so they are checked against it.
+  **Microsoft 365 tenant restriction** (off while empty): for the inspected groups, only the Microsoft 365 tenants
+  you list can be signed in to; personal Microsoft accounts and other organisations' tenants are refused by
+  Microsoft. Fill in the allowed tenants (domains or tenant IDs) and your directory (tenant) ID, and/or a tenant
+  restrictions v2 policy (`TENANT-ID:POLICY-ID`, from Entra, Cross-tenant access settings). The box then inspects
+  Microsoft's sign-in hosts (login.microsoftonline.com, login.microsoft.com, login.windows.net) and adds Microsoft's
+  restriction headers, replacing any a device sent. Listing one of those hosts under your own exceptions turns it
+  off for that host. Try it with one group first; Entra's sign-in logs show what was refused.
 
 The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`, `wsa-system hostname NAME`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`

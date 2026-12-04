@@ -60,6 +60,19 @@ pub const BUILT_IN: &[&str] = &[
     "outlook.office.com",
 ];
 
+/// Microsoft's sign-in hosts: with a tenant restriction set, these are inspected (even though BUILT_IN exempts some)
+/// to add the restriction headers, as Microsoft documents for proxies.
+pub const TENANT_HOSTS: &[&str] = &[
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "login.windows.net",
+];
+const TENANT_HEADERS: &[&str] = &[
+    "restrict-access-to-tenants",
+    "restrict-access-context",
+    "sec-restrict-tenant-access-policy",
+];
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct InspectConf {
@@ -81,6 +94,12 @@ pub struct InspectConf {
     pub bridge: bool,
     /// More CAs to trust when checking sites (PEM, optional): an organisation's own CA for its own sites.
     pub trust: PathBuf,
+    /// Microsoft 365 tenant restriction (v1): the tenants people may sign in to (domains or tenant IDs), and the
+    /// directory ID of the organisation that sets it. Off while either is empty.
+    pub m365_tenants: Vec<String>,
+    pub m365_context: String,
+    /// Tenant restrictions v2: "<tenant ID>:<policy ID>". Off while empty.
+    pub m365_policy: String,
 }
 
 impl Default for InspectConf {
@@ -97,6 +116,9 @@ impl Default for InspectConf {
             banking: "/var/lib/wsa/lists/banking.txt".into(),
             bridge: false,
             trust: "/etc/wsa/inspect-trust.pem".into(),
+            m365_tenants: vec![],
+            m365_context: String::new(),
+            m365_policy: String::new(),
         }
     }
 }
@@ -205,9 +227,45 @@ impl Inspector {
         group.is_some_and(|g| self.conf.groups.iter().any(|x| x == g))
     }
 
-    /// Why a site is not inspected (None: it is).
+    /// Why a site is not inspected (None: it is). Microsoft's sign-in hosts are inspected while a tenant
+    /// restriction is set, unless the admin listed them as their own exceptions.
     pub fn exempt(&self, site: &str) -> Option<&str> {
-        self.exempt.lookup(site)
+        let why = self.exempt.lookup(site)?;
+        if why == "built-in" && !self.tenant_headers(site).is_empty() {
+            let site = site.to_ascii_lowercase();
+            let own = self.conf.exempt.iter().any(|e| {
+                let e = e.to_ascii_lowercase();
+                site == e || site.ends_with(&format!(".{e}"))
+            });
+            return own.then_some("exempt");
+        }
+        Some(why)
+    }
+
+    /// The tenant restriction headers to add to requests to `site` (none: not a sign-in host, or no restriction).
+    pub fn tenant_headers(&self, site: &str) -> Vec<(&'static str, String)> {
+        let c = &self.conf;
+        // values go into a request head: only the characters tenant names and IDs use (the web checks them too)
+        let ok = |v: &str| {
+            v.chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ".-:,".contains(ch))
+        };
+        if !TENANT_HOSTS.iter().any(|h| site.eq_ignore_ascii_case(h)) {
+            return vec![];
+        }
+        let mut out = vec![];
+        if !c.m365_tenants.is_empty()
+            && !c.m365_context.is_empty()
+            && c.m365_tenants.iter().all(|t| ok(t))
+            && ok(&c.m365_context)
+        {
+            out.push(("Restrict-Access-To-Tenants", c.m365_tenants.join(",")));
+            out.push(("Restrict-Access-Context", c.m365_context.clone()));
+        }
+        if !c.m365_policy.is_empty() && ok(&c.m365_policy) {
+            out.push(("sec-Restrict-Tenant-Access-Policy", c.m365_policy.clone()));
+        }
+        out
     }
 
     /// A TLS server setup with a certificate for `site`, signed by the CA (made once per site).
@@ -392,6 +450,7 @@ pub fn serve(
     }
     let mut sr = BufReader::with_capacity(16 * 1024, s);
     let (mut up_bytes, mut down_bytes) = (0u64, 0u64);
+    let tenant = ins.tenant_headers(who.site);
     loop {
         let req = match proxy::parse_request(&mut cr) {
             Ok(Some(r)) => r,
@@ -434,7 +493,7 @@ pub fn serve(
         if is_page(&req) {
             who.log(&path, out.1, &out.2.take(), server);
         }
-        match forward(&mut cr, &mut sr, &req, &path, who, server) {
+        match forward(&mut cr, &mut sr, &req, &path, who, server, &tenant) {
             Forwarded::Again(u, d) => {
                 up_bytes += u;
                 down_bytes += d;
@@ -673,6 +732,41 @@ enum Forwarded {
     Upgraded(u64, u64),
 }
 
+/// The request head passed on to the site: hop-by-hop headers dropped; with a tenant restriction, the box's
+/// restriction headers instead of any the device sent.
+fn request_head(
+    req: &Request,
+    path: &str,
+    site: &str,
+    tenant: &[(&str, String)],
+    upgrade: bool,
+) -> String {
+    let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
+    if req.header("host").is_none() {
+        head.push_str(&format!("Host: {site}\r\n"));
+    }
+    for (k, v) in &req.headers {
+        let lk = k.to_ascii_lowercase();
+        if proxy::HOP.contains(&lk.as_str())
+            || (!tenant.is_empty() && TENANT_HEADERS.contains(&lk.as_str()))
+        {
+            continue;
+        }
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    for (k, v) in tenant {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if upgrade {
+        head.push_str(&format!(
+            "Connection: Upgrade\r\nUpgrade: {}\r\n",
+            req.header("upgrade").unwrap_or("")
+        ));
+    }
+    head.push_str("\r\n");
+    head
+}
+
 fn forward(
     cr: &mut BufReader<ClientSide>,
     sr: &mut BufReader<SiteSide>,
@@ -680,6 +774,7 @@ fn forward(
     path: &str,
     who: &Who,
     server: Option<SocketAddr>,
+    tenant: &[(&str, String)],
 ) -> Forwarded {
     let site = who.site;
     let te = req.header("transfer-encoding");
@@ -697,24 +792,7 @@ fn forward(
     }
     let upgrade = req.has_token("connection", "upgrade") && req.header("upgrade").is_some();
     let wants_close = req.has_token("connection", "close") || req.version == "HTTP/1.0";
-    let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
-    if req.header("host").is_none() {
-        head.push_str(&format!("Host: {site}\r\n"));
-    }
-    for (k, v) in &req.headers {
-        let lk = k.to_ascii_lowercase();
-        if proxy::HOP.contains(&lk.as_str()) {
-            continue;
-        }
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    if upgrade {
-        head.push_str(&format!(
-            "Connection: Upgrade\r\nUpgrade: {}\r\n",
-            req.header("upgrade").unwrap_or("")
-        ));
-    }
-    head.push_str("\r\n");
+    let head = request_head(req, path, site, tenant, upgrade);
     let s = sr.get_mut();
     if s.write_all(head.as_bytes()).is_err() {
         return Forwarded::Close(0, 0);
@@ -1142,6 +1220,109 @@ mod tests {
             }
         }
         format!("{status}\n{}", String::from_utf8_lossy(&body))
+    }
+
+    #[test]
+    fn tenant_restriction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pem, key, _, _) = ca("Test inspection CA");
+        let (cert, keyf) = (dir.path().join("ca.pem"), dir.path().join("ca.key"));
+        fs::write(&cert, pem).unwrap();
+        fs::write(&keyf, key).unwrap();
+        let conf = dir.path().join("inspect.json");
+        let load = |extra: serde_json::Value| {
+            let mut j = serde_json::json!({"enabled": true, "groups": ["Staff"], "ca_cert": cert, "ca_key": keyf,
+                "banking": dir.path().join("banking.txt")});
+            j.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            fs::write(&conf, j.to_string()).unwrap();
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(
+                CertificateDer::pem_slice_iter(fs::read(&cert).unwrap().as_slice())
+                    .map(Result::unwrap),
+            );
+            Inspector::load(&conf, roots).unwrap().unwrap()
+        };
+        const CTX: &str = "00000000-0000-0000-0000-000000000001";
+        // off by default: sign-in stays exempt, nothing added
+        let off = load(serde_json::json!({}));
+        assert_eq!(off.exempt("login.microsoftonline.com"), Some("built-in"));
+        assert!(off.tenant_headers("login.microsoftonline.com").is_empty());
+        // only the tenant list, without the context: still off
+        let half = load(serde_json::json!({"m365_tenants": ["contoso.example"]}));
+        assert!(half.tenant_headers("login.microsoftonline.com").is_empty());
+        let on = load(
+            serde_json::json!({"m365_tenants": ["contoso.example", "fabrikam.example"],
+            "m365_context": CTX, "m365_policy": format!("{CTX}:00000000-0000-0000-0000-000000000002")}),
+        );
+        for h in TENANT_HOSTS {
+            assert_eq!(on.exempt(h), None, "{h} inspected");
+        }
+        assert_eq!(on.exempt("LOGIN.Microsoft.com"), None);
+        assert_eq!(on.exempt("login.live.com"), Some("built-in")); // consumer sign-in: untouched
+        assert_eq!(on.exempt("windowsupdate.com"), Some("built-in"));
+        let hs = on.tenant_headers("login.windows.net");
+        assert_eq!(
+            hs.iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>(),
+            vec![
+                "Restrict-Access-To-Tenants: contoso.example,fabrikam.example".to_string(),
+                format!("Restrict-Access-Context: {CTX}"),
+                format!(
+                    "sec-Restrict-Tenant-Access-Policy: {CTX}:00000000-0000-0000-0000-000000000002"
+                ),
+            ]
+        );
+        assert!(on.tenant_headers("outlook.office.com").is_empty());
+        assert!(
+            on.tenant_headers("login.microsoftonline.com.example")
+                .is_empty()
+        );
+        // the admin's own exception wins
+        let own = load(
+            serde_json::json!({"m365_tenants": ["contoso.example"], "m365_context": CTX,
+            "exempt": ["login.microsoftonline.com"]}),
+        );
+        assert_eq!(own.exempt("login.microsoftonline.com"), Some("exempt"));
+        // a value that would break the request head is never sent
+        let bad = load(
+            serde_json::json!({"m365_tenants": ["contoso.example\r\nX-Evil: 1"], "m365_context": CTX,
+            "m365_policy": "a b"}),
+        );
+        assert!(bad.tenant_headers("login.microsoftonline.com").is_empty());
+        // the head sent on: the device's own restriction headers are replaced, others kept
+        let mut r = Cursor::new(
+            b"GET /common/oauth2 HTTP/1.1\r\nHost: login.microsoftonline.com\r\nRestrict-Access-To-Tenants: evil.example\r\n\
+              sec-restrict-tenant-access-policy: x:y\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n"
+                .to_vec(),
+        );
+        let req = proxy::parse_request(&mut r).unwrap().unwrap();
+        let head = request_head(
+            &req,
+            "/common/oauth2",
+            "login.microsoftonline.com",
+            &hs,
+            false,
+        );
+        assert!(
+            !head.contains("evil.example") && !head.contains("x:y"),
+            "{head}"
+        );
+        assert!(head.contains("Restrict-Access-To-Tenants: contoso.example,fabrikam.example\r\n"));
+        assert!(
+            head.contains("Accept: */*\r\n") && !head.to_ascii_lowercase().contains("connection:")
+        );
+        // without a restriction, nothing is touched
+        let plain = request_head(
+            &req,
+            "/common/oauth2",
+            "login.microsoftonline.com",
+            &[],
+            false,
+        );
+        assert!(plain.contains("Restrict-Access-To-Tenants: evil.example\r\n"));
     }
 
     #[test]
