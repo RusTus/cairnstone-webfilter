@@ -44,6 +44,9 @@ Record the switch-over times for each model in the table below.
 
 ## Findings so far
 
+The relay board is written up in full in [hardware/README.md](../hardware/README.md): pins, timing, how
+`wsa-guard` drives it, the test rounds and the lessons from them.
+
 ### Common platform
 
 The owner reports that Barracuda's appliances of this generation share this same internal design, whatever
@@ -103,7 +106,7 @@ can be several different builds. `wsa-report` (or the Status page's diagnostic r
 - **a generic machine** (someone's own PC), with notes on how well it suits the job (ports, network chips, memory,
   no bypass hardware).
 
-It also prints a **fingerprint** (`hw-` and 10 hex digits) made from the board, BIOS maker, CPU model and the network
+It also prints a **fingerprint** (`hw-` and 10 hex digits) made from the board, CPU model and the network
 chips' PCI IDs only - never serial numbers or MAC addresses - so every unit of the same build has the same one.
 To add a revision: the owner says which model and revision a unit is (from its label, or what they know of it),
 and the fingerprint goes into that platform's `revisions` list:
