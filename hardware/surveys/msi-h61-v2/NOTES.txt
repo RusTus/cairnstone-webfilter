@@ -28,3 +28,10 @@ Relay test round 6 (relaytest-round6.log, temporary bridge, continuous ping):
 - D3 on + bridge: inline too, but holds without feeding (not fail-safe).
 RESULT: same board behaviour as the v3: [relay] kind = "parallel", inline_byte = 0, bypass_byte = 0,
 feed_mask = 0x10. Platform msi-h61 now carries this relay entry.
+
+Web interface, Hardware bypass card (2026-12-04, bridge enp1s0/enp2s0 confirmed, laptop Wi-Fi off, continuous ping):
+- Test: click, short gap, ping through the box (Ports card green, live traffic on both cards) for 20 s; then
+  "letting go", a click about 6 s later, one "General failure" while the laptop's link renegotiated, and the
+  ping carried on over the bypass.
+- Turned on: click, green within a couple of seconds; wsa-guard toggles D4 and keeps the box inline.
+- Power cord pulled while inline: one request timed out, then the ping carried on over the relays (fail-open).
