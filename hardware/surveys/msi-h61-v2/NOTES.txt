@@ -37,3 +37,11 @@ Web interface, Hardware bypass card (2026-12-04, bridge enp1s0/enp2s0 confirmed,
 - Power cord pulled while inline: one request timed out, then the ping carried on over the relays (fail-open).
 - Power back on: ping over the bypass during boot; once the filter was healthy, one click, about 3 failed
   pings while the links came up, then through the filter (Ports card green) by itself.
+
+Link not coming back after a replug (once, not repeatable)
+----------------------------------------------------------
+After unplugging the LAN-side cable (test laptop) and plugging it back in, enp1s0 stayed without link while the box
+was inline. It came back when the relays switched (WAN unplug test: bypass, then inline again) and again after
+`ip link set enp1s0 down && ip link set enp1s0 up`. Later unplug/replug tests brought the link back by themselves
+within seconds. Likely the laptop's network card (power saving after unplug) or a missed renegotiation through the
+relay. If it comes back: let the box bounce a bridge port that stays without link while the other port has link.
