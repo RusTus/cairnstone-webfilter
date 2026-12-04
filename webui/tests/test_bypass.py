@@ -92,6 +92,12 @@ check("released after the test time", v["test"]["phase"] in ("releasing", "done"
 lines = open(LOG).read().split()
 check("the board was fed, then let go", "feed_mask=16" in lines and lines[-1] == "bypass", lines)
 check("test config removed", not os.path.exists(os.path.join(tmp, "state", "guard-test.toml")))
+if v["test"]["phase"] == "releasing":
+    check("no answer while the relays are letting go", call("POST", "/api/bypass/answer", {"worked": True})[0] == 409)
+for _ in range(40):
+    if call("GET", "/api/bypass")[1]["test"]["phase"] == "done":
+        break
+    time.sleep(0.25)
 st, v = call("POST", "/api/bypass/answer", {"worked": True})
 check("answered: test passed", st == 200 and v["tested_ok"], v)
 
@@ -113,7 +119,10 @@ check("in the admin log", any(x.get("action") == "hardware-bypass" for x in log.
 # a test that did not work: cannot turn on
 os.unlink(CONF + ".new") if os.path.exists(CONF + ".new") else None
 st, v = call("POST", "/api/bypass/test")
-time.sleep(3)
+for _ in range(40):
+    time.sleep(0.25)
+    if call("GET", "/api/bypass")[1]["test"]["phase"] == "done":
+        break
 call("POST", "/api/bypass/answer", {"worked": False})
 check("network stopped: not turned on", call("PUT", "/api/bypass", {"enabled": True})[0] == 409)
 time.sleep(1.2)

@@ -177,7 +177,13 @@ def _run_test(cfg: str) -> None:
             _test.update(phase="failed", error=err[-300:])
             return
         _test.update(phase="releasing", released=int(time.time()))
-    time.sleep(RELEASE_SECS)
+    # Wait until the relays have really let go (the bridge ports lose their link), then a little longer for the
+    # devices on each side to renegotiate over the bypass; at most a few times the expected release time.
+    from .status import bridge
+    t0 = time.time()
+    while time.time() - t0 < RELEASE_SECS * 3 and bridge().get("link"):
+        time.sleep(0.5)
+    time.sleep(RELEASE_SECS / 2 if time.time() - t0 < RELEASE_SECS * 3 else 0)
     with _lock:
         if _test.get("phase") == "releasing":
             _test["phase"] = "done"
@@ -246,8 +252,8 @@ class Answer(BaseModel):
 @router.post("/answer")
 def answer(body: Answer, user: str = Depends(admin_user)):
     with _lock:
-        if _test.get("phase") not in ("releasing", "done"):
-            raise HTTPException(409, "Run the test first.")
+        if _test.get("phase") != "done":
+            raise HTTPException(409, "Run the test first, and wait until the relays have let go.")
         _test.update(worked=body.worked, answered=int(time.time()))
     _audit(user, {"test": "worked" if body.worked else "did not work"})
     return _state()

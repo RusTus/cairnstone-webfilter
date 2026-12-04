@@ -2141,17 +2141,22 @@ async function bypassCard(root) {
       step = '<p><span class="badge b-info">Testing</span> The network is going through this box: ' + esc(t.left) +
         ' s left. Check that your devices still reach the internet.</p>';
       again = 1000;
-    } else if (t.phase === 'releasing' || (t.phase === 'done' && t.worked === undefined)) {
-      step = '<p><span class="badge b-info">Released</span> Did your network keep working during the test?</p>' +
+    } else if (t.phase === 'releasing') {
+      step = '<p><span class="badge b-info">Letting go</span> Back to the bypass relays in a few seconds: check that ' +
+        'your devices still reach the internet once the relays click back.</p>';
+      again = 1000;
+    } else if (t.phase === 'done' && t.worked === undefined) {
+      step = '<p><span class="badge b-info">Released</span> Did your network keep working, both through this box and ' +
+        'after the relays switched back?</p>' +
         '<div class="btn-row"><button type="button" class="btn" id="bp-yes">Yes, it worked</button>' +
         '<button type="button" class="btn ghost" id="bp-no">No, it stopped</button></div>';
-      if (t.phase === 'releasing') again = 2000;
     } else if (t.phase === 'failed') {
       step = '<p><span class="badge b-bad">The test could not run</span> <span class="mono small">' + esc(t.error || '') + '</span></p>' +
         '<div class="btn-row"><button type="button" class="btn" id="bp-test">Test again</button></div>';
     } else if (v.tested_ok) {
       step = '<p><span class="badge b-ok">Test passed</span></p><div class="btn-row"><button type="button" class="btn" id="bp-on">' +
-        icon('shield') + 'Turn on hardware bypass</button></div>';
+        icon('shield') + 'Turn on hardware bypass</button><button type="button" class="btn ghost" id="bp-test">' +
+        icon('play') + 'Test again</button></div>';
     } else {
       step = (t.worked === false ? '<p><span class="badge b-warn">The network stopped during the test</span> Leave hardware ' +
         'bypass off and send us the diagnostic report.</p>' : '') +
