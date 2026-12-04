@@ -122,7 +122,12 @@ def path() -> dict:
         way = "unfiltered"      # through the bridge, but the filter steps aside (software fail-open)
     else:
         way = "filter"
-    return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up"))}
+    from . import bypass
+    testing = bypass._test.get("phase") in ("inline", "releasing")
+    if testing and bypass._test.get("phase") == "inline" and br.get("link"):
+        way = "filter"          # the bypass test has put the box inline: traffic runs through the bridge
+    return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up")),
+            "testing": bypass._test.get("phase") if testing else None}
 
 
 # ---- health ----

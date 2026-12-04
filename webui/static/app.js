@@ -2040,7 +2040,10 @@ async function portsCard(root) {
   const pa = v.path || {}, by = {};
   v.ports.forEach(function (p) { if (p.role) by[p.role] = p; });
   const way = pa.way;
-  const label = way === 'filter' ? '<span class="badge b-ok">Through the filter</span>'
+  const label = pa.testing === 'inline' ? (way === 'filter' ? '<span class="badge b-info">Bypass test</span> <span class="badge b-ok">Through the filter</span>'
+      : '<span class="badge b-info">Bypass test</span> <span class="muted">switching the ports to the filter…</span>')
+    : pa.testing === 'releasing' ? '<span class="badge b-info">Bypass test</span> <span class="muted">letting go: back to the bypass relays in a few seconds…</span>'
+    : way === 'filter' ? '<span class="badge b-ok">Through the filter</span>'
     : way === 'relays' ? '<span class="badge b-warn">Around the filter, on the bypass relays</span>'
     : way === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
     : way === 'nolink' ? '<span class="badge b-warn">No link on the bridge ports</span>'

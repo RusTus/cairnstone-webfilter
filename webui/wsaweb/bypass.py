@@ -31,7 +31,7 @@ GUARD_BIN = shlex.split(os.environ.get("WSA_GUARD_BIN", "/usr/local/sbin/wsa-gua
 SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl").split()
 MODPROBE = shlex.split(os.environ.get("WSA_MODPROBE", "modprobe ppdev"))
 MODULES_LOAD = os.environ.get("WSA_MODULES_LOAD", "/etc/modules-load.d/wsa-bypass.conf")
-STATE_DIR = os.environ.get("WSA_STATE_DIR", "/var/lib/wsa")
+STATE_DIR = os.environ.get("WSA_STATE_DIR", "/var/lib/wsa/web")   # writable inside wsa-web's sandbox
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 IOPORTS = os.environ.get("WSA_IOPORTS", "/proc/ioports")
 TEST_SECS = int(os.environ.get("WSA_BYPASS_TEST_SECS", "20"))
@@ -190,6 +190,11 @@ def _state() -> dict:
         t = dict(_test)
     if t.get("phase") == "inline":
         t["left"] = max(0, t["started"] + TEST_SECS - now)
+        if now > t["started"] + TEST_SECS + 30:
+            with _lock:
+                if _test.get("phase") == "inline" and _proc is None:
+                    _test.update(phase="failed", error="The test did not finish.")
+            t = dict(_test)
     worked = t.get("worked") is True and now - t.get("answered", 0) < OK_FOR
     return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none",
             "configured": configured(), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
@@ -217,12 +222,19 @@ def start_test(user: str = Depends(admin_user)):
             raise HTTPException(409, "A test is already running.")
         _test.clear()
         _test.update(phase="inline", started=int(time.time()), by=user)
-    _modprobe()
-    os.makedirs(STATE_DIR, exist_ok=True)
-    cfg = os.path.join(STATE_DIR, "guard-test.toml")
-    with open(cfg, "w") as f:
-        f.write(_relay_toml(relay) + '\n[[check]]\nkind = "interface_up"\nname = "br0"\n')
-    threading.Thread(target=_run_test, args=(cfg,), daemon=True).start()
+    try:
+        _modprobe()
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        cfg = os.path.join(STATE_DIR, "guard-test.toml")
+        with open(cfg, "w") as f:
+            f.write(_relay_toml(relay) + '\n[[check]]\nkind = "interface_up"\nname = "br0"\n')
+        threading.Thread(target=_run_test, args=(cfg,), daemon=True).start()
+    except (OSError, ValueError, RuntimeError) as e:
+        # Never leave the card stuck on "Testing": the relays were not touched.
+        with _lock:
+            _test.update(phase="failed", error=f"Could not start the test: {e}"[-300:])
+        _audit(user, {"test": "could not start"})
+        return _state()
     _audit(user, {"test": "started"})
     return _state()
 

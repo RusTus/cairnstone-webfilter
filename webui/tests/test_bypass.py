@@ -82,6 +82,7 @@ check("bridge up without a link counts as set up", call("GET", "/api/bypass")[1]
 st, v = call("POST", "/api/bypass/test")
 check("test started: inline", st == 200 and v["test"]["phase"] == "inline", (st, v))
 check("one test at a time", call("POST", "/api/bypass/test")[0] == 409)
+check("Ports card knows a test is running", call("GET", "/api/health/ports")[1]["path"]["testing"] == "inline")
 for _ in range(40):
     time.sleep(0.25)
     st, v = call("GET", "/api/bypass")
@@ -118,4 +119,16 @@ check("network stopped: not turned on", call("PUT", "/api/bypass", {"enabled": T
 time.sleep(1.2)
 import shutil  # noqa: E402
 shutil.rmtree(br)
+# The test's config must go where wsa-web's sandbox lets it write (it failed with 500 on a real box).
+import re as _re
+unit = open(os.path.join(os.path.dirname(__file__), "..", "..", "systemd", "wsa-web.service")).read()
+src = open(os.path.join(os.path.dirname(__file__), "..", "wsaweb", "bypass.py")).read()
+default = _re.search(r'STATE_DIR = os.environ.get\("WSA_STATE_DIR", "([^"]+)"\)', src).group(1)
+writable = ["/var/lib/" + _re.search(r"^StateDirectory=(\S+)", unit, _re.M).group(1)] + \
+    [w.lstrip("-") for w in _re.search(r"^ReadWritePaths=(.*)$", unit, _re.M).group(1).split()]
+check("test config path is writable in the sandbox", any(default == w or default.startswith(w + "/") for w in writable), default)
+mods = _re.search(r'MODULES_LOAD = os.environ.get\("WSA_MODULES_LOAD", "([^"]+)"\)', src).group(1)
+check("modules-load file writable in the sandbox", any(mods.startswith(w + "/") for w in writable), mods)
+
 sys.exit(1 if fails else 0)
+
