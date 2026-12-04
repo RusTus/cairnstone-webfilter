@@ -153,6 +153,14 @@ the proxy. A blocked download shows the block page with the file name (also in W
 "Would block" in Activity, with the file name. The wall shows them as "download" alerts (warning; change the level
 under Wall screen settings).
 
+**Schedules** (the Schedules card, per group): change what a group blocks at times of day. A schedule has days, a
+start and an end time, and either **Also block** (more categories while it is on: social networks during lessons) or
+**Allow** (categories the group normally blocks: games at lunch). Outside its times the group's own categories apply.
+Times are the box's clock (Settings, Time). A schedule that ends before it starts runs past midnight (22:00 to 06:00 on
+Friday is Friday night into Saturday morning); 00:00 to 00:00 is the whole day; no days ticked is every day. When
+schedules overlap, blocking wins. Security categories always stay blocked, and the Always allow and Always block lists
+apply at all times. Each schedule shows "On now" or "Off now"; the "Why?" trace names the schedules that were on.
+
 **Trusted download sites** (the button on the Downloads card; for all groups): the vendors' own download servers
 (Microsoft's ISO and update servers, Ubuntu, Debian, Fedora, Apple, Google, Adobe, Dell, HP, Lenovo, NVIDIA...) are
 never checked, however big the file. Add your own suppliers' download sites there, or take a built-in one off. Never add

@@ -680,6 +680,21 @@ const HELP = {
       'devices, how they were recognised, and which protected apps those devices also use.',
     ],
   },
+  schedules: {
+    title: 'Schedules',
+    short: 'Rules by time of day for this group',
+    body: [
+      'A schedule changes this group\'s categories for part of the day or week: block more (social media during ' +
+      'lessons) or allow something that is normally blocked (games at lunch). Outside its times the group\'s own ' +
+      'categories apply as usual.',
+      'Times are the box\'s own clock (Settings, Time). A schedule that ends before it starts runs past midnight: ' +
+      '22:00 to 06:00 on Friday is Friday night into Saturday morning. 00:00 to 00:00 is the whole day. No days ticked ' +
+      'means every day.',
+      'When schedules overlap, blocking wins over allowing. Security categories (malware, phishing, crypto mining, ' +
+      'threats) are always blocked; a schedule cannot allow them. The Always allow and Always block lists apply at ' +
+      'all times.',
+    ],
+  },
   downloads: {
     title: 'Downloads',
     short: 'Files this group cannot download',

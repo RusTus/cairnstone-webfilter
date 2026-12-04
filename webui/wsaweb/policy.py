@@ -31,7 +31,10 @@ router = APIRouter(prefix="/api/policy")
 _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
-              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except")
+              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule")
+# Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
+HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
 HEADER = ("# Filter settings. Managed by the web interface: comments here are not kept when it saves.\n"
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
@@ -71,12 +74,34 @@ def dumps(cfg: dict) -> str:
         if isinstance(v, list) and v and isinstance(v[0], dict):
             for table in v:
                 out.append(f"\n[[{k}]]\n")
+                subs = []
                 for tk, tv in table.items():
-                    out.append(f"{tk} = {_val(tv)}\n")
+                    if isinstance(tv, list) and tv and isinstance(tv[0], dict):
+                        subs.append((tk, tv))
+                    elif not (isinstance(tv, list) and not tv and tk in SUB_TABLES):
+                        out.append(f"{tk} = {_val(tv)}\n")
+                for tk, tv in subs:   # [[group.schedule]] after the group's own keys
+                    for sub in tv:
+                        out.append(f"\n[[{k}.{tk}]]\n")
+                        out.extend(f"{sk} = {_val(sv)}\n" for sk, sv in sub.items())
     return "".join(out)
 
 
+SUB_TABLES = ("schedule",)   # an empty one is left out (TOML has no way to write an empty array of tables)
+
+
 # ---- request model and checks ----
+class Schedule(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    days: list[str] = Field(default=[], max_length=7)
+    start: str = Field(alias="from", max_length=5)
+    end: str = Field(alias="to", max_length=5)
+    block_categories: list[str] = Field(default=[], max_length=100)
+    allow_categories: list[str] = Field(default=[], max_length=100)
+
+    model_config = {"populate_by_name": True}
+
+
 class Group(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     subnets: list[str] = Field(default=[], max_length=256)
@@ -91,6 +116,7 @@ class Group(BaseModel):
     ad_groups: list[str] = Field(default=[], max_length=100)
     device_names: list[str] = Field(default=[], max_length=100)
     app_except: list[str] = Field(default=[], max_length=500)
+    schedule: list[Schedule] = Field(default=[], max_length=20)
 
 
 class Save(BaseModel):
@@ -123,6 +149,41 @@ def _domain(d: str) -> str:
     if not HOST.match(d) or "." not in d:
         raise HTTPException(422, f'"{d or "(empty)"}" is not a site name (example: example.com).')
     return d
+
+
+def _hhmm(s: str, end: bool) -> int | None:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", s.strip())
+    if not m:
+        return None
+    h, mi = int(m[1]), int(m[2])
+    if mi >= 60 or h > 24 or (h == 24 and (mi or not end)):
+        return None
+    return h * 60 + mi
+
+
+def _schedule(group: str, s: Schedule, categories: set[str]) -> dict:
+    name = " ".join(s.name.split())
+    if not name or any(c in name for c in "\"\\"):
+        raise HTTPException(422, f'Group "{group}": a schedule needs a name (letters, numbers and spaces).')
+    where = f'Group "{group}", schedule "{name}"'
+    days = [d.strip().lower()[:3] for d in s.days]
+    if any(d not in DAYS for d in days):
+        raise HTTPException(422, f"{where}: unknown day.")
+    a, b = _hhmm(s.start, False), _hhmm(s.end, True)
+    if a is None or b is None:
+        raise HTTPException(422, f"{where}: times are HH:MM, like 08:00 or 15:30 (24 hours).")
+    unknown = [c for c in s.block_categories + s.allow_categories if c not in categories]
+    if unknown:
+        raise HTTPException(422, f"{where}: unknown category: {', '.join(unknown)}.")
+    if not s.block_categories and not s.allow_categories:
+        raise HTTPException(422, f"{where}: choose what it blocks or allows.")
+    hard = [c for c in s.allow_categories if c in HARD]
+    if hard:
+        raise HTTPException(422, f"{where}: security categories ({', '.join(hard)}) cannot be allowed by a schedule.")
+    dedupe = lambda xs: list(dict.fromkeys(xs))  # noqa: E731
+    return {"name": name, "days": [d for d in DAYS if d in days], "from": f"{a // 60:02d}:{a % 60:02d}",
+            "to": f"{b // 60:02d}:{b % 60:02d}", "block_categories": dedupe(s.block_categories),
+            "allow_categories": dedupe(s.allow_categories)}
 
 
 def _clean(g: Group, categories: set[str]) -> dict:
@@ -175,7 +236,16 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "deny": dedupe(_entry(d) for d in g.deny if d.strip()),
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
-            "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc)}
+            "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc),
+            "schedule": _schedules(name, g.schedule, categories)}
+
+
+def _schedules(group: str, ss: list[Schedule], categories: set[str]) -> list[dict]:
+    out = [_schedule(group, s, categories) for s in ss]
+    names = [s["name"].lower() for s in out]
+    if len(set(names)) != len(names):
+        raise HTTPException(422, f'Group "{group}": two schedules have the same name.')
+    return out
 
 
 def _audit(user: str, before: list[dict], after: list[dict]) -> None:
@@ -209,15 +279,18 @@ def _categories(cfg: dict) -> list[dict]:
 
 
 def _group_out(g: dict) -> dict:
-    defaults = Group(name="x", subnets=["0.0.0.0/0"]).model_dump()
+    defaults = Group(name="x", subnets=["0.0.0.0/0"]).model_dump(by_alias=True)
     return {k: g.get(k, defaults[k]) for k in GROUP_KEYS}
 
 
 @router.get("")
 def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
+    t = time.localtime()
     return {"version": version, "mode": _mode_of(cfg),
             "groups": [_group_out(g) for g in cfg.get("group", [])],
+            # the box's local time, as minute of the week (0 = Monday 00:00): which schedules are on now
+            "week_minute": t.tm_wday * 1440 + t.tm_hour * 60 + t.tm_min,
             "categories": _categories(cfg)}
 
 

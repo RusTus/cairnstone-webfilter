@@ -6,7 +6,7 @@
 use crate::lists::DomainLists;
 use ipnet::IpNet;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::net::IpAddr;
@@ -119,6 +119,9 @@ pub struct GroupCfg {
     /// Exceptions to this group's app rules: "<app>=<site or address>" (apps.rs AppExcept).
     #[serde(default)]
     pub app_except: Vec<String>,
+    /// Rules by time of day: `[[group.schedule]]` (schedule.rs).
+    #[serde(default)]
+    pub schedule: Vec<crate::schedule::ScheduleCfg>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -220,7 +223,7 @@ pub struct Group {
     pub subnets: Vec<IpNet>,
     /// Chosen by AD groups or device names (through the assignment file), not by its subnets.
     pub by_members: bool,
-    pub block: HashSet<String>,
+    pub block: crate::schedule::Blocks,
     pub allow: DomainLists,
     pub deny: DomainLists,
     /// Allow / deny entries with a path ("example.com/games"): only seen in plain HTTP and inspected HTTPS.
@@ -404,6 +407,12 @@ impl Config {
         {
             return Err("no group has subnets, AD groups or device names".into());
         }
+        for g in &c.groups {
+            for s in &g.schedule {
+                crate::schedule::Schedule::parse(s)
+                    .map_err(|e| format!("group {}: {e}", g.name))?;
+            }
+        }
         Ok(c)
     }
 
@@ -451,7 +460,13 @@ impl Config {
                     name: g.name.clone(),
                     subnets: g.subnets.clone(),
                     by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
-                    block: g.block_categories.iter().cloned().collect(),
+                    block: crate::schedule::Blocks::new(
+                        g.block_categories.iter().cloned(),
+                        g.schedule
+                            .iter()
+                            .filter_map(|c| crate::schedule::Schedule::parse(c).ok())
+                            .collect(),
+                    ),
                     allow,
                     deny,
                     allow_paths,
@@ -637,11 +652,11 @@ impl Policy {
         if verdict.is_none() {
             let hit = self.lists.lookup_entry(&name);
             let blocked = hit.as_ref().is_some_and(|e| g.block.contains(e.1));
-            let mut cats: Vec<&String> = g.block.iter().collect();
-            cats.sort();
+            let cats = g.block.now();
+            let active = g.block.active();
             steps.push(
                 json!({"step": "categories", "entry": hit.as_ref().map(|e| &e.0),
-                "category": hit.as_ref().map(|e| e.1), "group_blocks": cats,
+                "category": hit.as_ref().map(|e| e.1), "group_blocks": cats, "schedules": active,
                 "result": if blocked { "stop" } else { "pass" }}),
             );
             if let (true, Some(e)) = (blocked, hit) {
@@ -679,7 +694,7 @@ impl Policy {
     pub fn checks_downloads(group: &Group) -> bool {
         crate::downloads::CATEGORIES
             .iter()
-            .any(|c| group.block.contains(*c))
+            .any(|c| group.block.any(c))
     }
 
     /// A download of `kind` from `site`: None when the group has no rule for it, the site is trusted or on the
@@ -1065,5 +1080,33 @@ mod tests {
         );
         // no download rule: nothing is looked at
         assert!(!Policy::checks_downloads(&policy().groups[0]));
+    }
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+
+    #[test]
+    fn group_schedules_parse_and_bad_ones_are_refused() {
+        let ok = r#"
+            [[group]]
+            name = "Students"
+            subnets = ["10.1.0.0/16"]
+            block_categories = ["games"]
+            [[group.schedule]]
+            name = "Lunch"
+            days = ["mon", "tue", "wed", "thu", "fri"]
+            from = "12:00"
+            to = "13:00"
+            allow_categories = ["games"]
+        "#;
+        let p = Config::parse(ok).unwrap().build(&mut |_| {});
+        assert_eq!(p.groups[0].block.schedules.len(), 1);
+        assert!(p.groups[0].block.contains_at("games", 9 * 60));
+        assert!(!p.groups[0].block.contains_at("games", 12 * 60 + 30));
+        let bad = ok.replace("12:00", "noon");
+        let e = Config::parse(&bad).unwrap_err();
+        assert!(e.contains("Students") && e.contains("Lunch"), "{e}");
     }
 }

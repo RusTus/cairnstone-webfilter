@@ -996,14 +996,15 @@ function whyHtml(d, then) {
     } else if (st.step === 'categories') {
       const sec = SECURITY_CATS.indexOf(st.category) >= 0;
       const title = sec ? 'Security check' : 'Content categories';
+      const schedNote = (st.schedules || []).length ? ' Schedules on now: <b>' + esc(st.schedules.join(', ')) + '</b>.' : '';
       if (!st.category) {
         out.push(whyStep('pass', 'Security and content categories', 'Not in any category list.'));
       } else {
         const where = 'Listed in <b>' + esc(catName(st.category)) + '</b>' + at + (st.line ? ', line ' + num(st.line) +
           ' of that list' : '') + (st.sources && st.sources.length ? ' (from ' + esc(st.sources.join(', ')) + ')' : '') + '.' + parent;
         out.push(st.result === 'stop'
-          ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.')
-          : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.'));
+          ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.' + schedNote)
+          : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.' + schedNote));
       }
     } else if (st.step === 'app') {
       const nm = esc(APP_NAMES[st.app] || st.app);
@@ -1498,6 +1499,57 @@ async function policyPage(main) {
   function dlOn(g) {
     return g.block_categories.filter(function (c) { return c.indexOf('dl:') === 0; }).length;
   }
+  // Schedules: categories blocked or allowed at times of day (box clock: p.week_minute when the page loaded)
+  const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+  const HARD = ['malware', 'phishing', 'cryptojacking', 'threats', 'deny-list', 'doh'];
+  const loadedAt = Date.now();
+  function hm(t) { const m = /^(\d{1,2}):(\d{2})$/.exec((t || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+  function schedOn(s) {
+    const now = (p.week_minute + Math.floor((Date.now() - loadedAt) / 60000)) % 10080;
+    const day = Math.floor(now / 1440), min = now % 1440, a = hm(s.from), b = hm(s.to);
+    if (a === null || b === null) return false;
+    const days = (s.days || []).length ? s.days : DAYS.map(function (d) { return d[0]; });
+    const starts = function (d) { return days.indexOf(DAYS[(d + 7) % 7][0]) >= 0; };
+    return a === b ? (starts(day) && min >= a) || (starts(day - 1) && min < a) : a < b ? starts(day) && min >= a && min < b : (starts(day) && min >= a) || (starts(day - 1) && min < b);
+  }
+  function schedAllow(s) {
+    return s._allow !== undefined ? s._allow : (s.allow_categories || []).length > 0 && !(s.block_categories || []).length;
+  }
+  function schedSummary(s) {
+    const d = (s.days || []).length === 7 || !(s.days || []).length ? 'Every day' :
+      DAYS.filter(function (x) { return s.days.indexOf(x[0]) >= 0; }).map(function (x) { return x[1]; }).join(', ');
+    const a = hm(s.from), b = hm(s.to) === 1440 ? 0 : hm(s.to);
+    if (a !== null && a === b) return d + (a === 0 ? ', all day' : ', ' + s.from + ' for 24 hours');
+    return d + ', ' + (s.from || '?') + ' to ' + (s.to || '?') + (a !== null && b !== null && b < a ? (b === 0 ? ' (midnight)' : ' (next day)') : '');
+  }
+  function schedBody(g) {
+    const list = g.schedule || [];
+    const rows = list.map(function (s, i) {
+      const allow = schedAllow(s), picked = allow ? s.allow_categories : (s.block_categories || []);
+      const choices = cats.filter(function (c) { return !allow || HARD.indexOf(c.category) < 0; });
+      const on = schedOn(s);
+      return '<div class="sched' + (on ? ' on' : '') + '" data-sched="' + i + '"><div class="sched-top">' +
+        '<input class="sched-name" data-s="name" value="' + esc(s.name) + '" maxlength="64" aria-label="Schedule name">' +
+        (on ? '<span class="badge b-ok">On now</span>' : '<span class="badge b-plain">Off now</span>') +
+        '<span class="muted small sched-sum">' + esc(schedSummary(s)) + '</span>' +
+        '<button type="button" class="btn ghost small-btn" data-s-del>' + icon('x') + 'Remove</button></div>' +
+        '<div class="sched-when"><div class="seg text sched-days" role="group" aria-label="Days">' + DAYS.map(function (d) {
+          return '<button type="button" data-s-day="' + d[0] + '" class="' + ((s.days || []).indexOf(d[0]) >= 0 ? 'on' : '') + '">' + d[1] + '</button>';
+        }).join('') + '</div><label class="sched-time">From<input type="time" data-s="from" value="' + esc(s.from) + '"></label>' +
+        '<label class="sched-time">To<input type="time" data-s="to" value="' + esc(s.to === '24:00' ? '00:00' : s.to) + '"></label>' +
+        '<label class="sched-time">During this time<select data-s-act><option value="block"' + (allow ? '' : ' selected') +
+        '>Also block</option><option value="allow"' + (allow ? ' selected' : '') + '>Allow</option></select></label></div>' +
+        '<div class="sched-cats">' + choices.map(function (c) {
+          const sel = picked.indexOf(c.category) >= 0;
+          return '<button type="button" class="s-chip' + (sel ? (allow ? ' s-allow' : ' s-block') : '') + '" data-s-cat="' +
+            esc(c.category) + '" aria-pressed="' + sel + '">' + (sel ? icon(allow ? 'check' : 'ban') : '') + esc(catName(c.category)) + '</button>';
+        }).join('') + '</div></div>';
+    }).join('');
+    return '<div class="card-body"><p class="hint app-intro">Change what this group blocks at times of day: block more during ' +
+      'lessons or work hours, or allow something at lunch. Times are the box\'s clock. Security categories always stay blocked.' +
+      (p.mode === 'audit' ? ' Audit mode: nothing is stopped yet; scheduled blocks show as "Would block" in Activity.' : '') + '</p>' +
+      rows + '<div class="btn-row"><button type="button" class="btn ghost" id="sched-add">' + icon('plus') + 'Add a schedule</button></div></div>';
+  }
   function dlBody(g) {
     if (!DL) return '<div class="card-body"><p class="muted">Not available.</p></div>';
     const inspected = INS && INS.enabled && (INS.groups || []).indexOf(g.name) >= 0;
@@ -1639,6 +1691,9 @@ async function policyPage(main) {
       '<div class="stack">' + card('green', 'check', 'Always allow', allow, esc(g.allow.length) + ' sites', 'allow') +
       card('red', 'ban', 'Always block', deny, esc(g.deny.length) + ' sites', 'deny') + '</div></div>' +
       '<div class="grid one apps-grid">' + card('amber', 'apps', 'Apps', appsBody(g), esc(appsOn(g)) + ' blocked', 'apps') + '</div>' +
+      '<div class="grid one apps-grid">' + card('blue', 'clock', 'Schedules', schedBody(g),
+        (g.schedule || []).length ? esc((g.schedule || []).filter(schedOn).length) + ' of ' + esc((g.schedule || []).length) + ' on now' : null,
+        'schedules') + '</div>' +
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
@@ -1672,7 +1727,7 @@ async function policyPage(main) {
       // the whole network to start with: say who it is for (AD groups, device names), or narrow the addresses
       groups.push({ name: 'New group', subnets: ['0.0.0.0/0', '::/0'], ad_groups: [], device_names: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
-        quic: g.quic, app_except: (g.app_except || []).slice() });
+        quic: g.quic, app_except: (g.app_except || []).slice(), schedule: [] });
       sel = groups.length - 1; dirty = true; draw();
       main.querySelector('[data-f="name"]').select();
     });
@@ -1715,6 +1770,53 @@ async function policyPage(main) {
     });
     const dt = document.getElementById('dl-trusted');
     if (dt) dt.addEventListener('click', trustedPanel);
+    document.getElementById('sched-add').addEventListener('click', function () {
+      g.schedule = g.schedule || [];
+      g.schedule.push({ name: 'Schedule ' + (g.schedule.length + 1), days: ['mon', 'tue', 'wed', 'thu', 'fri'], from: '09:00', to: '15:00',
+        block_categories: [], allow_categories: [] });
+      changed(); draw();
+      const n = main.querySelectorAll('.sched-name');
+      n[n.length - 1].select();
+    });
+    main.querySelectorAll('[data-sched]').forEach(function (row) {
+      const s = g.schedule[Number(row.dataset.sched)];
+      const sum = function () { row.querySelector('.sched-sum').textContent = schedSummary(s); };
+      row.querySelector('[data-s="name"]').addEventListener('input', function (ev) { s.name = ev.target.value; changed(); });
+      row.querySelectorAll('[data-s="from"], [data-s="to"]').forEach(function (t) {
+        t.addEventListener('change', function () { s[t.dataset.s] = t.value; changed(); draw(); });
+      });
+      row.querySelectorAll('[data-s-day]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const d = b.dataset.sDay;
+          s.days = (s.days || []).filter(function (x) { return x !== d; });
+          if (!b.classList.contains('on')) s.days.push(d);
+          s.days = DAYS.map(function (x) { return x[0]; }).filter(function (x) { return s.days.indexOf(x) >= 0; });
+          b.classList.toggle('on'); sum(); changed(); draw();
+        });
+      });
+      row.querySelector('[data-s-act]').addEventListener('change', function (ev) {
+        const all = (s.block_categories || []).concat(s.allow_categories || []);
+        s._allow = ev.target.value === 'allow';
+        if (s._allow) {
+          s.allow_categories = all.filter(function (c) { return HARD.indexOf(c) < 0; }); s.block_categories = [];
+        } else { s.block_categories = all; s.allow_categories = []; }
+        changed(); draw();
+      });
+      row.querySelectorAll('[data-s-cat]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const key = schedAllow(s) ? 'allow_categories' : 'block_categories';
+          const c = b.dataset.sCat;
+          const has = (s[key] || []).indexOf(c) >= 0;
+          s[key] = (s[key] || []).filter(function (x) { return x !== c; });
+          if (!has) s[key].push(c);
+          changed(); draw();
+        });
+      });
+      row.querySelector('[data-s-del]').addEventListener('click', function () {
+        if (!confirm('Remove the schedule "' + s.name + '"?')) return;
+        g.schedule.splice(Number(row.dataset.sched), 1); changed(); draw();
+      });
+    });
     const rb = document.getElementById('app-risky');
     if (rb) rb.addEventListener('click', function () { riskyPanel(); });
     main.querySelectorAll('[data-app-why]').forEach(function (b) {

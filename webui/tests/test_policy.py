@@ -102,4 +102,29 @@ check("block again", st == 200 and r["mode"] == "block" and "audit" not in cfg a
 with open(os.path.join(os.environ["WSA_LOG_DIR"], "admin.jsonl")) as f:
     ent = [json.loads(x) for x in f if '"what": "mode"' in x]
 check("switch in admin log", [e["mode"] for e in ent] == ["audit", "warn", "block"], ent)
+# schedules: rules by time of day, written as [[group.schedule]] and checked by the filter
+st, p = call("GET", "/api/policy")
+g = p["groups"][0]
+check("no schedules yet", g["schedule"] == [], g)
+lunch = {"name": "Lunch", "days": ["fri", "Mon"], "from": "12:00", "to": "13:00", "allow_categories": ["games"]}
+allday = {"name": "All day", "days": ["sat"], "from": "00:00", "to": "00:00", "block_categories": ["games"]}
+night = {"name": "Night", "days": [], "from": "22:00", "to": "6:30", "block_categories": ["gambling", "games"]}
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(g, schedule=[lunch, night, allday])]})
+check("save schedules", st == 200, r)
+with open(filter_path, "rb") as f:
+    sch = tomllib.load(f)["group"][0].get("schedule", [])
+check("schedules in the file", [s["name"] for s in sch] == ["Lunch", "Night", "All day"] and sch[0]["days"] == ["mon", "fri"]
+      and sch[1]["to"] == "06:30" and sch[1]["block_categories"] == ["gambling", "games"], sch)
+st, p = call("GET", "/api/policy")
+check("schedules read back", p["groups"][0]["schedule"][0]["from"] == "12:00", p["groups"][0]["schedule"])
+for bad, what in ((dict(lunch, to="25:00"), "bad time"),
+                  (dict(lunch, days=["someday"]), "bad day"),
+                  (dict(lunch, allow_categories=["malware"]), "allowing a security category"),
+                  (dict(lunch, allow_categories=[]), "a schedule that does nothing"),
+                  (dict(lunch, block_categories=["nonsense"]), "unknown category in a schedule")):
+    st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], schedule=[bad])]})
+    check(f"schedule: {what} refused", st == 422, (st, r))
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], schedule=[])]})
+with open(filter_path, "rb") as f:
+    check("schedules removed", st == 200 and "schedule" not in tomllib.load(f)["group"][0], r)
 sys.exit(1 if fails else 0)

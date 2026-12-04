@@ -21,6 +21,7 @@ mod policy;
 mod proxy;
 mod quic;
 mod scan;
+mod schedule;
 mod tls;
 
 use dnsrw::{Action, SafeTargets};

@@ -484,6 +484,24 @@ tr.dim td { color: var(--muted); }
   font-size: 13px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 .chip svg { width: 12px; height: 12px; color: var(--muted); }
 .chip:hover { background: var(--hover); }
+
+/* Policy: schedules */
+.sched { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; display: grid; gap: 12px; }
+.sched.on { border-color: color-mix(in srgb, var(--green) 55%, var(--line)); }
+.sched-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sched-name { font-weight: 600; flex: 0 1 240px; }
+.sched-sum { flex: 1; min-width: 140px; }
+.sched-when { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.sched-days button { padding: 0 10px; }
+.sched-time { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.sched-time input, .sched-time select { color: var(--ink); }
+.sched-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.s-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 999px; font: inherit; font-size: 13px;
+  cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+.s-chip svg.i { width: 13px; height: 13px; }
+.s-chip:hover { color: var(--ink); background: var(--hover); }
+.s-chip.s-block { border-color: var(--red); color: var(--bad-ink); background: color-mix(in srgb, var(--red) var(--tint), var(--card)); }
+.s-chip.s-allow { border-color: var(--green); color: var(--ok-ink); background: color-mix(in srgb, var(--green) var(--tint), var(--card)); }
 .inline-select { padding: 1px 4px; font-size: 12px; }
 
 /* box certificate (Status page) */
