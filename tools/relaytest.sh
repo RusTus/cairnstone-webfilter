@@ -28,6 +28,20 @@ ask() {
     note "   -> $a"
 }
 # toggle <a> <b> <seconds> <interval>: switch the data pins between two values
+# nics: the WAN/LAN ports. $NICS if given (NICS="enp1s0 enp2s0"); else the Intel igb ports (MSI H110 units);
+# else every wired PCI port except the management port (the one with the default route).
+nics() {
+    if [ -n "${NICS:-}" ]; then printf '%s\n' $NICS; return; fi
+    local n mg igb=() all=()
+    mg=$(ip -o route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | head -1)
+    for n in /sys/class/net/*; do
+        [ -e "$n/device" ] && [ ! -e "$n/wireless" ] || continue
+        [ "$(basename "$n")" = "$mg" ] && continue
+        [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && igb+=("$(basename "$n")")
+        all+=("$(basename "$n")")
+    done
+    if [ ${#igb[@]} -gt 0 ]; then printf '%s\n' "${igb[@]}"; else printf '%s\n' "${all[@]}"; fi
+}
 toggle() {
     local end=$((SECONDS + $3))
     while [ $SECONDS -lt $end ]; do wr $BASE "$1"; sleep "$4"; wr $BASE "$2"; sleep "$4"; done
@@ -61,9 +75,8 @@ if [ "$ROUND" = 6 ]; then
 # temporary bridge (wsatest0, no address) between the cards: inline + bridge should pass the ping through the
 # box (the cards' sent counters rise), inline without the bridge should stop it, and stopping the D4 heartbeat
 # should drop back to bypass. The bridge is removed at the end.
-mapfile -t NICS < <(for n in /sys/class/net/*; do
-    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
-[ ${#NICS[@]} = 2 ] || { echo "Expected two igb network cards, found: ${NICS[*]}"; exit 1; }
+mapfile -t NICS < <(nics)
+[ ${#NICS[@]} = 2 ] || { echo "Expected two WAN/LAN ports, found: ${NICS[*]} (set NICS=\"name1 name2\")"; exit 1; }
 A=${NICS[0]}; B=${NICS[1]}; BR=wsatest0
 for n in $A $B; do [ -e /sys/class/net/$n/master ] && { echo "$n is already in a bridge; stopping"; exit 1; }; done
 echo "Turn the laptop's Wi-Fi OFF so its ping can only go over the cable."
@@ -107,9 +120,8 @@ elif [ "$ROUND" = 5 ]; then
 # each card and count them on the other (cards wired to each other), and count frames each card receives from
 # outside (cards on the jacks). Needs python3. Nothing is forwarded: no address, no bridge.
 command -v python3 >/dev/null || { echo "python3 is needed"; exit 1; }
-mapfile -t NICS < <(for n in /sys/class/net/*; do
-    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
-[ ${#NICS[@]} = 2 ] || { echo "Expected two igb network cards, found: ${NICS[*]}"; exit 1; }
+mapfile -t NICS < <(nics)
+[ ${#NICS[@]} = 2 ] || { echo "Expected two WAN/LAN ports, found: ${NICS[*]} (set NICS=\"name1 name2\")"; exit 1; }
 A=${NICS[0]}; B=${NICS[1]}
 note "Network cards checked: $A $B"
 was_up=()
@@ -183,9 +195,8 @@ elif [ "$ROUND" = 4 ]; then
 # cards see no cable; inline, the jacks are wired to the cards and they see a link. So each setting is
 # judged by the cards' carrier, not by ear. The cards are switched on (no address, no bridge: nothing is
 # forwarded) and put back down at the end. Each setting is held 8 s (a link takes 2-4 s to come up).
-mapfile -t NICS < <(for n in /sys/class/net/*; do
-    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
-[ ${#NICS[@]} -gt 0 ] || { echo "No igb network cards found"; exit 1; }
+mapfile -t NICS < <(nics)
+[ ${#NICS[@]} -gt 0 ] || { echo "No WAN/LAN network ports found (set NICS=\"name1 name2\")"; exit 1; }
 note "Network cards checked: ${NICS[*]}"
 was_up=()
 for n in "${NICS[@]}"; do
