@@ -141,7 +141,11 @@ modprobe nf_conntrack_netlink || true
 sysctl -q -p /etc/sysctl.d/90-wsa.conf
 if [ ! -e /etc/wsa/filter.toml ]; then
   [ -n "$mgmt_ip" ] || die "no management IPv4 address found (needed for the block page)"
-  sed "s/@BLOCK_IPV4@/$mgmt_ip/" "$SRC/dnsfilter/filter.default.toml" > /etc/wsa/filter.toml
+  # A new box starts in Audit only: nothing is blocked until the admin chooses Warn or Block (Policy page).
+  sed -e "s/@BLOCK_IPV4@/$mgmt_ip/" -e '/^block_ipv4 = /a\
+\
+# Audit only: log what would be blocked, block nothing (Policy page, Mode).\
+audit = true' "$SRC/dnsfilter/filter.default.toml" > /etc/wsa/filter.toml
   chmod 644 /etc/wsa/filter.toml
 fi
 # (added later: the newly registered sites list; used only once it is turned on in lists.conf)

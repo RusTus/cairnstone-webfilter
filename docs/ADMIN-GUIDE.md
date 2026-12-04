@@ -83,7 +83,8 @@ The first time an administrator signs in, the **Getting started** checklist open
 1. the network bridge is up and confirmed;
 2. threats are blocked (malware, phishing, crypto mining are recommended; content categories as your rules require);
 3. how strict to start: **Audit only** (nothing is blocked, you see what would be), **Warn** (people see a
-   warning and can carry on) or **Block**. A common start is Audit only for a week, then Block;
+   warning and can carry on) or **Block**. A new box starts in Audit only; a common start is a week of that,
+   then Block;
 4. alerts are set up;
 5. your two-step sign-in;
 6. a downloaded copy of the settings.
@@ -106,7 +107,7 @@ device that fits nothing gets the catch-all group (Everyone, 0.0.0.0/0). A new g
 under the boxes it says how many of the devices seen this week the group gets, and warns when that is all of them.
 Per group: categories to block, Always allow and
 Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
-the top (Audit only / Warn / Block) applies to the whole box.
+the top (Audit only / Warn / Block) applies to the whole box, every group included; a new box starts in Audit only.
 
 **Apps** (the card under the others): programs and services the filter recognises, about 40 of them, grouped by
 kind (file sharing, remote access, VPNs, games, messaging, video and social, work). Ticking one for a group stops:

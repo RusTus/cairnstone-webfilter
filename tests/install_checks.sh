@@ -100,6 +100,10 @@ st, _ = call("POST", "/api/auth/login", {"username": "tester", "password": pw})
 out.append("login" if st == 200 else f"login-{st}")
 st, p = call("GET", "/api/policy")
 if stage == "first" and st == 200:
+    # a new box starts in Audit only; the admin switches to Block before blocking anything
+    out.append("starts-audit" if p.get("mode") == "audit" else f"starts-{p.get('mode')}")
+    out.append("block-mode" if call("PUT", "/api/policy/mode", {"mode": "block"})[0] == 200 else "no-block-mode")
+    st, p = call("GET", "/api/policy")
     g = p["groups"][0]
     g["deny"] = sorted(set(g["deny"]) | {"blocked.example"})
     st, _ = call("PUT", "/api/policy", {"version": p["version"], "groups": p["groups"]})
@@ -122,6 +126,8 @@ check "web interface: a wrong password is refused" "[[ ' $web ' == *' badpw-refu
 check "web interface: a sudo-group account signs in (PAM)" "[[ ' $web ' == *' login '* ]]"
 check "web interface: a help desk account (wsa-viewer) can look but not change" "[[ ' $web ' == *' viewer-ro '* ]]"
 if [ "$STAGE" = first ]; then
+  check "a new box starts in Audit only (nothing blocked until the admin chooses)" "[[ ' $web ' == *' starts-audit '* ]]"
+  check "web interface: the admin switches to Block" "[[ ' $web ' == *' block-mode '* ]]"
   check "web interface: a blocked site is saved" "[[ ' $web ' == *' saved '* ]]"
 else
   check "the update kept the settings" "[[ ' $web ' == *' kept '* ]]"
