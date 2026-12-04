@@ -181,7 +181,12 @@ def summary(events: list[Event], since: int, top: int = 8) -> dict:
 
 
 def search(events: list[Event], since: int, client: str = "", site: str = "", action: str = "",
-           kind: str = "", limit: int = 300) -> list[dict]:
+           kind: str = "", limit: int = 300, who: str = "") -> list[dict]:
+    """Newest first. Each event carries who was signed in at the device then (user, domain, dc, also: service
+    accounts); `who` keeps the events of user names containing it (service accounts too)."""
+    from . import users
+    binds, service = users.snapshot()
+    who = who.lower()
     site = site.lower()
     out = []
     for e in reversed(events):
@@ -195,7 +200,10 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
             continue
         if kind and e.kind != kind:
             continue
-        out.append(e.as_dict())
+        w = users.who_at(e.client, e.t, binds, service) if binds or service else {}
+        if who and who not in w.get("user", "").lower() and not any(who in a["user"].lower() for a in w.get("also", [])):
+            continue
+        out.append({**e.as_dict(), **w})
         if len(out) >= limit:
             break
     return out
@@ -210,6 +218,6 @@ def get_summary(hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(cu
 def get_events(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("", max_length=64),
                site: str = Query("", max_length=253), action: str = Query("", max_length=20),
                kind: str = Query("", max_length=8), limit: int = Query(300, ge=1, le=2000),
-               user: str = Depends(current_user)):
+               who: str = Query("", max_length=128), user: str = Depends(current_user)):
     return search(STORE.snapshot(), int(time.time()) - hours * 3600, client.strip(), site.strip(),
-                  action, kind, limit)
+                  action, kind, limit, who.strip())

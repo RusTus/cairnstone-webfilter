@@ -92,6 +92,32 @@ def bindings() -> dict[str, dict]:
         return dict(_load()["bindings"])
 
 
+def snapshot() -> tuple[dict, dict]:
+    """(address -> binding, address -> service accounts seen there), copies."""
+    with _LOCK:
+        d = _load()
+        return dict(d["bindings"]), {ip: list(v) for ip, v in d["service"].items()}
+
+
+SERVICE_NEAR = 15 * 60  # a service account counts as part of an event when it signed in this long before it
+
+
+def who_at(ip: str, t: int, binds: dict, service: dict) -> dict:
+    """Who was signed in at an address at time t: {user, domain, dc} (the newest logon there at or before t, or
+    the one before it) and the service accounts that signed in there shortly before ({also: [...]}); {} when
+    nobody is known."""
+    out: dict = {}
+    b = binds.get(ip)
+    for c in (b, (b or {}).get("before")):
+        if c and c["t"] <= t + 60 and t - c["t"] <= USER_TTL:
+            out = {"user": c["user"], "domain": c.get("domain", ""), "dc": c.get("dc") or (b or {}).get("dc")}
+            break
+    also = [{"user": x["user"], "dc": x.get("dc")} for x in service.get(ip, []) if -60 <= t - x["t"] <= SERVICE_NEAR]
+    if also:
+        out["also"] = also
+    return out
+
+
 def _policy_groups() -> list[dict]:
     """Policy groups chosen by who (AD groups) or what (device names), in file order:
     {name, ad: lower-cased AD groups, dev: lower-cased name patterns, nets: where it applies (empty: anywhere)}."""

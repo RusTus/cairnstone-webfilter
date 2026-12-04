@@ -152,4 +152,18 @@ check("new token works", report(setup2["token"], [])[0] == 200)
 check("forget a domain controller", call("DELETE", "/api/users/dcs/DC01")[0] == 200
       and call("DELETE", "/api/users/dcs/DC01")[0] == 404)
 
+# Activity: who was signed in at the device at the time of each event
+st, ev = call("GET", "/api/activity/events?who=lchan&limit=5")
+check("activity: filter by user", st == 200 and all(x.get("user") == "lchan" for x in ev), ev[:1])
+sys.path.insert(0, __import__("os").path.join(__import__("os").path.dirname(__file__), ".."))
+from wsaweb.users import who_at  # noqa: E402
+binds = {"192.0.2.9": {"user": "bob", "domain": "CORP", "t": 1000, "dc": "DC2",
+                       "before": {"user": "amy", "domain": "CORP", "t": 500}}}
+svc = {"192.0.2.9": [{"user": "LDAP_AUTH", "t": 990, "dc": "DC3"}]}
+check("who: the newest sign-in", who_at("192.0.2.9", 1200, binds, svc)["user"] == "bob")
+check("who: before it, the one before", who_at("192.0.2.9", 800, binds, svc) == {"user": "amy", "domain": "CORP", "dc": "DC2"})
+check("who: a service account just before is shown", who_at("192.0.2.9", 1200, binds, svc)["also"] == [{"user": "LDAP_AUTH", "dc": "DC3"}])
+check("who: not long after", "also" not in who_at("192.0.2.9", 990 + 3600, binds, svc))
+check("who: nobody", who_at("192.0.2.10", 1200, binds, svc) == {})
+
 sys.exit(1 if fails else 0)
