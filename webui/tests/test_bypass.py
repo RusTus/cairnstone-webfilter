@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Hardware bypass card: offered on the recognised appliance (the fake report is an MSI H110 box), the test (bridge
+needed, inline then released), the admin's answer, turning on (guard.toml's [relay], checked by wsa-guard, guard
+restarted) and off. Against a running dev server (see tests/test_webui.sh). Usage: test_bypass.py URL TMP"""
+import http.cookiejar
+import json
+import os
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+
+base, tmp = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from wsaweb.bypass import _relay_toml, with_relay  # noqa: E402
+
+op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+                                 urllib.request.ProxyHandler({}))
+fails = 0
+CONF, LOG = os.path.join(tmp, "guard.toml"), os.path.join(tmp, "guard.log")
+
+
+def call(method, path, body=None):
+    req = urllib.request.Request(base + path, method=method, headers={"X-WSA": "1", "Content-Type": "application/json"},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with op.open(req) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+# the [relay] section: replaced in place, comments and other tables kept
+text = '# guard\ninterval_ms = 1000\n\n[relay]\nkind = "none"\n# a comment\n\n[watchdog]\nkind = "none"\n'
+sec = _relay_toml({"kind": "parallel", "device": "/dev/parport0", "inline_byte": 0, "bypass_byte": 0, "feed_mask": 16})
+new = with_relay(text, sec)
+d = tomllib.loads(new)
+check("relay section replaced", d["relay"] == {"kind": "parallel", "device": "/dev/parport0", "inline_byte": 0,
+                                               "bypass_byte": 0, "feed_mask": 16} and d["watchdog"] == {"kind": "none"}
+      and d["interval_ms"] == 1000 and new.count("[relay]") == 1, new)
+check("relay section added when missing", tomllib.loads(with_relay("interval_ms = 1\n[watchdog]\nkind = \"none\"\n", sec))
+      ["relay"]["feed_mask"] == 16)
+for bad in ({"device": "/etc/passwd"}, {"feed_mask": 300}, {"inline_byte": "0\"\nx=1"}):
+    try:
+        _relay_toml({"kind": "parallel", **bad})
+        check(f"refuses {bad}", False)
+    except ValueError:
+        check(f"refuses {bad}", True)
+
+check("needs sign-in", call("GET", "/api/bypass")[0] == 401)
+call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+st, v = call("GET", "/api/bypass")
+check("offered on the appliance, off", st == 200 and v["available"] and not v["enabled"] and v["relay"]["feed_mask"] == 16
+      and "H110" in v["hardware"], v)
+check("not turned on without a test", call("PUT", "/api/bypass", {"enabled": True})[0] == 409)
+st, d = call("POST", "/api/bypass/test")
+check("no test without the parallel port", st == 409 and "parallel port" in d["detail"] and not
+      call("GET", "/api/bypass")[1]["parport"], (st, d))
+with open(os.path.join(tmp, "ioports"), "w") as f:
+    f.write("0000-0cf7 : PCI Bus 0000:00\n  0378-037a : parport0\n")
+st, d = call("POST", "/api/bypass/test")
+check("no test without the bridge", st == 409 and "bridge" in d["detail"], (st, d))
+check("no answer before a test", call("POST", "/api/bypass/answer", {"worked": True})[0] == 409)
+
+br = os.path.join(tmp, "sysnet", "br0")
+os.makedirs(os.path.join(br, "bridge"), exist_ok=True)
+os.makedirs(os.path.join(br, "brif"), exist_ok=True)
+with open(os.path.join(br, "operstate"), "w") as f:
+    f.write("up\n")
+st, v = call("POST", "/api/bypass/test")
+check("test started: inline", st == 200 and v["test"]["phase"] == "inline", (st, v))
+check("one test at a time", call("POST", "/api/bypass/test")[0] == 409)
+for _ in range(40):
+    time.sleep(0.25)
+    st, v = call("GET", "/api/bypass")
+    if v["test"]["phase"] not in ("inline",):
+        break
+check("released after the test time", v["test"]["phase"] in ("releasing", "done"), v["test"])
+lines = open(LOG).read().split()
+check("the board was fed, then let go", "feed_mask=16" in lines and lines[-1] == "bypass", lines)
+check("test config removed", not os.path.exists(os.path.join(tmp, "state", "guard-test.toml")))
+st, v = call("POST", "/api/bypass/answer", {"worked": True})
+check("answered: test passed", st == 200 and v["tested_ok"], v)
+
+st, v = call("PUT", "/api/bypass", {"enabled": True})
+c = tomllib.load(open(CONF, "rb"))
+check("turned on: guard.toml relay", st == 200 and v["enabled"] and c["relay"]["kind"] == "parallel"
+      and c["relay"]["feed_mask"] == 16 and c["check"], (st, c.get("relay")))
+check("ppdev loaded at boot", "ppdev" in open(os.path.join(tmp, "modules-bypass.conf")).read())
+check("guard restarted", "wsa-guard" in json.load(open(os.path.join(tmp, "systemctl.json"))).get("restarted", []))
+check("no test while on", call("POST", "/api/bypass/test")[0] == 409)
+
+st, v = call("PUT", "/api/bypass", {"enabled": False})
+c = tomllib.load(open(CONF, "rb"))
+check("turned off", st == 200 and not v["enabled"] and c["relay"] == {"kind": "none"} and c["check"], c)
+check("ppdev no longer loaded at boot", not os.path.exists(os.path.join(tmp, "modules-bypass.conf")))
+st, log = call("GET", "/api/adminlog")
+check("in the admin log", any(x.get("action") == "hardware-bypass" for x in log.get("rows", [])))
+
+# a test that did not work: cannot turn on
+os.unlink(CONF + ".new") if os.path.exists(CONF + ".new") else None
+st, v = call("POST", "/api/bypass/test")
+time.sleep(3)
+call("POST", "/api/bypass/answer", {"worked": False})
+check("network stopped: not turned on", call("PUT", "/api/bypass", {"enabled": True})[0] == 409)
+time.sleep(1.2)
+import shutil  # noqa: E402
+shutil.rmtree(br)
+sys.exit(1 if fails else 0)

@@ -835,6 +835,17 @@ const HELP = {
       'is passing straight through right now.',
     ],
   },
+  bypass: {
+    title: 'Hardware bypass',
+    short: 'The relay board that keeps the network running if the box fails',
+    body: [
+      'Some appliances have a relay board between the WAN and LAN ports. While the filter is healthy it puts the ' +
+      'network through the box; if the filter stops, the box hangs or the power goes, the relays join WAN and LAN ' +
+      'directly and the network keeps running, unfiltered.',
+      'This card only appears on hardware whose relay board we know (from its motherboard and network chips). The ' +
+      'board itself cannot be detected, so the test shows it is there and works before you turn it on.',
+    ],
+  },
   lists: {
     title: 'Category lists',
     short: 'The website lists behind the categories',

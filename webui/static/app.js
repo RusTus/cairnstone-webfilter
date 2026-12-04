@@ -1990,13 +1990,74 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div id="st-body"><p class="muted">Loading…</p></div>' +
+    (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   await draw();
-  if (ME.role === 'admin') reportCard(document.getElementById('rp-wrap'));
+  if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); }
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
+}
+
+// Hardware bypass: offered only on hardware with a known relay board (opt-in: test first, then turn on).
+async function bypassCard(root) {
+  let v, again = null;
+  try { v = await api('/api/bypass'); } catch (e) { return; }
+  if (!root || !document.body.contains(root)) return;
+  if (!v.available && !v.enabled) { root.innerHTML = ''; return; }
+  const t = v.test || {};
+  let body, badge;
+  if (v.enabled) {
+    badge = '<span class="badge b-ok">On</span>';
+    body = '<p>The relay board puts the network ports through the filter while it is healthy. If the filter stops, ' +
+      'the box hangs or the power goes, the relays join WAN and LAN directly and the network keeps running, unfiltered.</p>' +
+      '<div class="btn-row"><button type="button" class="btn ghost" id="bp-off">Turn off hardware bypass</button></div>';
+  } else {
+    badge = '<span class="badge b-plain">Off</span>';
+    const intro = '<p>This box looks like <b>' + esc(v.hardware) + '</b>, which has a bypass relay board. With hardware ' +
+      'bypass on, the network keeps running if this box fails or loses power.</p>' +
+      '<p class="muted">Test it first: the relays put the network through this box for ' + esc(v.test_secs) +
+      ' seconds, then let go. The network may drop for a few seconds each time they switch.</p>';
+    let step;
+    if (t.phase === 'inline') {
+      step = '<p><span class="badge b-info">Testing</span> The network is going through this box: ' + esc(t.left) +
+        ' s left. Check that your devices still reach the internet.</p>';
+      again = 1000;
+    } else if (t.phase === 'releasing' || (t.phase === 'done' && t.worked === undefined)) {
+      step = '<p><span class="badge b-info">Released</span> Did your network keep working during the test?</p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="bp-yes">Yes, it worked</button>' +
+        '<button type="button" class="btn ghost" id="bp-no">No, it stopped</button></div>';
+      if (t.phase === 'releasing') again = 2000;
+    } else if (t.phase === 'failed') {
+      step = '<p><span class="badge b-bad">The test could not run</span> <span class="mono small">' + esc(t.error || '') + '</span></p>' +
+        '<div class="btn-row"><button type="button" class="btn" id="bp-test">Test again</button></div>';
+    } else if (v.tested_ok) {
+      step = '<p><span class="badge b-ok">Test passed</span></p><div class="btn-row"><button type="button" class="btn" id="bp-on">' +
+        icon('shield') + 'Turn on hardware bypass</button></div>';
+    } else {
+      step = (t.worked === false ? '<p><span class="badge b-warn">The network stopped during the test</span> Leave hardware ' +
+        'bypass off and send us the diagnostic report.</p>' : '') +
+        (v.parport ? '' : '<p><span class="badge b-warn">No parallel port found</span> The relay board is wired to it: switch it on in the BIOS.</p>') +
+        (v.bridge_up ? '' : '<p><span class="badge b-warn">Set up the bridge first</span> During the test the network runs through this box.</p>') +
+        '<div class="btn-row"><button type="button" class="btn" id="bp-test"' + (v.bridge_up && v.parport ? '' : ' disabled') + '>' +
+        icon('play') + 'Test (' + esc(v.test_secs) + ' s)</button></div>';
+    }
+    body = intro + step;
+  }
+  root.innerHTML = card('green', 'shield', 'Hardware bypass', '<div class="card-body">' + body + '</div>', badge, 'bypass');
+  async function go(path, opts, ask) {
+    if (ask && !confirm(ask)) return;
+    try { await api(path, opts); } catch (e) { alert(e.message); }
+    bypassCard(root);
+  }
+  const on = function (id, f) { const b = document.getElementById(id); if (b) b.addEventListener('click', f); };
+  on('bp-test', function () { go('/api/bypass/test', { method: 'POST' }, 'Put the network through this box for ' + v.test_secs + ' seconds?'); });
+  on('bp-yes', function () { go('/api/bypass/answer', { method: 'POST', body: { worked: true } }); });
+  on('bp-no', function () { go('/api/bypass/answer', { method: 'POST', body: { worked: false } }); });
+  on('bp-on', function () { go('/api/bypass', { method: 'PUT', body: { enabled: true } }); });
+  on('bp-off', function () { go('/api/bypass', { method: 'PUT', body: { enabled: false } }, 'Turn off hardware bypass? The relays stay in bypass and the network no longer goes through the filter.'); });
+  if (again) setTimeout(function () { bypassCard(root); }, again);
 }
 
 // The diagnostic report (wsa-report): everything about the box on one page, to copy into a support conversation.

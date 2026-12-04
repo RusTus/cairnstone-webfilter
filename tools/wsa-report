@@ -175,6 +175,14 @@ def load_platforms() -> list[dict]:
         return []
 
 
+def platform_of(d: dict) -> dict | None:
+    for pf in load_platforms():
+        m = pf.get("match", {})
+        if all(re.search(rx, d.get(k, ""), re.I) for k, rx in m.items()):
+            return pf
+    return None
+
+
 def classify(d: dict, c: dict, ps: list[dict], fp: str, mem_kb: int) -> tuple[str, list[str], str]:
     """What this hardware is, notes (what to check, or what to tell us), and a short form for the web interface."""
     notes = []
@@ -425,7 +433,7 @@ def hardware() -> dict:
     first, _, rest = kind.partition("\n")
     return {"kind": first, "short": short, "revision": rest.strip().removeprefix("Model and revision: ") or None,
             "fingerprint": fp, "notes": notes, "board": f"{d['board_vendor']} {d['board_name']}".strip(),
-            "cpu": c["model"]}
+            "cpu": c["model"], "relay": (platform_of(d) or {}).get("relay")}
 
 
 def main() -> int:

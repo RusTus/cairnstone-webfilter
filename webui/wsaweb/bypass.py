@@ -1,0 +1,283 @@
+"""Hardware bypass: turning on the relay board of a recognised appliance (opt-in).
+
+Nothing here runs unless an administrator asks. The page only offers it when wsa-report recognises the hardware
+as a platform with a known relay board (tools/hardware-platforms.json, "relay"). Turning it on takes two steps:
+
+1. Test: the relays are put inline for TEST_SECS (wsa-guard set inline, with a config for the platform's board),
+   then released. The bridge must be up, or the network would stop while inline. The admin then says whether the
+   network kept working.
+2. Turn on: only after a test that worked. Writes the platform's [relay] section into guard.toml (checked by
+   wsa-guard first) and restarts the guard, which from then on puts the box inline only while the filter is healthy.
+
+Turning off writes kind = "none" back; the relays drop to bypass.
+"""
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import threading
+import time
+import tomllib
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from .auth import admin_user, current_user
+
+GUARD_CONF = os.environ.get("WSA_GUARD_CONF", "/etc/wsa/guard.toml")
+GUARD_BIN = shlex.split(os.environ.get("WSA_GUARD_BIN", "/usr/local/sbin/wsa-guard"))
+SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl").split()
+MODPROBE = shlex.split(os.environ.get("WSA_MODPROBE", "modprobe ppdev"))
+MODULES_LOAD = os.environ.get("WSA_MODULES_LOAD", "/etc/modules-load.d/wsa-bypass.conf")
+STATE_DIR = os.environ.get("WSA_STATE_DIR", "/var/lib/wsa")
+ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
+IOPORTS = os.environ.get("WSA_IOPORTS", "/proc/ioports")
+TEST_SECS = int(os.environ.get("WSA_BYPASS_TEST_SECS", "20"))
+RELEASE_SECS = int(os.environ.get("WSA_BYPASS_RELEASE_SECS", "8"))   # the board lets go about 6 s after feeding stops
+OK_FOR = 3600           # a test that worked allows turning on for this long
+
+router = APIRouter(prefix="/api/bypass")
+_lock = threading.Lock()
+_test: dict = {"phase": "idle"}     # idle | inline | releasing | done | failed
+_proc: subprocess.Popen | None = None
+
+
+def _relay_toml(relay: dict) -> str:
+    """The [relay] section for a platform's board. Only known keys, with checked values."""
+    lines = ["[relay]", 'kind = "parallel"']
+    dev = relay.get("device", "/dev/parport0")
+    if not isinstance(dev, str) or not re.fullmatch(r"/dev/parport\d", dev):
+        raise ValueError("bad relay device")
+    lines.append(f'device = "{dev}"')
+    for k in ("inline_byte", "bypass_byte", "feed_mask"):
+        v = relay.get(k, 0)
+        if not isinstance(v, int) or not 0 <= v <= 255:
+            raise ValueError(f"bad relay {k}")
+        lines.append(f"{k} = 0x{v:02x}")
+    return "\n".join(lines) + "\n"
+
+
+def suggested() -> tuple[dict | None, str]:
+    """The relay board this hardware has (from the platform list), and the hardware's short name."""
+    from .status import hardware
+    hw = hardware()
+    r = hw.get("relay")
+    if isinstance(r, dict) and r.get("kind") == "parallel":
+        try:
+            _relay_toml(r)
+            return r, hw.get("short") or hw.get("kind") or ""
+        except ValueError:
+            pass
+    return None, hw.get("short") or hw.get("kind") or ""
+
+
+def _read_conf() -> str:
+    try:
+        with open(GUARD_CONF) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def configured() -> str:
+    """The relay kind in guard.toml ("none" if missing or unreadable)."""
+    try:
+        return str(tomllib.loads(_read_conf()).get("relay", {}).get("kind", "none"))
+    except tomllib.TOMLDecodeError:
+        return "none"
+
+
+def with_relay(text: str, section: str) -> str:
+    """guard.toml with its [relay] table replaced by `section` (added before the first table if missing)."""
+    pat = re.compile(r"^\[relay\][ \t]*\n(?:(?!\[).*(?:\n|$))*", re.M)
+    if pat.search(text):
+        return pat.sub(lambda _: section + "\n", text, count=1)
+    m = re.search(r"^\[", text, re.M)
+    at = m.start() if m else len(text)
+    return text[:at] + section + "\n" + text[at:]
+
+
+def _check(path: str) -> str | None:
+    """None if wsa-guard accepts the config, else its complaint."""
+    try:
+        r = subprocess.run([*GUARD_BIN, "--config", path, "check"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    out = r.stdout + r.stderr
+    return None if "config OK" in out else (out.strip() or "wsa-guard refused the config")
+
+
+def _ctl(*args: str) -> None:
+    try:
+        subprocess.run([*SYSTEMCTL, *args], capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _modprobe() -> None:
+    try:
+        subprocess.run(MODPROBE, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _audit(user: str, what: dict) -> None:
+    try:
+        with open(ADMIN_LOG, "a") as f:
+            f.write(json.dumps({"t": int(time.time()), "user": user, "action": "hardware-bypass", **what}) + "\n")
+    except OSError:
+        pass
+
+
+def parport() -> bool:
+    """The parallel port the relay board hangs off is there (switched on in the BIOS). Read-only."""
+    try:
+        with open(IOPORTS) as f:
+            return bool(re.search(r"^\s*0378-|parport", f.read(), re.M))
+    except OSError:
+        return False
+
+
+def _bridge_up() -> bool:
+    from .status import bridge
+    return bool(bridge().get("up"))
+
+
+def _run_test(cfg: str) -> None:
+    """Inline for TEST_SECS, then released. Runs in a thread."""
+    global _proc
+    err = ""
+    try:
+        p = subprocess.Popen([*GUARD_BIN, "--config", cfg, "set", "inline"], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        with _lock:
+            _proc = p
+        try:
+            p.wait(timeout=TEST_SECS)
+            err = (p.stderr.read() if p.stderr else "").strip() or "wsa-guard stopped early"
+        except subprocess.TimeoutExpired:
+            p.send_signal(signal.SIGINT)        # it switches to bypass and stops feeding
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+    except OSError as e:
+        err = str(e)
+    finally:
+        try:
+            os.unlink(cfg)
+        except OSError:
+            pass
+    with _lock:
+        _proc = None
+        if err:
+            _test.update(phase="failed", error=err[-300:])
+            return
+        _test.update(phase="releasing", released=int(time.time()))
+    time.sleep(RELEASE_SECS)
+    with _lock:
+        if _test.get("phase") == "releasing":
+            _test["phase"] = "done"
+
+
+def _state() -> dict:
+    relay, hw = suggested()
+    now = int(time.time())
+    with _lock:
+        t = dict(_test)
+    if t.get("phase") == "inline":
+        t["left"] = max(0, t["started"] + TEST_SECS - now)
+    worked = t.get("worked") is True and now - t.get("answered", 0) < OK_FOR
+    return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none",
+            "configured": configured(), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
+            "tested_ok": worked}
+
+
+@router.get("")
+def get_bypass(user: str = Depends(current_user)):
+    return _state()
+
+
+@router.post("/test")
+def start_test(user: str = Depends(admin_user)):
+    relay, _ = suggested()
+    if relay is None:
+        raise HTTPException(409, "No known bypass relay board on this hardware.")
+    if configured() != "none":
+        raise HTTPException(409, "Hardware bypass is already on.")
+    if not parport():
+        raise HTTPException(409, "No parallel port found: switch it on in the BIOS (the relay board is wired to it).")
+    if not _bridge_up():
+        raise HTTPException(409, "Set up the bridge first: during the test the network runs through this box.")
+    with _lock:
+        if _test.get("phase") in ("inline", "releasing"):
+            raise HTTPException(409, "A test is already running.")
+        _test.clear()
+        _test.update(phase="inline", started=int(time.time()), by=user)
+    _modprobe()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    cfg = os.path.join(STATE_DIR, "guard-test.toml")
+    with open(cfg, "w") as f:
+        f.write(_relay_toml(relay) + '\n[[check]]\nkind = "interface_up"\nname = "br0"\n')
+    threading.Thread(target=_run_test, args=(cfg,), daemon=True).start()
+    _audit(user, {"test": "started"})
+    return _state()
+
+
+class Answer(BaseModel):
+    worked: bool
+
+
+@router.post("/answer")
+def answer(body: Answer, user: str = Depends(admin_user)):
+    with _lock:
+        if _test.get("phase") not in ("releasing", "done"):
+            raise HTTPException(409, "Run the test first.")
+        _test.update(worked=body.worked, answered=int(time.time()))
+    _audit(user, {"test": "worked" if body.worked else "did not work"})
+    return _state()
+
+
+class Settings(BaseModel):
+    enabled: bool
+
+
+@router.put("")
+def put_bypass(body: Settings, user: str = Depends(admin_user)):
+    if body.enabled:
+        relay, _ = suggested()
+        if relay is None:
+            raise HTTPException(409, "No known bypass relay board on this hardware.")
+        if not _state()["tested_ok"]:
+            raise HTTPException(409, "Run the test first, and confirm the network kept working.")
+        section = _relay_toml(relay)
+    else:
+        section = '[relay]\nkind = "none"\n'
+    new = with_relay(_read_conf(), section)
+    tmp = GUARD_CONF + ".new"
+    with open(tmp, "w") as f:
+        f.write(new)
+    os.chmod(tmp, 0o644)
+    bad = _check(tmp)
+    if bad:
+        os.unlink(tmp)
+        raise HTTPException(422, f"wsa-guard refused the new config: {bad[-300:]}")
+    if body.enabled:
+        _modprobe()
+        try:
+            with open(MODULES_LOAD, "w") as f:
+                f.write("# hardware bypass: the relay board on the parallel port (turned on in the web interface)\nppdev\n")
+        except OSError:
+            pass
+    else:
+        try:
+            os.unlink(MODULES_LOAD)
+        except OSError:
+            pass
+    os.replace(tmp, GUARD_CONF)
+    _ctl("restart", "wsa-guard")
+    _audit(user, {"enabled": body.enabled})
+    return _state()

@@ -83,7 +83,8 @@ cleanup() { feed_off; br_down; wr $BASE 0x00; wr $C $c0
 trap 'cleanup; exit 1' INT TERM
 # watch <seconds>: links and frames sent by each card (the bridge forwarding) over that time
 watch() {
-    local ta=$(tx $A) tb=$(tx $B) la="" lb="" i
+    local ta tb la="" lb="" i
+    ta=$(tx $A); tb=$(tx $B)
     for i in $(seq $(($1 * 2))); do sleep 0.5; la+=$(car $A); lb+=$(car $B); done
     note "   link every 0.5 s: $A $la  $B $lb"
     note "   frames sent: $A $(( $(tx $A) - ta )), $B $(( $(tx $B) - tb ))  (forwarded by the bridge when inline)"
@@ -153,9 +154,10 @@ check() {
     if [ "$4" = 1 ]; then feed_on "$2"; else wr $BASE "$2"; fi
     local ta="" tb="" i
     for i in $(seq 20); do sleep 0.5; ta+=$(car $A); tb+=$(car $B); done
-    local ra=$(rx $A) rb=$(rx $B); sleep 3; ra=$(( $(rx $A) - ra )); rb=$(( $(rx $B) - rb ))
-    local ab=$(frames $A $B) ba=$(frames $B $A)
-    local sp="$(cat /sys/class/net/$A/speed 2>/dev/null)/$(cat /sys/class/net/$B/speed 2>/dev/null)"
+    local ra rb ab ba sp
+    ra=$(rx $A); rb=$(rx $B); sleep 3; ra=$(( $(rx $A) - ra )); rb=$(( $(rx $B) - rb ))
+    ab=$(frames $A $B); ba=$(frames $B $A)
+    sp="$(cat /sys/class/net/$A/speed 2>/dev/null)/$(cat /sys/class/net/$B/speed 2>/dev/null)"
     feed_off
     note "   $1  (data=$(printf %02x $(($2))) ctl=$(printf %02x $(($3))) feed=$4)"
     note "      link every 0.5 s: $A $ta   $B $tb   speed $sp"

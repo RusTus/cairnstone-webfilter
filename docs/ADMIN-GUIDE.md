@@ -357,3 +357,19 @@ and warnings from the last 24 hours. It only reads. MAC addresses, passwords, ke
 
 Files on the box: settings in `/etc/wsa/`, logs in `/var/log/wsa/` (`dns.jsonl`, `flows.jsonl`, `admin.jsonl`),
 web interface data in `/var/lib/wsa/web/`, backups in `/var/lib/wsa/backups/`.
+
+## Hardware bypass (appliances with a relay board)
+
+On hardware we recognise as having a bypass relay board (the MSI H110 platform of second-hand 310 / 410 / 460
+units), Status shows a **Hardware bypass** card. Other machines never see it, and nothing touches the relays until
+you ask:
+
+1. Set up the bridge first (during the test the network runs through the box).
+2. **Test**: the relays put the network through the box for 20 seconds, then let go. Answer whether the network
+   kept working (a drop of a few seconds while the relays switch is normal).
+3. **Turn on hardware bypass** (only after a test that worked). The fail-open guard then keeps the box inline
+   while the filter is healthy, by toggling a pin of the relay board's own watchdog. If the filter stops, the box
+   hangs or the power goes, the relays join WAN and LAN directly within a few seconds.
+
+The relay board itself cannot be detected (it has no ID), so the card goes by the motherboard and network chips,
+and the test confirms the board is there and works. The parallel port must be on in the BIOS.

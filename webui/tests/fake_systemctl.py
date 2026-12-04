@@ -41,6 +41,8 @@ for u in units:
             st["active"][u] = False
     elif cmd in ("start", "restart", "reload-or-restart"):
         start(u)
+        if cmd == "restart":
+            st.setdefault("restarted", []).append(u)
     elif cmd == "stop":
         st["active"][u] = False
     elif cmd == "is-active":
