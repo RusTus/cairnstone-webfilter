@@ -15,6 +15,8 @@ block_ip=$(sed -n 's/^block_ipv4 *= *"\(.*\)"/\1/p' /etc/wsa/filter.toml | head 
 for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify; do
   check "$u is running" "systemctl is-active -q $u"
 done
+check "boot does not wait for the bridge to be online" \
+  "systemctl cat systemd-networkd-wait-online.service | grep -q '^ExecStart=/bin/true'"
 check "wsa-lists.timer is on" "systemctl is-enabled -q wsa-lists.timer"
 check "intrusion detection installed but off (Debian's own suricata.service masked)" \
   "[ \"\$(systemctl is-enabled suricata.service 2>&1)\" = masked ] && ! systemctl is-active -q wsa-ids"

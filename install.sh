@@ -58,6 +58,9 @@ install -m 644 "$SRC/systemd/wsa-identify.service" /etc/systemd/system/wsa-ident
 install -m 644 "$SRC/systemd/etc/modules-load-wsa.conf" /etc/modules-load.d/wsa.conf
 install -m 644 "$SRC/systemd/etc/sysctl-wsa.conf" /etc/sysctl.d/90-wsa.conf
 install -m 644 "$SRC/systemd/etc/logrotate-wsa" /etc/logrotate.d/wsa
+install -d /etc/systemd/system/systemd-networkd-wait-online.service.d
+install -m 644 "$SRC/systemd/etc/networkd-wait-online-wsa.conf" \
+  /etc/systemd/system/systemd-networkd-wait-online.service.d/50-wsa.conf
 # Intrusion detection (off until turned on in the web UI). Debian's own suricata.service would watch the
 # management port with its default settings: keep it off; wsa-ids.service uses /etc/wsa/ids.yaml instead.
 systemctl disable --now suricata.service >/dev/null 2>&1 || true
