@@ -1962,7 +1962,9 @@ async function statusPage(main) {
         esc(st === 'active' ? 'Running' : st) + '</span></dd>';
     }).join('') + '</dl>';
     const b = s.bridge, g = s.guard || {};
-    const mode = g.mode === 'inline' ? '<span class="badge b-ok">Filtering (inline)</span>'
+    const mode = g.mode === 'inline' && b.up && b.link === false
+      ? '<span class="badge b-plain">Ready</span> <span class="muted small">no traffic goes through the box</span>'
+      : g.mode === 'inline' ? '<span class="badge b-ok">Filtering (inline)</span>'
       : g.mode === 'bypass' ? '<span class="badge b-warn">Bypass (traffic passes unfiltered)</span>'
       : '<span class="badge b-plain">Unknown</span>';
     const br = '<dl class="kv"><dt>Bridge</dt><dd>' + (b.up ? '<span class="badge b-ok">Up</span>' +
@@ -2051,7 +2053,7 @@ async function portsCard(root) {
   const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
   const diagram = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
     '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
-    (pa.hardware_bypass ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
+    (pa.hardware_bypass || way === 'relays' ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
     '</div>' + end(by.lan, 'LAN') + '</div>' +
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
