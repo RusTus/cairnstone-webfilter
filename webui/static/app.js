@@ -3278,13 +3278,14 @@ async function usersPage(main) {
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
         (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
+        '</td><td>' + (u.dc ? '<span class="badge b-plain mono" title="Reported by this domain controller">' + esc(u.dc) + '</span>' : '') +
         '</td><td>' + dev + '</td><td>' + (u.policy ? '<span class="badge b-info" title="' +
         esc((u.groups || []).length + ' groups') + '">' + esc(u.policy) + '</span>' : '<span class="muted">-</span>') +
-        '</td><td>' + esc(ago(u.t)) + '</td><td>' + esc(u.dc || '') + '</td></tr>';
+        '</td><td>' + esc(ago(u.t)) + '</td></tr>';
     }).join('');
     const nOld = d.users.length - d.users.filter(function (u) { return u.current; }).length;
-    const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Device</th>' +
-      '<th>Policy' + helpTip('ad_groups') + '</th><th>Signed in</th><th>Reported by</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Reported by</th><th>Device</th>' +
+      '<th>Policy' + helpTip('ad_groups') + '</th><th>Signed in</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
         : 'No domain controller is connected yet. Set one up on the right.') + '</p>';
     const dcs = d.dcs.length ? '<ul class="dc-list">' + d.dcs.map(function (c) {
@@ -3315,8 +3316,9 @@ async function usersPage(main) {
         (setup.pin ? '' : '<p class="form-error">Cannot read this box\'s certificate, so the script cannot be made.</p>') +
         '<p class="hint">Reports go to <span class="mono">' + esc(setup.box) + '</span>. Use an address the domain ' +
         'controllers can reach.</p></div>', null, 'users_dc') +
-      card('amber', 'eyeoff', 'Ignore these accounts', '<div class="card-body"><p class="muted">One per line. Service and ' +
-        'admin accounts that sign in everywhere, so they do not hide the real user.</p><textarea id="u-ignore" rows="5" ' +
+      card('amber', 'eyeoff', 'Ignore these accounts', '<div class="card-body"><p class="muted">One per line, * for any ' +
+        'characters (svc-*). Service and admin accounts that sign in everywhere, so they do not hide the real user; ' +
+        'the person before them comes back. Azure AD Connect (MSOL_…) is always ignored.</p><textarea id="u-ignore" rows="5" ' +
         'class="mono" spellcheck="false">' + esc(d.ignore.join('\n')) + '</textarea><div class="btn-row">' +
         '<button type="button" class="btn" id="u-save">' + icon('check') + 'Save</button><span class="save-msg" id="u-msg">' +
         '</span></div></div>') + '</div></div>' +

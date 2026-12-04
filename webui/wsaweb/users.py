@@ -7,6 +7,7 @@ installed on the PCs and no domain password is stored on the box.
 
 The newest logon at an address wins; a binding older than USER_TTL is shown as earlier, not current.
 """
+import fnmatch
 import ipaddress
 import json
 import os
@@ -30,7 +31,15 @@ ASSIGN_FILE = os.environ.get("WSA_ASSIGN_FILE", os.path.join(STATE_DIR, "assign.
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 USER_TTL = 12 * 3600
 # accounts that are never a person at a device
-SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$)$", re.I)
+# (and Azure AD Connect's sync accounts MSOL_... / AAD_..., Exchange's HealthMailbox... and krbtgt)
+SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$|msol_[0-9a-f]+|aad_[0-9a-f]+|"
+                  r"healthmailbox[0-9a-f]*|krbtgt)$", re.I)
+
+
+def ignored(user: str, patterns) -> bool:
+    """On the ignore list? Entries may use * and ? (svc-*), case does not matter."""
+    u = user.lower()
+    return any(fnmatch.fnmatchcase(u, p.lower()) for p in patterns)
 
 router = APIRouter(prefix="/api/users")
 logons = APIRouter()
@@ -249,11 +258,10 @@ def report(body: Report, request: Request):
         if not auth.startswith("Bearer ") or not secrets.compare_digest(auth[7:].encode(), d["token"].encode()):
             raise HTTPException(401, "Wrong token.")
         now = int(time.time())
-        ignore = {x.lower() for x in d["ignore"]}
         used = 0
         for e in body.events:
             user = " ".join(e.user.split())
-            if not user or SKIP.match(user) or user.lower() in ignore or e.t > now + 300:
+            if not user or SKIP.match(user) or ignored(user, d["ignore"]) or e.t > now + 300:
                 continue
             try:
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
@@ -271,7 +279,7 @@ def report(body: Report, request: Request):
                 new["groups"] = old["groups"]
             # (Kerberos events name the domain as CORP.EXAMPLE, logon events as CORP: compare the user only)
             if old and old["user"].lower() != user.lower():
-                new["before"] = {k: old[k] for k in ("user", "domain", "t")}
+                new["before"] = {k: old[k] for k in ("user", "domain", "t", "groups") if k in old}
             elif old and old.get("before"):
                 new["before"] = old["before"]
             d["bindings"][ip] = new
@@ -401,8 +409,17 @@ def set_ignore(body: Ignore, user: str = Depends(current_user)):
     with _LOCK:
         d = _load()
         d["ignore"] = names
-        low = {x.lower() for x in names}
-        d["bindings"] = {ip: b for ip, b in d["bindings"].items() if b["user"].lower() not in low}
+        kept = {}
+        for ip, b in d["bindings"].items():
+            if not ignored(b["user"], names):
+                kept[ip] = b
+                continue
+            # a service account had replaced someone: the person before it comes back
+            bf = b.get("before")
+            if bf and not ignored(bf["user"], names) and not SKIP.match(bf["user"]):
+                kept[ip] = {**{k: bf[k] for k in ("user", "domain", "t", "groups") if k in bf},
+                            "how": "before", "dc": b.get("dc")}
+        d["bindings"] = kept
         _save()
     write_assign()
     _audit(user, what="logon-ignore", ignore=names)

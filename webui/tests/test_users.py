@@ -80,11 +80,18 @@ row = next(x for x in u["users"] if x["ip"] == ip)
 check("someone else signs in: newest wins, the one before is kept", row["user"] == "asmith"
       and row["before"]["user"] == "jdoe", row)
 
-st, r = call("PUT", "/api/users/ignore", {"ignore": ["svc-backup", " asmith ", ""]})
-check("ignore list", st == 200 and r["ignore"] == ["asmith", "svc-backup"], r)
+st, r = call("PUT", "/api/users/ignore", {"ignore": ["svc-*", " asmith ", ""]})
+check("ignore list", st == 200 and r["ignore"] == ["asmith", "svc-*"], r)
 _, u = call("GET", "/api/users")
 check("ignoring drops their sign-ins", not any(x["user"] == "asmith" for x in u["users"]))
-check("ignored accounts are not taken", report(token, [{"t": now + 1, "user": "SVC-Backup", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+row = next((x for x in u["users"] if x["ip"] == ip), {})
+check("the person before an ignored account comes back", row.get("user") == "jdoe" and row.get("dc") == "DC01", row)
+check("ignored accounts are not taken (wildcard, any case)",
+      report(token, [{"t": now + 1, "user": "SVC-Backup", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+check("Azure AD Connect's sync account is never a person",
+      report(token, [{"t": now + 1, "user": "MSOL_0123abcd4567", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+check("a name that only starts like it is taken",
+      report(token, [{"t": now + 2, "user": "svcdesk", "domain": "CORP", "ip": "192.0.2.78"}])[1]["used"] == 1)
 
 st, body = call("GET", "/api/users/script", raw=True)
 text = body.decode("ascii")
