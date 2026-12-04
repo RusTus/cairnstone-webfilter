@@ -138,6 +138,8 @@ table.fixed .w-time { width: 108px; } table.fixed .w-dev { width: 108px; }
 table.fixed .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; font: inherit; }
+.link-btn.plain-link { color: inherit; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-btn.plain-link:hover { color: var(--link); text-decoration: underline; }
 .link-btn:hover { color: var(--link-hover); }
 
 /* ---- badges / status ---- */

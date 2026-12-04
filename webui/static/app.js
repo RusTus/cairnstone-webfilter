@@ -251,13 +251,15 @@ async function activity(main) {
     document.getElementById('act-count').textContent = rows.length >= 500 ? 'Newest 500' : rows.length + ' events';
     const t = document.getElementById('act-table');
     if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
-    t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Site</th><th>What</th><th>Result</th>' +
+    t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>Address</th><th>Site</th><th>What</th><th>Result</th>' +
       '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
         const what = e.virus ? 'Virus' : e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
         return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
-          '" title="Open this device (' + esc(e.client) + ')">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) +
+          '" title="Open this device">' + esc(devLabel(e.client)) + '</button></td><td><button class="link-btn mono small" data-filter-client="' +
+          esc(e.client) + '" title="Show only this address">' + esc(e.client) + '</button></td><td class="site"><button class="link-btn plain-link" data-filter-site="' + esc(e.site) + '" title="Show only ' +
+          esc(e.site) + '">' + esc(e.site) + '</button>' +
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
@@ -266,6 +268,12 @@ async function activity(main) {
     wireWhy(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
+    });
+    t.querySelectorAll('[data-filter-client]').forEach(function (b) {
+      b.addEventListener('click', function () { form.client.value = b.dataset.filterClient; load(); });
+    });
+    t.querySelectorAll('[data-filter-site]').forEach(function (b) {
+      b.addEventListener('click', function () { form.site.value = b.dataset.filterSite; load(); });
     });
   }
   form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
