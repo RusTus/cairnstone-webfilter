@@ -6,6 +6,7 @@
 #
 #   sudo bash relaytest.sh            first round: each data pin on its own (writes relaytest-<date>.log)
 #   sudo bash relaytest.sh 2          second round: the watchdog line (D4) fed together with the switch (D3)
+#   sudo bash relaytest.sh 3          third round: the control lines (0x37A: strobe, autofeed, init, select-in)
 #
 # For each step it asks what you heard and saw: c = click, s = ping stopped, b = ping came back, n = nothing.
 set -u
@@ -30,9 +31,10 @@ toggle() {
 }
 
 start=$(rd $BASE)
+startc=$(rd $((BASE + 2)))
 note "Relay board test, round $ROUND, $(date -Is)"
 note "data 0x378=$start  status 0x379=$(rd $((BASE + 1)))  control 0x37a=$(rd $((BASE + 2)))"
-note "(the data pins are put back to $start at the end)"
+note "(the data pins are put back to $start and the control lines to $startc at the end)"
 echo
 read -r -p "Is a test device pinging across WAN-LAN, and is the bridge NOT set up? (y/n) " ok
 [ "$ok" = y ] || exit 0
@@ -50,7 +52,36 @@ run() {  # run <description> <command...>
     ask
 }
 
-if [ "$ROUND" = 2 ]; then
+if [ "$ROUND" = 3 ]; then
+# Round 3. Rounds 1-2 on a 410 v3: D3 and D4 work two relays, but no data pin setting stopped the ping, so the
+# data relays are on something else. The relay cable sits on the pin-1 end of the JLPT1 header, where the
+# control lines are: strobe (bit 0), autofeed (bit 1), init (bit 2), select-in (bit 3) of 0x37A. Bit 5 (port
+# direction) is always kept 0 (output); the upper bits are kept as they were.
+C=$((BASE + 2))
+c0=$((0x$startc & 0xdf))
+ctl_toggle() {  # ctl_toggle <bit> <seconds>
+    local end=$((SECONDS + $2)) v=$((1 << $1))
+    while [ $SECONDS -lt $end ]; do wr $C $((c0 ^ v)); sleep 0.5; wr $C $c0; sleep 0.5; done
+}
+ctl_hold_fed() {  # ctl_hold_fed <bit> <seconds>: the control line changed and held while D4 is fed
+    local v=$((1 << $1))
+    toggle 0x10 0x00 3 0.25 &
+    local hb=$!
+    sleep 1; wr $C $((c0 ^ v)); note "   (control line changed: 0x37a=$(rd $C))"
+    wait $hb
+    toggle 0x10 0x00 $(($2 - 3)) 0.25
+    wr $C $c0; wr $BASE 0x00
+}
+names=(strobe autofeed init select-in)
+for b in 0 1 2 3; do
+    run "Control line ${names[$b]} (0x37A bit $b) switched every 0.5 s for 10 s" ctl_toggle $b 10
+done
+for b in 0 1 2 3; do
+    run "D4 fed, then ${names[$b]} (bit $b) changed and held, 12 s in all" ctl_hold_fed $b 12
+done
+all_ctl() { wr $C $((c0 ^ 0x0f)); note "   (0x37a=$(rd $C))"; sleep 8; wr $C $c0; }
+run "All four control lines changed at once, held 8 s" all_ctl
+elif [ "$ROUND" = 2 ]; then
 # Round 2. Round 1 on a 410 v3: D3 (pin 5) clicks a relay on every change; D4 (pin 6) holds a relay while it
 # keeps changing and lets go a few seconds after it stops (a watchdog). Neither alone put traffic inline.
 # feed <on> <off> <seconds>: D4 heartbeat every 0.25 s; then timed how long until the release click.
@@ -87,6 +118,7 @@ run "Status pins while D2 toggles (read 0x379 at each level)" sh -c "
 fi
 
 wr $BASE "0x$start"
+wr $((BASE + 2)) $((0x$startc & 0xdf))
 echo
-note "Pins put back to $start. Done: $(pwd)/$log"
+note "Pins put back to $start, control lines to $startc. Done: $(pwd)/$log"
 echo "Send the log file (it holds nothing personal)."

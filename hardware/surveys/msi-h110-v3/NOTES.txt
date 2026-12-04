@@ -35,3 +35,9 @@ control 0xcc; laptop on LAN pinging the gateway on WAN, no bridge):
 - D0, D1, D5, D6, D7: nothing. All pins together: like D4.
 - Status pins (0x379) stay 0x7f whatever D2 does (no feedback seen).
 - The ping never stopped: no step put traffic through the NICs. Next: round 2 (D4 fed with D3 on).
+
+Relay test round 2 (D4 fed every 0.25 s in combinations with D3; several runs):
+- D4 fed with D3 off: the relay pulls in and lets go a couple of seconds after the heartbeat stops.
+- D4 fed with D3 on: only D3's own click; D3 seems to block the D4 relay.
+- The ping never stopped: D3 and D4 drive two relays that are not the data path (probably the two smaller
+  NEC relays; the eight data relays are something else). Next: round 3, the control lines (0x37A).
