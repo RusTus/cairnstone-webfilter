@@ -2026,7 +2026,7 @@ function jack(p) {
 function portTile(p, way) {
   const out = way === 'relays' && (p.role === 'wan' || p.role === 'lan');
   const state = !p.up ? '<span class="badge b-plain">Off</span>' : p.link ? '<span class="badge b-ok">' + esc(speedText(p.speed) || 'Link') + '</span>'
-    : out ? '<span class="badge b-plain" title="The bypass relays have disconnected this port">Switched out</span>' : '<span class="badge b-warn">No cable</span>';
+    : out ? '<span class="badge b-warn" title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : '<span class="badge b-warn">No cable</span>';
   return '<div class="port-tile role-' + esc(p.role || 'other') + '">' + jack(p) + '<div class="port-text"><b>' +
     esc(PORT_ROLE[p.role] || 'Port') + '</b> <span class="mono small muted">' + esc(p.name) + '</span><div>' + state + '</div>' +
     (p.link && p.rate ? '<div class="port-rate small"><span title="In">↓ ' + esc(rate(p.rate.rx)) + '</span><span title="Out">↑ ' +
@@ -2051,7 +2051,7 @@ async function portsCard(root) {
   const end = function (p, role) {
     return '<div class="path-end">' + (p ? jack(p) : '') + '<b>' + role + '</b><span class="mono small muted">' + esc(p ? p.name : 'not set') + '</span>' +
       (p && p.link && p.rate ? '<span class="small">↓ ' + esc(rate(p.rate.rx)) + ' · ↑ ' + esc(rate(p.rate.tx)) + '</span>'
-        : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? 'Switched out' : 'No cable') + '</span>' : '') + '</div>';
+        : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
   };
   const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
   const diagram = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
