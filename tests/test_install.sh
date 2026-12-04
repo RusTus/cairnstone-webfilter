@@ -88,5 +88,9 @@ echo "ok   the broken update was refused and rolled back"
 docker exec "$C" bash -c '! grep -q "not python(" /usr/local/lib/wsa/blockpage.py' \
   || { echo "FAIL the broken file is still installed"; exit 1; }
 echo "ok   the previous block page is back"
+# going back restarts the web interface a few seconds later (systemd-run --on-active=3): wait for that first
+docker exec "$C" bash -c 'for _ in $(seq 60); do
+    systemctl list-units --all --no-legend "run-*" | grep -q . || break; sleep 1; done
+  for _ in $(seq 30); do python3 -c "import socket; socket.create_connection((\"127.0.0.1\", 8443), 2)" 2>/dev/null && break; sleep 1; done'
 docker exec "$C" bash /src/tests/install_checks.sh again
 docker exec "$C" bash -c 'wsa-backup list' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["versions"]) >= 2, d; print("ok   previous versions kept:", len(d["versions"]))'
