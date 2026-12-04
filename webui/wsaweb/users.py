@@ -30,16 +30,27 @@ SCRIPT = os.path.join(os.path.dirname(__file__), "logon_reporter.ps1")
 ASSIGN_FILE = os.environ.get("WSA_ASSIGN_FILE", os.path.join(STATE_DIR, "assign.json"))
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 USER_TTL = 12 * 3600
-# accounts that are never a person at a device
-# (and Azure AD Connect's sync accounts MSOL_... / AAD_..., Exchange's HealthMailbox... and krbtgt)
-SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$|msol_[0-9a-f]+|aad_[0-9a-f]+|"
-                  r"healthmailbox[0-9a-f]*|krbtgt)$", re.I)
+# accounts that are never a person at a device (computer accounts, Windows' own): dropped
+SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$|krbtgt)$", re.I)
+# service accounts that are always known as such: Azure AD Connect's MSOL_... / AAD_..., Exchange's HealthMailbox...
+AUTO_SERVICE = re.compile(r"^(msol_[0-9a-f]+|aad_[0-9a-f]+|healthmailbox[0-9a-f]*)$", re.I)
+SERVICE_KEEP = 5  # service accounts remembered per address
 
 
 def ignored(user: str, patterns) -> bool:
-    """On the ignore list? Entries may use * and ? (svc-*), case does not matter."""
+    """A service account (the Users page list, stored as "ignore")? Entries may use * and ? (svc-*), any case.
+    Service accounts never take a device over from the person signed in there; they are shown beside them."""
     u = user.lower()
-    return any(fnmatch.fnmatchcase(u, p.lower()) for p in patterns)
+    return bool(AUTO_SERVICE.match(u)) or any(fnmatch.fnmatchcase(u, p.lower()) for p in patterns)
+
+
+def _note_service(d: dict, ip: str, s: dict) -> None:
+    """Remember a service account seen at an address (newest per account, a few per address)."""
+    lst = [x for x in d["service"].get(ip, []) if x["user"].lower() != s["user"].lower()
+           or x["t"] > s["t"]]
+    if not any(x["user"].lower() == s["user"].lower() for x in lst):
+        lst.append(s)
+    d["service"][ip] = sorted(lst, key=lambda x: -x["t"])[:SERVICE_KEEP]
 
 router = APIRouter(prefix="/api/users")
 logons = APIRouter()
@@ -60,6 +71,7 @@ def _load() -> dict:
     d.setdefault("bindings", {})
     d.setdefault("dcs", {})
     d.setdefault("ignore", [])
+    d.setdefault("service", {})  # address -> service accounts seen there [{user, domain, t, dc}]
     if not isinstance(d.get("token"), str) or len(d["token"]) < 20:
         d["token"] = secrets.token_urlsafe(32)
     _state.update(d)
@@ -258,16 +270,21 @@ def report(body: Report, request: Request):
         if not auth.startswith("Bearer ") or not secrets.compare_digest(auth[7:].encode(), d["token"].encode()):
             raise HTTPException(401, "Wrong token.")
         now = int(time.time())
-        used = 0
+        used = seen = 0
         for e in body.events:
             user = " ".join(e.user.split())
-            if not user or SKIP.match(user) or ignored(user, d["ignore"]) or e.t > now + 300:
+            if not user or SKIP.match(user) or e.t > now + 300:
                 continue
             try:
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
             except ValueError:
                 continue
             if ipaddress.ip_address(ip).is_loopback:
+                continue
+            if ignored(user, d["ignore"]):  # shown beside the person, never in their place
+                _note_service(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t,
+                                      "dc": body.dc})
+                seen += 1
                 continue
             old = d["bindings"].get(ip)
             if old and old["t"] > e.t:
@@ -290,12 +307,14 @@ def report(body: Report, request: Request):
         dc["address"] = request.client.host if request.client else None
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
+        if len(d["service"]) > 20000:
+            d["service"] = dict(sorted(d["service"].items(), key=lambda kv: -kv[1][0]["t"])[:20000])
         _save()
         missing = [ip for ip, b in d["bindings"].items() if "groups" not in b and int(time.time()) - b["t"] < 300]
     write_assign()
     if missing:
         _fill_groups_later(missing)
-    return {"ok": True, "used": used}
+    return {"ok": True, "used": used, "service": seen}
 
 
 def _fill_groups_later(ips: list[str]) -> None:
@@ -336,10 +355,15 @@ def get_users(user: str = Depends(current_user)):
     now = int(time.time())
     with _LOCK:
         d = _load()
-        rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL} for ip, b in d["bindings"].items()]
+        rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL, "also": list(d["service"].get(ip, []))}
+                for ip, b in d["bindings"].items()]
+        # addresses where only service accounts signed in: listed too, but they never choose a policy
+        extra = [{"ip": ip, **lst[0], "also": lst[1:], "service": True, "current": now - lst[0]["t"] <= USER_TTL}
+                 for ip, lst in d["service"].items() if lst and ip not in d["bindings"]]
         dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
     assigned = assignments({r["ip"]: r for r in rows}, now)
+    rows += extra
     for r in rows:
         r["device"] = ident.admin_name(r["ip"]) or ident.auto_name(r["ip"])
         r["policy"] = assigned.get(r["ip"])
@@ -410,10 +434,15 @@ def set_ignore(body: Ignore, user: str = Depends(current_user)):
         d = _load()
         d["ignore"] = names
         kept = {}
+        for ip, svc in list(d["service"].items()):  # no longer on the list: dropped (they come back when seen)
+            d["service"][ip] = [x for x in svc if ignored(x["user"], names)]
+            if not d["service"][ip]:
+                del d["service"][ip]
         for ip, b in d["bindings"].items():
             if not ignored(b["user"], names):
                 kept[ip] = b
                 continue
+            _note_service(d, ip, {k: b.get(k) for k in ("user", "domain", "t", "dc")})
             # a service account had replaced someone: the person before it comes back
             bf = b.get("before")
             if bf and not ignored(bf["user"], names) and not SKIP.match(bf["user"]):

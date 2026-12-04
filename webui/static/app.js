@@ -3276,7 +3276,13 @@ async function usersPage(main) {
     const rows = list.map(function (u) {
       const dev = '<a href="#/device?ip=' + encodeURIComponent(u.ip) + '">' + esc(u.device || u.ip) + '</a>' +
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
+      const also = (u.also || []).map(function (a) {
+        return '<span title="' + esc((a.dc ? 'Reported by ' + a.dc + ', ' : '') + new Date(a.t * 1000).toLocaleString()) + '">' +
+          esc(a.user) + (a.dc ? ' <span class="mono">(' + esc(a.dc) + ')</span>' : '') + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
+      }).join(', ');
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
+        (u.service ? ' <span class="badge b-plain" title="On the service accounts list: never chooses a policy">Service account</span>' : '') +
+        (also ? '<div class="sub">' + (u.service ? 'Also: ' : 'Also signed in: ') + also + '</div>' : '') +
         (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
         '</td><td>' + (u.dc ? '<span class="badge b-plain mono" title="Reported by this domain controller">' + esc(u.dc) + '</span>' : '') +
         '</td><td>' + dev + '</td><td>' + (u.policy ? '<span class="badge b-info" title="' +
@@ -3316,9 +3322,10 @@ async function usersPage(main) {
         (setup.pin ? '' : '<p class="form-error">Cannot read this box\'s certificate, so the script cannot be made.</p>') +
         '<p class="hint">Reports go to <span class="mono">' + esc(setup.box) + '</span>. Use an address the domain ' +
         'controllers can reach.</p></div>', null, 'users_dc') +
-      card('amber', 'eyeoff', 'Ignore these accounts', '<div class="card-body"><p class="muted">One per line, * for any ' +
-        'characters (svc-*). Service and admin accounts that sign in everywhere, so they do not hide the real user; ' +
-        'the person before them comes back. Azure AD Connect (MSOL_…) is always ignored.</p><textarea id="u-ignore" rows="5" ' +
+      card('amber', 'lock', 'Service accounts', '<div class="card-body"><p class="muted">One per line, * for any ' +
+        'characters (svc-*). Accounts that sign in everywhere (LDAP binds, backups): they are shown under the person ' +
+        'signed in at that device and never take their place or choose their policy. Azure AD Connect (MSOL_…) is ' +
+        'always a service account.</p><textarea id="u-ignore" rows="5" ' +
         'class="mono" spellcheck="false">' + esc(d.ignore.join('\n')) + '</textarea><div class="btn-row">' +
         '<button type="button" class="btn" id="u-save">' + icon('check') + 'Save</button><span class="save-msg" id="u-msg">' +
         '</span></div></div>') + '</div></div>' +

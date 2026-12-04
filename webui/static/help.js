@@ -107,7 +107,7 @@ const HELP = {
       'on the device page and in wall alerts.',
       'Nothing is installed on the PCs and no domain password is kept on this box. A sign-in counts as current for ' +
       '12 hours, or until someone else signs in at the same address. Computer accounts (names ending in $) and ' +
-      'system accounts are left out; add service and admin accounts that sign in everywhere to the ignore list.',
+      'system accounts are left out; add service and admin accounts that sign in everywhere (LDAP binds, backups) to Service accounts: they are shown under the person at that device instead of replacing them.',
     ],
   },
   ad_groups: {

@@ -81,15 +81,27 @@ check("someone else signs in: newest wins, the one before is kept", row["user"] 
       and row["before"]["user"] == "jdoe", row)
 
 st, r = call("PUT", "/api/users/ignore", {"ignore": ["svc-*", " asmith ", ""]})
-check("ignore list", st == 200 and r["ignore"] == ["asmith", "svc-*"], r)
+check("service accounts list", st == 200 and r["ignore"] == ["asmith", "svc-*"], r)
 _, u = call("GET", "/api/users")
-check("ignoring drops their sign-ins", not any(x["user"] == "asmith" for x in u["users"]))
 row = next((x for x in u["users"] if x["ip"] == ip), {})
-check("the person before an ignored account comes back", row.get("user") == "jdoe" and row.get("dc") == "DC01", row)
-check("ignored accounts are not taken (wildcard, any case)",
-      report(token, [{"t": now + 1, "user": "SVC-Backup", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
-check("Azure AD Connect's sync account is never a person",
-      report(token, [{"t": now + 1, "user": "MSOL_0123abcd4567", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
+check("the person before a service account comes back", row.get("user") == "jdoe" and row.get("dc") == "DC01", row)
+check("the service account is shown under them", [a["user"] for a in row.get("also", [])] == ["asmith"], row)
+r = report(token, [{"t": now + 1, "user": "SVC-Backup", "domain": "CORP", "ip": ip, "how": "ntlm"}], dc="DC02")[1]
+check("service accounts do not take the device (wildcard, any case)", r["used"] == 0 and r["service"] == 1, r)
+check("Azure AD Connect's sync account is a service account",
+      report(token, [{"t": now + 1, "user": "MSOL_0123abcd4567", "domain": "CORP", "ip": ip}])[1]["service"] == 1)
+_, u = call("GET", "/api/users")
+row = next(x for x in u["users"] if x["ip"] == ip)
+check("newest service accounts first, with their domain controller", row["user"] == "jdoe"
+      and [a["user"] for a in row["also"]][:3] == ["SVC-Backup", "MSOL_0123abcd4567", "asmith"]
+      and row["also"][0]["dc"] == "DC02", row)
+report(token, [{"t": now + 1, "user": "svc-ldap", "domain": "CORP", "ip": "192.0.2.79"}])
+_, u = call("GET", "/api/users")
+only = next((x for x in u["users"] if x["ip"] == "192.0.2.79"), {})
+check("an address with only a service account is listed as one, without a policy",
+      only.get("user") == "svc-ldap" and only.get("service") and not only.get("policy"), only)
+_, devs = call("GET", "/api/devices?hours=168")
+check("a service account is not the device's user", all(d.get("user") != "CORP\\svc-ldap" for d in devs))
 check("a name that only starts like it is taken",
       report(token, [{"t": now + 2, "user": "svcdesk", "domain": "CORP", "ip": "192.0.2.78"}])[1]["used"] == 1)
 
