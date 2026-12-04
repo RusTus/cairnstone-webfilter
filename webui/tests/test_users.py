@@ -91,7 +91,8 @@ text = body.decode("ascii")
 check("script download", st == 200 and "@TOKEN@" not in text and "@PIN@" not in text and "@BOX@" not in text
       and f"$Token = '{token}'" in text and f"$Pin   = '{setup['pin']}'" in text and "\r\n" in text
       and "\n" not in text.replace("\r\n", ""), text[:200])
-check("script pins the certificate, never accepts any", "[WebFilterPin]::Check" in text
+check("script pins the certificate, never accepts any", "ServerCertificateValidationCallback = [WebFilterPin]::Callback()" in text
+      and "new RemoteCertificateValidationCallback(Check)" in text
       and "{ $true }" not in text and "{$true}" not in text)
 st, _ = call("GET", "/api/users/script", headers={"Host": "evil.example'; Remove-Item"}, raw=True)
 check("strange Host header refused for the script", st == 400, st)
