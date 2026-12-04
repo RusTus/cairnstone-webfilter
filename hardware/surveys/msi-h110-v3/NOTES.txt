@@ -25,3 +25,13 @@ Parallel port test (2026-12-04, no bridge, laptop on LAN pinging the gateway on 
 - 0x00: one click after 3-4 s (a timer on the relay board), ping unaffected.
 - 0x04 again, then 0x00 again: no click. A steady level does not re-arm it (a heartbeat may be needed).
 So far no pin setting has put traffic through the NICs. Next: tools/relaytest.sh (heartbeats per pin).
+
+Relay test round 1 (tools/relaytest.sh, after a reboot; data pins read 0x00 at boot this time, status 0x7f,
+control 0xcc; laptop on LAN pinging the gateway on WAN, no bridge):
+- D2 (pin 4) heartbeat or steady: nothing.
+- D3 (pin 5) on/off every 0.5 s: a click on every change (drives a relay directly).
+- D4 (pin 6) on/off every 0.5 s: a click at the start and one a while after it stopped (a relay held while
+  the pin keeps changing: watchdog).
+- D0, D1, D5, D6, D7: nothing. All pins together: like D4.
+- Status pins (0x379) stay 0x7f whatever D2 does (no feedback seen).
+- The ping never stopped: no step put traffic through the NICs. Next: round 2 (D4 fed with D3 on).
