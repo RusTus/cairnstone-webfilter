@@ -33,4 +33,22 @@ check "suggestion" "$(wsa_suggest_ports | xargs)" "mgmt=ens33 wan=ens36 lan=ens3
 rm -rf "$t/net/ens37"
 check "only one spare port: no WAN/LAN guess" "$(wsa_suggest_ports | xargs)" "mgmt=ens33 wan= lan="
 
+# an appliance: onboard Realtek on the highest bus number, two identical add-in cards (the 410 version 2 layout)
+rm -rf "${t:?}/net" "${t:?}/dev"
+chip() { echo "$2" > "$t/dev/$1/vendor"; echo "$3" > "$t/dev/$1/device"; }
+mk enp1s0 0000:01:00.0 1 1 && chip 0000:01:00.0 0x10ec 0x8168
+mk enp2s0 0000:02:00.0 1 2 && chip 0000:02:00.0 0x10ec 0x8168
+mk enp3s0 0000:03:00.0 1 3 && chip 0000:03:00.0 0x10ec 0x8136
+export WSA_MGMT=enp3s0
+check "twin cards are WAN/LAN" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
+export WSA_MGMT=""
+wsa_mgmt_iface() { :; }   # no network yet
+check "management = the odd one out, before any network" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
+# shellcheck source=../tools/wsa-common.sh
+. "$here/../tools/wsa-common.sh"
+export WSA_MGMT=enp1s0
+check "management on a twin: back to bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp1s0 wan=enp2s0 lan=enp3s0"
+chip 0000:03:00.0 0x10ec 0x8168; export WSA_MGMT=enp3s0
+check "three identical ports: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
+
 exit $fail

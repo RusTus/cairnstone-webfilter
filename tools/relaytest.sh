@@ -28,10 +28,17 @@ ask() {
     note "   -> $a"
 }
 # toggle <a> <b> <seconds> <interval>: switch the data pins between two values
-# nics: the WAN/LAN ports. $NICS if given (NICS="enp1s0 enp2s0"); else the Intel igb ports (MSI H110 units);
-# else every wired PCI port except the management port (the one with the default route).
+# nics: the WAN/LAN ports. $NICS if given (NICS="enp1s0 enp2s0"); else the two ports with the same network chip
+# when the others differ (two identical add-in cards); else the Intel igb ports; else every wired PCI port except
+# the management port (the one with the default route).
 nics() {
     if [ -n "${NICS:-}" ]; then printf '%s\n' $NICS; return; fi
+    local twins
+    twins=$(for n in /sys/class/net/*; do
+        [ -e "$n/device/vendor" ] && [ ! -e "$n/wireless" ] || continue
+        echo "$(cat "$n/device/vendor"):$(cat "$n/device/device") $(basename "$n")"; done | sort \
+        | awk '{c[$1]++; p[$1] = p[$1] " " $2; t++} END {for (k in c) if (c[k] == 2) {n++; w = p[k]} if (n == 1 && t > 2) print w}')
+    if [ -n "$twins" ]; then printf '%s\n' $twins; return; fi
     local n mg igb=() all=()
     mg=$(ip -o route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | head -1)
     for n in /sys/class/net/*; do

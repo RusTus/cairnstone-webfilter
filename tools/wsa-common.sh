@@ -23,10 +23,44 @@ wsa_ether_ports() {
   done | sort | awk '{print $2}'
 }
 
-# Print "mgmt=X wan=Y lan=Z" (empty values when it cannot tell).
+# The network chip of a port (PCI vendor:device), e.g. 8086:1533.
+wsa_port_model() {
+  printf '%s:%s\n' "$(cat "$WSA_SYSFS/$1/device/vendor" 2>/dev/null)" "$(cat "$WSA_SYSFS/$1/device/device" 2>/dev/null)"
+}
+
+# The WAN/LAN pair on appliances: the one chip model fitted exactly twice (two identical add-in cards), when
+# the rest of the ports are different. Prints the two ports in bus order, or nothing.
+wsa_twin_ports() {
+  local n m
+  declare -A count=() first=() second=()
+  while read -r n; do
+    m=$(wsa_port_model "$n")
+    [ "$m" = ":" ] && continue
+    count[$m]=$(( ${count[$m]:-0} + 1 ))
+    if [ -z "${first[$m]:-}" ]; then first[$m]=$n; else second[$m]=$n; fi
+  done < <(wsa_ether_ports)
+  local twins=() k
+  for k in "${!count[@]}"; do [ "${count[$k]}" = 2 ] && twins+=("$k"); done
+  [ "${#twins[@]}" = 1 ] || return 0
+  [ "$(wsa_ether_ports | wc -l)" -gt 2 ] || return 0      # two ports in all: nothing to tell apart
+  printf '%s\n%s\n' "${first[${twins[0]}]}" "${second[${twins[0]}]}"
+}
+
+# Print "mgmt=X wan=Y lan=Z" (empty values when it cannot tell). Two identical ports among different ones are
+# WAN and LAN (appliances: two matching add-in cards beside the onboard port); otherwise the ports after the
+# management port, in bus order.
 wsa_suggest_ports() {
-  local mgmt rest
+  local mgmt rest twins
   mgmt=$(wsa_mgmt_iface)
+  mapfile -t twins < <(wsa_twin_ports)
+  if [ "${#twins[@]}" = 2 ] && ! printf '%s\n' "${twins[@]}" | grep -qxF "${mgmt:-}"; then
+    if [ -z "$mgmt" ]; then
+      mapfile -t rest < <(wsa_ether_ports | grep -vxF -e "${twins[0]}" -e "${twins[1]}")
+      [ "${#rest[@]}" = 1 ] && mgmt=${rest[0]}
+    fi
+    printf 'mgmt=%s\nwan=%s\nlan=%s\n' "$mgmt" "${twins[0]}" "${twins[1]}"
+    return
+  fi
   mapfile -t rest < <(wsa_ether_ports | grep -vxF "${mgmt:-}")
   if [ "${#rest[@]}" -ge 2 ]; then
     printf 'mgmt=%s\nwan=%s\nlan=%s\n' "$mgmt" "${rest[0]}" "${rest[1]}"
