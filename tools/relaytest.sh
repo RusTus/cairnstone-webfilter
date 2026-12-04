@@ -8,6 +8,7 @@
 #   sudo bash relaytest.sh 2          second round: the watchdog line (D4) fed together with the switch (D3)
 #   sudo bash relaytest.sh 3          third round: the control lines (0x37A: strobe, autofeed, init, select-in)
 #   sudo bash relaytest.sh 4          fourth round, automatic: which settings give the WAN/LAN network ports a link
+#   sudo bash relaytest.sh 5          fifth round, automatic: for settings that give a link, what the cards are linked to
 #
 # For each step it asks what you heard and saw: c = click, s = ping stopped, b = ping came back, n = nothing.
 set -u
@@ -53,7 +54,85 @@ run() {  # run <description> <command...>
     ask
 }
 
-if [ "$ROUND" = 4 ]; then
+if [ "$ROUND" = 5 ]; then
+# Round 5, automatic. Round 4 on a 410 v3: D3, D5 and a fed D4 gave both cards a link, yet the ping across WAN-LAN
+# never stopped. So where do the cards' cables go? Either to each other (bypass keeps the cards linked) or to the
+# jacks as a tap. For each setting: wait until no card has a link (so nothing carries over from the step before),
+# apply it, record each card's link every 0.5 s for 10 s, then while it is still held: send test frames out of
+# each card and count them on the other (cards wired to each other), and count frames each card receives from
+# outside (cards on the jacks). Needs python3. Nothing is forwarded: no address, no bridge.
+command -v python3 >/dev/null || { echo "python3 is needed"; exit 1; }
+mapfile -t NICS < <(for n in /sys/class/net/*; do
+    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
+[ ${#NICS[@]} = 2 ] || { echo "Expected two igb network cards, found: ${NICS[*]}"; exit 1; }
+A=${NICS[0]}; B=${NICS[1]}
+note "Network cards checked: $A $B"
+was_up=()
+for n in $A $B; do (( $(cat /sys/class/net/$n/flags) & 1 )) && was_up+=("$n"); ip link set "$n" up; done
+C=$((BASE + 2)); c0=$((0x$startc & 0xdf))
+car() { cat /sys/class/net/$1/carrier 2>/dev/null || echo 0; }
+rx() { cat /sys/class/net/$1/statistics/rx_packets; }
+# frames <from> <to>: send 20 test frames (ethertype 0x88b5, local experimental) out of <from>, count them on <to>
+frames() {
+    python3 -I - "$1" "$2" <<'PY'
+import socket, sys, time
+a, b = sys.argv[1], sys.argv[2]
+r = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b5)); r.bind((b, 0)); r.settimeout(0.1)
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); s.bind((a, 0))
+frame = b"\xff" * 6 + b"\x02\x00\x00\x00\x00\x01" + b"\x88\xb5" + b"relaytest" + b"\0" * 40
+for _ in range(20):
+    try: s.send(frame)
+    except OSError: pass
+    time.sleep(0.02)
+n, end = 0, time.time() + 1
+while time.time() < end:
+    try:
+        d = r.recv(2048)
+        if b"relaytest" in d: n += 1
+    except socket.timeout: pass
+print(n)
+PY
+}
+FEED=""
+feed_on() { ( while :; do wr $BASE $(($1 | 0x10)); sleep 0.25; wr $BASE $(($1 & ~0x10 & 0xff)); sleep 0.25; done ) & FEED=$!; }
+feed_off() { [ -n "$FEED" ] && { kill $FEED; wait $FEED 2>/dev/null; FEED=""; }; }
+settle() {  # back to rest, then wait (up to 30 s) until neither card has a link
+    wr $BASE 0x00; wr $C $c0
+    local end=$((SECONDS + 30))
+    while [ $SECONDS -lt $end ]; do [ "$(car $A)$(car $B)" = 00 ] && return; sleep 0.5; done
+    note "   (links still up after 30 s at rest: $A=$(car $A) $B=$(car $B))"
+}
+# check <name> <data> <control> <feed D4: 0/1>
+check() {
+    settle
+    wr $C "$3"
+    if [ "$4" = 1 ]; then feed_on "$2"; else wr $BASE "$2"; fi
+    local ta="" tb="" i
+    for i in $(seq 20); do sleep 0.5; ta+=$(car $A); tb+=$(car $B); done
+    local ra=$(rx $A) rb=$(rx $B); sleep 3; ra=$(( $(rx $A) - ra )); rb=$(( $(rx $B) - rb ))
+    local ab=$(frames $A $B) ba=$(frames $B $A)
+    local sp="$(cat /sys/class/net/$A/speed 2>/dev/null)/$(cat /sys/class/net/$B/speed 2>/dev/null)"
+    feed_off
+    note "   $1  (data=$(printf %02x $(($2))) ctl=$(printf %02x $(($3))) feed=$4)"
+    note "      link every 0.5 s: $A $ta   $B $tb   speed $sp"
+    note "      frames from outside in 3 s: $A $ra, $B $rb;  test frames $A->$B $ab/20, $B->$A $ba/20"
+}
+note "Before: $A=$(car $A) $B=$(car $B)"
+read -r -p "Press Enter to start (about 5 minutes; keep the laptop pinging, cables plugged in) " _
+check "rest" 0x00 $c0 0
+check "D3 on" 0x08 $c0 0
+check "D5 on" 0x20 $c0 0
+check "D3 and D5 on" 0x28 $c0 0
+check "D4 on (steady)" 0x10 $c0 0
+check "D4 fed" 0x00 $c0 1
+check "D4 fed + D3 on" 0x08 $c0 1
+check "D4 fed + D5 on" 0x20 $c0 1
+check "control bit 2 (init)" 0x00 $((c0 ^ 4)) 0
+check "control bit 3 (select-in)" 0x00 $((c0 ^ 8)) 0
+settle
+for n in $A $B; do case " ${was_up[*]} " in *" $n "*) ;; *) ip link set "$n" down;; esac; done
+note "Network cards put back."
+elif [ "$ROUND" = 4 ]; then
 # Round 4, automatic. In bypass the relays join the WAN and LAN jacks to each other and the two network
 # cards see no cable; inline, the jacks are wired to the cards and they see a link. So each setting is
 # judged by the cards' carrier, not by ear. The cards are switched on (no address, no bridge: nothing is

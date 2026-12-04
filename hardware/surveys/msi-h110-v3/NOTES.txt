@@ -44,3 +44,12 @@ Relay test round 2 (D4 fed every 0.25 s in combinations with D3; several runs):
 
 Relay test round 3 (control lines 0x37A): none clicked or stopped the ping on its own; with D4 fed only the
 D4 relay's clicks. Next: round 4, judged by the network cards' carrier instead of by ear.
+
+Relay test round 4 (automatic, judged by the I210 cards' carrier; each setting held 8 s, 4 s rest between):
+- Rest, D0, D1, D2, D4 steady, D6, D7: no link.
+- D3 on, D5 on, all pins on, D4 fed (alone or with any pin): both cards got a link.
+- Control lines after the fed steps also showed links, but the 4 s rest was shorter than the D4 relay's
+  release time, so those links may have carried over from the step before.
+- The ping across WAN-LAN never stopped, even while both cards had a link. So the cards were not put inline
+  between the jacks: they are probably wired to each other in bypass (or tap the jacks). Next: round 5
+  (waits for no link before each step; sends test frames card to card; counts frames from outside).
