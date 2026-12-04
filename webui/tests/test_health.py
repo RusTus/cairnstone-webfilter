@@ -92,6 +92,41 @@ for n in ("enp1s0", "enp2s0"):
     os.makedirs(os.path.join(br, "brif", n), exist_ok=True)
 st, r = call("POST", "/api/health/swap")
 check("swap WAN and LAN: runs the bridge tool", st == 200 and os.path.exists(os.path.join(tmp, "swapped")), (st, r))
+# which way round: the router (the box's gateway) heard on the LAN port means the cables are swapped
+sense = os.path.join(tmp, "sense.json")
+sense_saved = open(sense).read() if os.path.exists(sense) else None
+w(os.path.join(tmp, "route"), "Iface\tDestination\tGateway\tFlags\nbr0\t00000000\t010200C0\t0003")
+now = int(time.time())
+
+
+def sense_with(router_side, others):
+    devs = {"00:00:5e:00:53:01": {"mac": "00:00:5e:00:53:01", "last": now, "ips": {"192.0.2.1": now}, "names": {}, "side": router_side}}
+    for i, side in enumerate(others):
+        m = f"00:00:5e:00:53:{0x20 + i:02x}"
+        devs[m] = {"mac": m, "last": now, "ips": {f"192.0.2.{20 + i}": now}, "names": {}, "side": side}
+    if router_side is None:
+        del devs["00:00:5e:00:53:01"]
+    w(sense, json.dumps({"version": 1, "devices": devs}))
+    time.sleep(0.05)
+    return call("GET", "/api/health/ports")[1]["orientation"]
+
+
+o = sense_with("wan", ["lan"] * 3)
+check("router on the WAN side: the right way round", o and not o["suspect"] and o["router"]["side"] == "wan", o)
+o = sense_with("lan", ["lan"] * 20 + ["wan"])
+check("router on the LAN side: wrong way round", o and o["suspect"] and o["why"] == "router" and o["router"]["ip"] == "192.0.2.1", o)
+st, feed = call("GET", "/api/wall/feed")
+sw = [a for a in feed.get("alerts", []) if a.get("id") == "ports|swapped"] if st == 200 else []
+check("wrong way round: on the wall screen", len(sw) == 1 and "192.0.2.1" in sw[0]["detail"], (st, sw))
+o = sense_with(None, ["wan"] * 8 + ["lan"])
+check("router not heard, nearly everything outside: wrong way round", o and o["suspect"] and o["why"] == "devices", o)
+o = sense_with(None, ["wan"] * 3 + ["lan"] * 3)
+check("router not heard, devices on both sides: no warning", o and not o["suspect"], o)
+os.unlink(os.path.join(tmp, "route"))
+if sense_saved is None:
+    os.unlink(sense)
+else:
+    w(sense, sense_saved)
 w(gs, "mode=bypass\nreason=heartbeat old")
 p = call("GET", "/api/health/ports")[1]["path"]
 check("software fail-open: through the box, unfiltered", p["way"] == "unfiltered" and p["reason"] == "heartbeat old", p)

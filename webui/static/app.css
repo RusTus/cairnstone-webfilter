@@ -800,3 +800,4 @@ a.btn.ghost:hover { color: var(--link); }
 .disk-row .nowrap { white-space: nowrap; }
 .side-tag { margin-left: 4px; font-size: 11px; padding: 0 7px; vertical-align: 1px; }
 .swap-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.swap-row.swap-warn { border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--line)); border-radius: 6px; padding: 12px 14px; background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }

@@ -134,6 +134,53 @@ def path() -> dict:
             "testing": bypass._test.get("phase") if testing else None}
 
 
+def orientation(now: float | None = None) -> dict | None:
+    """Do WAN and LAN look the wrong way round? From the device detector: which side the box's own gateway (the
+    router) was heard on, backed up by where most devices are. None when there is no bridge or nothing to go on."""
+    from .status import bridge
+    from . import devices
+    if not bridge().get("members"):
+        return None
+    now = now or time.time()
+    recent = now - 86400
+    sense = devices.sense_devices()
+    gw = devices.gateways()
+    mine = devices.own_macs()
+    router = None
+    for mac, rec in sense.items():
+        if mac in mine or not rec.get("side") or (rec.get("last") or 0) < recent:
+            continue
+        if gw & set(rec.get("ips") or {}):
+            router = {"ip": sorted(gw & set(rec["ips"]))[0], "side": rec["side"]}
+            break
+    count = {"lan": 0, "wan": 0}
+    for mac, rec in sense.items():
+        if mac not in mine and rec.get("side") in count and (rec.get("last") or 0) >= recent:
+            count[rec["side"]] += 1
+    if router:
+        suspect = router["side"] == "lan"
+        why = "router" if suspect else None
+    else:
+        # nothing heard from the router: only many devices outside and almost none behind the filter
+        suspect = count["wan"] >= 5 and count["lan"] <= 1
+        why = "devices" if suspect else None
+    return {"suspect": suspect, "why": why, "router": router, "lan_devices": count["lan"], "wan_devices": count["wan"]}
+
+
+def orientation_alert(now: int) -> list[dict]:
+    try:
+        o = orientation(now)
+    except Exception:       # never let this break the wall screen
+        return []
+    if not o or not o["suspect"]:
+        return []
+    detail = (f"Your router ({o['router']['ip']}) is on the LAN port." if o["why"] == "router" else
+              f"{o['wan_devices']} devices are on the WAN side and {o['lan_devices']} on the LAN side.")
+    return [{"id": "ports|swapped", "kind": "hardware", "level": "serious", "title": "WAN and LAN look the wrong way round",
+             "detail": detail + " The filter checks the LAN side. Status page, Ports: Swap WAN and LAN, or swap the "
+                                "two cables at the box.", "last": now, "box": True}]
+
+
 # ---- health ----
 
 def _chip_kind(name: str) -> str:
@@ -283,12 +330,12 @@ def box_alert(now: int) -> list[dict]:
     except Exception:       # never let a sensor quirk break the wall screen
         return []
     return [{"id": "hw|" + p["id"], "kind": "hardware", "level": p["level"], "title": p["title"],
-             "detail": p["detail"], "last": now, "box": True} for p in problems(s, ds, sp)]
+             "detail": p["detail"], "last": now, "box": True} for p in problems(s, ds, sp)] + orientation_alert(now)
 
 
 @router.get("/ports")
 def get_ports(user: str = Depends(current_user)):
-    return {"ports": ports(), "path": path(), "time": int(time.time())}
+    return {"ports": ports(), "path": path(), "orientation": orientation(), "time": int(time.time())}
 
 
 @router.get("")

@@ -398,4 +398,6 @@ stay off.
 in, and add-in cards can sit in either order. Unplug one cable for a moment and watch which port goes dark on the Ports
 card. If the cable to your router is on the port shown as LAN, press **Swap WAN and LAN** (administrators; or on the
 box: `sudo wsa-bridge swap`). The bridge stays up, so traffic keeps flowing; the filter then checks connections from
-the other port. Swapping the two cables at the box does the same.
+the other port. Swapping the two cables at the box does the same. The box also checks this itself: when the device
+detector hears your router (the box's own gateway) on the LAN port, or nearly every device on the WAN side, the Ports
+card and the wall screen say "WAN and LAN look the wrong way round".

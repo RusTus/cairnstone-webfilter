@@ -2190,9 +2190,15 @@ async function portsCard(root) {
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
-  const swap = ME.role === 'admin' && by.wan && by.lan ? '<div class="swap-row"><span class="muted small">WAN and LAN the wrong way round? ' +
-    'Unplug one cable for a moment: its port goes dark above.</span><button type="button" class="btn ghost small-btn" id="port-swap">' +
-    icon('refresh') + 'Swap WAN and LAN</button></div>' : '';
+  const o = v.orientation, wrong = !!(o && o.suspect);
+  const warnText = wrong ? '<b>WAN and LAN look the wrong way round.</b> ' + (o.why === 'router'
+    ? 'Your router (' + esc(o.router.ip) + ') is on the LAN port' : esc(num(o.wan_devices)) + ' devices are on the WAN side and ' +
+      esc(num(o.lan_devices)) + ' on the LAN side') + ', and the filter checks the LAN side. Swap them here, or swap the two cables at the box.' : '';
+  const swap = by.wan && by.lan && (ME.role === 'admin' || wrong) ? '<div class="swap-row' + (wrong ? ' swap-warn' : '') + '">' +
+    (wrong ? '<span class="warn-text">' + icon('alert') + '<span>' + warnText + '</span></span>'
+      : '<span class="muted small">WAN and LAN the wrong way round? Unplug one cable for a moment: its port goes dark above.</span>') +
+    (ME.role === 'admin' ? '<button type="button" class="btn ' + (wrong ? '' : 'ghost ') + 'small-btn" id="port-swap">' +
+      icon('refresh') + 'Swap WAN and LAN</button>' : '') + '</div>' : '';
   root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + '</div>', null, 'ports');
   const sb = document.getElementById('port-swap');
   if (sb) sb.addEventListener('click', async function () {
