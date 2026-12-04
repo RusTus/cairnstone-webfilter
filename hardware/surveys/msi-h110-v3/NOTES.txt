@@ -18,3 +18,10 @@ Still to fill in by hand:
 Power-off bypass test (2026-12-03): laptops on WAN and LAN pinged each other with the box on, and kept
 pinging after the power cord was pulled: the relay passes WAN to LAN without power (fail-open confirmed).
 Still to check: with the box on, does traffic go through the NICs (relay in normal mode) or stay on the relay?
+
+Parallel port test (2026-12-04, no bridge, laptop on LAN pinging the gateway on WAN):
+- Data pins at boot: 0x04 (only D2 / pin 4 on).
+- 0xff: no click, ping unaffected.
+- 0x00: one click after 3-4 s (a timer on the relay board), ping unaffected.
+- 0x04 again, then 0x00 again: no click. A steady level does not re-arm it (a heartbeat may be needed).
+So far no pin setting has put traffic through the NICs. Next: tools/relaytest.sh (heartbeats per pin).
