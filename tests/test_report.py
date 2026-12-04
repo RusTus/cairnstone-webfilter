@@ -58,6 +58,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check("same board, one I210 missing: says it differs", "Expected 2 x Intel I210 ports" in out)
 
 with tempfile.TemporaryDirectory() as tmp:
+    # The 410 version 2 board, with a processor other than the one it came with: still named by its build.
+    box(tmp, {"sys_vendor": "MSI", "product_name": "MS-7680", "board_vendor": "MSI", "board_name": "H61M-P25 (MS-7680)",
+              "board_version": "5.0"}, [("enp1s0", "8086", "10d3", "e1000e", "8086", "0000"),
+                                        ("enp2s0", "8086", "10d3", "e1000e", "8086", "0000"),
+                                        ("enp3s0", "10ec", "8168", "r8169", "1462", "7680")])
+    out = report(tmp)
+    check("H61 board: appliance platform", "Appliance hardware: MSI H61 board platform" in out)
+    check("upgraded CPU: revision still named", "Model and revision: 410, version 2 (with a different processor)" in out
+          and "model on the label" not in out)
+
+with tempfile.TemporaryDirectory() as tmp:
     box(tmp, {"sys_vendor": "Barracuda Networks", "product_name": "BYF-999", "board_vendor": "Other",
               "board_name": "X9000"}, APPLIANCE_NICS)
     check("unknown board, appliance maker: platform not known yet",

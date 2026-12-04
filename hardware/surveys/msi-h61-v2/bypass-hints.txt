@@ -1,0 +1,23 @@
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.099694] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.127576] NMI watchdog: Enabled. Permanently consumes one hw-PMU counter.
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.411135] ima: No TPM chip found, activating TPM-bypass!
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.750734] ACPI Warning: SystemIO range 0x0000000000000540-0x000000000000054F conflicts with OpRegion 0x0000000000000500-0x0000000000000563 (\GPIO) (20240827/utaddress-204)
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.750739] ACPI Warning: SystemIO range 0x0000000000000530-0x000000000000053F conflicts with OpRegion 0x0000000000000500-0x0000000000000563 (\GPIO) (20240827/utaddress-204)
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.750743] ACPI Warning: SystemIO range 0x0000000000000500-0x000000000000052F conflicts with OpRegion 0x0000000000000500-0x0000000000000563 (\GPIO) (20240827/utaddress-204)
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.750746] lpc_ich: Resource conflict(s) found affecting gpio_ich
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.813856] i801_smbus 0000:00:1f.3: SMBus using PCI interrupt
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.814357] i2c i2c-0: Successfully instantiated SPD at 0x50
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.814828] i2c i2c-0: Successfully instantiated SPD at 0x52
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.908123] iTCO_wdt iTCO_wdt.1.auto: Found a Cougar Point TCO device (Version=2, TCOBASE=0x0460)
+survey-MS-7680-20261203-202658/dmesg.txt:[    0.911374] iTCO_wdt iTCO_wdt.1.auto: initialized. heartbeat=30 sec (nowayout=0)
+survey-MS-7680-20261203-202658/lspci.txt:00:1f.3 SMBus [0c05]: Intel Corporation 6 Series/C200 Series Chipset Family SMBus Controller [8086:1c22] (rev 05)
+survey-MS-7680-20261203-202658/lspci.txt:	Kernel driver in use: i801_smbus
+survey-MS-7680-20261203-202658/lspci.txt:	Kernel modules: i2c_i801
+survey-MS-7680-20261203-202658/modules.txt:irqbypass              12288  1 kvm
+survey-MS-7680-20261203-202658/modules.txt:i2c_algo_bit           16384  1 i915
+survey-MS-7680-20261203-202658/modules.txt:iTCO_wdt               16384  0
+survey-MS-7680-20261203-202658/modules.txt:intel_pmc_bxt          16384  1 iTCO_wdt
+survey-MS-7680-20261203-202658/modules.txt:iTCO_vendor_support    12288  1 iTCO_wdt
+survey-MS-7680-20261203-202658/modules.txt:watchdog               49152  1 iTCO_wdt
+survey-MS-7680-20261203-202658/modules.txt:i2c_i801               36864  0
+survey-MS-7680-20261203-202658/modules.txt:i2c_smbus              16384  1 i2c_i801

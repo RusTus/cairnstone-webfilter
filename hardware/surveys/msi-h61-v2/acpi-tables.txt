@@ -1,0 +1,14 @@
+$ ls -l /sys/firmware/acpi/tables
+total 0
+-r-------- 1 root root    98 Dec  3 20:26 APIC
+drwxr-xr-x 2 root root     0 Dec  3 20:26 data
+-r-------- 1 root root 39939 Dec  3 20:26 DSDT
+drwxr-xr-x 2 root root     0 Dec  3 20:26 dynamic
+-r-------- 1 root root   268 Dec  3 20:26 FACP
+-r-------- 1 root root    64 Dec  3 20:26 FACS
+-r-------- 1 root root    68 Dec  3 20:22 FPDT
+-r-------- 1 root root    56 Dec  3 20:26 HPET
+-r-------- 1 root root    60 Dec  3 20:26 MCFG
+-r-------- 1 root root   877 Dec  3 20:26 SSDT1
+-r-------- 1 root root  2342 Dec  3 20:26 SSDT2
+-r-------- 1 root root  2706 Dec  3 20:26 SSDT3

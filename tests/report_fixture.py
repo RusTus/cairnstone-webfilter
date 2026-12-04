@@ -15,17 +15,18 @@ def write(path, text):
 
 
 def box(tmp, dmi, nics, mem_gb=8, cpu_flags="fpu sse2"):
-    """A fake machine under tmp. nics: (name, vendor, device, driver)."""
+    """A fake machine under tmp. nics: (name, vendor, device, driver[, subsystem vendor, subsystem device])."""
     for k, v in dmi.items():
         write(f"{tmp}/dmi/{k}", v + "\n")
     write(f"{tmp}/dmi/product_serial", "SERIAL-DO-NOT-READ\n")
     write(f"{tmp}/dmi/board_serial", "BOARDSERIAL-DO-NOT-READ\n")
-    for i, (n, ven, dev, drv) in enumerate(nics):
+    for i, (n, ven, dev, drv, *sub) in enumerate(nics):
+        sven, sdev = sub or (ven, "0000")
         d = f"{tmp}/pci/0000:0{i + 1}:00.0"
         write(f"{d}/vendor", f"0x{ven}\n")
         write(f"{d}/device", f"0x{dev}\n")
-        write(f"{d}/subsystem_vendor", f"0x{ven}\n")
-        write(f"{d}/subsystem_device", "0x0000\n")
+        write(f"{d}/subsystem_vendor", f"0x{sven}\n")
+        write(f"{d}/subsystem_device", f"0x{sdev}\n")
         os.makedirs(f"{tmp}/drivers/{drv}", exist_ok=True)
         if not os.path.lexists(f"{d}/driver"):
             os.symlink(f"{tmp}/drivers/{drv}", f"{d}/driver")

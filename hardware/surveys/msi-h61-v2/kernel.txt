@@ -1,0 +1,2 @@
+$ uname -a
+Linux cynthology-wsa-v2 6.12.118+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64 GNU/Linux

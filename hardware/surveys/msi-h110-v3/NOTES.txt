@@ -72,3 +72,8 @@ Relay test round 6 (temporary bridge between the two cards, laptop Wi-Fi off, co
 RESULT: inline = keep toggling D4 (0x10) about every 0.25 s; bypass = stop (about 6 s release) or power loss.
 wsa-guard config: [relay] kind = "parallel", inline_byte = 0, bypass_byte = 0, feed_mask = 0x10.
 Earlier "the ping never stopped" results were the laptop's Wi-Fi carrying the ping.
+
+Correction (2026-12-04, Wi-Fi off, laptop on each side): at rest and powered off this unit does NOT pass
+traffic WAN to LAN; the cards have no link and the laptops see no cable. "Carries on over the bypass" above was
+the Wi-Fi. Inline (D4 fed, bridge up) works. Another unit of the same model passes traffic powered off, so this
+unit's bypass path is likely at fault (relay board, its cable, or a stuck relay). Not a software question.

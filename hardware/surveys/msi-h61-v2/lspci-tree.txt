@@ -1,0 +1,12 @@
+$ lspci -tv
+-[0000:00]-+-00.0  Intel Corporation 2nd Generation Core Processor Family DRAM Controller
+           +-02.0  Intel Corporation 2nd Generation Core Processor Family Integrated Graphics Controller
+           +-16.0  Intel Corporation 6 Series/C200 Series Chipset Family MEI Controller #1
+           +-1a.0  Intel Corporation 6 Series/C200 Series Chipset Family USB Enhanced Host Controller #2
+           +-1c.0-[01]----00.0  Intel Corporation 82574L Gigabit Network Connection
+           +-1c.1-[02]----00.0  Intel Corporation 82574L Gigabit Network Connection
+           +-1c.4-[03]----00.0  Realtek Semiconductor Co., Ltd. RTL8111/8168/8211/8411 PCI Express Gigabit Ethernet Controller
+           +-1d.0  Intel Corporation 6 Series/C200 Series Chipset Family USB Enhanced Host Controller #1
+           +-1f.0  Intel Corporation H61 Express Chipset LPC Controller
+           +-1f.2  Intel Corporation 6 Series/C200 Series Chipset Family 6 port Desktop SATA AHCI Controller
+           \-1f.3  Intel Corporation 6 Series/C200 Series Chipset Family SMBus Controller

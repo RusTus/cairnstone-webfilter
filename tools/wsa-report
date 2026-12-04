@@ -167,6 +167,13 @@ def fingerprint(d: dict, c: dict, ps: list[dict]) -> str:
     return "hw-" + hashlib.sha256(s.encode()).hexdigest()[:10]
 
 
+def build_of(d: dict, ps: list[dict]) -> str:
+    """The fingerprint without the CPU: the same unit after a processor upgrade still matches its revision."""
+    nics = sorted(f"{p['pci']}/{p['sub']}" for p in ps if p["pci"])
+    s = "|".join([d["board_vendor"], d["board_name"], d["board_version"], ",".join(nics)])
+    return "hw-" + hashlib.sha256(s.encode()).hexdigest()[:10]
+
+
 def load_platforms() -> list[dict]:
     try:
         with open(PLATFORMS) as f:
@@ -197,8 +204,14 @@ def classify(d: dict, c: dict, ps: list[dict], fp: str, mem_kb: int) -> tuple[st
             name += f" - seen in Barracuda {' / '.join(pf['seen_in'])} units"
             short += f" (as in Barracuda {' / '.join(pf['seen_in'])})"
         rev = next((r for r in pf.get("revisions", []) if fp in r.get("fingerprints", [])), None)
+        other_cpu = None
+        if not rev:
+            b = build_of(d, ps)
+            other_cpu = next((r for r in pf.get("revisions", []) if b in r.get("builds", [])), None)
         if rev:
             name += f"\n  Model and revision: {rev['name']}"
+        elif other_cpu:
+            name += f"\n  Model and revision: {other_cpu['name']} (with a different processor)"
         else:
             name += "\n  Model and revision: not known yet"
             notes.append(f"New unit of a known platform: tell us the model on the label (310 / 410 / 610 ...) and, if "

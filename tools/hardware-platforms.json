@@ -1,19 +1,74 @@
 {
- "_about": "Known hardware platforms, matched by wsa-report from read-only facts (DMI board names, CPU, the network chips' PCI IDs). Product names are only used to say which second-hand appliances this hardware matches. 'revisions' is filled in as units are identified: each revision lists the fingerprints seen for it.",
+ "_about": "Known hardware platforms, matched by wsa-report from read-only facts (DMI board names, CPU, the network chips' PCI IDs). Product names are only used to say which second-hand appliances this hardware matches. 'revisions' is filled in as units are identified: each revision lists the fingerprints seen for it, and 'builds' (the fingerprint without the CPU) so a unit with an upgraded processor still matches.",
  "platforms": [
   {
    "id": "msi-h110",
    "name": "MSI H110 board platform (6th/7th-gen Intel, DDR4)",
    "short": "MSI H110 platform",
    "appliance": true,
-   "seen_in": ["310", "410", "460"],
-   "match": {"board_name": "MS-7994|H110M ECO"},
-   "ports": {"chip": "Intel I210", "pci": ["8086:1533"], "count": 2},
+   "seen_in": [
+    "310",
+    "410",
+    "460"
+   ],
+   "match": {
+    "board_name": "MS-7994|H110M ECO"
+   },
+   "ports": {
+    "chip": "Intel I210",
+    "pci": [
+     "8086:1533"
+    ],
+    "count": 2
+   },
    "bypass": "relay board on the parallel port: inline while pin 6 (D4) is toggled, bypass a few seconds after it stops",
-   "relay": {"kind": "parallel", "device": "/dev/parport0", "inline_byte": 0, "bypass_byte": 0, "feed_mask": 16},
+   "relay": {
+    "kind": "parallel",
+    "device": "/dev/parport0",
+    "inline_byte": 0,
+    "bypass_byte": 0,
+    "feed_mask": 16
+   },
    "revisions": [
-    {"name": "410, version 3 (310 units have the same hardware)", "fingerprints": ["hw-c3335a61a1"],
-     "survey": "hardware/surveys/msi-h110-v3"}
+    {
+     "name": "410, version 3 (310 units have the same hardware)",
+     "fingerprints": [
+      "hw-c3335a61a1"
+     ],
+     "survey": "hardware/surveys/msi-h110-v3"
+    }
+   ]
+  },
+  {
+   "id": "msi-h61",
+   "name": "MSI H61 board platform (2nd/3rd-gen Intel, DDR3)",
+   "short": "MSI H61 platform",
+   "appliance": true,
+   "seen_in": [
+    "410"
+   ],
+   "match": {
+    "board_name": "MS-7680|H61M-P25"
+   },
+   "ports": {
+    "chip": "Intel 82574L",
+    "pci": [
+     "8086:10d3"
+    ],
+    "count": 2
+   },
+   "bypass": "relay board on the parallel port (pins not confirmed yet on this platform)",
+   "revisions": [
+    {
+     "name": "410, version 2",
+     "fingerprints": [
+      "hw-88a31d5987"
+     ],
+     "builds": [
+      "hw-6d39bb68e7"
+     ],
+     "survey": "hardware/surveys/msi-h61-v2"
+    }
    ]
   }
  ]

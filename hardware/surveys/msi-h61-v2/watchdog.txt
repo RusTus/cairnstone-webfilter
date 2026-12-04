@@ -1,0 +1,11 @@
+$ sh -c ls -l /dev/watchdog* /sys/class/watchdog/ 2>&1; for w in /sys/class/watchdog/*; do echo "== $w"; grep -H . $w/identity $w/timeout $w/state 2>/dev/null; done
+crw------- 1 root root  10, 130 Dec  3 20:22 /dev/watchdog
+crw------- 1 root root 245,   0 Dec  3 20:22 /dev/watchdog0
+
+/sys/class/watchdog/:
+total 0
+lrwxrwxrwx 1 root root 0 Dec  3 20:22 watchdog0 -> ../../devices/pci0000:00/0000:00:1f.0/iTCO_wdt.1.auto/watchdog/watchdog0
+== /sys/class/watchdog/watchdog0
+/sys/class/watchdog/watchdog0/identity:iTCO_wdt
+/sys/class/watchdog/watchdog0/timeout:30
+/sys/class/watchdog/watchdog0/state:inactive

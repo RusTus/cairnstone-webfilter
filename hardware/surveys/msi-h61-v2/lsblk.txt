@@ -1,0 +1,6 @@
+$ lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,ROTA,TYPE,FSTYPE,LABEL
+NAME     SIZE MODEL           SERIAL       TRAN   ROTA TYPE FSTYPE LABEL
+sda    465.8G WDC WDS500G2B0A (blanked)     sata      0 disk        
+├─sda1 457.8G                                        0 part ext4   
+├─sda2     1K                                        0 part        
+└─sda5   7.9G                                        0 part swap   

@@ -1,0 +1,18 @@
+Barracuda Web Security Gateway hardware, 410, "version 2" (owner's unit, fresh Debian 13 install with this
+project's installer, no bridge set up yet). Survey run 2026-12-03. Serial numbers, MAC addresses and UUIDs blanked.
+
+- Board: MSI H61M-P25 (MS-7680) v5.0, BIOS AMI V25.11B12 (2012-10-26).
+- CPU: Intel Pentium G850 (2 cores, 2.9 GHz, no AES-NI). Units may have had other processors fitted
+  (some were upgraded to Core i5/i7 for HTTPS inspection); the platform is matched by board, and the revision
+  also by its "build" (the fingerprint without the CPU).
+- Disk: WD Blue SSD 500 GB (WDS500G2B0A), SMART passed, ~39,000 h, 0 reallocated.
+- Ports: 2 x Intel 82574L (e1000e, enp1s0 and enp2s0, each on its own PCIe root port; subsystem 8086:0000):
+  WAN and LAN. Realtek RTL8168E onboard (r8169, enp3s0): management.
+- Parallel port present (parport0 at 0x378, ppdev loaded). Relay board "BNBN015 V2.04" (8 Takamisawa RY5W-K,
+  2 NEC EA2), cable to the board's 26-pin parallel header.
+- Watchdog: Intel iTCO_wdt (chipset). Super I/O: Fintek F71868A at 0x290 (f71882fg driver: fans and voltages).
+- Serial port: ttyS0 0x3f8.
+
+Still to do:
+- Power-off and at-rest bypass check (Wi-Fi off, laptop on each side).
+- tools/relaytest.sh rounds 5 and 6 to find the pins that put it inline.

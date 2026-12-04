@@ -1,0 +1,27 @@
+$ sh -c modprobe -q it87 ; modprobe -q nct6775 ; modprobe -q f71882fg ; modprobe -q w83627hf ; sensors -u 2>&1 | head -40; dmesg | grep -iE "it87|nct67|f718|w836|superio" 
+acpitz-acpi-0
+Adapter: ACPI interface
+temp1:
+  temp1_input: 27.800
+temp2:
+  temp2_input: 29.800
+
+coretemp-isa-0000
+Adapter: ISA adapter
+Package id 0:
+  temp1_input: 33.000
+  temp1_max: 82.000
+  temp1_crit: 102.000
+  temp1_crit_alarm: 0.000
+Core 0:
+  temp2_input: 29.000
+  temp2_max: 82.000
+  temp2_crit: 102.000
+  temp2_crit_alarm: 0.000
+Core 1:
+  temp3_input: 33.000
+  temp3_max: 82.000
+  temp3_crit: 102.000
+  temp3_crit_alarm: 0.000
+
+[  297.803905] f71882fg: Found f71868a chip at 0x290, revision 48, devid: 1106
