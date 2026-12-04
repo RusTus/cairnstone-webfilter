@@ -139,18 +139,21 @@ with tempfile.TemporaryDirectory() as tmp:
     check("Linux desktop recognised", lx.get("os") == "Linux" and lx.get("kind") == "Computer", lx)
     check("address from ARP", "192.0.2.80" in ph.get("ips", {}), ph.get("ips"))
 
-    # which side of the filter: frames the bridge sends out of the LAN port come from the WAN side
+    # which side of the filter: the port a frame came in on
     check("LAN side by default", pc.get("side") == "lan", pc.get("side"))
     check("a DHCP answer does not move the client", devs.data[PC].get("side") == "lan")
     RTR, NEW = "00:00:5e:00:53:01", "00:00:5e:00:53:60"
     devs.frame(frame(NEW, "192.0.2.99", "192.0.2.255", 137, 137, nb.replace(nb_encode("ACCT-PC-07", 0x00), nb_encode("SWITCH-CAM", 0x00))),
-               now, outgoing=True)
+               now, side="wan")
     check("heard from outside: WAN side", devs.data[NEW].get("side") == "wan", devs.data[NEW])
     devs.frame(frame(NEW, "192.0.2.99", "192.0.2.255", 137, 137, nb), now)
     check("moved inside: LAN side", devs.data[NEW].get("side") == "lan")
     devs.own = {PC}
-    devs.frame(frame(PC, "192.0.2.50", "192.0.2.255", 137, 137, nb), now, outgoing=True)
+    devs.frame(frame(PC, "10.0.0.50", "10.0.0.255", 137, 137, nb), now, side="wan")
     check("the box itself gets no new side", devs.data[PC].get("side") == "lan")
+    ISP = "00:00:5e:00:53:70"
+    devs.frame(frame(ISP, "100.64.0.9", "100.64.0.255", 137, 137, nb), now, side="wan")
+    check("a provider's network on the WAN port is not listed", ISP not in devs.data)
 
     # an address moves to the device that has it now
     devs.frame(arp.replace(mac(PHONE), mac(ROKU)), now + 100)

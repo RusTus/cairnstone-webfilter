@@ -684,12 +684,13 @@ const HELP = {
     title: 'Which side',
     short: 'Where the device detector heard a device',
     body: [
-      'The device detector listens on the LAN port. Broadcasts from devices behind the filter come in through that port ' +
-      '(LAN). Broadcasts from devices outside it are passed across by the bridge and go out of that port (WAN), so the ' +
-      'box can tell the two apart for certain.',
+      'The device detector listens on both bridge ports and notes which one a device\'s announcements come in on: the LAN ' +
+      'port (behind the filter) or the WAN port (outside it). On the WAN port it only lists devices with private addresses, ' +
+      'so a modem\'s or provider\'s network does not fill the list.',
       'Normally only your router is on the WAN side. Anything else there is plugged in outside the filter (next to the ' +
       'router, or on a switch between the router and this box): its traffic is not filtered or logged. A device that ' +
-      'moves is shown on the side it was last heard on.',
+      'moves is shown on the side it was last heard on. If the whole house shows as LAN and your test device as WAN, the ' +
+      'two cables are the other way round: swap them at the box.',
     ],
   },
   schedules: {

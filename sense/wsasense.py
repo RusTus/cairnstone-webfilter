@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Device detector (wsa-sense): learns what each device on the LAN is, by listening only.
 
-It reads the announcements devices already make on the LAN port - DHCP (name, vendor tag, option list),
+It reads the announcements devices already make - DHCP (name, vendor tag, option list),
 mDNS / Bonjour (names, models, services), NetBIOS name registrations (Windows names), SSDP / UPnP
 (product strings) and ARP (which address each device uses) - and keeps one record per MAC address in
 /var/lib/wsa/devices.json. It never sends anything. A kernel socket filter passes it only those packets.
+
+It listens to what comes in on both bridge ports and notes the side: LAN (behind the filter) or WAN (outside it).
+On the WAN port only senders with private addresses count, so a modem's or provider's network does not fill the list.
 """
+import ipaddress
 import json
 import os
 import re
+import select
 import socket
 import struct
 import sys
@@ -416,17 +421,17 @@ class Devices:
                 cur.append(it)
                 self.dirty = True
 
-    # one frame from the LAN port. `outgoing`: the bridge sent it out of the LAN port, so its sender is on the
-    # WAN side (the router, or anything else plugged in outside the filter); otherwise the sender is on the LAN side.
-    def frame(self, buf: bytes, now: int, outgoing: bool = False) -> None:
+    # one frame that came in on a bridge port; `side`: "lan" or "wan", the port it came in on
+    def frame(self, buf: bytes, now: int, side: str = "lan") -> None:
         if len(buf) < 14:
             return
         src = mac_str(buf[6:12])
+        if side == "wan" and not private_sender(buf):
+            return
         try:
             self._frame(buf, src, now)
         finally:
             d = self.data.get(src)
-            side = "wan" if outgoing else "lan"
             if d is not None and src not in self.own and d.get("side") != side:
                 d["side"] = side
                 self.dirty = True
@@ -593,17 +598,41 @@ def load_oui(path: str = OUI_FILE) -> dict[str, str]:
     return out
 
 
-def lan_port() -> str | None:
+def private_sender(buf: bytes) -> bool:
+    """Is the sender's address private (a home or office network, not a provider's)?"""
+    try:
+        etype = struct.unpack("!H", buf[12:14])[0]
+        if etype == 0x0806 and len(buf) >= 32:
+            ip = ipaddress.ip_address(buf[28:32])
+        elif etype == 0x0800 and len(buf) >= 30:
+            ip = ipaddress.ip_address(buf[26:30])
+        elif etype == 0x86DD and len(buf) >= 38:
+            ip = ipaddress.ip_address(buf[22:38])
+        else:
+            return False
+    except (ValueError, struct.error):
+        return False
+    return ip.is_private and not ip.is_unspecified and not ip.is_loopback
+
+
+def ports() -> dict[str, str]:
+    """{"lan": port, "wan": port} from the bridge settings (WSA_SENSE_IFACE: listen on that port only, as LAN)."""
     if os.environ.get("WSA_SENSE_IFACE"):
-        return os.environ["WSA_SENSE_IFACE"]
+        return {"lan": os.environ["WSA_SENSE_IFACE"]}
+    out = {}
     try:
         with open(BRIDGE_CONF) as f:
             for line in f:
-                if line.startswith("lan="):
-                    return line.strip().split("=", 1)[1] or None
+                k, _, v = line.strip().partition("=")
+                if k in ("lan", "wan") and v:
+                    out[k] = v
     except OSError:
         pass
-    return None
+    return out
+
+
+def lan_port() -> str | None:
+    return ports().get("lan")
 
 
 def own_macs() -> set[str]:
@@ -626,46 +655,59 @@ def main() -> None:
     print(f"device detector: {len(devices.data)} devices known, {len(devices.oui)} manufacturers", flush=True)
     quiet = False
     while True:
-        iface = lan_port()
-        if not iface or not os.path.exists(f"/sys/class/net/{iface}"):
+        want = ports()
+        if "lan" not in want or not os.path.exists(f"/sys/class/net/{want['lan']}"):
             time.sleep(30)  # bridge not set up yet
             continue
+        socks: dict[socket.socket, str] = {}
         try:
-            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
-            attach_filter(sock)
-            sock.bind((iface, 0))
-            sock.settimeout(5)
+            for side, iface in want.items():
+                if side == "wan" and not os.path.exists(f"/sys/class/net/{iface}"):
+                    continue
+                sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+                socks[sock] = side
+                attach_filter(sock)
+                sock.bind((iface, 0))
         except OSError as e:
-            print(f"device detector: cannot listen on {iface}: {e}", file=sys.stderr, flush=True)
+            for s in socks:
+                s.close()
+            print(f"device detector: cannot listen on {', '.join(want.values())}: {e}", file=sys.stderr, flush=True)
             time.sleep(30)
             continue
         if not quiet:
-            print(f"device detector: listening on {iface}", flush=True)
+            print("device detector: listening on " + ", ".join(f"{want[s]} ({s.upper()})" for s in socks.values()), flush=True)
         last_save = time.monotonic()
         failed = None
-        while True:
+        while not failed:
             try:
-                buf, addr = sock.recvfrom(2048)
-                devices.frame(buf, int(time.time()), outgoing=addr[2] == socket.PACKET_OUTGOING)
-                quiet = False
-            except socket.timeout:
-                quiet = False
+                ready, _, _ = select.select(list(socks), [], [], 5)
             except OSError as e:
                 failed = str(e)
                 break
+            for sock in ready:
+                try:
+                    buf, addr = sock.recvfrom(2048)
+                except OSError as e:
+                    failed = str(e)
+                    break
+                # only what comes in on the port: the side it came from (frames the box sends are not news)
+                if addr[2] != socket.PACKET_OUTGOING:
+                    devices.frame(buf, int(time.time()), side=socks[sock])
+                quiet = False
             if time.monotonic() - last_save > SAVE_EVERY:
                 last_save = time.monotonic()
                 try:
                     devices.save()
                 except OSError as e:
                     print(f"device detector: cannot save: {e}", file=sys.stderr, flush=True)
-                if lan_port() != iface:
+                if ports() != want:
                     break  # the bridge changed
-        sock.close()
+        for s in socks:
+            s.close()
         if failed:
-            # e.g. the port is down (no cable): wait, and say so once rather than on every try
+            # e.g. a port is down (no cable): wait, and say so once rather than on every try
             if not quiet:
-                print(f"device detector: {iface}: {failed} (trying again every 10 s)", file=sys.stderr, flush=True)
+                print(f"device detector: {failed} (trying again every 10 s)", file=sys.stderr, flush=True)
             quiet = True
             time.sleep(10)
 
