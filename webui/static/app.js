@@ -204,7 +204,7 @@ async function dashboard(main) {
     const recent = s.recent_blocks.length ? '<div class="table-wrap"><table class="fixed"><thead><tr><th class="w-time">Time</th><th class="w-dev">Device</th>' +
       '<th>Site</th></tr></thead><tbody>' + s.recent_blocks.map(function (e) {
         return '<tr><td>' + esc(when(e.t)) + '</td><td class="site"><button class="link-btn" data-device="' + esc(e.client) +
-          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) +
+          '" title="Open this device (' + esc(e.client) + ')">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) +
           '">' + esc(e.site) + '<div class="sub">' + esc(catName(e.category)) + '</div></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No blocks in the last 24 hours.</p>';
     main.innerHTML = '<div class="page-head"><h1>Dashboard</h1><span class="muted">Last 24 hours</span></div>' +
@@ -257,7 +257,7 @@ async function activity(main) {
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
         return '<tr><td>' + esc(when(e.t)) + '</td><td><button class="link-btn" data-device="' + esc(e.client) +
-          '" title="' + esc(e.client) + '">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) +
+          '" title="Open this device (' + esc(e.client) + ')">' + esc(devLabel(e.client)) + '</button></td><td class="site" title="' + esc(e.site) + '">' + esc(e.site) +
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
@@ -265,7 +265,7 @@ async function activity(main) {
       }).join('') + '</tbody></table>';
     wireWhy(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
-      b.addEventListener('click', function () { form.client.value = b.dataset.device; load(); });
+      b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
     });
   }
   form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
