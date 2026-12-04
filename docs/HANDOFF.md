@@ -16,8 +16,11 @@ Read CLAUDE.md first (owner's rules), then docs/VISION.md, docs/IDENTITY.md, doc
 
 All the vendor's appliances of this generation share one platform: MSI H110M ECO-S01 board, two Intel I210-AT
 single-port NIC cards (igb) for WAN/LAN, onboard port for management, and a relay bypass board driven from the
-motherboard's parallel port header (JLPT1). Non-latching relays, so power loss should fail open. Pin mapping
-and whether the relay board has its own watchdog: still to test (commands in HARDWARE.md). Enterprise models
+motherboard's parallel port header (JLPT1). Non-latching relays: power loss fails open (tested). The board has its own
+watchdog: toggling pin 6 (D4, 0x10 of 0x378) every 0.25 s puts WAN/LAN on the two I210 cards (inline); about 6 s
+after the toggling stops it drops back to bypass (tested on a 410 v3 with a bridge, tools/relaytest.sh rounds
+1-6, hardware/surveys/msi-h110-v3/NOTES.txt). D3 on also goes inline but holds without feeding (not fail-safe).
+wsa-guard: `[relay] kind = "parallel", inline_byte = 0, bypass_byte = 0, feed_mask = 0x10`. Enterprise models
 (Supermicro + RAID) are a later target.
 
 ## Done

@@ -9,6 +9,9 @@
 //!   the relays drop to bypass during the reset.
 //! - The guard itself or the kernel hangs: nobody pets the watchdog, same reset, same bypass.
 //! - Power is lost: non-latching relays drop to bypass with no software involved.
+//! - On boards whose relays are held by their own watchdog (fed by toggling a pin), a feeder thread keeps
+//!   toggling while inline, but only while the main loop keeps completing (`stall_ms`): a hung guard, a
+//!   failed relay write or a dead process stops the toggling and the board drops to bypass by itself.
 //! - The guard is stopped on purpose: it switches to bypass and disarms the watchdog.
 
 mod config;
@@ -22,7 +25,8 @@ use hardware::{Bypass, LinuxWatchdog, NoRelay, NoWatchdog, ParallelRelay, Watchd
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const DEFAULT_CONFIG: &str = "/etc/wsa/guard.toml";
@@ -77,7 +81,14 @@ fn open_relay(cfg: &Config) -> std::io::Result<Box<dyn Bypass>> {
             device,
             inline_byte,
             bypass_byte,
-        } => Box::new(ParallelRelay::open(device, *inline_byte, *bypass_byte)?),
+            feed_mask,
+            ..
+        } => Box::new(ParallelRelay::open(
+            device,
+            *inline_byte,
+            *bypass_byte,
+            *feed_mask,
+        )?),
     })
 }
 
@@ -105,17 +116,52 @@ fn check(cfg: &Config) -> ExitCode {
     }
 }
 
+/// (feed every, stop feeding after the main loop stalled this long), for boards that need feeding.
+fn feed_timing(cfg: &Config) -> (Duration, Duration) {
+    match cfg.relay {
+        Relay::Parallel {
+            feed_ms, stall_ms, ..
+        } => (
+            Duration::from_millis(feed_ms),
+            Duration::from_millis(stall_ms),
+        ),
+        Relay::None => (Duration::from_millis(250), Duration::from_secs(10)),
+    }
+}
+
 fn set_once(cfg: &Config, mode: Mode) -> ExitCode {
-    match open_relay(cfg).and_then(|mut r| r.set(mode)) {
-        Ok(()) => {
-            println!("relays set to {mode:?}");
-            ExitCode::SUCCESS
-        }
+    let mut relay = match open_relay(cfg).and_then(|mut r| r.set(mode).map(|()| r)) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("wsa-guard: could not switch relays: {e}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
+    };
+    println!("relays set to {mode:?}");
+    if mode == Mode::Inline && relay.needs_feed() {
+        // the board only holds inline while fed: feed until stopped, then it drops to bypass by itself
+        let stop = Arc::new(AtomicBool::new(false));
+        for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+            let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
+        }
+        println!(
+            "feeding the relay board's watchdog; Ctrl-C to stop (it drops to bypass a few seconds later)"
+        );
+        let (every, _) = feed_timing(cfg);
+        while !stop.load(Ordering::Relaxed) {
+            if let Err(e) = relay.feed() {
+                eprintln!("wsa-guard: feeding failed: {e}");
+                return ExitCode::FAILURE;
+            }
+            std::thread::sleep(every);
+        }
+        let _ = relay.set(Mode::Bypass);
     }
+    ExitCode::SUCCESS
+}
+
+fn lock(m: &Mutex<Box<dyn Bypass>>) -> MutexGuard<'_, Box<dyn Bypass>> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn write_state(path: &Path, mode: Mode, reason: &str) {
@@ -143,15 +189,15 @@ fn run(cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let mut relay = match open_relay(cfg) {
-        Ok(r) => r,
+    let relay = match open_relay(cfg) {
+        Ok(r) => Arc::new(Mutex::new(r)),
         Err(e) => {
             eprintln!("wsa-guard: cannot open relay: {e}");
             return ExitCode::FAILURE;
         }
     };
     // Start in bypass before anything else.
-    if let Err(e) = relay.set(Mode::Bypass) {
+    if let Err(e) = lock(&relay).set(Mode::Bypass) {
         eprintln!("wsa-guard: cannot switch relays to bypass: {e}");
         return ExitCode::FAILURE;
     }
@@ -170,6 +216,29 @@ fn run(cfg: &Config) -> ExitCode {
         unhealthy_to_bypass: cfg.unhealthy_to_bypass,
     });
     let mut relay_ok = true;
+    // the feeder: toggles the board's watchdog pins while the main loop is alive (`alive` = ms since `t0`)
+    let t0 = Instant::now();
+    let alive = Arc::new(AtomicU64::new(0));
+    let feeder = lock(&relay).needs_feed().then(|| {
+        let (every, stall) = feed_timing(cfg);
+        let (relay, alive, stop) = (Arc::clone(&relay), Arc::clone(&alive), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut stalled = false;
+            while !stop.load(Ordering::Relaxed) {
+                let since = (t0.elapsed().as_millis() as u64).saturating_sub(alive.load(Ordering::Relaxed));
+                if since <= stall.as_millis() as u64 {
+                    if let Err(e) = lock(&relay).feed() {
+                        eprintln!("wsa-guard: feeding the relay board failed: {e}");
+                    }
+                    stalled = false;
+                } else if !stalled {
+                    eprintln!("wsa-guard: main loop stalled - no longer feeding the relay board (it drops to bypass)");
+                    stalled = true;
+                }
+                std::thread::sleep(every);
+            }
+        })
+    });
     eprintln!(
         "wsa-guard: started in bypass ({} health checks)",
         checks.len()
@@ -191,7 +260,7 @@ fn run(cfg: &Config) -> ExitCode {
         };
         if let Some(mode) = ctl.tick(result.is_ok(), forced) {
             eprintln!("wsa-guard: switching to {mode:?}: {reason}");
-            match relay.set(mode) {
+            match lock(&relay).set(mode) {
                 Ok(()) => relay_ok = true,
                 Err(e) => {
                     eprintln!(
@@ -202,8 +271,11 @@ fn run(cfg: &Config) -> ExitCode {
             }
         }
         write_state(&cfg.state_file, ctl.mode(), &reason);
-        if relay_ok && let Err(e) = wdt.pet() {
-            eprintln!("wsa-guard: watchdog pet failed: {e}");
+        if relay_ok {
+            alive.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+            if let Err(e) = wdt.pet() {
+                eprintln!("wsa-guard: watchdog pet failed: {e}");
+            }
         }
         if let Some(rest) = interval.checked_sub(started.elapsed()) {
             std::thread::sleep(rest);
@@ -211,7 +283,10 @@ fn run(cfg: &Config) -> ExitCode {
     }
 
     eprintln!("wsa-guard: stopping - switching to bypass");
-    let _ = relay.set(Mode::Bypass);
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    let _ = lock(&relay).set(Mode::Bypass);
     write_state(&cfg.state_file, Mode::Bypass, "guard stopped");
     if let Err(e) = wdt.disarm() {
         eprintln!("wsa-guard: watchdog disarm failed: {e}");

@@ -61,3 +61,14 @@ Relay test round 5 (automatic; waits for no link before each step, then 10 s per
 - Frames from the network: enp1s0 6-15 in 3 s (the WAN jack, house network), enp2s0 0 (the LAN jack, laptop).
 So D3 on, or D4 fed (watchdog), switches the jacks onto the cards: inline. The ping never stopping is most
 likely the laptop's Wi-Fi. Next: round 6, with a temporary bridge and the laptop's Wi-Fi off.
+
+Relay test round 6 (temporary bridge between the two cards, laptop Wi-Fi off, continuous ping):
+- D4 fed with the bridge: relays click, both cards link in 2-3 s, frames forwarded (317/440), ping goes
+  through the box.
+- Bridge removed, D4 still fed: links stay up, nothing forwarded, the ping STOPS (the box really is inline).
+- Bridge back, feeding stopped: still inline for about 6 s (ping back through the bridge), then the relays
+  drop (links down) and the ping carries on over the bypass.
+- D3 on with the bridge: also inline (146/192 forwarded), but D3 holds without feeding: not fail-safe.
+RESULT: inline = keep toggling D4 (0x10) about every 0.25 s; bypass = stop (about 6 s release) or power loss.
+wsa-guard config: [relay] kind = "parallel", inline_byte = 0, bypass_byte = 0, feed_mask = 0x10.
+Earlier "the ping never stopped" results were the laptop's Wi-Fi carrying the ping.

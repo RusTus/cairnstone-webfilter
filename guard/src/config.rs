@@ -38,6 +38,17 @@ pub enum Relay {
         device: PathBuf,
         inline_byte: u8,
         bypass_byte: u8,
+        /// Data pins the relay board's own watchdog needs toggled to hold the relays inline (0x10, pin 6, on
+        /// the MSI H110 board). 0: the board holds a steady byte.
+        #[serde(default)]
+        feed_mask: u8,
+        /// How often those pins are toggled.
+        #[serde(default = "d_feed_ms")]
+        feed_ms: u64,
+        /// Stop toggling (so the board drops to bypass) when the guard's own loop has not completed for this
+        /// long: a hung guard must not hold the box inline.
+        #[serde(default = "d_stall_ms")]
+        stall_ms: u64,
     },
 }
 
@@ -89,6 +100,12 @@ fn d_state() -> PathBuf {
 fn d_parport() -> PathBuf {
     "/dev/parport0".into()
 }
+fn d_feed_ms() -> u64 {
+    250
+}
+fn d_stall_ms() -> u64 {
+    10_000
+}
 fn d_wdt() -> PathBuf {
     "/dev/watchdog".into()
 }
@@ -117,11 +134,26 @@ impl Config {
         if let Relay::Parallel {
             inline_byte,
             bypass_byte,
+            feed_mask,
+            feed_ms,
+            stall_ms,
             ..
         } = c.relay
-            && inline_byte == bypass_byte
         {
-            return Err("relay inline_byte and bypass_byte must differ".into());
+            if inline_byte == bypass_byte && feed_mask == 0 {
+                return Err(
+                    "relay inline_byte and bypass_byte must differ (or set feed_mask)".into(),
+                );
+            }
+            if bypass_byte & feed_mask != 0 {
+                return Err("relay bypass_byte must not include feed_mask pins".into());
+            }
+            if feed_mask != 0 && !(50..=1000).contains(&feed_ms) {
+                return Err("relay feed_ms must be between 50 and 1000".into());
+            }
+            if feed_mask != 0 && stall_ms < 2 * c.interval_ms {
+                return Err("relay stall_ms must be at least 2 x interval_ms".into());
+            }
         }
         if c.checks.is_empty() && !matches!(c.relay, Relay::None) {
             return Err(
@@ -214,5 +246,32 @@ mod tests {
                 .is_err()
         );
         assert!(Config::parse("typo_option = 1").is_err());
+        let fed = "[[check]]\nkind = \"interface_up\"\nname = \"br0\"\n[relay]\nkind = \"parallel\"\ninline_byte = 0\nbypass_byte = 0\n";
+        assert!(Config::parse(&format!("{fed}feed_mask = 0x10\nfeed_ms = 10")).is_err());
+        assert!(Config::parse(&format!("{fed}feed_mask = 0x10\nstall_ms = 500")).is_err());
+        assert!(
+            Config::parse(
+                &(fed.replace("bypass_byte = 0", "bypass_byte = 0x10") + "feed_mask = 0x10")
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn watchdog_fed_relay_board() {
+        let c = Config::parse(
+            "[[check]]\nkind = \"interface_up\"\nname = \"br0\"\n\
+             [relay]\nkind = \"parallel\"\ninline_byte = 0\nbypass_byte = 0\nfeed_mask = 0x10\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            c.relay,
+            Relay::Parallel {
+                feed_mask: 0x10,
+                feed_ms: 250,
+                stall_ms: 10_000,
+                ..
+            }
+        ));
     }
 }

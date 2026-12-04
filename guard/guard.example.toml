@@ -16,8 +16,12 @@ state_file = "/run/wsa/guard.state"
 kind = "none"
 # kind = "parallel"
 # device = "/dev/parport0"
-# inline_byte = 0xFF
+# inline_byte = 0x00
 # bypass_byte = 0x00
+# feed_mask = 0x10       # pins the board's own watchdog needs toggled to stay inline (MSI H110: pin 6, D4)
+# feed_ms = 250          # how often they are toggled
+# stall_ms = 10000       # stop toggling (board drops to bypass) if the guard's loop stalls this long
+# Test by hand: wsa-guard set inline (feeds until Ctrl-C), wsa-guard set bypass.
 
 # Hardware watchdog: resets a hung box, which drops the relays to bypass during the reset.
 [watchdog]
