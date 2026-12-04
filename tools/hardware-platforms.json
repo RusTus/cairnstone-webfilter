@@ -57,7 +57,14 @@
     ],
     "count": 2
    },
-   "bypass": "relay board on the parallel port (pins not confirmed yet on this platform)",
+   "bypass": "relay board on the parallel port: inline while pin 6 (D4) is toggled, bypass a few seconds after it stops",
+   "relay": {
+    "kind": "parallel",
+    "device": "/dev/parport0",
+    "inline_byte": 0,
+    "bypass_byte": 0,
+    "feed_mask": 16
+   },
    "revisions": [
     {
      "name": "410, version 2",

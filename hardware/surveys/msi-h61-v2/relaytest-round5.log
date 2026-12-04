@@ -1,0 +1,37 @@
+Relay board test, round 5, 2026-12-03T20:35:04-06:00
+data 0x378=04  status 0x379=7f  control 0x37a=cc
+(the data pins are put back to 04 and the control lines to cc at the end)
+Network cards checked: enp1s0 enp2s0
+Before: enp1s0=0 enp2s0=0
+   rest  (data=00 ctl=cc feed=0)
+      link every 0.5 s: enp1s0 00000000000000000000   enp2s0 00000000000000000000   speed -1/-1
+      frames from outside in 3 s: enp1s0 0, enp2s0 0;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D3 on  (data=08 ctl=cc feed=0)
+      link every 0.5 s: enp1s0 00000011111111111111   enp2s0 00000011111111111111   speed 1000/1000
+      frames from outside in 3 s: enp1s0 4, enp2s0 7;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D5 on  (data=20 ctl=cc feed=0)
+      link every 0.5 s: enp1s0 00000000000000000000   enp2s0 00000000000000000000   speed -1/-1
+      frames from outside in 3 s: enp1s0 0, enp2s0 0;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D3 and D5 on  (data=28 ctl=cc feed=0)
+      link every 0.5 s: enp1s0 00000011111111111111   enp2s0 00000011111111111111   speed 1000/1000
+      frames from outside in 3 s: enp1s0 4, enp2s0 6;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D4 on (steady)  (data=10 ctl=cc feed=0)
+      link every 0.5 s: enp1s0 00000000000000000000   enp2s0 00000000000000000000   speed -1/-1
+      frames from outside in 3 s: enp1s0 0, enp2s0 0;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D4 fed  (data=00 ctl=cc feed=1)
+      link every 0.5 s: enp1s0 00000011111111111111   enp2s0 00000011111111111111   speed 1000/1000
+      frames from outside in 3 s: enp1s0 4, enp2s0 4;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D4 fed + D3 on  (data=08 ctl=cc feed=1)
+      link every 0.5 s: enp1s0 00000011111111111111   enp2s0 00000111111111111111   speed 1000/1000
+      frames from outside in 3 s: enp1s0 3, enp2s0 11;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   D4 fed + D5 on  (data=20 ctl=cc feed=1)
+      link every 0.5 s: enp1s0 00000011111111111111   enp2s0 00000111111111111111   speed 1000/1000
+      frames from outside in 3 s: enp1s0 0, enp2s0 14;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   control bit 2 (init)  (data=00 ctl=c8 feed=0)
+      link every 0.5 s: enp1s0 00000000000000000000   enp2s0 00000000000000000000   speed -1/-1
+      frames from outside in 3 s: enp1s0 0, enp2s0 0;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+   control bit 3 (select-in)  (data=00 ctl=c4 feed=0)
+      link every 0.5 s: enp1s0 00000000000000000000   enp2s0 00000000000000000000   speed -1/-1
+      frames from outside in 3 s: enp1s0 0, enp2s0 0;  test frames enp1s0->enp2s0 0/20, enp2s0->enp1s0 0/20
+Network cards put back.
+Pins put back to 04, control lines to cc. Done: /root/relaytest-20261203-203504.log

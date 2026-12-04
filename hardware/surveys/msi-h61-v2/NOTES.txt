@@ -13,6 +13,18 @@ project's installer, no bridge set up yet). Survey run 2026-12-03. Serial number
 - Watchdog: Intel iTCO_wdt (chipset). Super I/O: Fintek F71868A at 0x290 (f71882fg driver: fans and voltages).
 - Serial port: ttyS0 0x3f8.
 
-Still to do:
-- Power-off and at-rest bypass check (Wi-Fi off, laptop on each side).
-- tools/relaytest.sh rounds 5 and 6 to find the pins that put it inline.
+Bypass check (2026-12-03, laptop Wi-Fi off, one on each side): passes traffic WAN to LAN powered off, and powered
+on at rest. (The v3 unit does not; its bypass path is faulty.)
+
+Relay test round 5 (relaytest-round5.log): same as the v3. D3 on, or D4 fed, switches both jacks onto the Intel
+cards (link 1000 Mb/s in about 3 s; frames from outside on both). D5, D4 steady and the control lines: no link.
+Test frames card to card 0/20 throughout (the cards are not wired to each other).
+
+Relay test round 6 (relaytest-round6.log, temporary bridge, continuous ping):
+- D4 fed + bridge: click, short gap, ping through the box (frames forwarded 232/197).
+- Bridge removed, D4 still fed: ping stops (inline, nothing forwarding).
+- Bridge back, feeding stopped: ping through the bridge, then after about 6 s a click, a short gap, and the ping
+  carries on over the bypass.
+- D3 on + bridge: inline too, but holds without feeding (not fail-safe).
+RESULT: same board behaviour as the v3: [relay] kind = "parallel", inline_byte = 0, bypass_byte = 0,
+feed_mask = 0x10. Platform msi-h61 now carries this relay entry.

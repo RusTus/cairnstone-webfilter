@@ -1,0 +1,25 @@
+Relay board test, round 6, 2026-12-03T20:40:10-06:00
+data 0x378=04  status 0x379=7f  control 0x37a=cc
+(the data pins are put back to 04 and the control lines to cc at the end)
+Step 1: Bridge up and D4 fed, 20 s: the ping should go through the box (expect a 2-3 s gap as it switches)
+   link every 0.5 s: enp1s0 0000001111111111111111111111111111111111  enp2s0 0000000111111111111111111111111111111111
+   frames sent: enp1s0 232, enp2s0 197  (forwarded by the bridge when inline)
+   pins now: data=10 status=7f
+   -> click minor generic failure then ping
+Step 2: Bridge removed, D4 still fed, 15 s: the ping should STOP
+   link every 0.5 s: enp1s0 111111111111111111111111111111  enp2s0 111111111111111111111111111111
+   frames sent: enp1s0 1, enp2s0 1  (forwarded by the bridge when inline)
+   pins now: data=10 status=7f
+   -> no click request timed out destination unreachable... still no ping
+Step 3: Bridge back, D4 heartbeat stopped, 15 s: back to bypass after a few seconds, the ping comes back
+   link every 0.5 s: enp1s0 111111111111100000000000000000  enp2s0 111111111111100000000000000000
+   frames sent: enp1s0 62, enp2s0 39  (forwarded by the bridge when inline)
+   pins now: data=00 status=7f
+   -> ping comes back then click minor generic failure then ping again
+Step 4: D3 on with the bridge, 20 s: does D3 alone also pass the ping through the box?
+   link every 0.5 s: enp1s0 0000001111111111111111111111111111111111  enp2s0 0000000111111111111111111111111111111111
+   frames sent: enp1s0 235, enp2s0 173  (forwarded by the bridge when inline)
+   pins now: data=00 status=7f
+   -> click still ping then click
+Bridge removed, network cards put back.
+Pins put back to 04, control lines to cc. Done: /root/relaytest-20261203-204010.log
