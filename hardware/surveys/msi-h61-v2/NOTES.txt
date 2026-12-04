@@ -35,3 +35,5 @@ Web interface, Hardware bypass card (2026-12-04, bridge enp1s0/enp2s0 confirmed,
   ping carried on over the bypass.
 - Turned on: click, green within a couple of seconds; wsa-guard toggles D4 and keeps the box inline.
 - Power cord pulled while inline: one request timed out, then the ping carried on over the relays (fail-open).
+- Power back on: ping over the bypass during boot; once the filter was healthy, one click, about 3 failed
+  pings while the links came up, then through the filter (Ports card green) by itself.

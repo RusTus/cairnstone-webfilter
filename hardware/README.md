@@ -183,7 +183,7 @@ Same results on the 410 version 3 and version 2: same board, same behaviour, sam
   this unit's bypass path is faulty: relay board, its cable, or a stuck relay. Do not rely on its fail-open.
 - **410 version 2 (owner's unit):** passes everything: bypass powered off and at rest, inline while fed, back to
   bypass about 6 s after feeding stops, the web card's test, and with hardware bypass on, a pulled power cord lost
-  one ping before the network carried on over the relays.
+  one ping before the network carried on over the relays, and on power-up it went back inline by itself.
 - **Quick acceptance test for any unit** (in this order):
   1. Power off, laptop Wi-Fi off, laptop on LAN, network on WAN: the laptop must get an address and ping.
   2. Power on, at rest (nothing feeding the pins): same.
