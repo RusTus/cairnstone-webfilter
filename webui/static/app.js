@@ -1083,6 +1083,15 @@ function unnamedWhy(d) {
   const w = (d.unnamed_why || []).map(function (c) { return UNNAMED_WHY[c]; }).filter(Boolean);
   return w.length ? '<div class="sub" title="' + esc(w.join('. ') + '.') + '">' + esc(w[0]) + '</div>' : '';
 }
+// which side of the filter the detector heard a device on (WAN: outside, its traffic does not go through the box)
+function sideBadge(d) {
+  if (d.this_box || !d.side) return '';
+  return d.side === 'wan'
+    ? ' <span class="badge b-warn side-tag" title="Heard on the WAN side, outside the filter: ' +
+      (d.gateway ? 'your router' : 'its traffic does not go through the box') + '.">WAN' + (d.gateway ? ' · router' : '') + '</span>'
+    : ' <span class="badge b-plain side-tag" title="Heard on the LAN side, behind the filter.">LAN</span>';
+}
+const DEVICE_SIDES = [['', 'Both sides'], ['lan', 'LAN side'], ['wan', 'WAN side']];
 const DEVICE_VIEWS = [
   ['within=1', 'Seen in the last day'], ['within=7', 'Seen in the last 7 days'], ['within=30', 'Seen in the last 30 days'],
   ['away=30', 'Not seen for 30 days'], ['away=90', 'Not seen for 90 days'], ['away=365', 'Not seen for a year'],
@@ -1092,9 +1101,12 @@ async function devicesPage(main) {
   let view = new URLSearchParams(location.hash.split('?')[1] || '').get('show');
   if (view === null) { try { view = localStorage.getItem('wsa-devices-view'); } catch (e) { /* ignore */ } }
   if (view === null || !DEVICE_VIEWS.some(function (v) { return v[0] === view; })) view = 'within=7';
+  let side = new URLSearchParams(location.hash.split('?')[1] || '').get('side') || '';
   async function draw() {
     let list, idset = { enabled: false };
     try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
+    const wanCount = list.filter(function (d) { return d.side === 'wan' && !d.this_box; }).length;
+    if (side) list = list.filter(function (d) { return d.side === side; });
     try { idset = await api('/api/devices/identify/settings'); } catch (e) { /* shown as off */ }
     const rows = list.map(function (d) {
       const href = '#/device?ip=' + encodeURIComponent(d.ip);
@@ -1104,7 +1116,7 @@ async function devicesPage(main) {
       const self = d.this_box ? ' <span class="badge b-info" title="The filter box\u2019s own management address">This box</span>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + self + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' +
+      return '<tr><td>' + name + self + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -1114,7 +1126,11 @@ async function devicesPage(main) {
     }).join('');
     const sel = '<label class="view-pick"><span class="muted">Show</span><select id="dev-view">' + DEVICE_VIEWS.map(function (v) {
       return '<option value="' + v[0] + '"' + (v[0] === view ? ' selected' : '') + '>' + esc(v[1]) + '</option>';
-    }).join('') + '</select></label>';
+    }).join('') + '</select></label>' +
+      '<label class="view-pick"><span class="muted">Side' + helpTip('device_side') + '</span><select id="dev-side">' + DEVICE_SIDES.map(function (v) {
+        return '<option value="' + v[0] + '"' + (v[0] === side ? ' selected' : '') + '>' + esc(v[1]) +
+          (v[0] === 'wan' && wanCount ? ' (' + num(wanCount) + ')' : '') + '</option>';
+      }).join('') + '</select></label>';
     main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><div class="head-actions">' +
       '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
       'id="identify-on"' + (idset.enabled ? ' checked' : '') + '></label>' +
@@ -1134,6 +1150,7 @@ async function devicesPage(main) {
       try { await api('/api/devices/identify/settings', { method: 'PUT', body: { enabled: cb.checked } }); }
       catch (e) { alert(e.message); cb.checked = !cb.checked; }
     });
+    document.getElementById('dev-side').addEventListener('change', function (ev) { side = ev.target.value; draw(); });
     document.getElementById('dev-view').addEventListener('change', function (ev) {
       view = ev.target.value;
       try { localStorage.setItem('wsa-devices-view', view); } catch (e) { /* ignore */ }
@@ -1183,6 +1200,8 @@ function aboutHtml(d) {
     row('Type', esc(a.kind || ''));
     row('System', esc(a.os || ''));
     row('Maker', esc(a.maker || (a.private_mac ? 'Hidden (private address)' : '')));
+    if (a.side) row('Side', a.side === 'wan' ? '<span class="badge b-warn">WAN</span> Outside the filter: its own traffic does not go through the box.'
+      : '<span class="badge b-plain">LAN</span> Behind the filter.');
     row('MAC address', '<span class="mono">' + esc(a.mac) + '</span>' + (a.private_mac ?
       ' <span class="badge b-info">Private address</span>' + helpTip('private_mac') : ''));
     const names = Object.keys(a.names || {});

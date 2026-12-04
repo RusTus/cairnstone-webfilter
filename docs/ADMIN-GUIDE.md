@@ -260,7 +260,10 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
 - **Dashboard**: today at a glance, and what needs attention.
 - **Activity**: every lookup and connection, searchable.
 - **Reports**: long-term history (365 days by default), export to CSV.
-- **Devices**: every device seen, with names it learned or you gave.
+- **Devices**: every device seen, with names it learned or you gave. Each is tagged **LAN** (behind the filter) or
+  **WAN** (outside it), from which side of the box the device detector heard it; the Side menu shows one side only.
+  Normally only the router is on the WAN side: anything else there is plugged in outside the filter, and its traffic is
+  not filtered or logged.
 - **Users**: who is signed in where (with the domain controller script).
 - **Why?**: the magnifier at the end of each Activity row, or "Check a site" on a device's page, shows every step
   the filter takes for that device and site: the policy group and why (signed-in user's AD group, device-name

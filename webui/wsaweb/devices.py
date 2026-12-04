@@ -398,7 +398,8 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["auto_name"] = ident.auto_name(d["ip"])
         d["user"] = ident.user(d["ip"])
         rec = ident.record(d["ip"]) or {}
-        d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os")})
+        d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os"),
+                  "side": rec.get("side"), "gateway": d["ip"] in gw})
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
         d["this_box"] = bool(d["mac"] and d["mac"].lower() in mine)
         if not d["name"] and not d["auto_name"]:

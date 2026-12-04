@@ -798,3 +798,4 @@ a.btn.ghost:hover { color: var(--link); }
 .disk-row { margin-bottom: 12px; } .disk-row .badge { margin-left: 6px; }
 .path-end span { white-space: nowrap; }
 .disk-row .nowrap { white-space: nowrap; }
+.side-tag { margin-left: 4px; font-size: 11px; padding: 0 7px; vertical-align: 1px; }

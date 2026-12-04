@@ -680,6 +680,18 @@ const HELP = {
       'devices, how they were recognised, and which protected apps those devices also use.',
     ],
   },
+  device_side: {
+    title: 'Which side',
+    short: 'Where the device detector heard a device',
+    body: [
+      'The device detector listens on the LAN port. Broadcasts from devices behind the filter come in through that port ' +
+      '(LAN). Broadcasts from devices outside it are passed across by the bridge and go out of that port (WAN), so the ' +
+      'box can tell the two apart for certain.',
+      'Normally only your router is on the WAN side. Anything else there is plugged in outside the filter (next to the ' +
+      'router, or on a switch between the router and this box): its traffic is not filtered or logged. A device that ' +
+      'moves is shown on the side it was last heard on.',
+    ],
+  },
   schedules: {
     title: 'Schedules',
     short: 'Rules by time of day for this group',

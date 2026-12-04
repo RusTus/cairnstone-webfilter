@@ -344,6 +344,7 @@ class Devices:
         self.oui = oui if oui is not None else load_oui()
         self.data: dict[str, dict] = {}
         self.dirty = False
+        self.own: set[str] = set()   # this box's own ports: never given a side
         try:
             with open(path) as f:
                 self.data = json.load(f).get("devices", {})
@@ -415,11 +416,22 @@ class Devices:
                 cur.append(it)
                 self.dirty = True
 
-    # one frame from the LAN port
-    def frame(self, buf: bytes, now: int) -> None:
+    # one frame from the LAN port. `outgoing`: the bridge sent it out of the LAN port, so its sender is on the
+    # WAN side (the router, or anything else plugged in outside the filter); otherwise the sender is on the LAN side.
+    def frame(self, buf: bytes, now: int, outgoing: bool = False) -> None:
         if len(buf) < 14:
             return
         src = mac_str(buf[6:12])
+        try:
+            self._frame(buf, src, now)
+        finally:
+            d = self.data.get(src)
+            side = "wan" if outgoing else "lan"
+            if d is not None and src not in self.own and d.get("side") != side:
+                d["side"] = side
+                self.dirty = True
+
+    def _frame(self, buf: bytes, src: str, now: int) -> None:
         etype = struct.unpack("!H", buf[12:14])[0]
         if etype == 0x0806 and len(buf) >= 42:
             sha, spa = mac_str(buf[22:28]), socket.inet_ntoa(buf[28:32])
@@ -594,8 +606,23 @@ def lan_port() -> str | None:
     return None
 
 
+def own_macs() -> set[str]:
+    out = set()
+    try:
+        for n in os.listdir("/sys/class/net"):
+            try:
+                with open(f"/sys/class/net/{n}/address") as f:
+                    out.add(f.read().strip().lower())
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return out
+
+
 def main() -> None:
     devices = Devices()
+    devices.own = own_macs()
     print(f"device detector: {len(devices.data)} devices known, {len(devices.oui)} manufacturers", flush=True)
     quiet = False
     while True:
@@ -618,8 +645,8 @@ def main() -> None:
         failed = None
         while True:
             try:
-                buf = sock.recv(2048)
-                devices.frame(buf, int(time.time()))
+                buf, addr = sock.recvfrom(2048)
+                devices.frame(buf, int(time.time()), outgoing=addr[2] == socket.PACKET_OUTGOING)
                 quiet = False
             except socket.timeout:
                 quiet = False
