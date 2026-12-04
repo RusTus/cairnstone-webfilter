@@ -106,13 +106,16 @@ def ports(now: float | None = None) -> list[dict]:
 def path() -> dict:
     """Which way WAN-LAN traffic goes now."""
     from .status import GUARD_STATE, _kv, bridge
-    from .bypass import configured
+    from .bypass import configured, suggested
     g = _kv(GUARD_STATE)
     hw = configured() != "none"
     br = bridge()
     mode = g.get("mode") or "unknown"
     if not br.get("up"):
         way = "none"            # no bridge: the box filters nothing on WAN-LAN
+    elif not br.get("link", True):
+        # Bridge set up but no link on its ports: with a relay board at rest, the relays join WAN and LAN.
+        way = "relays" if hw or suggested()[0] else "nolink"
     elif hw and mode == "bypass":
         way = "relays"          # the relay board joins WAN and LAN; the filter is out of the path
     elif mode == "bypass":

@@ -1965,7 +1965,8 @@ async function statusPage(main) {
     const mode = g.mode === 'inline' ? '<span class="badge b-ok">Filtering (inline)</span>'
       : g.mode === 'bypass' ? '<span class="badge b-warn">Bypass (traffic passes unfiltered)</span>'
       : '<span class="badge b-plain">Unknown</span>';
-    const br = '<dl class="kv"><dt>Bridge</dt><dd>' + (b.up ? '<span class="badge b-ok">Up</span>' :
+    const br = '<dl class="kv"><dt>Bridge</dt><dd>' + (b.up ? '<span class="badge b-ok">Up</span>' +
+      (b.link === false ? ' <span class="muted small">no link on its ports</span>' : '') :
       '<span class="badge b-bad">Not set up</span>') + '</dd>' +
       (b.members && b.members.length ? '<dt>Ports</dt><dd>WAN ' + esc(b.wan || '?') + ' · LAN ' + esc(b.lan || '?') + '</dd>' : '') +
       '<dt>Guard</dt><dd>' + mode + '</dd>' + (g.reason ? '<dt>Reason</dt><dd>' + esc(g.reason) + '</dd>' : '') + '</dl>';
@@ -1990,8 +1991,8 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid one" id="ports-wrap"></div>' +
-    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div>' : '') +
+    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   portsCard(document.getElementById('ports-wrap'));
@@ -2040,6 +2041,7 @@ async function portsCard(root) {
   const label = way === 'filter' ? '<span class="badge b-ok">Through the filter</span>'
     : way === 'relays' ? '<span class="badge b-warn">Around the filter, on the bypass relays</span>'
     : way === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
+    : way === 'nolink' ? '<span class="badge b-warn">No link on the bridge ports</span>'
     : '<span class="badge b-plain">Bridge not set up</span>';
   const end = function (p, role) {
     return '<div class="path-end">' + (p ? jack(p) : '') + '<b>' + role + '</b><span class="mono small muted">' + esc(p ? p.name : 'not set') + '</span>' +
@@ -2051,7 +2053,7 @@ async function portsCard(root) {
     '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
     (pa.hardware_bypass ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
     '</div>' + end(by.lan, 'LAN') + '</div>' +
-    '<p class="path-why">' + label + (pa.reason && way !== 'filter' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
+    '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
   root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + '</div>', null, 'ports');

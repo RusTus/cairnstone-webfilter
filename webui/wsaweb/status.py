@@ -50,7 +50,14 @@ def bridge() -> dict:
             state = f.read().strip()
     except OSError:
         members, state = [], "unknown"
-    return {"up": state == "up", "state": state, "members": members, "wan": ports.get("wan"),
+    # "up" = set up and switched on (the interface's up flag), as wsa-guard checks it. Not the same as having a link:
+    # on relay hardware the bridge ports only get a link once the relays put the box inline.
+    try:
+        with open(os.path.join(br, "flags")) as f:
+            up = bool(int(f.read().strip(), 16) & 0x1)
+    except (OSError, ValueError):
+        up = state == "up"
+    return {"up": up, "link": state == "up", "state": state, "members": members, "wan": ports.get("wan"),
             "lan": ports.get("lan"), "confirmed": ports.get("confirmed") == "yes"}
 
 

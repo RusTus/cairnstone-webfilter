@@ -95,6 +95,11 @@ w(conf, saved.replace('[relay]\nkind = "none"', '[relay]\nkind = "parallel"\ninl
 p = call("GET", "/api/health/ports")[1]["path"]
 check("hardware bypass: around the filter on the relays", p["way"] == "relays" and p["hardware_bypass"], p)
 w(conf, saved.rstrip("\n"))
+w(os.path.join(br, "operstate"), "down")
+w(os.path.join(br, "flags"), "0x1003")
+p = call("GET", "/api/health/ports")[1]["path"]
+check("bridge up, no link, appliance with a relay board (not turned on): on the relays", p["way"] == "relays"
+      and p["bridge"] and not p["hardware_bypass"], p)
 os.unlink(gs)
 shutil.rmtree(br)
 

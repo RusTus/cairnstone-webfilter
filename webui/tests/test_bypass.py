@@ -72,8 +72,13 @@ check("no answer before a test", call("POST", "/api/bypass/answer", {"worked": T
 br = os.path.join(tmp, "sysnet", "br0")
 os.makedirs(os.path.join(br, "bridge"), exist_ok=True)
 os.makedirs(os.path.join(br, "brif"), exist_ok=True)
+# As on the appliance before the test: the bridge is set up and switched on (up flag), but its ports have no link
+# because the relays are on bypass. That must be enough to test.
 with open(os.path.join(br, "operstate"), "w") as f:
-    f.write("up\n")
+    f.write("down\n")
+with open(os.path.join(br, "flags"), "w") as f:
+    f.write("0x1003\n")
+check("bridge up without a link counts as set up", call("GET", "/api/bypass")[1]["bridge_up"])
 st, v = call("POST", "/api/bypass/test")
 check("test started: inline", st == 200 and v["test"]["phase"] == "inline", (st, v))
 check("one test at a time", call("POST", "/api/bypass/test")[0] == 409)
