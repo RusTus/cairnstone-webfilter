@@ -7,6 +7,7 @@
 #   sudo bash relaytest.sh            first round: each data pin on its own (writes relaytest-<date>.log)
 #   sudo bash relaytest.sh 2          second round: the watchdog line (D4) fed together with the switch (D3)
 #   sudo bash relaytest.sh 3          third round: the control lines (0x37A: strobe, autofeed, init, select-in)
+#   sudo bash relaytest.sh 4          fourth round, automatic: which settings give the WAN/LAN network ports a link
 #
 # For each step it asks what you heard and saw: c = click, s = ping stopped, b = ping came back, n = nothing.
 set -u
@@ -52,7 +53,54 @@ run() {  # run <description> <command...>
     ask
 }
 
-if [ "$ROUND" = 3 ]; then
+if [ "$ROUND" = 4 ]; then
+# Round 4, automatic. In bypass the relays join the WAN and LAN jacks to each other and the two network
+# cards see no cable; inline, the jacks are wired to the cards and they see a link. So each setting is
+# judged by the cards' carrier, not by ear. The cards are switched on (no address, no bridge: nothing is
+# forwarded) and put back down at the end. Each setting is held 8 s (a link takes 2-4 s to come up).
+mapfile -t NICS < <(for n in /sys/class/net/*; do
+    [ "$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)")" = igb ] && basename "$n"; done)
+[ ${#NICS[@]} -gt 0 ] || { echo "No igb network cards found"; exit 1; }
+note "Network cards checked: ${NICS[*]}"
+was_up=()
+for n in "${NICS[@]}"; do
+    (( $(cat /sys/class/net/$n/flags) & 1 )) && was_up+=("$n")
+    ip link set "$n" up
+done
+C=$((BASE + 2)); c0=$((0x$startc & 0xdf))
+links() { local o=""; for n in "${NICS[@]}"; do o+="$n=$(cat /sys/class/net/$n/carrier 2>/dev/null || echo ?) "; done; echo "$o"; }
+# check <name> <data> <control> <feed D4: 0/1>
+check() {
+    local best="" t end=$((SECONDS + 8)) i=0
+    wr $C "$3"
+    while [ $SECONDS -lt $end ]; do
+        if [ "$4" = 1 ]; then
+            if [ $((i % 2)) = 0 ]; then wr $BASE $(($2 | 0x10)); else wr $BASE $(($2 & ~0x10 & 0xff)); fi
+        else wr $BASE "$2"; fi
+        i=$((i + 1)); sleep 0.25
+        t=$(links); case "$t" in *=1*) best="$t";; esac
+    done
+    printf '   %-34s data=%02x ctl=%02x feed=%s  %s\n' "$1" $(($2)) $(($3)) "$4" "${best:+LINK: $best}${best:-no link}" | tee -a "$log"
+    wr $BASE 0x00; wr $C $c0; sleep 4     # back to rest; give the relays time to drop
+}
+note "Before: $(links)"
+read -r -p "Press Enter to start (about 6 minutes; keep the laptop and the WAN cable plugged in) " _
+check "rest" 0x00 $c0 0
+for b in 0 1 2 3 4 5 6 7; do check "D$b on" $((1 << b)) $c0 0; done
+check "all data pins on" 0xff $c0 0
+check "D4 fed" 0x00 $c0 1
+for b in 0 1 2 3 5 6 7; do check "D4 fed + D$b on" $((1 << b)) $c0 1; done
+check "D4 fed + all others on" 0xef $c0 1
+for b in 0 1 2 3; do
+    check "control bit $b" 0x00 $((c0 ^ (1 << b))) 0
+    check "D4 fed + control bit $b" 0x00 $((c0 ^ (1 << b))) 1
+done
+check "D4 fed + all control bits" 0x00 $((c0 ^ 0x0f)) 1
+for n in "${NICS[@]}"; do
+    case " ${was_up[*]} " in *" $n "*) ;; *) ip link set "$n" down;; esac
+done
+note "Network cards put back. After: $(links)"
+elif [ "$ROUND" = 3 ]; then
 # Round 3. Rounds 1-2 on a 410 v3: D3 and D4 work two relays, but no data pin setting stopped the ping, so the
 # data relays are on something else. The relay cable sits on the pin-1 end of the JLPT1 header, where the
 # control lines are: strobe (bit 0), autofeed (bit 1), init (bit 2), select-in (bit 3) of 0x37A. Bit 5 (port
