@@ -18,7 +18,8 @@ Fill in by hand:
 - Model on the label (310 / 410 / 610 / ...):
 - Front/back port labels, left to right (WAN, LAN, MGMT, ...):
 - Which interface name each port is: plug a cable into one port at a time and run `ip -br link`
-    port label -> interface (e.g. WAN -> enp2s0):
+    port label -> interface (e.g. WAN -> enp2s0): WAN -> enp2s0, LAN -> enp1s0 (bus order is the other way round;
+    the same on the msi-h110-v3 unit: the installer now suggests this on MS-7994 boards)
 - Any add-in network card? Brand/markings (photograph it):
 - With power OFF, do the WAN and LAN ports pass traffic to each other? (laptop on each side, ping) yes/no:
 - Serial console works? Speed (usually 9600 or 115200):

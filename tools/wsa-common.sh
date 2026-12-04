@@ -2,6 +2,9 @@
 # Shared shell helpers (sourced). WSA_SYSFS can point at a fake /sys/class/net for tests.
 
 WSA_SYSFS="${WSA_SYSFS:-/sys/class/net}"
+WSA_DMI="${WSA_DMI:-/sys/class/dmi/id}"
+# boards whose WAN port is the second of the pair in bus order (seen on two units: the cables had to be swapped)
+WSA_WAN_SECOND_BOARDS="MS-7994"
 
 # The interface the default route uses: the management port (keeps the admin's SSH session alive).
 wsa_mgmt_iface() {
@@ -46,10 +49,32 @@ wsa_twin_ports() {
   printf '%s\n%s\n' "${first[${twins[0]}]}" "${second[${twins[0]}]}"
 }
 
+# Is this a board whose WAN is the second port of the pair? (reads the board's name from /sys, nothing more)
+wsa_wan_second() {
+  local id b
+  id="$(cat "$WSA_DMI/board_name" "$WSA_DMI/product_name" 2>/dev/null)"
+  for b in $WSA_WAN_SECOND_BOARDS; do
+    printf '%s\n' "$id" | grep -qF "$b" && return 0
+  done
+  return 1
+}
+
 # Print "mgmt=X wan=Y lan=Z" (empty values when it cannot tell). Two identical ports among different ones are
 # WAN and LAN (appliances: two matching add-in cards beside the onboard port); otherwise the ports after the
-# management port, in bus order.
+# management port, in bus order. On boards listed in WSA_WAN_SECOND_BOARDS the pair is the other way round.
 wsa_suggest_ports() {
+  local out wan lan
+  out=$(_wsa_suggest_ports)
+  if wsa_wan_second; then
+    wan=$(printf '%s\n' "$out" | sed -n 's/^wan=//p'); lan=$(printf '%s\n' "$out" | sed -n 's/^lan=//p')
+    if [ -n "$wan" ] && [ -n "$lan" ]; then
+      out=$(printf '%s\n' "$out" | sed -e "s/^wan=.*/wan=$lan/" -e "s/^lan=.*/lan=$wan/")
+    fi
+  fi
+  printf '%s\n' "$out"
+}
+
+_wsa_suggest_ports() {
   local mgmt rest twins
   mgmt=$(wsa_mgmt_iface)
   mapfile -t twins < <(wsa_twin_ports)

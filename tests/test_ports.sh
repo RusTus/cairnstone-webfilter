@@ -51,4 +51,12 @@ check "management on a twin: back to bus order" "$(wsa_suggest_ports | xargs)" "
 chip 0000:03:00.0 0x10ec 0x8168; export WSA_MGMT=enp3s0
 check "three identical ports: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
 
+# the H110 appliance (MSI MS-7994): WAN is the second of the pair
+mkdir -p "$t/dmi"; echo "H110M ECO-S01 (MS-7994)" > "$t/dmi/board_name"; export WSA_DMI="$t/dmi"
+check "MS-7994: WAN is the second port" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp2s0 lan=enp1s0"
+echo "Some Other Board" > "$t/dmi/board_name"
+check "other boards: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
+rm "$t/dmi/board_name"
+check "no board name: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
+
 exit $fail
