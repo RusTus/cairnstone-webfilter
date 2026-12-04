@@ -107,6 +107,8 @@ cmd_status() {
   fi
   if systemctl is-active -q wsa-bridge-revert.timer 2>/dev/null; then
     echo "WAITING FOR CONFIRMATION - run 'wsa-bridge confirm' or it is removed again"
+  elif grep -qx 'confirmed=yes' "$STATE" 2>/dev/null; then
+    echo "Confirmed (kept after a restart)."
   fi
   [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
   return 0

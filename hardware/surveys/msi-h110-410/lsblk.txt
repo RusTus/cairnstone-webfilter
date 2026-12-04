@@ -1,0 +1,6 @@
+$ lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,ROTA,TYPE,FSTYPE,LABEL
+NAME     SIZE MODEL                     SERIAL          TRAN   ROTA TYPE FSTYPE LABEL
+sda    465.8G Samsung SSD 870 EVO 500GB (blanked) sata      0 disk        
+├─sda1 449.8G                                                     0 part ext4   
+├─sda2     1K                                                     0 part        
+└─sda5  15.9G                                                     0 part swap   

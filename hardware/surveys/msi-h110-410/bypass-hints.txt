@@ -1,0 +1,25 @@
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.052095] DMAR: ANDD device: 1 name: \_SB.PCI0.I2C0
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.052096] DMAR: ANDD device: 2 name: \_SB.PCI0.I2C1
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.076292] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.104106] NMI watchdog: Enabled. Permanently consumes one hw-PMU counter.
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.414614] ima: No TPM chip found, activating TPM-bypass!
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.672942] i801_smbus 0000:00:1f.4: SMBus using PCI interrupt
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.673658] platform i2c_designware.0: Adding to iommu group 15
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.677596] i2c i2c-0: Successfully instantiated SPD at 0x50
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.678138] i2c i2c-0: Successfully instantiated SPD at 0x52
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.681684] platform i2c_designware.1: Adding to iommu group 17
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.720352] iTCO_wdt iTCO_wdt: Found a Intel PCH TCO device (Version=4, TCOBASE=0x0400)
+survey-MS-7994-20261204-152411/dmesg.txt:[    0.720448] iTCO_wdt iTCO_wdt: initialized. heartbeat=30 sec (nowayout=0)
+survey-MS-7994-20261204-152411/lspci.txt:00:15.0 Signal processing controller [1180]: Intel Corporation 100 Series/C230 Series Chipset Family Serial IO I2C Controller #0 [8086:a160] (rev 31)
+survey-MS-7994-20261204-152411/lspci.txt:00:15.1 Signal processing controller [1180]: Intel Corporation 100 Series/C230 Series Chipset Family Serial IO I2C Controller #1 [8086:a161] (rev 31)
+survey-MS-7994-20261204-152411/lspci.txt:00:1f.4 SMBus [0c05]: Intel Corporation 100 Series/C230 Series Chipset Family SMBus [8086:a123] (rev 31)
+survey-MS-7994-20261204-152411/lspci.txt:	Kernel driver in use: i801_smbus
+survey-MS-7994-20261204-152411/lspci.txt:	Kernel modules: i2c_i801
+survey-MS-7994-20261204-152411/modules.txt:irqbypass              12288  1 kvm
+survey-MS-7994-20261204-152411/modules.txt:iTCO_wdt               16384  0
+survey-MS-7994-20261204-152411/modules.txt:intel_pmc_bxt          16384  1 iTCO_wdt
+survey-MS-7994-20261204-152411/modules.txt:iTCO_vendor_support    12288  1 iTCO_wdt
+survey-MS-7994-20261204-152411/modules.txt:watchdog               49152  1 iTCO_wdt
+survey-MS-7994-20261204-152411/modules.txt:i2c_i801               36864  0
+survey-MS-7994-20261204-152411/modules.txt:i2c_smbus              16384  1 i2c_i801
+survey-MS-7994-20261204-152411/modules.txt:i2c_algo_bit           16384  2 igb,i915

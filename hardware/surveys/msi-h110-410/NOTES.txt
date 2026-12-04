@@ -1,0 +1,25 @@
+A second 410 unit (put into service with this project's install), surveyed 2026-12-04 on the installed system just
+before going inline, with the bridge set up and confirmed and the relays at rest. Serial numbers, MAC addresses,
+UUIDs, the host name and private addresses blanked.
+
+Same platform as msi-h110-v3 (identical board, BIOS and network chips), with a bigger CPU and more memory:
+- Board: MSI H110M ECO-S01 (MS-7994) v1.0, BIOS AMI 2.B2 (2016-10-11).
+- CPU: Intel Core i7-6700 (4 cores / 8 threads, 3.4 GHz, AES-NI).
+- Memory: 16 GB, 2 x 8 GB DDR4-2133. Plenty for virus scanning and intrusion detection together.
+- Disk: Samsung 870 EVO 500 GB SSD, SMART passed, ~16,000 h, 0 reallocated sectors.
+- Ports: Intel I219-V (e1000e, onboard, enp0s31f6: management, had link), 2 x Intel I210 (igb, enp1s0 and
+  enp2s0: the bridge, no link at survey time because the relays join WAN and LAN while hardware bypass is off).
+- Parallel port present (parport0 at 0x378): the bypass relay board, as on msi-h110-v3.
+- Watchdog: Intel iTCO_wdt (chipset). Super I/O: Nuvoton NCT6793D. Serial ports: ttyS0 0x3f8, ttyS1 0x2f8.
+
+So the hardware bypass card, the relay driver and the Ports card behave as on msi-h110-v3; nothing new to support.
+
+Fill in by hand:
+- Model on the label (310 / 410 / 610 / ...):
+- Front/back port labels, left to right (WAN, LAN, MGMT, ...):
+- Which interface name each port is: plug a cable into one port at a time and run `ip -br link`
+    port label -> interface (e.g. WAN -> enp2s0):
+- Any add-in network card? Brand/markings (photograph it):
+- With power OFF, do the WAN and LAN ports pass traffic to each other? (laptop on each side, ping) yes/no:
+- Serial console works? Speed (usually 9600 or 115200):
+- BIOS password present? Cleared how?

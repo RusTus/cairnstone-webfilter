@@ -1,0 +1,18 @@
+$ lspci -tv
+-[0000:00]-+-00.0  Intel Corporation Xeon E3-1200 v5/E3-1500 v5/6th Gen Core Processor Host Bridge/DRAM Registers
+           +-02.0  Intel Corporation HD Graphics 530
+           +-08.0  Intel Corporation Xeon E3-1200 v5/v6 / E3-1500 v5 / 6th/7th/8th Gen Core Processor Gaussian Mixture Model
+           +-14.0  Intel Corporation 100 Series/C230 Series Chipset Family USB 3.0 xHCI Controller
+           +-14.2  Intel Corporation 100 Series/C230 Series Chipset Family Thermal Subsystem
+           +-15.0  Intel Corporation 100 Series/C230 Series Chipset Family Serial IO I2C Controller #0
+           +-15.1  Intel Corporation 100 Series/C230 Series Chipset Family Serial IO I2C Controller #1
+           +-16.0  Intel Corporation 100 Series/C230 Series Chipset Family MEI Controller #1
+           +-17.0  Intel Corporation Q170/Q150/B150/H170/H110/Z170/CM236 Chipset SATA Controller [AHCI Mode]
+           +-1c.0-[01]----00.0  Intel Corporation I210 Gigabit Network Connection
+           +-1c.6-[02]----00.0  Intel Corporation I210 Gigabit Network Connection
+           +-1e.0  Intel Corporation 100 Series/C230 Series Chipset Family Serial IO UART #0
+           +-1f.0  Intel Corporation H110 Chipset LPC/eSPI Controller
+           +-1f.2  Intel Corporation 100 Series/C230 Series Chipset Family Power Management Controller
+           +-1f.3  Intel Corporation 100 Series/C230 Series Chipset Family HD Audio Controller
+           +-1f.4  Intel Corporation 100 Series/C230 Series Chipset Family SMBus
+           \-1f.6  Intel Corporation Ethernet Connection (2) I219-V

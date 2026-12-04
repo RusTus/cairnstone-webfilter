@@ -78,8 +78,13 @@ wsa_print_ports() {
     link=$(cat "$WSA_SYSFS/$n/operstate" 2>/dev/null)
     role=""
     [ "$n" = "$mgmt" ] && role="management (SSH / web UI)"
-    grep -qx "wan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested WAN"
-    grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested LAN"
+    if [ -s /etc/wsa/bridge ]; then  # the bridge is set up: its roles, not the installer's guess
+      grep -qx "wan=$n" /etc/wsa/bridge && role="WAN (bridge, to the router)"
+      grep -qx "lan=$n" /etc/wsa/bridge && role="LAN (bridge, to the network)"
+    else
+      grep -qx "wan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested WAN"
+      grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested LAN"
+    fi
     printf '  %-12s %-19s %-6s %s\n' "$n" "$mac" "$link" "$role"
   done < <(wsa_ether_ports)
 }

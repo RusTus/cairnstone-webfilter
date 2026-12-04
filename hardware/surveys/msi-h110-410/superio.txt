@@ -1,0 +1,42 @@
+$ sh -c modprobe -q it87 ; modprobe -q nct6775 ; modprobe -q f71882fg ; modprobe -q w83627hf ; sensors -u 2>&1 | head -40; dmesg | grep -iE "it87|nct67|f718|w836|superio" 
+coretemp-isa-0000
+Adapter: ISA adapter
+Package id 0:
+  temp1_input: 32.000
+  temp1_max: 84.000
+  temp1_crit: 100.000
+  temp1_crit_alarm: 0.000
+Core 0:
+  temp2_input: 30.000
+  temp2_max: 84.000
+  temp2_crit: 100.000
+  temp2_crit_alarm: 0.000
+Core 1:
+  temp3_input: 31.000
+  temp3_max: 84.000
+  temp3_crit: 100.000
+  temp3_crit_alarm: 0.000
+Core 2:
+  temp4_input: 30.000
+  temp4_max: 84.000
+  temp4_crit: 100.000
+  temp4_crit_alarm: 0.000
+Core 3:
+  temp5_input: 32.000
+  temp5_max: 84.000
+  temp5_crit: 100.000
+  temp5_crit_alarm: 0.000
+
+acpitz-acpi-0
+Adapter: ACPI interface
+temp1:
+  temp1_input: 27.800
+temp2:
+  temp2_input: 29.800
+
+nct6793-isa-0a20
+Adapter: ISA adapter
+in0:
+  in0_input: 0.784
+  in0_min: 0.000
+[ 1869.119877] nct6775: Found NCT6793D or compatible chip at 0x4e:0xa20

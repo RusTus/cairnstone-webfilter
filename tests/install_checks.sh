@@ -63,6 +63,8 @@ if [ "$STAGE" = first ]; then
   wsa-bridge confirm >/dev/null
   st=$(wsa-bridge status)
   check "confirmed" "[[ \"\$st\" != *WAITING* ]] && grep -q confirmed=yes /etc/wsa/bridge"
+  check "status says confirmed and shows the bridge's roles" \
+    "[[ \"\$st\" == *'Confirmed'* && \"\$st\" == *'WAN (bridge'* && \"\$st\" == *'LAN (bridge'* ]]"
   wsa-bridge swap >/dev/null
   check "wsa-bridge swap: the other port is LAN, still confirmed, bridge untouched" \
     "grep -qx lan=wan1 /etc/wsa/bridge && grep -qx wan=lan1 /etc/wsa/bridge && grep -q confirmed=yes /etc/wsa/bridge && [ -d /sys/class/net/br0/brif/lan1 ]"
