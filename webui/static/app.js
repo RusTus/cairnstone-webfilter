@@ -1238,6 +1238,16 @@ function sizeChart(root) {
 function aboutHtml(d) {
   const a = d.about, rows = [];
   const row = function (k, v) { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
+  const day = function (t) { return new Date(t * 1000).toLocaleDateString(...LOC()); };
+  const pc = d.domain_pc;
+  if (pc) {
+    // the computer's own account signing in to the domain, as the domain controllers saw it
+    row('Name in the domain', '<b>' + esc(pc.name) + '</b> <span class="muted small">(signed in ' + esc(ago(pc.t).toLowerCase()) +
+      (pc.dc ? ', reported by ' + esc(pc.dc) : '') + ')</span>');
+    row('Earlier names', (pc.earlier || []).map(function (x) {
+      return esc(x.name) + ' <span class="muted small">(' + esc(day(x.first) === day(x.last) ? day(x.last) : day(x.first) + ' – ' + day(x.last)) + ')</span>';
+    }).join('<br>'));
+  }
   if (a) {
     row('Type', esc(a.kind || ''));
     row('System', esc(a.os || ''));

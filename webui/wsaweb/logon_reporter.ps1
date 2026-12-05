@@ -116,7 +116,7 @@ function Get-UserGroups([string]$user) {
     return $g
 }
 
-$skip = '^(ANONYMOUS LOGON|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|DWM-\d+|UMFD-\d+|.*\$)$'
+$skip = '^(ANONYMOUS LOGON|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|DWM-\d+|UMFD-\d+)$'
 $last = $null
 $lastSend = Get-Date '2000-01-01'
 while ($true) {
@@ -142,10 +142,14 @@ while ($true) {
             $ip = $ip -replace '^::ffff:', ''
             if ($ip -eq '127.0.0.1' -or $ip -eq '::1') { continue }
             if ($e.Id -eq 4624 -and @('2', '3', '10', '11') -notcontains $d['LogonType']) { continue }
+            # a computer account (NAME$): only its Kerberos sign-in, which tells the box the computer's name
+            $pc = $user.EndsWith('$')
+            if ($pc -and $e.Id -ne 4768) { continue }
             $how = if ($e.Id -eq 4768) { 'kerberos' } else { 'logon-' + $d['LogonType'] }
-            [void]$out.Add(@{ t = ([DateTimeOffset]$e.TimeCreated).ToUnixTimeSeconds(); user = $user
-                              domain = $d['TargetDomainName']; ip = $ip; how = $how
-                              groups = @(Get-UserGroups $user) })
+            $item = @{ t = ([DateTimeOffset]$e.TimeCreated).ToUnixTimeSeconds(); user = $user
+                       domain = $d['TargetDomainName']; ip = $ip; how = $how }
+            if (-not $pc) { $item.groups = @(Get-UserGroups $user) }   # (not through $(): one group stays a list)
+            [void]$out.Add($item)
         }
         if ($out.Count -gt 0 -or ((Get-Date) - $lastSend).TotalSeconds -ge 60) {
             for ($i = 0; $i -lt [Math]::Max(1, $out.Count); $i += 500) {

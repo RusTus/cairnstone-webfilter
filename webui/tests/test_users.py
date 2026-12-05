@@ -54,7 +54,17 @@ st, r = report(token, [
     {"t": now - 30, "user": "someone", "domain": "CORP", "ip": "127.0.0.1"},
     {"t": now - 30, "user": "someone", "domain": "CORP", "ip": "not-an-ip"},
 ])
-check("report: only the real user is used", st == 200 and r["used"] == 1, r)
+check("report: only the real user is used", st == 200 and r["used"] == 1 and r["computers"] == 1, r)
+r = report(token, [{"t": now - 50, "user": "acct-pc-09$", "domain": "CORP", "ip": "192.0.2.80", "how": "kerberos"},
+                   {"t": now - 50, "user": "bad name$", "domain": "CORP", "ip": "192.0.2.81"}])[1]
+check("a computer signing in gives its name", r["computers"] == 1 and r["used"] == 0, r)
+_, dev = call("GET", "/api/devices/192.0.2.80")
+check("device named from the domain (static address, nothing announced)", dev.get("auto_name") == "ACCT-PC-09", dev)
+report(token, [{"t": now - 40, "user": "SALES-PC-02$", "domain": "CORP", "ip": "192.0.2.80", "how": "kerberos"}])
+_, dev = call("GET", "/api/devices/192.0.2.80")
+check("a renamed computer shows its new name", dev.get("auto_name") == "SALES-PC-02", dev)
+check("and its earlier name is kept", [x["name"] for x in dev["domain_pc"]["earlier"]] == ["ACCT-PC-09"]
+      and dev["domain_pc"]["name"] == "SALES-PC-02", dev.get("domain_pc"))
 check("an older logon does not replace a newer one",
       report(token, [{"t": now - 3600, "user": "older", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
 report(token, [{"t": now - 20 * 3600, "user": "stale", "domain": "CORP", "ip": "192.0.2.77"}])

@@ -41,6 +41,7 @@ def site_of(host: str) -> str:
 # ---- what the device detector learned (wsa-sense), by MAC address ----
 SENSE_FILE = os.environ.get("WSA_SENSE_STATE", "/var/lib/wsa/sense/devices.json")
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+PC_FRESH = 24 * 3600  # a domain computer name this recent wins over names the device announced (they can be old)
 NAME_SOURCES = ("NetBIOS", "SMB", "DHCP", "DHCPv6", "DNS", "mDNS", "UPnP", "SNMP")
 # opt-in identification (sense/wsaidentify.py): its answers, its on/off switch and "Identify again" requests
 IDENTIFY_FILE = os.environ.get("WSA_IDENTIFY_STATE", os.path.join(os.path.dirname(SENSE_FILE), "identify.json"))
@@ -182,13 +183,21 @@ def sense_devices() -> dict[str, dict]:
     return _identify_cache[2]
 
 
-def best_name(rec: dict) -> str | None:
-    """The detected name to show: Windows/DHCP names first, then mDNS, then UPnP."""
-    names = rec.get("names") or {}
+def announced_name(rec: dict | None) -> str | None:
+    """A name the device gave itself: Windows/DHCP names first, then mDNS, then UPnP."""
+    names = (rec or {}).get("names") or {}
     for src in NAME_SOURCES:
         for n, srcs in names.items():
             if src in srcs:
                 return n
+    return None
+
+
+def best_name(rec: dict) -> str | None:
+    """The detected name to show: a name the device gave itself, else a description of it."""
+    n = announced_name(rec)
+    if n:
+        return n
     # no name announced: describe it ("Roku", "Example Printer Co. printer")
     kind, os_, maker = rec.get("kind"), rec.get("os"), rec.get("maker")
     if os_ and kind and kind not in ("Computer", "Phone", "Phone or tablet", "Tablet"):
@@ -211,6 +220,7 @@ class Ident:
                     seen[ip], self.mac_of[ip] = t, mac
         self.saved = load_saved()
         self._binds: dict | None = None
+        self._pcs: dict | None = None
 
     def user(self, ip: str) -> str | None:
         """Who signed in at this address (from the domain controllers), while it is current."""
@@ -222,9 +232,23 @@ class Ident:
         mac = self.mac_of.get(ip)
         return (self.saved.get(mac) if mac else None) or self.saved.get(ip)
 
+    def computers(self) -> dict[str, tuple[str, int]]:
+        """Address -> (computer name, last sign-in), from the domain controllers (the computer's own account)."""
+        if self._pcs is None:
+            from .users import computer_names
+            self._pcs = computer_names()
+        return self._pcs
+
     def auto_name(self, ip: str) -> str | None:
+        """The computer's name in the domain while it is fresh (it signs in at start-up and about every 10 hours,
+        so a renamed computer shows its new name within hours); else a name the device gave itself; else an
+        older domain name; else a description (maker and kind)."""
         mac = self.mac_of.get(ip)
-        return best_name(self.sense[mac]) if mac else None
+        rec = self.sense.get(mac) if mac else None
+        pc = self.computers().get(ip)
+        if pc and time.time() - pc[1] <= PC_FRESH:
+            return pc[0]
+        return announced_name(rec) or (pc[0] if pc else None) or (best_name(rec) if rec else None)
 
     def record(self, ip: str) -> dict | None:
         mac = self.mac_of.get(ip)
@@ -240,8 +264,8 @@ class Ident:
                         admin[ip] = name
             else:
                 admin.setdefault(key, name)
-        for ip, mac in self.mac_of.items():
-            n = best_name(self.sense[mac])
+        for ip in set(self.mac_of) | set(self.computers()):
+            n = self.auto_name(ip)
             if n:
                 auto[ip] = n
         return admin, auto
@@ -547,7 +571,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
         "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
-        "user": ident.user(ip), "user_logon": users.bindings().get(ip),
+        "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
         "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),

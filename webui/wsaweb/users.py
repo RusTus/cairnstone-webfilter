@@ -31,7 +31,10 @@ ASSIGN_FILE = os.environ.get("WSA_ASSIGN_FILE", os.path.join(STATE_DIR, "assign.
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 USER_TTL = 12 * 3600
 # accounts that are never a person at a device (computer accounts, Windows' own): dropped
+# (computer accounts, NAME$, give the computer's name at its address instead: see `computer_names`)
 SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$|krbtgt)$", re.I)
+NAME_HISTORY = 5  # earlier computer names kept per address
+PC_TTL = 30 * 24 * 3600  # a computer's name is kept at its address this long after its last sign-in
 # service accounts that are always known as such: Azure AD Connect's MSOL_... / AAD_..., Exchange's HealthMailbox...
 AUTO_SERVICE = re.compile(r"^(msol_[0-9a-f]+|aad_[0-9a-f]+|healthmailbox[0-9a-f]*)$", re.I)
 SERVICE_KEEP = 5  # service accounts remembered per address
@@ -71,7 +74,8 @@ def _load() -> dict:
     d.setdefault("bindings", {})
     d.setdefault("dcs", {})
     d.setdefault("ignore", [])
-    d.setdefault("service", {})  # address -> service accounts seen there [{user, domain, t, dc}]
+    d.setdefault("service", {})
+    d.setdefault("computers", {})  # address -> {name, t, dc}: the computer account that signed in from there  # address -> service accounts seen there [{user, domain, t, dc}]
     if not isinstance(d.get("token"), str) or len(d["token"]) < 20:
         d["token"] = secrets.token_urlsafe(32)
     _state.update(d)
@@ -97,6 +101,21 @@ def snapshot() -> tuple[dict, dict, dict]:
     with _LOCK:
         d = _load()
         return dict(d["bindings"]), {ip: list(v) for ip, v in d["service"].items()}, _dc_addrs(d)
+
+
+def computer_names(now: int | None = None) -> dict[str, tuple[str, int]]:
+    """Address -> (the computer's name in the domain, when it last signed in): the newest computer sign-in
+    there, within PC_TTL. A renamed computer signs in under its new name, which then replaces the old one."""
+    now = now or int(time.time())
+    with _LOCK:
+        return {ip: (c["name"], c["t"]) for ip, c in _load()["computers"].items() if now - c["t"] <= PC_TTL}
+
+
+def computer_at(ip: str) -> dict | None:
+    """The domain's record for an address: {name, t, dc, first, earlier: [{name, first, last}]} (newest first)."""
+    with _LOCK:
+        c = _load()["computers"].get(ip)
+        return json.loads(json.dumps(c)) if c else None
 
 
 def _dc_addrs(d: dict) -> dict[str, str]:
@@ -304,7 +323,7 @@ def report(body: Report, request: Request):
         if not auth.startswith("Bearer ") or not secrets.compare_digest(auth[7:].encode(), d["token"].encode()):
             raise HTTPException(401, "Wrong token.")
         now = int(time.time())
-        used = seen = 0
+        used = seen = pcs = 0
         dcs = {a.removeprefix("::ffff:") for a in _dc_addrs(d)}
         if request.client:
             dcs.add(request.client.host.removeprefix("::ffff:"))
@@ -313,13 +332,31 @@ def report(body: Report, request: Request):
             d["service"].pop(ip, None)
         for e in body.events:
             user = " ".join(e.user.split())
-            if not user or SKIP.match(user) or e.t > now + 300:
+            pc = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]{0,62})\$", user)
+            if not user or (SKIP.match(user) and not pc) or e.t > now + 300:
                 continue
             try:
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
             except ValueError:
                 continue
-            if ipaddress.ip_address(ip).is_loopback or ip in dcs:
+            if ipaddress.ip_address(ip).is_loopback:
+                continue
+            if pc:  # a computer signing in to the domain: its name at this address
+                old = d["computers"].get(ip)
+                name = pc.group(1).upper()
+                if not old or old["t"] <= e.t:
+                    new = {"name": name, "t": e.t, "dc": body.dc, "first": e.t, "earlier": []}
+                    if old:
+                        new["earlier"] = old.get("earlier", [])
+                        if old["name"] == name:
+                            new["first"] = old.get("first", old["t"])
+                        else:  # renamed, or another computer at this address: keep the old name in its history
+                            new["earlier"] = ([{"name": old["name"], "first": old.get("first", old["t"]), "last": old["t"]}]
+                                              + [x for x in new["earlier"] if x["name"] != name])[:NAME_HISTORY]
+                    d["computers"][ip] = new
+                pcs += 1
+                continue
+            if ip in dcs:
                 continue
             if ignored(user, d["ignore"]):  # shown beside the person, never in their place
                 _note_service(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t,
@@ -347,6 +384,8 @@ def report(body: Report, request: Request):
         dc["address"] = request.client.host.removeprefix("::ffff:") if request.client else None
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
+        if len(d["computers"]) > 20000:
+            d["computers"] = dict(sorted(d["computers"].items(), key=lambda kv: -kv[1]["t"])[:20000])
         if len(d["service"]) > 20000:
             d["service"] = dict(sorted(d["service"].items(), key=lambda kv: -kv[1][0]["t"])[:20000])
         _save()
@@ -354,7 +393,7 @@ def report(body: Report, request: Request):
     write_assign()
     if missing:
         _fill_groups_later(missing)
-    return {"ok": True, "used": used, "service": seen}
+    return {"ok": True, "used": used, "service": seen, "computers": pcs}
 
 
 def _fill_groups_later(ips: list[str]) -> None:
