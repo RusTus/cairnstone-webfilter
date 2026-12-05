@@ -171,6 +171,8 @@ w(os.path.join(h0, "temp2_label"), "Core 0")
 w(os.path.join(h0, "temp2_input"), 39000)
 w(os.path.join(h1, "name"), "nct6793")
 w(os.path.join(h1, "temp1_input"), 30000)
+w(os.path.join(h1, "temp2_label"), "CPUTIN")
+w(os.path.join(h1, "temp2_input"), 128000)   # nothing wired to it
 w(os.path.join(h1, "fan1_input"), 2400)
 w(os.path.join(h1, "fan2_input"), 0)
 w(os.path.join(BLK, "sda", "size"), 976773168)
@@ -187,6 +189,7 @@ w(os.path.join(SM, "sda.json"), json.dumps({
 st, v = call("GET", "/api/health")
 check("CPU package temperature first", st == 200 and v["temps"][0]["label"] == "Package id 0" and v["temps"][0]["c"] == 41
       and v["temps"][0]["crit"] == 100 and v["temps"][0]["chip"] == "CPU", v["temps"][:1])
+check("a sensor with nothing wired to it (128 °C) is left out", "CPUTIN" not in [t["label"] for t in v["temps"]], v["temps"])
 check("running fan shown, unused header hidden", [f["rpm"] for f in v["fans"]] == [2400], v["fans"])
 d = v["disks"]
 check("disk with SMART: hours, wear, reallocated", len(d) == 1 and d[0]["model"] == "Example SSD 500GB" and d[0]["ssd"]

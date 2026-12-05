@@ -205,7 +205,8 @@ def sensors() -> dict:
         for f in sorted(glob.glob(os.path.join(h, "temp*_input"))):
             base = f[:-len("_input")]
             v = _int(f)
-            if v is None or v <= -40000 or v >= 150000:
+            # 125 °C and over: no sensor wired to that input (Nuvoton chips read 127 or 128 then), not a hot box
+            if v is None or v <= -40000 or v >= 125000:
                 continue
             mx, crit = _int(base + "_max"), _int(base + "_crit")
             temps.append({"id": f"{chip}/{os.path.basename(base)}", "chip": kind,

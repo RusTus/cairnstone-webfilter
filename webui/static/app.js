@@ -2337,7 +2337,8 @@ async function statusPage(main) {
     let s, L;
     try { s = await api('/api/status'); L = await api('/api/lists'); } catch (e) { return; }
     const svcNames = { 'wsa-dns': 'Filter', 'wsa-blockpage': 'Block page', 'wsa-guard': 'Fail-open guard', 'wsa-web': 'Web UI',
-      'wsa-sense': 'Device detector', 'wsa-identify': 'Device identification' };
+      'wsa-sense': 'Device detector', 'wsa-identify': 'Device identification',
+      'clamav-freshclam': 'Virus database updates', 'clamav-daemon': 'Virus scanner' };
     const svc = '<dl class="kv">' + Object.keys(s.services).map(function (k) {
       const st = s.services[k];
       return '<dt>' + esc(svcNames[k] || k) + '</dt><dd><span class="badge ' + (st === 'active' ? 'b-ok' : 'b-bad') + '">' +

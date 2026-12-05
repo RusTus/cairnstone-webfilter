@@ -138,7 +138,12 @@ def _kv_space(path: str) -> dict[str, int]:
 
 @router.get("")
 def get_status(user: str = Depends(current_user)):
-    return {"services": services(), "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
+    sv = services()
+    from . import scan
+    if scan.enabled():   # (shown here only: the scanner has its own alert, after the first download)
+        for u in ("clamav-freshclam", "clamav-daemon"):
+            sv[u] = scan._state(u + ".service", "is-active")
+    return {"services": sv, "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
             "system": system()}
 
 
