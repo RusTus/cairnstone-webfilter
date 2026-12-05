@@ -430,7 +430,7 @@ const HELP = {
   },
   updates: {
     title: 'Updates',
-    short: 'A newer tested version: told, then installed with one click',
+    short: 'A newer tested version: told, then installed with one click or by itself at night',
     body: [
       'Every 6 hours the box asks GitHub for the newest version whose checks passed. When one is ready, Update ready shows ' +
       'in the top bar for administrators, and one message goes out by email or webhook if those are set up on the Alerts page. ' +
@@ -439,7 +439,10 @@ const HELP = {
       'a copy of the installed version (programs and settings). If the new version does not start, or the web interface ' +
       'does not answer, it puts that copy back by itself and says so. Filtering pauses for a few seconds while the ' +
       'services restart (traffic passes unfiltered meanwhile).',
-      'Development builds are not signed yet, so nothing is installed unattended: only when an administrator presses Update now.',
+      'Install updates automatically (off by default): a tested version is installed by itself during the night, between ' +
+      '01:00 and 05:00 box time, the same way as Update now, and written in the Admin log as automatic. Each version is ' +
+      'tried once. If it does not start, the box goes back and waits for an administrator before trying it again.',
+      'With automatic updates off, nothing is installed unattended: only when an administrator presses Update now.',
     ],
   },
   rollback: {

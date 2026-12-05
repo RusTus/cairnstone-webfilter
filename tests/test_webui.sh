@@ -52,7 +52,7 @@ ghport=$((port + 1)); echo '{}' > "$tmp/gh.json"
 FAKE_GH_STATE="$tmp/gh.json" python3 webui/tests/fake_github.py "$ghport" & ghpid=$!
 printf '#!/bin/sh\necho "==> Installing"\nprintf "branch=%%s\\ninstalled=2026-12-05T20:00:00Z\\ncommit=%%s\\n" "$WSA_BRANCH" "$WSA_COMMIT" > "%s/root/etc/wsa/build"\necho Installed.\n' "$tmp" > "$tmp/fake-update"
 chmod +x "$tmp/fake-update"
-export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 \
+export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 WSA_UPDATE_NIGHT=0-24 \
   WSA_UPDATE_RUN="python3 $PWD/webui/tests/fake_systemd_run.py" WSA_UPDATER="$tmp/fake-update"
 export WSA_DNS_SOCKET="$tmp/dns.sock"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \

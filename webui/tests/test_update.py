@@ -80,8 +80,24 @@ check("nothing to install: refused", st == 409, (st, r))
 _, u = call("PUT", "/api/update/settings", {"check": False})
 check("background checks can be turned off", u["check"] is False, u)
 call("PUT", "/api/update/settings", {"check": True})
+check("automatic updates off by default", u["auto"] is False and u["night"] == [0, 24], u)
+_, u = call("PUT", "/api/update/settings", {"check": False, "auto": True})
+check("automatic updates on (checks stay on)", u["auto"] is True and u["check"] is True, u)
+github(tested=C, ready=C, ahead=1, messages=["y"])
+call("POST", "/api/update/check")
+_, u = call("GET", "/api/update")
+check("automatic: a tested version found at night installs by itself",
+      u["build"]["commit"] == C and u["last"] and u["last"]["ok"], u)
+with open(f"{root}/etc/wsa/build", "w") as f:  # as if C did not start and the box went back to B
+    f.write(f"branch=main\ninstalled=2026-12-01T10:00:00Z\ncommit={B}\n")
+_, u = call("POST", "/api/update/check")
+check("automatic: a version is tried once, then waits for an administrator",
+      u["build"]["commit"] == B and u["state"] == "available", u)
+call("PUT", "/api/update/settings", {"check": True, "auto": False})
 with open(f"{log_dir}/admin.jsonl") as f:
     log = [json.loads(x) for x in f if '"update"' in x]
 check("admin log: update started", any(x.get("what") == "run" and x.get("commit") == B for x in log), log[-3:])
+check("admin log: automatic update", any(x.get("what") == "run" and x.get("user") == "automatic" and x.get("commit") == C
+                                          for x in log), log[-3:])
 
 sys.exit(1 if fails else 0)

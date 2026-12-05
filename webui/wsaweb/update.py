@@ -8,7 +8,9 @@
              going while the installer restarts the web interface. Before changing anything the installer keeps the
              installed version, and goes back to it by itself if the new one does not start.
 
-Development builds are not signed, so nothing is installed unattended: an administrator presses Update now.
+Automatic  off by default. When an administrator turns it on, a tested version found during the night window
+             (NIGHT, box time) is installed by itself, the same way as Update now, and audited as "automatic". Each
+             version is tried once: if it fails (and the box goes back), it waits for an administrator.
 Pattern from Cynthology's update.py (the NAS).
 """
 import json
@@ -41,6 +43,8 @@ UPDATER = os.environ.get("WSA_UPDATER", "/usr/local/sbin/wsa-update")
 SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_NOTES = 30
+# automatic updates: start hour - end hour, box time (when nobody is working; filtering pauses a few seconds)
+NIGHT = tuple(int(x) for x in os.environ.get("WSA_UPDATE_NIGHT", "1-5").split("-", 1))
 
 router = APIRouter(prefix="/api/update")
 _LOCK = threading.Lock()
@@ -138,7 +142,12 @@ def look(b: dict) -> dict:
     return {"state": "available", "latest": latest}
 
 
-def check(force: bool = False) -> dict:
+def night(now: float | None = None) -> bool:
+    h = time.localtime(now).tm_hour
+    return NIGHT[0] <= h < NIGHT[1]
+
+
+def check(force: bool = False, auto: bool = True) -> dict:
     """Check (at most once a minute unless forced) and remember the answer; tell the administrators once per version."""
     with _CHECK:
         s = _state()
@@ -155,7 +164,27 @@ def check(force: bool = False) -> dict:
             _save(s)
         if r["state"] == "available" and r["latest"]["commit"] != s.get("told"):
             _tell(r["latest"])
+        if auto and r["state"] == "available":
+            _auto(r["latest"]["commit"])
         return _state()
+
+
+def _auto(commit: str) -> None:
+    """Automatic updates on, at night, not already tried: install it like Update now."""
+    s = _state()
+    if not s.get("auto") or not night() or s.get("pending") or s.get("auto_tried") == commit or running():
+        return
+    with _LOCK:
+        s = _state()
+        s["auto_tried"] = commit
+        _save(s)
+    try:
+        _launch(commit, "automatic")
+    except HTTPException as e:
+        with _LOCK:
+            s = _state()
+            s["last"] = {"t": int(time.time()), "ok": False, "text": f"The automatic update did not start: {e.detail}"}
+            _save(s)
 
 
 def _tell(latest: dict) -> None:
@@ -166,7 +195,11 @@ def _tell(latest: dict) -> None:
         n = latest.get("count") or len(latest.get("notes") or [])
         lines = [f"A new version is ready to install{f' ({n} changes)' if n else ''}."]
         lines += [f"- {x['text']}" for x in (latest.get("notes") or [])[:15]]
-        lines.append("Install it in Settings, Updates (Update now). Filtering pauses for a few seconds while it restarts.")
+        if _state().get("auto"):
+            lines.append(f"It installs by itself tonight (between {NIGHT[0]}:00 and {NIGHT[1]}:00). Filtering pauses for a "
+                         "few seconds while it restarts.")
+        else:
+            lines.append("Install it in Settings, Updates (Update now). Filtering pauses for a few seconds while it restarts.")
         errors = alerts._send(d, branding.email_subject("Update ready"), "\n".join(lines),
                               [{"id": "update", "kind": "update", "level": "info"}])
         if errors and len(errors) == int(d["email"]["enabled"]) + int(d["webhook"]["enabled"]):
@@ -181,11 +214,14 @@ def _loop() -> None:
     time.sleep(min(CHECK_EVERY, 300))
     while True:
         try:
-            if _state().get("check", True):
+            s = _state()
+            age = time.time() - s.get("checked", 0)
+            # every CHECK_EVERY; with automatic updates on, also hourly during the night window
+            if (s.get("check", True) and age >= CHECK_EVERY - 60) or (s.get("auto") and night() and age >= 3540):
                 check(force=True)
         except Exception as e:  # noqa: BLE001 - never stop checking for good
             print(f"update check: {e}", flush=True)
-        time.sleep(CHECK_EVERY)
+        time.sleep(min(CHECK_EVERY, 900))
 
 
 def after_start() -> None:
@@ -232,7 +268,8 @@ def _log_tail() -> str:
 # ---- web ----
 def _public(s: dict, admin: bool) -> dict:
     r = s.get("result") or {}
-    out = {"build": build(), "check": s.get("check", True), "checked": s.get("checked"), "state": r.get("state", "unknown"),
+    out = {"build": build(), "check": s.get("check", True), "auto": bool(s.get("auto")), "night": list(NIGHT),
+           "checked": s.get("checked"), "state": r.get("state", "unknown"),
            "latest": r.get("latest"), "error": r.get("error"), "running": running(), "last": s.get("last")}
     if admin:
         out["log"] = _log_tail() if out["running"] or s.get("pending") or s.get("last") else ""
@@ -256,6 +293,7 @@ def check_now(user: str = Depends(admin_user)):
 
 class Settings(BaseModel):
     check: bool
+    auto: bool | None = None
 
 
 @router.put("/settings")
@@ -263,8 +301,12 @@ def put_settings(body: Settings, user: str = Depends(admin_user)):
     with _LOCK:
         s = _state()
         s["check"] = body.check
+        if body.auto is not None:
+            s["auto"] = body.auto
+        if s.get("auto"):
+            s["check"] = True  # installing by itself needs the checks
         _save(s)
-    _audit(user, "settings", check=body.check)
+    _audit(user, "settings", check=s["check"], auto=bool(s.get("auto")))
     return _public(_state(), True)
 
 
@@ -274,7 +316,7 @@ class Run(BaseModel):
 
 @router.post("/run")
 def run_update(body: Run, user: str = Depends(admin_user)):
-    s = check(force=True)
+    s = check(force=True, auto=False)
     r = s.get("result") or {}
     if r.get("state") != "available":
         raise HTTPException(409, "No update is ready to install." + (f" {r['error']}" if r.get("error") else ""))
@@ -282,6 +324,12 @@ def run_update(body: Run, user: str = Depends(admin_user)):
         raise HTTPException(409, "A newer version came out meanwhile. Look at what it changes, then press Update now again.")
     if running():
         raise HTTPException(409, "An update is already running.")
+    _launch(body.commit, user)
+    return {"started": True}
+
+
+def _launch(commit: str, user: str) -> None:
+    """Start the updater as its own systemd unit (it outlives this service's restart)."""
     branch = build().get("branch") or "main"
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
@@ -289,7 +337,7 @@ def run_update(body: Run, user: str = Depends(admin_user)):
     except OSError:
         pass
     subprocess.run([SYSTEMCTL, "reset-failed", "wsa-update"], capture_output=True, timeout=10)
-    cmd = [*RUN, f"--setenv=WSA_COMMIT={body.commit}", f"--setenv=WSA_BRANCH={branch}",
+    cmd = [*RUN, f"--setenv=WSA_COMMIT={commit}", f"--setenv=WSA_BRANCH={branch}",
            "sh", "-c", f"exec {shlex.quote(UPDATER)} >> {shlex.quote(LOG)} 2>&1"]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -299,8 +347,7 @@ def run_update(body: Run, user: str = Depends(admin_user)):
         raise HTTPException(500, "Could not start the update: " + (p.stderr.strip() or "unknown error")[-300:])
     with _LOCK:
         s = _state()
-        s["pending"] = {"commit": body.commit, "t": int(time.time()), "user": user}
+        s["pending"] = {"commit": commit, "t": int(time.time()), "user": user}
         s.pop("last", None)
         _save(s)
-    _audit(user, "run", commit=body.commit)
-    return {"started": True}
+    _audit(user, "run", commit=commit)

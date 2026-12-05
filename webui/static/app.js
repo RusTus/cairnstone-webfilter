@@ -722,6 +722,22 @@ async function settingsPage(main) {
   // Sites: this box's site (from Active Directory's Sites and Subnets) and what only passes through
   // ---- updates: what is installed, a newer tested version, Update now, earlier versions (pattern from Cynthology) ----
   let updTimer = null;
+  // the night window as a little 24-hour strip, with the moon over the hours updates may install
+  function updNight(u) {
+    const n = u.night || [1, 5], on = !!u.auto;
+    const cells = [];
+    for (let h = 0; h < 24; h++) {
+      const inn = h >= n[0] && h < n[1];
+      cells.push('<span class="un-h' + (inn ? ' in' : '') + '" title="' + h + ':00"></span>');
+    }
+    const pad = function (h) { return (h < 10 ? '0' : '') + h + ':00'; };
+    return '<div class="upd-night' + (on ? ' on' : '') + '"><div class="un-head">' + icon('moon') + '<span>' +
+      (on ? 'Installs between <b>' + pad(n[0]) + '</b> and <b>' + pad(n[1]) + '</b>, box time' :
+        'When on, installs between ' + pad(n[0]) + ' and ' + pad(n[1]) + ', box time') + '</span></div>' +
+      '<div class="un-bar">' + cells.join('') + '</div><div class="un-ticks"><span>00</span><span>06</span><span>12</span>' +
+      '<span>18</span><span>24</span></div><p class="hint">Only versions whose checks passed. Each one is tried once; if it ' +
+      'does not start, the box goes back and an administrator decides.</p></div>';
+  }
   async function drawUpdates(body) {
     clearTimeout(updTimer);
     let u, bk;
@@ -773,11 +789,14 @@ async function settingsPage(main) {
         status + (u.error ? '<p class="form-error">' + esc(u.error) + '</p>' : '') + last + log +
         '<p class="form-error" id="upd-err" hidden></p>' +
         (admin ? '<label class="id-switch"><span>Check for updates every 6 hours and tell me</span><input type="checkbox" ' +
-          'class="switch" id="upd-auto"' + (u.check ? ' checked' : '') + '></label><p class="hint">Told in the top bar, and by ' +
-          'email or webhook when those are set up on the <a href="#/alerts">Alerts</a> page.</p>' : '') +
+          'class="switch" id="upd-check-on"' + (u.check ? ' checked' : '') + (u.auto ? ' disabled' : '') + '></label><p class="hint">Told ' +
+          'in the top bar, and by email or webhook when those are set up on the <a href="#/alerts">Alerts</a> page.</p>' +
+          '<label class="id-switch"><span>Install updates automatically</span><input type="checkbox" class="switch" id="upd-auto"' +
+          (u.auto ? ' checked' : '') + '></label>' + updNight(u) : '') +
         '<p class="hint">Before it changes anything, an update keeps the installed version. If the new version does not start, ' +
-        'the box goes back to it by itself. Development builds are not signed yet, so nothing is installed without you ' +
-        'pressing Update now.</p><details><summary>From the command line instead</summary><p class="hint">On the box, as root:</p>' +
+        'the box goes back to it by itself' + (u.auto ? ', and waits for you before trying that version again.</p>' :
+          '. With automatic updates off, nothing is installed until you press Update now.</p>') +
+        '<details><summary>From the command line instead</summary><p class="hint">On the box, as root:</p>' +
         '<pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash</pre></details></div>',
         null, 'updates') +
       card('purple', 'undo', 'Earlier versions', versions + '<p class="form-error pad" id="upd-v-err" hidden></p>', null, 'rollback') + '</div>';
@@ -788,9 +807,16 @@ async function settingsPage(main) {
       try { await api('/api/update/check', { method: 'POST' }); } catch (e) { err('upd-err', e.message); return; }
       drawUpdates(body);
     });
-    on('upd-auto', 'change', async function (ev) {
+    on('upd-check-on', 'change', async function (ev) {
       try { await api('/api/update/settings', { method: 'PUT', body: { check: ev.target.checked } }); }
       catch (e) { err('upd-err', e.message); ev.target.checked = !ev.target.checked; }
+    });
+    on('upd-auto', 'change', async function (ev) {
+      if (ev.target.checked && !confirm('Install tested updates by themselves at night? Filtering pauses for a few seconds while ' +
+        'the services restart. If a new version does not start, the box goes back by itself.')) { ev.target.checked = false; return; }
+      try { await api('/api/update/settings', { method: 'PUT', body: { check: true, auto: ev.target.checked } }); }
+      catch (e) { err('upd-err', e.message); ev.target.checked = !ev.target.checked; return; }
+      drawUpdates(body);
     });
     on('upd-run', 'click', async function (ev) {
       if (!confirm('Install the new version now? Filtering pauses for a few seconds while the services restart (traffic passes ' +
