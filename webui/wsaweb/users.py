@@ -366,9 +366,10 @@ def report(body: Report, request: Request):
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
             except ValueError:
                 continue
-            if ipaddress.ip_address(ip).is_loopback or sites.at_other_site(ip, others, own):
-                continue  # (another site: its own box keeps it)
-            if pc:  # a computer signing in to the domain: its name at this address
+            if ipaddress.ip_address(ip).is_loopback:
+                continue
+            elsewhere = sites.at_other_site(ip, others, own)
+            if pc:  # (names at other sites too: their traffic passing through is listed by name)  # a computer signing in to the domain: its name at this address
                 old = d["computers"].get(ip)
                 name = pc.group(1).upper()
                 if not old or old["t"] <= e.t:
@@ -383,7 +384,7 @@ def report(body: Report, request: Request):
                     d["computers"][ip] = new
                 pcs += 1
                 continue
-            if ip in dcs:
+            if ip in dcs or elsewhere:  # (a person at another site: that site's box keeps them)
                 continue
             if ignored(user, d["ignore"]):  # shown beside the person, never in their place
                 _note_service(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t,
