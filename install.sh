@@ -138,6 +138,7 @@ systemctl daemon-reload
 install -m 755 "$SRC/tools/wsa-bridge" /usr/local/sbin/wsa-bridge
 install -m 755 "$SRC/tools/wsa-loopcheck" /usr/local/sbin/wsa-loopcheck
 install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
+install -m 755 "$SRC/tools/wsa-acme-godaddy" /usr/local/sbin/wsa-acme-godaddy
 install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
 install -m 755 "$SRC/tools/wsa-system" /usr/local/sbin/wsa-system
@@ -271,9 +272,10 @@ echo | ui_out
 if [ -d /sys/class/net/br0/bridge ]; then
   ui_kv "Bridge" "${C_GREEN}in place (filtering)${C_RESET}"
 else
-  printf '  %s%s The bridge is not set up yet: WAN and LAN stay disabled until it is.%s\n\n' "$C_YELLOW" "$UI_WARNSIGN" "$C_RESET" | ui_out
-  ui_kv "Next" "put WAN and LAN into the filtering bridge (undoes itself unless you confirm):"
+  printf '  %s%s The bridge is not set up yet: nothing is filtered until it is.%s\n\n' "$C_YELLOW" "$UI_WARNSIGN" "$C_RESET" | ui_out
+  ui_kv "Next" "set up the filtering bridge, then keep it within 2 minutes:"
   ui_cmd "wsa-bridge apply"
+  ui_cmd "wsa-bridge confirm"
 fi
 ui_kv "Status" "wsa-bridge status"
 ui_kv "Go back a version" "wsa-backup rollback"

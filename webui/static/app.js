@@ -2817,6 +2817,10 @@ async function portsCard(root) {
     '</div>' + end(by.lan, 'LAN') + '</div>' +
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') +
+    (pa.unconfirmed ? '<span class="confirm-row"><span class="badge b-warn">Waiting for confirmation</span> <span class="small">' +
+      'Set up with wsa-bridge apply but not confirmed: it is removed again 2 minutes after it was set up.</span>' +
+      (ME.role === 'admin' ? ' <button type="button" class="btn small-btn" id="bridge-keep">' + icon('check') + 'Keep the bridge</button>' : '') +
+      '</span>' : '') +
     (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up: run <code>sudo wsa-bridge apply</code> on the box ' +
       '(over SSH, or Settings, Terminal). It undoes itself unless you confirm.</span>' : '') + '</p>';
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
@@ -2830,6 +2834,12 @@ async function portsCard(root) {
     (ME.role === 'admin' ? '<button type="button" class="btn ' + (wrong ? '' : 'ghost ') + 'small-btn" id="port-swap">' +
       icon('refresh') + 'Swap WAN and LAN</button>' : '') + '</div>' : '';
   root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + '</div>', null, 'ports');
+  const kb = document.getElementById('bridge-keep');
+  if (kb) kb.addEventListener('click', async function () {
+    kb.disabled = true;
+    try { await api('/api/health/confirm', { method: 'POST' }); } catch (e) { alert(e.message); }
+    portsCard(root);
+  });
   const sb = document.getElementById('port-swap');
   if (sb) sb.addEventListener('click', async function () {
     if (!confirm('Swap WAN and LAN?\n\n' + by.lan.name + ' becomes WAN and ' + by.wan.name + ' becomes LAN. Do this when the ' +
@@ -3715,15 +3725,24 @@ async function certCard(wrap, tab) {
   const tabs = [['letsencrypt', "Let's Encrypt"], ['own', 'Upload your own'], ['builtin', 'Built-in']];
   let form;
   if (tab === 'letsencrypt') {
-    const r2 = le.rfc2136, cf = le.cloudflare;
+    const r2 = le.rfc2136, cf = le.cloudflare, gd = le.godaddy || {};
     form = '<div class="form-grid cert-form"><label>The box\'s name<input id="le-name" class="mono" placeholder="filter.example.com" ' +
       'value="' + esc(le.name) + '" maxlength="253" spellcheck="false"></label>' +
       '<label>Email for expiry notices (optional)<input id="le-email" type="email" value="' + esc(le.email) + '" maxlength="254"></label>' +
       '<label>Your public DNS is at<select id="le-provider"><option value="cloudflare">Cloudflare</option>' +
+      '<option value="godaddy"' + (le.provider === 'godaddy' ? ' selected' : '') + '>GoDaddy</option>' +
       '<option value="rfc2136"' + (le.provider === 'rfc2136' ? ' selected' : '') + '>A DNS server with dynamic updates (RFC 2136: BIND, Knot, PowerDNS)</option>' +
-      '</select></label><div id="le-cf" class="form-grid"' + (le.provider === 'rfc2136' ? ' hidden' : '') + '><label>Cloudflare API token' +
+      '</select></label><div id="le-cf" class="form-grid"' + (le.provider === 'cloudflare' || !le.provider ? '' : ' hidden') + '><label>Cloudflare API token' +
       '<input id="le-token" type="password" autocomplete="off" placeholder="' + (cf.saved ? 'Saved (leave empty to keep it)' : 'Zone · DNS · Edit') + '"></label>' +
       '<p class="hint">Make one in Cloudflare under My Profile, API Tokens, with Zone, DNS, Edit for this zone only.</p></div>' +
+      '<div id="le-gd" class="form-grid"' + (le.provider === 'godaddy' ? '' : ' hidden') + '><div class="two-col">' +
+      '<label>GoDaddy API key<input id="le-gdkey" type="password" autocomplete="off" class="mono" placeholder="' +
+      (gd.saved ? 'Saved (leave empty to keep it)' : 'Production key') + '"></label>' +
+      '<label>Secret<input id="le-gdsecret" type="password" autocomplete="off" class="mono" placeholder="' +
+      (gd.saved ? 'Saved' : 'Shown once, with the key') + '"></label></div>' +
+      '<p class="hint">Make a Production key at developer.godaddy.com (API Keys). The box checks it before asking Let\'s Encrypt. ' +
+      'GoDaddy only lets some accounts use its DNS API; if yours is refused, the box says so. The other ways then: move the ' +
+      'domain\'s DNS to Cloudflare (free), or upload a certificate from your own certificate authority.</p></div>' +
       '<div id="le-r2" class="form-grid"' + (le.provider === 'rfc2136' ? '' : ' hidden') + '><div class="two-col">' +
       '<label>DNS server<input id="le-server" class="mono" value="' + esc(r2.server) + '" placeholder="ns1.example.com"></label>' +
       '<label>Port<input id="le-port" type="number" min="1" max="65535" value="' + esc(r2.port) + '"></label></div>' +
@@ -3762,6 +3781,7 @@ async function certCard(wrap, tab) {
   if (prov) prov.addEventListener('change', function () {
     document.getElementById('le-cf').hidden = prov.value !== 'cloudflare';
     document.getElementById('le-r2').hidden = prov.value !== 'rfc2136';
+    document.getElementById('le-gd').hidden = prov.value !== 'godaddy';
   });
   function v(id) { return document.getElementById(id).value; }
   async function go(path, body, msg) {
@@ -3773,7 +3793,8 @@ async function certCard(wrap, tab) {
   if (leGo) leGo.addEventListener('click', function () {
     go('/api/cert/letsencrypt', { name: v('le-name'), email: v('le-email'), provider: v('le-provider'), token: v('le-token'),
       server: v('le-server'), port: Number(v('le-port')) || 53, key_name: v('le-key'), algorithm: v('le-alg'),
-      secret: v('le-secret'), staging: document.getElementById('le-staging').checked },
+      secret: v('le-provider') === 'godaddy' ? v('le-gdsecret') : v('le-secret'), gd_key: v('le-gdkey'),
+      staging: document.getElementById('le-staging').checked },
     'Get a Let\'s Encrypt certificate for ' + v('le-name') + '?');
   });
   const ownGo = document.getElementById('own-go');

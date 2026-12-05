@@ -768,6 +768,7 @@ a.btn.ghost:hover { color: var(--link); }
 .way-relays .around > span { background: var(--amber); }
 .way-relays .path-relay { color: var(--warn-ink); border-color: var(--amber); background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
 .path-why { margin: 0 0 14px; }
+.path-why .confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .port-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .port-tile { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--stripe); }
 .port-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

@@ -1,6 +1,6 @@
 """The box's own certificate for the web interface: built-in self-signed, Let's Encrypt (DNS-01) or uploaded.
 
-Let's Encrypt runs certbot with a DNS plugin (Cloudflare or RFC 2136), because the box is usually not reachable
+Let's Encrypt runs certbot with a DNS plugin (Cloudflare or RFC 2136; GoDaddy through wsa-acme-godaddy hooks), because the box is usually not reachable
 from the internet. certbot keeps the same key at each renewal (--reuse-key), so the domain controller script,
 which pins the public key, keeps working. Renewals come from certbot's own timer; its deploy hook
 (wsa-cert-deploy) writes the new certificate and restarts the web interface.
@@ -29,6 +29,7 @@ ACME_DIR = os.environ.get("WSA_ACME_DIR", "/etc/wsa/acme")
 LE_DIR = os.environ.get("WSA_LE_DIR", "/etc/letsencrypt")
 CERTBOT = os.environ.get("WSA_CERTBOT", "certbot")
 DEPLOY = os.environ.get("WSA_CERT_DEPLOY", "/usr/local/sbin/wsa-cert-deploy")
+GODADDY = os.environ.get("WSA_ACME_GODADDY", "/usr/local/sbin/wsa-acme-godaddy")
 RESTART = os.environ.get("WSA_WEB_RESTART", "systemd-run --on-active=3 --collect systemctl restart wsa-web.service").split()
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 LINEAGE = "wsa-web"
@@ -188,6 +189,7 @@ def get_cert(user: str = Depends(current_user)):
             "letsencrypt": {"name": s.get("name", ""), "email": s.get("email", ""), "provider": s.get("provider", "cloudflare"),
                             "staging": bool(s.get("staging")),
                             "cloudflare": {"saved": os.path.exists(os.path.join(ACME_DIR, "cloudflare.ini"))},
+                            "godaddy": {"saved": os.path.exists(os.path.join(ACME_DIR, "godaddy.ini"))},
                             "rfc2136": {"server": r2.get("server", ""), "port": r2.get("port", 53),
                                         "key_name": r2.get("key_name", ""), "algorithm": r2.get("algorithm", "hmac-sha256"),
                                         "saved": os.path.exists(os.path.join(ACME_DIR, "rfc2136.ini"))}}}
@@ -202,7 +204,8 @@ class LetsEncrypt(BaseModel):
     server: str = Field("", max_length=253)         # RFC 2136
     port: int = Field(53, ge=1, le=65535)
     key_name: str = Field("", max_length=253)
-    secret: str = Field("", max_length=200)
+    secret: str = Field("", max_length=200)         # RFC 2136 TSIG secret, or GoDaddy API secret
+    gd_key: str = Field("", max_length=200)         # GoDaddy API key
     algorithm: str = "hmac-sha256"
 
 
@@ -239,7 +242,29 @@ def _credentials(r: LetsEncrypt) -> tuple[str, list[str]]:
         _write(path, f"dns_rfc2136_server = {server}\ndns_rfc2136_port = {r.port}\ndns_rfc2136_name = {key}\n"
                      f"dns_rfc2136_secret = {sec}\ndns_rfc2136_algorithm = {r.algorithm.upper()}\n")
         return path, ["--dns-rfc2136", "--dns-rfc2136-credentials", path, "--dns-rfc2136-propagation-seconds", "30"]
-    raise HTTPException(422, "DNS provider must be cloudflare or rfc2136.")
+    if r.provider == "godaddy":
+        path = os.path.join(ACME_DIR, "godaddy.ini")
+        key, sec = r.gd_key.strip(), r.secret.strip()
+        if key or sec:
+            if not re.fullmatch(r"[A-Za-z0-9_]{8,200}", key) or not re.fullmatch(r"[A-Za-z0-9_]{8,200}", sec):
+                raise HTTPException(422, "Give both the GoDaddy API key and secret (letters, numbers and _).")
+            _write(path, f"key = {key}\nsecret = {sec}\n")
+        elif not os.path.exists(path):
+            raise HTTPException(422, "Give a GoDaddy API key and secret (developer.godaddy.com, Production).")
+        return path, ["--manual", "--preferred-challenges", "dns",
+                      "--manual-auth-hook", f"{GODADDY} auth", "--manual-cleanup-hook", f"{GODADDY} cleanup"]
+    raise HTTPException(422, "DNS provider must be cloudflare, godaddy or rfc2136.")
+
+
+def _godaddy_check(name: str) -> None:
+    """Does the saved GoDaddy key work for this name's zone? (Answers in seconds; certbot would take minutes.)"""
+    try:
+        p = subprocess.run([GODADDY, "check", name], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise HTTPException(502, f"Could not check the GoDaddy key ({e}).")
+    if p.returncode != 0:
+        msg = (p.stderr.strip() or p.stdout.strip() or "the key did not work").splitlines()[-1]
+        raise HTTPException(422, msg[:400])
 
 
 def _run(args: list[str], name: str, user: str) -> None:
@@ -287,6 +312,8 @@ def letsencrypt(r: LetsEncrypt, user: str = Depends(current_user)):
         _job.update(running=True, started=int(time.time()), name=name)
     try:
         _, plugin = _credentials(r)
+        if r.provider == "godaddy":
+            _godaddy_check(name)
     except HTTPException:
         with _LOCK:
             _job.clear()

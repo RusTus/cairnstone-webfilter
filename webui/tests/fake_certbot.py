@@ -23,8 +23,11 @@ if a[0] == "delete":
     os.remove(renewal)
     sys.exit(0)
 assert a[0] == "certonly" and "--non-interactive" in a and "--reuse-key" in a
-creds = next(a[i + 1] for i, x in enumerate(a) if x.endswith("-credentials"))
-assert os.stat(creds).st_mode & 0o077 == 0, "credentials readable by others"
+if "--manual" in a:   # GoDaddy: hooks instead of a DNS plugin
+    assert "--manual-auth-hook" in a and "--manual-cleanup-hook" in a and opt("--preferred-challenges") == "dns"
+else:
+    creds = next(a[i + 1] for i, x in enumerate(a) if x.endswith("-credentials"))
+    assert os.stat(creds).st_mode & 0o077 == 0, "credentials readable by others"
 name = opt("-d")
 if name.startswith("fail."):
     print(f"Certbot failed to authenticate some domains (authenticator: dns). Domain: {name}\nType: dns", file=sys.stderr)

@@ -95,9 +95,11 @@ _wsa_suggest_ports() {
 }
 
 wsa_print_ports() {
-  local mgmt n mac link role
+  local mgmt n mac link role w=4
   mgmt=$(wsa_mgmt_iface)
-  printf '  %-12s %-19s %-9s %s\n' PORT MAC LINK ROLE
+  # the name column as wide as the longest name (USB adapters have long ones: enx followed by the MAC)
+  while read -r n; do [ ${#n} -gt $w ] && w=${#n}; done < <(wsa_ether_ports)
+  printf "  %-${w}s  %-17s  %-8s  %s\n" PORT MAC LINK ROLE
   while read -r n; do
     mac=$(cat "$WSA_SYSFS/$n/address" 2>/dev/null)
     link=$(cat "$WSA_SYSFS/$n/operstate" 2>/dev/null)
@@ -113,6 +115,6 @@ wsa_print_ports() {
       grep -qx "wan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested WAN"
       grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested LAN"
     fi
-    printf '  %-12s %-19s %-9s %s\n' "$n" "$mac" "$link" "$role"
+    printf "  %-${w}s  %-17s  %-8s  %s\n" "$n" "$mac" "$link" "$role"
   done < <(wsa_ether_ports)
 }

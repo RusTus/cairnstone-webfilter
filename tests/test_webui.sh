@@ -22,7 +22,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_IDENTIFY_CONF="$tmp/identify.conf" WSA_IDENTIFY_AGAIN="$tmp/identify-again" \
   WSA_WEB_CERT="$tmp/web.pem" WSA_HISTORY_EVERY=0 WSA_BUILTIN_CERT="$tmp/builtin.pem" \
   WSA_ACME_DIR="$tmp/acme" WSA_LE_DIR="$tmp/le" WSA_CERTBOT="$PWD/webui/tests/fake_certbot.py" \
-  WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_WEB_RESTART="touch $tmp/restarted" \
+  WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_ACME_GODADDY="$PWD/webui/tests/fake_godaddy.py" WSA_WEB_RESTART="touch $tmp/restarted" \
   WSA_INBOUND="$tmp/inbound.json" WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_RULES="$tmp/suricata.rules" \
   WSA_SYSTEMCTL="$PWD/webui/tests/fake_systemctl.py" FAKE_SYSTEMCTL_STATE="$tmp/systemctl.json" \
   FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge" WSA_ASSISTANT_CONF="$tmp/assistant.json" \
@@ -35,7 +35,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   FAKE_GUARD_LOG="$tmp/guard.log" WSA_MODPROBE=true WSA_MODULES_LOAD="$tmp/modules-bypass.conf" \
   WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports" \
   WSA_HWMON="$tmp/hwmon" WSA_SYS_BLOCK="$tmp/block" WSA_SMARTCTL="python3 $PWD/webui/tests/fake_smartctl.py" \
-  FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state" WSA_BRIDGE_SWAP="touch $tmp/swapped" WSA_PROC_ROUTE="$tmp/route"
+  FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state" WSA_BRIDGE_SWAP="touch $tmp/swapped" WSA_BRIDGE_CONFIRM="touch $tmp/confirmed" WSA_PROC_ROUTE="$tmp/route"
 mkdir -p "$tmp/sysnet"; cp guard/guard.vm.toml "$tmp/guard.toml"
 # a fake root for the Settings page's helper (wsa-system): Debian's network and time files
 mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"

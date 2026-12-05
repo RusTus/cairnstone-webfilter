@@ -33,6 +33,9 @@ SMART_EVERY = 1800
 BRIDGE_SWAP = shlex.split(os.environ.get("WSA_BRIDGE_SWAP",
                                          "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge swap"))
 
+BRIDGE_CONFIRM = shlex.split(os.environ.get("WSA_BRIDGE_CONFIRM",
+                                            "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge confirm"))
+
 router = APIRouter(prefix="/api/health")
 _lock = threading.Lock()
 _rates: dict[str, tuple[float, int, int]] = {}      # port -> (time, rx bytes, tx bytes) at the last look
@@ -130,7 +133,11 @@ def path() -> dict:
     testing = bypass._test.get("phase") in ("inline", "releasing")
     if testing and bypass._test.get("phase") == "inline" and br.get("link"):
         way = "filter"          # the bypass test has put the box inline: traffic runs through the bridge
+    # `wsa-bridge apply` without `wsa-bridge confirm`: the bridge is removed again 2 minutes after it was set up
+    conf = os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")
+    pending = bool(br.get("up")) and _kv(conf).get("confirmed") == "no"
     return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up")),
+            "unconfirmed": pending,
             "testing": bypass._test.get("phase") if testing else None}
 
 
@@ -346,6 +353,20 @@ def get_ports(user: str = Depends(current_user)):
 def get_health(user: str = Depends(current_user)):
     s, ds, sp = sensors(), disks(), space()
     return {**s, "disks": ds, "space": sp, "problems": problems(s, ds, sp), "smartctl": bool(shutil.which(SMARTCTL[0]))}
+
+
+@router.post("/confirm")
+def confirm_bridge(user: str = Depends(admin_user)):
+    """Keep a bridge set up with `wsa-bridge apply` (otherwise it is removed again after 2 minutes)."""
+    try:
+        r = subprocess.run(BRIDGE_CONFIRM, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, f"Could not keep the bridge: {e}")
+    if r.returncode:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        raise HTTPException(409, (msg[-1] if msg else "Could not keep the bridge.").removeprefix("Error: "))
+    audit(user, "bridge-confirm")
+    return {"ok": True}
 
 
 @router.post("/swap")

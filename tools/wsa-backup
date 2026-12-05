@@ -42,7 +42,8 @@ SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", 
             "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json", "/var/lib/wsa/web/extension.json"]
 # private keys only in backups with a passphrase (never in a plain file): the HTTPS inspection CA's, and the browser
 # extension's signing key (without it a restored box signs with a new key: a new extension id for Group Policy)
-ACME_FILES = ("/etc/wsa/acme/settings.json", "/etc/wsa/acme/cloudflare.ini", "/etc/wsa/acme/rfc2136.ini")
+ACME_FILES = ("/etc/wsa/acme/settings.json", "/etc/wsa/acme/cloudflare.ini", "/etc/wsa/acme/godaddy.ini",
+              "/etc/wsa/acme/rfc2136.ini")
 ENCRYPTED_ONLY = ["/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem"]
 SECRET = {"/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem", "/var/lib/wsa/web/extension.json", "/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
 # a previous version: the programs and their service files, plus the settings as they were then

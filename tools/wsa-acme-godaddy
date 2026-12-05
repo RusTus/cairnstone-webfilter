@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -I
+"""Let's Encrypt DNS-01 through GoDaddy's DNS API (certbot --manual hooks; Debian has no GoDaddy plugin).
+
+  wsa-acme-godaddy auth       certbot's --manual-auth-hook: adds the _acme-challenge TXT record, waits for it
+  wsa-acme-godaddy cleanup    certbot's --manual-cleanup-hook: removes it again
+  wsa-acme-godaddy check NAME the web interface asks first: does the key work for NAME's zone?
+
+The key and secret are in /etc/wsa/acme/godaddy.ini (root only):  key = ...  /  secret = ...
+GoDaddy only lets some accounts use its DNS API; others get ACCESS_DENIED, which `check` reports plainly.
+TLS is always verified.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+INI = os.environ.get("WSA_GODADDY_INI", "/etc/wsa/acme/godaddy.ini")
+API = os.environ.get("WSA_GODADDY_API", "https://api.godaddy.com")
+WAIT = int(os.environ.get("WSA_GODADDY_WAIT", "90"))   # GoDaddy's name servers take a while to show a new record
+NAME = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+
+
+class Fail(Exception):
+    pass
+
+
+def creds() -> str:
+    try:
+        with open(INI) as f:
+            kv = dict(re.findall(r"^\s*(key|secret)\s*=\s*(\S+)\s*$", f.read(), re.M))
+    except OSError:
+        raise Fail("no GoDaddy key saved (Status page, certificate)")
+    if not kv.get("key") or not kv.get("secret"):
+        raise Fail("the GoDaddy key or secret is missing")
+    return f"sso-key {kv['key']}:{kv['secret']}"
+
+
+def call(method: str, path: str, body=None):
+    if not API.startswith("https://"):
+        raise Fail("the GoDaddy API address must be https")
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method,
+                                 headers={"Authorization": creds(), "Accept": "application/json",
+                                          **({"Content-Type": "application/json"} if data else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read(1 << 20)
+            return r.status, (json.loads(raw) if raw.strip() else None)
+    except urllib.error.HTTPError as e:
+        try:
+            info = json.loads(e.read(1 << 16) or b"{}")
+        except ValueError:
+            info = {}
+        return e.code, info
+    except (urllib.error.URLError, OSError) as e:
+        raise Fail(f"cannot reach GoDaddy ({getattr(e, 'reason', e)})")
+
+
+def explain(code: int, info) -> str:
+    msg = (info or {}).get("message") or (info or {}).get("code") or ""
+    if code == 401:
+        return "GoDaddy did not accept the key and secret (check both; use a Production key, not OTE)"
+    if code == 403:
+        return ("GoDaddy refused this account access to its DNS API (" + (msg or "ACCESS_DENIED") + "). GoDaddy only "
+                "allows the API on some accounts; the other ways are below the form")
+    if code == 404:
+        return "this domain is not in the GoDaddy account the key belongs to"
+    if code == 429:
+        return "GoDaddy says too many requests; try again in a minute"
+    return f"GoDaddy answered {code}" + (f": {msg}" if msg else "")
+
+
+def zone_of(name: str) -> tuple[str, str]:
+    """(zone, record name in it) for _acme-challenge.NAME: the longest parent domain the account holds."""
+    labels = name.split(".")
+    last = (0, None)
+    for i in range(len(labels) - 1):
+        zone = ".".join(labels[i:])
+        code, info = call("GET", "/v1/domains/" + urllib.parse.quote(zone))
+        if code == 200:
+            rel = ".".join(["_acme-challenge"] + labels[:i])
+            return zone, rel
+        if code in (401, 403, 429):
+            raise Fail(explain(code, info))
+        last = (code, info)
+    raise Fail(explain(*last) if last[1] is not None else "no zone found")
+
+
+def records_path(zone: str, rel: str) -> str:
+    return f"/v1/domains/{urllib.parse.quote(zone)}/records/TXT/{urllib.parse.quote(rel)}"
+
+
+def domain() -> str:
+    name = os.environ.get("CERTBOT_DOMAIN", "").lower().rstrip(".")
+    if not NAME.fullmatch(name):
+        raise Fail("no valid CERTBOT_DOMAIN")
+    return name
+
+
+def auth() -> None:
+    name, value = domain(), os.environ.get("CERTBOT_VALIDATION", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,100}", value):
+        raise Fail("no valid CERTBOT_VALIDATION")
+    zone, rel = zone_of(name)
+    # PATCH adds the record beside any others of that name (another certificate's challenge, say)
+    code, info = call("PATCH", f"/v1/domains/{urllib.parse.quote(zone)}/records",
+                      [{"type": "TXT", "name": rel, "data": value, "ttl": 600}])
+    if code not in (200, 204):
+        raise Fail(explain(code, info))
+    print(f"added TXT {rel}.{zone}; waiting {WAIT} s for GoDaddy's name servers", flush=True)
+    time.sleep(WAIT)
+
+
+def cleanup() -> None:
+    name = domain()
+    zone, rel = zone_of(name)
+    code, info = call("DELETE", records_path(zone, rel))
+    if code not in (200, 204, 404):
+        print("could not remove the challenge record: " + explain(code, info), file=sys.stderr)
+
+
+def check(name: str) -> None:
+    name = name.lower().rstrip(".")
+    if not NAME.fullmatch(name):
+        raise Fail("not a valid name")
+    zone, rel = zone_of(name)
+    code, info = call("GET", records_path(zone, rel))
+    if code not in (200, 404):
+        raise Fail(explain(code, info))
+    print(f"ok: zone {zone}, record {rel}")
+
+
+def main(argv: list[str]) -> int:
+    try:
+        if argv[1:2] == ["auth"]:
+            auth()
+        elif argv[1:2] == ["cleanup"]:
+            cleanup()
+        elif argv[1:2] == ["check"] and len(argv) == 3:
+            check(argv[2])
+        else:
+            print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+            return 2
+    except Fail as e:
+        print("GoDaddy: " + str(e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

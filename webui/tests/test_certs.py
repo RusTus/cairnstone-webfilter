@@ -91,6 +91,21 @@ check("RFC 2136 works and its settings are kept (not the secret)", st == 200 and
       and "dns_rfc2136_algorithm = HMAC-SHA512" in ini2 and c["letsencrypt"]["rfc2136"]["key_name"] == "acme-key"
       and "c2VjcmV0c2VjcmV0" not in json.dumps(c), c["letsencrypt"])
 
+st, r = le(provider="godaddy", gd_key="only_a_key_here")
+check("GoDaddy: key and secret both needed", st == 422, r)
+st, r = le(provider="godaddy", name="denied.example.com", gd_key="gd_key_0123456789", secret="gd_secret_0123456789")
+check("GoDaddy: a refused account is reported before certbot runs", st == 422 and "refused" in r.get("detail", ""), r)
+n = len(open(f"{tmp}/le/calls.jsonl").readlines())
+st, r = le(provider="godaddy", gd_key="gd_key_0123456789", secret="gd_secret_0123456789")
+c = wait()
+gdi = f"{tmp}/acme/godaddy.ini"
+calls = [json.loads(x) for x in open(f"{tmp}/le/calls.jsonl")]
+check("GoDaddy works through the hooks", st == 200 and c["job"].get("ok") and len(calls) == n + 1
+      and calls[-1][calls[-1].index("--manual-auth-hook") + 1].endswith("fake_godaddy.py auth"), calls[-1])
+check("GoDaddy secret kept root-only and never sent back", os.stat(gdi).st_mode & 0o777 == 0o600
+      and "gd_secret_0123456789" in open(gdi).read() and "gd_secret_0123456789" not in json.dumps(c)
+      and c["letsencrypt"]["godaddy"]["saved"] and c["letsencrypt"]["provider"] == "godaddy", c["letsencrypt"])
+
 # upload own
 d = f"{tmp}/own"
 os.makedirs(d)
