@@ -17,10 +17,10 @@ fetch() {
     ut1:*)
       local name=${1#ut1:}
       [[ "$name" =~ ^[a-z0-9_-]{1,40}$ ]] || { echo "bad UT1 category '$name'" >&2; return 1; }
-      curl -fsSL --retry 3 --max-time 600 "$UT1_BASE/$name.tar.gz" | tar xzOf - --wildcards --no-anchored "*/domains"
+      curl -fsSL --proto =https --retry 3 --max-time 600 --max-filesize 200000000 "$UT1_BASE/$name.tar.gz" | head -c 200000000 | tar xzOf - --wildcards --no-anchored "*/domains"
       ;;
     https://*)
-      curl -fsSL --retry 3 --max-time 300 --max-filesize 500000000 "$1"
+      curl -fsSL --proto =https --retry 3 --max-time 300 --max-filesize 500000000 "$1"
       ;;
     *) echo "unsupported source '$1' (https://... or ut1:NAME)" >&2; return 1 ;;
   esac
@@ -33,7 +33,7 @@ OUI_OUT="${WSA_OUI:-/var/lib/wsa/oui.txt}"
 oui_update() {
   local tmp n
   tmp=$(mktemp "$(dirname "$OUI_OUT")/.oui.XXXXXX")
-  if curl -fsSL --retry 3 --max-time 300 --max-filesize 50000000 "$OUI_URL" \
+  if curl -fsSL --proto =https --retry 3 --max-time 300 --max-filesize 50000000 "$OUI_URL" \
       | python3 -I -c 'import csv, sys
 for row in csv.reader(sys.stdin):
     if len(row) > 2 and len(row[1]) == 6 and row[0] == "MA-L":

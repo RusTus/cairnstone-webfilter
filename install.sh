@@ -32,6 +32,9 @@ fi
 echo "==> Installing files"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa /etc/sysctl.d /etc/modules-load.d \
   /etc/logrotate.d
+# activity and the admin log are for root (the web interface) only, not every local account
+chmod 750 /var/log/wsa
+touch /var/log/wsa/admin.jsonl && chmod 600 /var/log/wsa/admin.jsonl
 install -m 755 "$SRC/wsa-guard" /usr/local/sbin/wsa-guard
 install -m 755 "$SRC/wsa-dns" /usr/local/sbin/wsa-dns
 install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
@@ -182,8 +185,20 @@ if [ ! -e /etc/wsa/blockpage.pem ]; then
     cat /etc/wsa/blockpage.key /etc/wsa/blockpage.crt > /etc/wsa/blockpage.pem
     rm -f /etc/wsa/blockpage.key )
 fi
-# The web interface's certificate: the built-in one until a Let's Encrypt or own certificate is set (Status page)
-[ -e /etc/wsa/web.pem ] || install -m 600 /etc/wsa/blockpage.pem /etc/wsa/web.pem
+# The web interface's own built-in certificate (its own key: the block page runs as a less trusted user and
+# must not hold the key of the admin pages). Used until a Let's Encrypt or own certificate is set (Status page).
+if [ ! -e /etc/wsa/web-builtin.pem ]; then
+  ( umask 077
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Web filter" \
+      -addext "subjectAltName=IP:${mgmt_ip:-127.0.0.1}" -keyout /etc/wsa/web-builtin.key \
+      -out /etc/wsa/web-builtin.crt 2>/dev/null
+    cat /etc/wsa/web-builtin.key /etc/wsa/web-builtin.crt > /etc/wsa/web-builtin.pem
+    rm -f /etc/wsa/web-builtin.key /etc/wsa/web-builtin.crt )
+fi
+# older installs copied the block page's certificate (and key): give the web interface its own
+if [ ! -e /etc/wsa/web.pem ] || cmp -s /etc/wsa/web.pem /etc/wsa/blockpage.pem; then
+  install -m 600 /etc/wsa/web-builtin.pem /etc/wsa/web.pem
+fi
 
 echo "==> Starting services"
 systemctl daemon-reload

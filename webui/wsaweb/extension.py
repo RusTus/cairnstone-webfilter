@@ -47,13 +47,21 @@ BY_PERSON = {"link", "typed", "auto_bookmark", "generated", "keyword", "keyword_
 
 
 # ---- settings ----
+BOX_RE = re.compile(r"https://[A-Za-z0-9.-]+(:\d{1,5})?")
+
+
 def _load() -> dict:
     try:
         with open(CONF) as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(d, dict):
+        return {}
+    # (a file from elsewhere, e.g. a restored backup: the address goes into public pages, so check it again)
+    if not isinstance(d.get("box", ""), str) or (d.get("box") and not BOX_RE.fullmatch(d["box"])):
+        d["box"] = ""
+    return d
 
 
 def _save(d: dict) -> None:
@@ -66,7 +74,7 @@ def _save(d: dict) -> None:
 
 def _origin(box: str) -> str:
     box = box.strip().rstrip("/")
-    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d{1,5})?", box):
+    if not BOX_RE.fullmatch(box):
         raise HTTPException(422, "Give the address as https://name or https://name:port (the name PCs use for this box).")
     return box
 
@@ -127,7 +135,7 @@ def _files(box: str, version: str) -> dict[str, bytes]:
                 data = f.read()
             if rel in ("manifest.json", "background.js"):
                 data = (data.decode().replace("__BOX__", box).replace("__VERSION__", version)
-                        .replace("__NAME__", name.replace('"', "'"))).encode()
+                        .replace("__NAME__", json.dumps(name)[1:-1])).encode()
             out[rel] = data
     return out
 

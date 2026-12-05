@@ -8,7 +8,7 @@ ConditionPathExists=/var/lib/suricata/rules/suricata.rules
 # lan= (the LAN port) from the bridge settings, HOME_NET from the web UI
 EnvironmentFile=/etc/wsa/bridge
 EnvironmentFile=/etc/wsa/ids.conf
-ExecStart=/usr/bin/suricata -c /etc/wsa/ids.yaml --af-packet=${lan} --set vars.address-groups.HOME_NET=${HOME_NET}
+ExecStart=/usr/bin/suricata -c /etc/wsa/ids.yaml --af-packet=${lan} --set "vars.address-groups.HOME_NET=${HOME_NET}"
 # new rules without a restart
 ExecReload=/bin/kill -USR2 $MAINPID
 # passive and lower priority than the filter itself

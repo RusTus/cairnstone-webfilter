@@ -334,8 +334,10 @@ def sign_in(name: str, password: str) -> tuple[str, str] | None:
         "viewer" if gs & {g.lower() for g in d["viewer_groups"]} else None
     if not role:
         return None
-    dom = domain_of(base)
-    return (f"{u['uid']}@{dom}" if dom else u["uid"]).lower(), role
+    # always name@domain, so a directory name never clashes with an account on the box ("root"); a base without
+    # dc= parts (o=corp) gets "directory" as its domain
+    dom = domain_of(base) or "directory"
+    return f"{u['uid']}@{dom}".lower(), role
 
 
 def is_directory_user(user: str) -> bool:

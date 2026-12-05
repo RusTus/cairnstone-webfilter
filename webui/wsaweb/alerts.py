@@ -21,10 +21,10 @@ import urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .auth import STATE_DIR, current_user
+from .auth import STATE_DIR, current_user, session_role
 
 CONF = os.environ.get("WSA_ALERTS_CONF", "/etc/wsa/alerts.json")
 STATE = os.path.join(STATE_DIR, "alerts-sent.json")
@@ -221,12 +221,19 @@ def send_email(e: dict, subject: str, body: str) -> None:
             pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A webhook answer that redirects is an error (never follow it, perhaps to plain http or this box)."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirected ({code}); not followed", headers, fp)
+
+
 def send_webhook(w: dict, subject: str, body: str, alerts: list[dict]) -> None:
-    text = f"*{subject}*\n{body}" if w["format"] == "slack" else f"**{subject}**\n{body}"
     if w["format"] == "slack":
-        payload = {"text": text}
+        # (device names, sites and requests come from the network: no <!channel> pings or disguised links)
+        esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        payload = {"text": f"*{esc(subject)}*\n{esc(body)}"}
     elif w["format"] == "discord":
-        payload = {"content": text[:1990]}
+        payload = {"content": f"**{subject}**\n{body}"[:1990], "allowed_mentions": {"parse": []}}
     else:
         payload = {"box": socket.gethostname(), "subject": subject, "text": body,
                    "alerts": [{k: v for k, v in a.items() if k in ("id", "kind", "level", "device", "name", "user",
@@ -235,7 +242,7 @@ def send_webhook(w: dict, subject: str, body: str, alerts: list[dict]) -> None:
                               for a in alerts]}
     req = urllib.request.Request(w["url"], data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "web-filter-alerts"})
-    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_ctx()))
+    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_ctx()), _NoRedirect)
     with op.open(req, timeout=20) as r:
         r.read(1000)
 
@@ -401,8 +408,13 @@ def _clean(body: Settings, old: dict) -> dict:
 
 
 @router.get("")
-def get_alerts(user: str = Depends(current_user)):
-    return _public(load())
+def get_alerts(request: Request, user: str = Depends(current_user)):
+    out = _public(load())
+    if session_role(request) != "admin":  # a Slack/Teams webhook address works as a password
+        url = out.get("webhook", {}).get("url", "")
+        if url:
+            out["webhook"]["url"] = re.sub(r"^(https://[^/]+/).*$", r"\1…", url)
+    return out
 
 
 @router.put("")

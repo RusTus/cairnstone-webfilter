@@ -95,7 +95,7 @@ def role_of(user: str) -> str | None:
 
 def audit(user: str, action: str, **what) -> None:
     try:
-        with open(ADMIN_LOG, "a") as f:
+        with open(os.open(ADMIN_LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as f:
             f.write(json.dumps({"t": int(time.time()), "user": user, "action": action, **what}) + "\n")
     except OSError:
         pass
@@ -109,12 +109,14 @@ def _check_and_count(keys: tuple[str, ...]) -> None:
     """Count the attempt before checking the password, so parallel requests can't slip past the limit."""
     now = time.time()
     with _LOCK:
-        if len(FAILS) > 10000:
-            FAILS.clear()
+        if len(FAILS) > 10000:  # drop only what has expired (clearing all would end every lock-out)
+            for k in [k for k, v in FAILS.items() if not v or now - v[-1] >= FAIL_WINDOW]:
+                del FAILS[k]
         for k in keys:
             recent = [t for t in FAILS.get(k, []) if now - t < FAIL_WINDOW]
             FAILS[k] = recent
-            if len(recent) >= MAX_FAILS:
+            # per account from any address: a higher limit (someone taking over many addresses on the LAN)
+            if len(recent) >= (MAX_FAILS * 10 if k.startswith("acct:") else MAX_FAILS):
                 wait = int((recent[0] + FAIL_WINDOW - now) // 60) + 1
                 raise HTTPException(429, f"Too many failed attempts. Try again in {wait} minute(s).")
         for k in keys:
@@ -133,7 +135,7 @@ def login(body: Login, request: Request, response: Response):
         raise HTTPException(403, "Missing request header.")
     ip = _client(request)
     user = body.username.strip()
-    keys = (f"ip:{ip}", f"u:{user.lower()}|{ip}")
+    keys = (f"ip:{ip}", f"u:{user.lower()}|{ip}", f"acct:{user.lower()}")
     _check_and_count(keys)
     role = role_of(user) if _password_ok(user, body.password) else None
     if not role:
@@ -210,6 +212,12 @@ def admin_user(request: Request) -> str:
     if _session(request).get("role", "admin") != "admin":
         raise HTTPException(403, "Only administrators can see this.")
     return user
+
+
+def session_role(request: Request) -> str | None:
+    """The signed-in account's role ("admin" or "helpdesk"), or None."""
+    s = _session(request)
+    return s.get("role", "admin") if s else None
 
 
 def session_user(request: Request) -> str | None:

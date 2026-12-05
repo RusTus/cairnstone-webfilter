@@ -8,6 +8,7 @@ Pending requests also show on the wall screen (and so go out as alerts).
 import ipaddress
 import json
 import os
+import stat
 import re
 import secrets
 import tempfile
@@ -85,9 +86,13 @@ def collect() -> list[dict]:
         for n in names:
             path = os.path.join(SPOOL, n)
             try:
-                if os.path.getsize(path) <= 4096:
-                    with open(path) as f:
-                        r = _valid(json.load(f))
+                # written by the block page's own user: never follow a link or block on a pipe it left here
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as f:
+                    st = os.fstat(f.fileno())
+                    data = f.read(4097) if stat.S_ISREG(st.st_mode) else b""
+                if 0 < len(data) <= 4096:
+                    r = _valid(json.loads(data))
                     if r and not any(x["status"] == "pending" and x["client"] == r["client"] and x["site"] == r["site"]
                                      for x in items):
                         items.append(r)

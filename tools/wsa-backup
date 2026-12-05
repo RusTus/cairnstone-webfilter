@@ -18,6 +18,7 @@ Encryption: openssl enc, AES-256-CBC with PBKDF2 (600 000 rounds).
 WSA_ROOT puts every path under another directory (tests).
 """
 import io
+import ipaddress
 import json
 import os
 import re
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import time
 
 ROOT = os.environ.get("WSA_ROOT", "")
@@ -40,6 +42,7 @@ SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", 
             "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json", "/var/lib/wsa/web/extension.json"]
 # private keys only in backups with a passphrase (never in a plain file): the HTTPS inspection CA's, and the browser
 # extension's signing key (without it a restored box signs with a new key: a new extension id for Group Policy)
+ACME_FILES = ("/etc/wsa/acme/settings.json", "/etc/wsa/acme/cloudflare.ini", "/etc/wsa/acme/rfc2136.ini")
 ENCRYPTED_ONLY = ["/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem"]
 SECRET = {"/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem", "/var/lib/wsa/web/extension.json", "/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
 # a previous version: the programs and their service files, plus the settings as they were then
@@ -165,6 +168,8 @@ def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
         path = "/" + m.name[len("files/"):] if m.name.startswith("files/") else None
         allowed = path and ".." not in path.split("/") and m.isfile() and any(
             path == s or path.startswith(s.rstrip("/") + "/") for s in SETTINGS + (ENCRYPTED_ONLY if encrypted else []))
+        if path and path.startswith("/etc/wsa/acme/") and path not in ACME_FILES:
+            allowed = False
         if not allowed:
             raise ValueError(f"unexpected item in the backup: {m.name}")
         total += m.size
@@ -172,6 +177,37 @@ def _read_archive(path: str, passphrase: str) -> tuple[dict, dict[str, bytes]]:
             raise ValueError("too big for a settings backup")
         files[path] = tar.extractfile(m).read()
     return manifest, files
+
+
+_LOGO_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
+
+
+def _check_content(path: str, content: bytes) -> None:
+    """Files a service reads as environment or serves as an image: only what the web interface itself writes
+    (a crafted backup must not set LD_PRELOAD for a root service, or ship a script as the logo)."""
+    def lines():
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"{path} in the backup is not text")
+        return [x.strip() for x in text.splitlines() if x.strip() and not x.strip().startswith("#")]
+    if path == "/etc/wsa/ids.conf":
+        for line in lines():
+            m = re.fullmatch(r'HOME_NET="?\[([0-9a-fA-F.:/,]{0,2000})\]"?', line)
+            if not m:
+                raise ValueError(f"unexpected line in {path} in the backup: {line[:80]}")
+            for net in filter(None, m[1].split(",")):
+                try:
+                    ipaddress.ip_network(net, strict=False)
+                except ValueError:
+                    raise ValueError(f"not a network in {path} in the backup: {net[:60]}")
+    elif path == "/etc/wsa/identify.conf":
+        for line in lines():
+            if not re.fullmatch(r"enabled=(yes|no|true|false|1|0)", line, re.I):
+                raise ValueError(f"unexpected line in {path} in the backup: {line[:80]}")
+    elif path == "/etc/wsa/branding-logo":
+        if not (content.startswith(_LOGO_MAGIC) or (content[:4] == b"RIFF" and content[8:12] == b"WEBP")):
+            raise ValueError("the logo in the backup is not a PNG, JPEG, GIF or WebP picture")
 
 
 def _keep_block_address(new: bytes) -> bytes:
@@ -189,7 +225,36 @@ def _keep_block_address(new: bytes) -> bytes:
     return new
 
 
+# The filter's own files (log, socket, state): a restored filter.toml must not move them (the filter runs as
+# root, so a file key could point at any file on the box). Lists must stay in the lists folder.
+FILTER_DEFAULT_FILES = {
+    "log_file": "/var/log/wsa/dns.jsonl", "socket": "/run/wsa/dns.sock", "heartbeat_file": "/run/wsa/filter.heartbeat",
+    "inbound_file": "/run/wsa/inbound.json", "assign_file": "/var/lib/wsa/web/assign.json",
+    "flow_log_file": "/var/log/wsa/flows.jsonl"}
+
+
+def _check_filter_paths(content: bytes) -> None:
+    try:
+        new = tomllib.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise ValueError(f"the filter settings in the backup are not valid: {e}")
+    try:
+        with open(p("/etc/wsa/filter.toml"), "rb") as f:
+            cur = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        cur = {}
+    for k, v in new.items():
+        if (k == "socket" or k.endswith("_file") or k.endswith("_local")) and v != cur.get(k, FILTER_DEFAULT_FILES.get(k)):
+            raise ValueError(f"the filter settings in the backup move one of the filter's own files ({k}); "
+                             "not restored")
+    for l in new.get("list", []):
+        path = str(l.get("path", "")) if isinstance(l, dict) else ""
+        if not re.fullmatch(r"/var/lib/wsa/lists/[a-z0-9_-]{1,40}\.txt", path):
+            raise ValueError(f"a category list in the backup is outside the lists folder: {path[:80]}")
+
+
 def _check_filter(content: bytes) -> None:
+    _check_filter_paths(content)
     dns = p(DNS_BIN) if ROOT and os.path.exists(p(DNS_BIN)) else DNS_BIN
     if not os.path.exists(dns):
         return
@@ -230,6 +295,8 @@ def restore(path: str, passphrase: str = "") -> dict:
     if "/etc/wsa/filter.toml" in files:
         files["/etc/wsa/filter.toml"] = _keep_block_address(files["/etc/wsa/filter.toml"])
         _check_filter(files["/etc/wsa/filter.toml"])
+    for f, content in files.items():
+        _check_content(f, content)
     before = auto(kind="before-restore")
     for f, content in sorted(files.items()):
         _put(f, content)

@@ -137,6 +137,29 @@ before_f = read("/etc/wsa/filter.toml")
 r = run("restore", tmp + "/e3.tgz")
 check("filter settings the filter rejects are refused, nothing changed",
       r.returncode == 3 and "not valid" in r.stderr and read("/etc/wsa/filter.toml") == before_f, r.stderr)
+# a crafted backup must not run code as root or move the filter's files (security audit)
+ids_before = read("/etc/wsa/ids.conf") if os.path.exists(root + "/etc/wsa/ids.conf") else None
+for i, (what, members, msg) in enumerate([
+        ("ids.conf with LD_PRELOAD", [("files/etc/wsa/ids.conf", b'LD_PRELOAD=/etc/wsa/acme/x.so\nHOME_NET="[10.0.0.0/8]"\n')],
+         "unexpected line"),
+        ("ids.conf with a non-network", [("files/etc/wsa/ids.conf", b'HOME_NET="[10.0.0.0/8,$(id)]"\n')], "unexpected line"),
+        ("identify.conf with other settings", [("files/etc/wsa/identify.conf", b"enabled=yes\nPATH=/tmp\n")], "unexpected line"),
+        ("any file name under acme/", [("files/etc/wsa/acme/x.so", b"\x7fELF")], "unexpected item"),
+        ("a logo that is not a picture", [("files/etc/wsa/branding-logo", b"<svg onload=alert(1)>")], "not a PNG"),
+        ("filter.toml moving its log", [("files/etc/wsa/filter.toml", b'log_file = "/root/.bashrc"\n')], "own files"),
+        ("filter.toml with a list outside the lists folder",
+         [("files/etc/wsa/filter.toml", b'[[list]]\ncategory = "x"\npath = "/etc/shadow"\n')], "outside the lists"),
+        ]):
+    evil(f"{tmp}/s{i}.tgz", members)
+    r = run("restore", f"{tmp}/s{i}.tgz")
+    check(f"refused: {what}", r.returncode == 3 and msg in r.stderr, r.stderr)
+check("...and nothing was written", not os.path.exists(root + "/etc/wsa/acme/x.so")
+      and (read("/etc/wsa/ids.conf") if ids_before is not None else None) == ids_before)
+evil(tmp + "/ok.tgz", [("files/etc/wsa/ids.conf", b'# x\nHOME_NET="[10.0.0.0/8,2001:db8::/32]"\n'),
+                       ("files/etc/wsa/identify.conf", b"# x\nenabled=yes\n"),
+                       ("files/etc/wsa/branding-logo", b"\x89PNG\r\n\x1a\n0000")])
+r = run("restore", tmp + "/ok.tgz")
+check("good IDS, identify and logo settings still restore", r.returncode == 0, r.stderr)
 with open(tmp + "/junk", "wb") as f:
     f.write(b"hello")
 check("a file that is not a backup is refused", run("restore", tmp + "/junk").returncode == 3)

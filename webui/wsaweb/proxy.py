@@ -71,6 +71,8 @@ def _write(path: str, text: str) -> None:
 def pac(d: dict) -> str:
     """The browser setup file (a PAC file: JavaScript that browsers run for every address)."""
     where = d["address"] or "%ADDR%"
+    if not re.fullmatch(r"[A-Za-z0-9.:\[\]%-]{1,260}", where) or "%" in where.replace("%ADDR%", ""):
+        where = "%ADDR%"  # (the file is JavaScript every browser runs: only an address or a name ever goes in)
     proxy = f"PROXY {where}:{d['port']}" + ("; DIRECT" if d["fail_open"] else "")
     out = ["// Browser setup for this network's web filter (Settings, Proxy). Made by the web interface.",
            "function FindProxyForURL(url, host) {",
@@ -82,6 +84,8 @@ def pac(d: dict) -> str:
         cond = " ||\n      ".join(f'isInNet(host, "{n.network_address}", "{n.netmask}")' for n in nets)
         out.append(f"  if (/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(host) && ({cond})) return \"DIRECT\";")
     for name in d["direct"]:
+        if not NAME.match(name):
+            continue
         out.append(f'  if (host == "{name}" || dnsDomainIs(host, ".{name}")) return "DIRECT";')
     out += [f'  return "{proxy}";', "}", ""]
     return "\n".join(out)
@@ -146,6 +150,8 @@ def put_proxy(body: ProxyIn, request: Request, user: str = Depends(admin_user)):
     a = d["address"].strip().lower().strip("[]")
     if a:
         try:
+            if "%" in a:  # (an IPv6 scope id can hold any character, and the address goes into JavaScript)
+                raise ValueError
             ipaddress.ip_address(a)
         except ValueError:
             if not NAME.match(a):

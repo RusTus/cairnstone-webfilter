@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from .auth import current_user
 
 CERT = os.environ.get("WSA_WEB_CERT", "/etc/wsa/web.pem")
-BUILTIN = os.environ.get("WSA_BUILTIN_CERT", "/etc/wsa/blockpage.pem")
+BUILTIN = os.environ.get("WSA_BUILTIN_CERT", "/etc/wsa/web-builtin.pem")
 ACME_DIR = os.environ.get("WSA_ACME_DIR", "/etc/wsa/acme")
 LE_DIR = os.environ.get("WSA_LE_DIR", "/etc/letsencrypt")
 CERTBOT = os.environ.get("WSA_CERTBOT", "certbot")

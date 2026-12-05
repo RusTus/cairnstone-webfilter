@@ -197,8 +197,13 @@ async def shell(ws: WebSocket):
         tk = TICKETS.pop(ticket, None)
     s = auth._session(ws)  # the session cookie (sent by the browser with the connection)
     ip = _ip(ws)
+    from . import webconf
+    with _LOCK:
+        room = len(OPEN) < MAX_OPEN
+    # (the web interface's address allow-list does not see WebSocket connections: check it here, and the
+    # ticket must be used from the address that asked for it)
     ok = (tk and tk["exp"] >= time.time() and s and s.get("role", "admin") == "admin" and s["user"] == tk["user"]
-          and _same_origin(ws) and enabled())
+          and tk["ip"] == ip and webconf.allowed(ip) and room and _same_origin(ws) and enabled())
     if not ok:
         if tk or s:
             audit(s["user"] if s else tk["user"], "terminal-refused", ip=ip, why="connection check failed")
