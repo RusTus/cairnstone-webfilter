@@ -1450,7 +1450,7 @@ async function devicesPage(main) {
       '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
       'id="identify-on"' + (idset.enabled ? ' checked' : '') + '></label>' +
       '<span class="muted">' + esc(num(list.length)) + (list.length === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
-      '<section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
+      '<div id="dnsvia"></div><section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
       '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
       '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">No devices match.</p>') + '</section>' +
@@ -1474,6 +1474,46 @@ async function devicesPage(main) {
     main.querySelectorAll('[data-name]').forEach(function (b) {
       b.addEventListener('click', function () { editName(b.dataset.name, draw); });
     });
+    drawDnsVia();
+  }
+  let dvAll = false;
+  async function drawDnsVia() {
+    let d;
+    try { d = await api('/api/dnsvia?hours=24'); } catch (e) { return; }
+    const el = document.getElementById('dnsvia');
+    if (!el || !d.count || !d.servers.length) { if (el) el.innerHTML = ''; return; }
+    const srv = d.servers[0];
+    const node = function (cls, ic, big, small) {
+      return '<div class="dv-node ' + cls + '">' + icon(ic) + '<b>' + big + '</b><small>' + small + '</small></div>';
+    };
+    const flow = '<div class="dv-flow">' +
+      node('dv-pcs', 'monitor', esc(num(d.count)) + (d.count === 1 ? ' device' : ' devices'), 'ask it for names') +
+      '<div class="dv-link"><span>names</span></div>' +
+      node('dv-dc', 'server', esc(srv.name || srv.ip), esc(num(srv.lookups)) + ' lookups' + (d.servers.length > 1 ? ' · +' + (d.servers.length - 1) + ' more' : '')) +
+      '<div class="dv-link"><span>its lookups</span></div>' +
+      node('dv-box', 'shield', 'This box', 'filters them under ' + esc(srv.name || srv.ip) + '\'s group') +
+      '<div class="dv-link"><span></span></div>' + node('dv-net', 'globe', 'Internet', '') + '</div>';
+    const shown = dvAll ? d.devices : d.devices.slice(0, 8);
+    const rows = shown.map(function (x) {
+      return '<tr><td><a href="#/device?ip=' + encodeURIComponent(x.ip) + '">' + esc(x.name || x.ip) + '</a>' +
+        (x.name ? ' <span class="muted small mono">' + esc(x.ip) + '</span>' : '') + '</td><td>' + (x.user ? esc(x.user) : '<span class="muted">-</span>') +
+        '</td><td class="num">' + esc(num(x.connections)) + '</td><td>' + esc(x.last ? ago(x.last) : '') + '</td></tr>';
+    }).join('');
+    el.innerHTML = card('teal', 'server', 'DNS through a server',
+      '<div class="card-body">' + flow + '<p class="dv-why">These devices ask <b>' + esc(d.servers.map(function (x) { return x.name || x.ip; }).join(', ')) +
+      '</b> for names (normal on a Windows domain), and it asks the internet. So their <b>lookups</b> are filtered under that ' +
+      'server\'s policy group, and show under it in Activity. Their <b>HTTPS connections</b> are still checked one by one, under ' +
+      'their own group (by the site name in the connection), so per-person rules still apply there.</p>' +
+      '<p class="dv-tip">' + icon('info') + '<span>Tip: put the server in a group of its own that blocks only security categories ' +
+      '(malware, phishing...). Everything else then follows each person\'s own group, instead of the server\'s rules applying to ' +
+      'everyone who asks it.</span></p></div>' +
+      '<div class="table-wrap"><table class="fixed"><thead><tr><th>Device (no lookups of its own, last 24 h)</th><th>Signed in</th>' +
+      '<th class="num w-n">Connections</th><th class="w-ago">Last</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (d.devices.length > 8 ? '<div class="card-body"><button type="button" class="link-btn" id="dv-all">' +
+        (dvAll ? 'Show fewer' : 'Show all ' + num(d.devices.length)) + '</button></div>' : ''),
+      '<span class="muted small">' + esc(num(d.direct)) + ' devices look up names through the box directly</span>', 'dnsvia');
+    const b = document.getElementById('dv-all');
+    if (b) b.addEventListener('click', function () { dvAll = !dvAll; drawDnsVia(); });
   }
   main.innerHTML = '<div class="page-head"><h1>Devices</h1></div><p class="muted">Loading…</p>';
   await draw();

@@ -160,6 +160,21 @@ const HELP = {
       'QUIC (HTTP/3) is not listed: the box always turns it off so browsers use HTTPS it can check, and nothing is lost.',
     ],
   },
+  dnsvia: {
+    title: 'DNS through a server',
+    short: 'Why some devices show connections but no lookups',
+    body: [
+      'Before a computer opens a website it asks for the site\'s address (a DNS lookup). On a Windows domain, computers ' +
+      'ask the domain controller, and the domain controller asks the internet.',
+      'The box sits between your network and the internet, so it never sees the computer\'s question, only the domain ' +
+      'controller\'s. That lookup is filtered under the domain controller\'s policy group, and Activity lists it under the ' +
+      'domain controller.',
+      'The computer\'s own connections still cross the box. HTTPS connections carry the site name, and the box checks each ' +
+      'one under the computer\'s own group (and the signed-in person\'s). So per-person rules still work there.',
+      'Best set-up: give the domain controller a group of its own that blocks only security categories. Then a rule meant ' +
+      'for one group (say Games for Office) does not block the name for everyone who asks the domain controller.'
+    ]
+  },
   inbound: {
     title: 'Open to the internet',
     short: 'Devices here that people on the internet can connect to',
