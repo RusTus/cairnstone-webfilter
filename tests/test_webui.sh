@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); port=${PORT:-18443}
-cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${sockpid:-}" ] && kill "$sockpid" 2>/dev/null; rm -rf "$tmp"; }
+cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${sockpid:-}" ] && kill "$sockpid" 2>/dev/null; [ -n "${ghpid:-}" ] && kill "$ghpid" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 python3 webui/tests/sample_logs.py "$tmp/logs" 2 >/dev/null
 mkdir -p "$tmp/lists"
@@ -47,6 +47,13 @@ export WSA_SYSTEM_FAKE="$tmp/syscmds" WSA_SYSTEM_RUN="python3 -I" WSA_SYSTEM_LAT
   WSA_TIMEDATECTL="python3 $PWD/webui/tests/fake_timedatectl.py" \
   WSA_SYSTEM_IP='{"-4 route show default": [{"gateway": "192.168.137.2", "dev": "ens33"}], "-4 addr show dev ens33": [{"addr_info": [{"family": "inet", "local": "192.168.137.133", "prefixlen": 24}]}]}'
 python3 webui/tests/fake_dns_socket.py "$tmp/dns.sock" "$tmp/filter.toml" & sockpid=$!
+# Settings, Updates: a stand-in GitHub, and an "installer" that only records the version it was asked for
+ghport=$((port + 1)); echo '{}' > "$tmp/gh.json"
+FAKE_GH_STATE="$tmp/gh.json" python3 webui/tests/fake_github.py "$ghport" & ghpid=$!
+printf '#!/bin/sh\necho "==> Installing"\nprintf "branch=%%s\\ninstalled=2026-12-05T20:00:00Z\\ncommit=%%s\\n" "$WSA_BRANCH" "$WSA_COMMIT" > "%s/root/etc/wsa/build"\necho Installed.\n' "$tmp" > "$tmp/fake-update"
+chmod +x "$tmp/fake-update"
+export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 \
+  WSA_UPDATE_RUN="python3 $PWD/webui/tests/fake_systemd_run.py" WSA_UPDATER="$tmp/fake-update"
 export WSA_DNS_SOCKET="$tmp/dns.sock"
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
@@ -136,6 +143,8 @@ echo "--- ports and hardware health"
 python3 webui/tests/test_health.py "$u" "$tmp" || fail=1
 echo "--- backup"
 python3 webui/tests/test_backup_api.py "$u" "$tmp/root" "$tmp/logs" || fail=1
+echo "--- updates"
+python3 webui/tests/test_update.py "$u" "$tmp/root" "$tmp/gh.json" "$tmp/logs" || fail=1
 echo "--- access requests"
 python3 webui/tests/test_requests.py "$u" "$tmp" "$tmp/filter.toml" || fail=1
 echo "--- help desk, two-step sign-in, admin log"

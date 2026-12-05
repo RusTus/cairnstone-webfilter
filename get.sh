@@ -6,6 +6,7 @@
 # Options (environment variables):
 #   WSA_BRANCH=main   install from this branch (default main)
 #   WSA_FORCE=1       try on something other than Debian 13
+#   WSA_COMMIT=<sha>  install exactly this commit (the web interface's Update now passes the tested one)
 #
 # Development builds are NOT signed yet. Signed releases come with the release-signing key.
 set -euo pipefail
@@ -32,9 +33,16 @@ trap 'rm -rf "$tmp"' EXIT
 
 # Which commit the branch is at now (shown in the report and on the Status page). If GitHub's API cannot be
 # reached, the branch itself is downloaded and the commit is left unknown.
-commit=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github.sha' \
-  "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null) || commit=""
-printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || commit=""
+# WSA_COMMIT (set by the web interface's Update now): exactly that tested commit, whose programs must be the ones on offer.
+want="${WSA_COMMIT:-}"
+if [ -n "$want" ]; then
+  printf '%s' "$want" | grep -Eq '^[0-9a-f]{40}$' || die "not a commit: $want"
+  commit=$want
+else
+  commit=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github.sha' \
+    "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null) || commit=""
+  printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || commit=""
+fi
 echo "==> Downloading $REPO ($BRANCH${commit:+, ${commit:0:12}})"
 curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/${commit:-refs/heads/$BRANCH}" \
   | tar xz -C "$tmp" --strip-components=1 || die "download failed"
@@ -46,6 +54,10 @@ for b in wsa-guard wsa-dns; do
   curl -fsSL --retry 3 -o "$tmp/$b.sha256" "$base/$b-x86_64.sha256" || die "$b checksum download failed"
   ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) \
     || die "$b download is corrupt (checksum mismatch)"
+  if [ -n "$want" ]; then
+    got=$(curl -fsSL --retry 3 "$base/$b-x86_64.commit" 2>/dev/null | tr -d '[:space:]') || got=""
+    [ "$got" = "$want" ] || die "the programs on offer are for another version (a newer one is being built). Nothing was changed; check for updates again in a few minutes."
+  fi
 done
 
 echo "Note: this is a development build - not signed."

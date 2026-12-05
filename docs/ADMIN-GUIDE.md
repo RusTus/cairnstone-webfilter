@@ -363,9 +363,12 @@ the sender name, the tag at the start of each subject, and the footer. Branding 
 - **Restore** from a downloaded file or a kept backup. The box first backs up its current settings. Things that
   belong to this box (bridge ports, the bypass hardware, Sites membership, its block address) are not restored, so
   a backup can be moved to a new box. Two-step sign-in is not in backups: set it up again on a new box.
-- **Updates**: run the install command again. Before updating, the box keeps a copy of its programs and settings.
-  If the updated services do not start, it goes back to that copy by itself. You can also go back to a kept
-  version on the Backup page, or on the box:
+- **Updates** (**Settings, Updates**): every 6 hours the box checks for a newer version whose tests passed. When
+  one is ready, **Update ready** shows in the top bar (and one email or webhook message is sent, if set up on the
+  Alerts page). The tab lists what changed; **Update now** installs it in the background. Before updating, the box
+  keeps a copy of its programs and settings, and if the updated services do not start it goes back to that copy by
+  itself. Nothing is installed without an administrator pressing Update now. Running the install command again on
+  the box does the same. You can also go back to a kept version (Settings, Updates, Earlier versions), or on the box:
 
   ```bash
   sudo wsa-backup rollback

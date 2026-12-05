@@ -110,6 +110,8 @@ install -m 755 "$SRC/tools/wsa-cert-deploy" /usr/local/sbin/wsa-cert-deploy
 install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
 install -m 755 "$SRC/tools/wsa-system" /usr/local/sbin/wsa-system
+# Settings, Updates (Update now): the same bootstrap as the install command, run outside the web interface
+install -m 755 "$SRC/get.sh" /usr/local/sbin/wsa-update
 install -m 644 "$SRC/tools/hardware-platforms.json" /usr/local/lib/wsa/hardware-platforms.json
 install -m 644 "$SRC/dnsfilter/apps.json" /usr/local/lib/wsa/apps.json
 install -m 644 "$SRC/dnsfilter/downloads.json" /usr/local/lib/wsa/downloads.json

@@ -109,7 +109,15 @@ async function enter() {
   document.getElementById('login').hidden = true;
   document.getElementById('app').hidden = false;
   await loadNames();
+  updatePill();
   route();
+}
+// Settings, Updates: a pill in the top bar for administrators while a new version is ready (checked by the box)
+async function updatePill(u) {
+  const pill = document.getElementById('upd-pill');
+  if (!ME || ME.role !== 'admin') { pill.hidden = true; return; }
+  if (!u) { try { u = await api('/api/update'); } catch (e) { return; } }
+  pill.hidden = u.state !== 'available' || u.running;
 }
 
 // The organisation's name and logo (Branding page): in the top bar and on the sign-in page.
@@ -350,10 +358,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -631,6 +639,117 @@ async function settingsPage(main) {
     });
   }
   // Sites: this box's site (from Active Directory's Sites and Subnets) and what only passes through
+  // ---- updates: what is installed, a newer tested version, Update now, earlier versions (pattern from Cynthology) ----
+  let updTimer = null;
+  async function drawUpdates(body) {
+    clearTimeout(updTimer);
+    let u, bk;
+    try { u = await api('/api/update'); bk = await api('/api/backup'); } catch (e) {
+      body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return;
+    }
+    updatePill(u);
+    const b = u.build || {};
+    const short = function (c) { return c ? '<span class="mono small">' + esc(c.slice(0, 7)) + '</span>' : ''; };
+    const installed = b.installed ? esc(when(Date.parse(b.installed) / 1000)) + (b.branch ? ' <span class="muted small">(' +
+      esc(b.branch) + ')</span>' : '') + ' ' + short(b.commit) : '<span class="muted">Unknown</span>';
+    const L = u.latest || {};
+    let status;
+    if (u.running) {
+      status = '<p><span class="badge b-info">Updating…</span> The box is installing the new version. Filtering pauses for a few ' +
+        'seconds while the services restart, and this page reconnects by itself.</p>';
+    } else if (u.state === 'available') {
+      const notes = (L.notes || []).map(function (n) { return '<li>' + esc(n.text) + '</li>'; }).join('');
+      status = '<p><span class="badge b-info">Update ready</span> A new version' + (L.t ? ' from ' + esc(when(L.t)) : '') + ' ' +
+        short(L.commit) + (L.count ? ', ' + esc(num(L.count)) + (L.count === 1 ? ' change' : ' changes') : '') + '.</p>' +
+        (notes ? '<details' + ((L.notes || []).length <= 8 ? ' open' : '') + '><summary>What\'s new</summary><ul class="upd-notes">' +
+          notes + '</ul></details>' : '') +
+        (admin ? '<div class="btn-row"><button type="button" class="btn" id="upd-run" data-commit="' + esc(L.commit) + '">' +
+          icon('download') + 'Update now</button></div>' : '');
+    } else if (u.state === 'testing') {
+      status = '<p><span class="badge b-plain">Being tested</span> A newer version is going through its checks. It is offered ' +
+        'here once they pass (usually within half an hour).</p>';
+    } else if (u.state === 'up_to_date') {
+      status = '<p><span class="badge b-ok">Up to date</span> This is the newest tested version.</p>';
+    } else {
+      status = '<p class="muted">Not checked yet.</p>';
+    }
+    const last = u.last ? '<p class="' + (u.last.ok ? 'form-ok' : 'form-error') + '">' + esc(u.last.text) + ' ' +
+      '<span class="muted small">' + esc(when(u.last.t)) + '</span></p>' : '';
+    const log = u.log ? '<details' + (u.running || (u.last && !u.last.ok) ? ' open' : '') + '><summary>Log of the last update</summary>' +
+      '<pre class="mono code upd-log" id="upd-log">' + esc(u.log) + '</pre></details>' : '';
+    const versions = bk.versions.length ? '<div class="table-wrap"><table><thead><tr><th>Version installed</th><th>Replaced</th><th></th>' +
+      '</tr></thead><tbody>' + bk.versions.map(function (v) {
+        const vb = v.build || {};
+        return '<tr><td>' + (vb.installed ? esc(when(Date.parse(vb.installed) / 1000)) + (vb.branch ? ' <span class="muted small">(' +
+          esc(vb.branch) + ')</span>' : '') + ' ' + short(vb.commit) : '<span class="muted">Unknown</span>') + '</td><td>' +
+          esc(when(v.created)) + '</td><td class="actions">' + (admin ? '<button type="button" class="btn ghost small-btn" ' +
+          'data-rollback="' + esc(v.id) + '">' + icon('undo') + 'Go back to this</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="muted pad">None yet. Each update keeps the version it replaces (the last three).</p>';
+    body.innerHTML = '<div class="stack">' +
+      card('amber', 'download', 'Updates', '<div class="card-body"><dl class="kv"><dt>Installed</dt><dd>' + installed + '</dd>' +
+        '<dt>Last checked</dt><dd>' + (u.checked ? esc(ago(u.checked)) : '<span class="muted">Never</span>') +
+        (admin && !u.running ? ' <button type="button" class="link-btn" id="upd-check">Check now</button>' : '') + '</dd></dl>' +
+        status + (u.error ? '<p class="form-error">' + esc(u.error) + '</p>' : '') + last + log +
+        '<p class="form-error" id="upd-err" hidden></p>' +
+        (admin ? '<label class="id-switch"><span>Check for updates every 6 hours and tell me</span><input type="checkbox" ' +
+          'class="switch" id="upd-auto"' + (u.check ? ' checked' : '') + '></label><p class="hint">Told in the top bar, and by ' +
+          'email or webhook when those are set up on the <a href="#/alerts">Alerts</a> page.</p>' : '') +
+        '<p class="hint">Before it changes anything, an update keeps the installed version. If the new version does not start, ' +
+        'the box goes back to it by itself. Development builds are not signed yet, so nothing is installed without you ' +
+        'pressing Update now.</p><details><summary>From the command line instead</summary><p class="hint">On the box, as root:</p>' +
+        '<pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash</pre></details></div>',
+        null, 'updates') +
+      card('purple', 'undo', 'Earlier versions', versions + '<p class="form-error pad" id="upd-v-err" hidden></p>', null, 'rollback') + '</div>';
+    const err = function (id, m) { const e = document.getElementById(id); if (e) { e.textContent = m || ''; e.hidden = !m; } };
+    const on = function (id, ev, fn) { const el = document.getElementById(id); if (el) el.addEventListener(ev, fn); };
+    on('upd-check', 'click', async function (ev) {
+      ev.target.disabled = true; ev.target.textContent = 'Checking…';
+      try { await api('/api/update/check', { method: 'POST' }); } catch (e) { err('upd-err', e.message); return; }
+      drawUpdates(body);
+    });
+    on('upd-auto', 'change', async function (ev) {
+      try { await api('/api/update/settings', { method: 'PUT', body: { check: ev.target.checked } }); }
+      catch (e) { err('upd-err', e.message); ev.target.checked = !ev.target.checked; }
+    });
+    on('upd-run', 'click', async function (ev) {
+      if (!confirm('Install the new version now? Filtering pauses for a few seconds while the services restart (traffic passes ' +
+        'unfiltered meanwhile), and this page reconnects by itself. If it does not start, the box goes back by itself.')) return;
+      ev.target.disabled = true;
+      try { await api('/api/update/run', { method: 'POST', body: { commit: ev.target.dataset.commit } }); }
+      catch (e) { ev.target.disabled = false; err('upd-err', e.message); return; }
+      follow(body);
+    });
+    document.querySelectorAll('[data-rollback]').forEach(function (bt) {
+      bt.addEventListener('click', async function () {
+        if (!confirm('Go back to this version? Its settings come back too, and the services restart (filtering pauses for a few ' +
+          'seconds and the web interface reloads).')) return;
+        err('upd-v-err', '');
+        try {
+          await api('/api/backup/rollback', { method: 'POST', body: { id: bt.dataset.rollback } });
+          bt.closest('td').innerHTML = '<span class="badge b-info">Going back…</span>';
+          setTimeout(function () { location.reload(); }, 12000);
+        } catch (e) { err('upd-v-err', e.message); }
+      });
+    });
+    if (u.running) follow(body);
+  }
+  // while the update runs: show its log; the web interface restarts near the end, so keep asking until it answers again
+  function follow(body) {
+    let gone = false;
+    async function tick() {
+      if (!document.body.contains(body)) return;
+      let u;
+      try { u = await fetch('/api/update', { credentials: 'same-origin', headers: { 'X-WSA': '1' } }).then(function (r) {
+        if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { gone = true; updTimer = setTimeout(tick, 3000); return; }
+      if (u.running) {
+        const pre = document.getElementById('upd-log');
+        if (pre) { pre.textContent = u.log || ''; pre.scrollTop = pre.scrollHeight; } else drawUpdates(body);
+        updTimer = setTimeout(tick, 2000);
+      } else if (gone) location.reload();  // a new version is running: load its page
+      else drawUpdates(body);
+    }
+    updTimer = setTimeout(tick, 1500);
+  }
   async function drawSites(body) {
     let S;
     try { S = await api('/api/sites'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
@@ -973,6 +1092,7 @@ async function settingsPage(main) {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
     else if (tab === 'sites') await drawSites(body);
+    else if (tab === 'updates') await drawUpdates(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);
@@ -3618,10 +3738,6 @@ async function watchWords(done) {
 async function backupPage(main) {
   let s;
   const KIND = { auto: 'Daily', 'before-restore': 'Before a restore' };
-  function build(b) {
-    if (!b || !b.installed) return '<span class="muted">Unknown</span>';
-    return esc(when(Date.parse(b.installed) / 1000)) + (b.branch ? ' <span class="muted small">(' + esc(b.branch) + ')</span>' : '');
-  }
   function draw() {
     const root = document.getElementById('bk-root');
     if (!root) return;
@@ -3633,11 +3749,6 @@ async function backupPage(main) {
           icon('download') + 'Download</a><button type="button" class="btn ghost small-btn" data-restore="' + esc(id) + '" data-when="' +
           esc(when(b.created)) + '">' + icon('undo') + 'Restore</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="muted pad">None yet. The first one is made tonight.</p>';
-    const versions = s.versions.length ? '<div class="table-wrap"><table><thead><tr><th>Version installed</th><th>Replaced</th><th></th></tr></thead><tbody>' +
-      s.versions.map(function (v) {
-        return '<tr><td>' + build(v.build) + '</td><td>' + esc(when(v.created)) + '</td><td class="actions"><button type="button" ' +
-          'class="btn ghost small-btn" data-rollback="' + esc(v.id) + '">' + icon('undo') + 'Go back to this</button></td></tr>';
-      }).join('') + '</tbody></table></div>' : '<p class="muted pad">None yet. Each update keeps the version it replaces (the last three).</p>';
     root.innerHTML = '<div class="stack"><div class="grid two">' +
       card('blue', 'download', 'Download a backup', '<div class="card-body form-grid">' +
         '<p>Everything you set up here, in one file: policy, category lists, devices\' names, users, wall screen, intrusion ' +
@@ -3658,10 +3769,7 @@ async function backupPage(main) {
       '</div>' +
       card('green', 'archive', 'Kept on the box', kept + '<p class="hint pad">A backup of the settings is made every night and the last ' +
         '14 are kept. <button type="button" class="link-btn" id="bk-now">Make one now</button></p>') +
-      card('amber', 'server', 'Updates', '<div class="card-body"><dl class="kv"><dt>Installed</dt><dd>' + build(s.build) + '</dd></dl>' +
-        '<p class="muted">To update, run the install command again on the box. If the new version does not start, the box goes ' +
-        'back to the previous one by itself.</p><pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash</pre></div>' +
-        versions + '<p class="form-error pad" id="bk-v-err" hidden></p>', null, 'updates') + '</div>';
+      '<p class="hint">Updates, and going back to an earlier version: <a href="#/settings?tab=updates">Settings, Updates</a>.</p></div>';
     wire();
   }
   function msg(id, m) { const e = document.getElementById(id); if (e) { e.textContent = m || ''; e.hidden = !m; } }
@@ -3714,18 +3822,6 @@ async function backupPage(main) {
     document.querySelectorAll('[data-restore]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (confirm('Put back the settings from ' + b.dataset.when + '?')) restore({ id: b.dataset.restore }, 'bk-r-err');
-      });
-    });
-    document.querySelectorAll('[data-rollback]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        if (!confirm('Go back to this version? Its settings come back too, and the services restart (filtering pauses for a few ' +
-          'seconds and the web interface reloads).')) return;
-        msg('bk-v-err', '');
-        try {
-          await api('/api/backup/rollback', { method: 'POST', body: { id: b.dataset.rollback } });
-          b.closest('td').innerHTML = '<span class="badge b-info">Going back…</span>';
-          setTimeout(function () { location.reload(); }, 12000);
-        } catch (e) { msg('bk-v-err', e.message); }
       });
     });
   }
@@ -4099,13 +4195,29 @@ async function accountsPage(main) {
       } catch (e) { err(e.message); }
     });
   }
+  // domain accounts: the easy way to let people in (no accounts on the box); Settings, Directory sets it up
+  function domainCard(d) {
+    const on = d.signin;
+    const groups = function (g) { return g && g.length ? g.map(esc).join(', ') : '<span class="muted">none</span>'; };
+    return card('green', 'server', 'Domain accounts', '<div class="card-body">' + (on
+      ? '<p><span class="badge b-ok">On</span> People sign in with their usual domain name and password ' +
+        '(<code>name@domain</code>). Their role comes from their Active Directory groups at each sign-in, so taking someone out ' +
+        'of the group in AD takes their access away here too.</p><dl class="kv"><dt>Administrators</dt><dd>' + groups(d.admin_groups) +
+        '</dd><dt>Help desk</dt><dd>' + groups(d.viewer_groups) + '</dd></dl><p class="hint">Each person shows under Who can sign ' +
+        'in after their first sign-in.</p>'
+      : '<p>The easiest way to let people in: they sign in with their usual domain name and password, nothing is created ' +
+        'on this box. Choose an Active Directory group for administrators (for example IT staff) and, if you like, one for the ' +
+        'help desk (look at everything, change nothing). Taking someone out of the group in AD takes their access away here too.</p>') +
+      '<div class="btn-row"><a class="btn' + (on ? ' ghost' : '') + '" href="#/settings?tab=directory">' + icon('settings') +
+      (on ? 'Change in Settings, Directory' : 'Set it up in Settings, Directory') + '</a></div></div>', null, 'directory_signin');
+  }
   async function drawAccounts() {
     const root = document.getElementById('acc-root');
     if (ME.role !== 'admin' || !root) return;
     let r;
     try { r = await api('/api/auth/accounts'); } catch (e) { return; }
     const ROLE = { admin: ['Administrator', 'b-info'], viewer: ['Help desk (read only)', 'b-plain'] };
-    root.innerHTML = card('blue', 'users', 'Who can sign in', '<div class="table-wrap"><table><thead><tr><th>Account</th><th>Role</th>' +
+    root.innerHTML = '<div class="stack">' + card('blue', 'users', 'Who can sign in', '<div class="table-wrap"><table><thead><tr><th>Account</th><th>Role</th>' +
       '<th>Two-step sign-in</th><th></th></tr></thead><tbody>' + r.accounts.map(function (a) {
         const role = ROLE[a.role] || [a.role, 'b-plain'];
         return '<tr><td><b>' + esc(a.user) + '</b>' + (a.user === ME.user ? ' <span class="muted small">(you)</span>' : '') + '</td>' +
@@ -4118,10 +4230,7 @@ async function accountsPage(main) {
       '<p class="hint pad">Accounts are this box\'s own system accounts. Administrators: root and members of the groups ' +
       '<code>sudo</code> or <code>wsa-admin</code>. Help desk: members of <code>wsa-viewer</code>, who can look at everything ' +
       'but change nothing. To add one, on the box: <code>adduser NAME</code>, then <code>adduser NAME wsa-viewer</code> ' +
-      '(or <code>wsa-admin</code>).</p>' + (r.directory && r.directory.signin ? '<p class="hint pad">Directory accounts can sign in too ' +
-      '(as <code>name@domain</code>): administrators in ' + esc(r.directory.admin_groups.join(', ') || 'no group') + ', help desk in ' +
-      esc(r.directory.viewer_groups.join(', ') || 'no group') + ' (<a href="#/settings?tab=directory">Settings, Directory</a>). ' +
-      'Each shows here after their first sign-in.</p>' : ''), '', 'accounts');
+      '(or <code>wsa-admin</code>).</p>', '', 'accounts') + domainCard(r.directory || {}) + '</div>';
     root.querySelectorAll('[data-reset]').forEach(function (b) {
       b.addEventListener('click', async function () {
         if (!confirm('Turn off two-step sign-in for ' + b.dataset.reset + '? They then sign in with the password alone until they set it up again.')) return;

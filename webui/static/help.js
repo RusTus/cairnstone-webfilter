@@ -352,12 +352,23 @@ const HELP = {
     ],
   },
   updates: {
-    title: 'Updates and going back',
+    title: 'Updates',
+    short: 'A newer tested version: told, then installed with one click',
+    body: [
+      'Every 6 hours the box asks GitHub for the newest version whose checks passed. When one is ready, Update ready shows ' +
+      'in the top bar for administrators, and one message goes out by email or webhook if those are set up on the Alerts page. ' +
+      'A version still being tested is not offered.',
+      'Update now runs the same installer as the install command, in the background. Before it changes anything it keeps ' +
+      'a copy of the installed version (programs and settings). If the new version does not start, or the web interface ' +
+      'does not answer, it puts that copy back by itself and says so. Filtering pauses for a few seconds while the ' +
+      'services restart (traffic passes unfiltered meanwhile).',
+      'Development builds are not signed yet, so nothing is installed unattended: only when an administrator presses Update now.',
+    ],
+  },
+  rollback: {
+    title: 'Earlier versions',
     short: 'Each update keeps the version it replaces',
     body: [
-      'Update by running the install command again. Before it changes anything it keeps a copy of the installed version ' +
-      '(programs and settings). If the new version does not start, or the web interface does not answer, it puts that ' +
-      'copy back by itself and says so.',
       'The last three versions are kept. Going back to one also puts back the settings as they were then, and restarts ' +
       'the services: filtering pauses for a few seconds (traffic passes unfiltered meanwhile) and the web interface reloads. ' +
       'On the box: wsa-backup rollback.',
@@ -507,6 +518,19 @@ const HELP = {
       'never shown again.',
       'The connection is always encrypted (LDAPS or StartTLS) and the server\'s certificate is always checked, so use ' +
       'the servers\' full names as on their certificates. Plain LDAP (unencrypted) is not offered.',
+    ],
+  },
+  directory_signin: {
+    title: 'Domain accounts',
+    short: 'Sign in with domain accounts, by Active Directory group',
+    body: [
+      'With the directory connected (Settings, Directory), people sign in here with their usual domain name and password. ' +
+      'Nothing is created on this box. Who may sign in, and as what, comes from their Active Directory groups, checked at ' +
+      'every sign-in: one or more groups for administrators, and optionally groups for the help desk (look at everything, ' +
+      'change nothing).',
+      'Taking someone out of the group in AD takes their access away here at their next sign-in. Two-step sign-in works for ' +
+      'domain accounts too. The box\'s own accounts (root, members of sudo or wsa-admin) keep working if the directory is ' +
+      'unreachable.',
     ],
   },
   directory_ca: {
