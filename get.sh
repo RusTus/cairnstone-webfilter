@@ -30,6 +30,7 @@ command -v curl >/dev/null || { apt-get update -q && apt-get install -y -q curl 
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+t0=$(date +%s)
 
 # Which commit the branch is at now (shown in the report and on the Status page). If GitHub's API cannot be
 # reached, the branch itself is downloaded and the commit is left unknown.
@@ -43,11 +44,24 @@ else
     "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null) || commit=""
   printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || commit=""
 fi
-echo "==> Downloading $REPO ($BRANCH${commit:+, ${commit:0:12}})"
+[ -t 1 ] && echo "Downloading the installer..."
 curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://codeload.github.com/$REPO/tar.gz/${commit:-refs/heads/$BRANCH}" \
   | tar xz -C "$tmp" --strip-components=1 || die "download failed"
 
-echo "==> Downloading the programs (development build)"
+# From here on the installer's screen (tools/wsa-ui.sh): a title bar, one line per step, details in the log
+# shellcheck source=tools/wsa-ui.sh
+. "$tmp/tools/wsa-ui.sh"
+UI_START=$t0
+UI_TOTAL=$(( 3 + $(grep -c '^ *ui_step "' "$tmp/install.sh") ))  # its own 3 steps and the installer's
+ui_banner "Development build from $BRANCH${commit:+ (${commit:0:12})}  -  not signed yet"
+ui_start
+trap 'ui_exit; rm -rf "$tmp"' EXIT
+# (the two steps already done, before the screen could be drawn)
+UI_STEP=2
+printf '  %s%s%s %s %s(%s)%s\n' "$C_GREEN" "$UI_TICK" "$C_RESET" "Checking this system  ${C_DIM}${PRETTY_NAME:-}$C_RESET" "$C_DIM" "0:00" "$C_RESET" >&3
+printf '  %s%s%s %s %s(%s)%s\n' "$C_GREEN" "$UI_TICK" "$C_RESET" "Downloading the installer" "$C_DIM" "$(ui_mmss $(($(date +%s) - t0)))" "$C_RESET" >&3
+
+ui_step "Downloading and checking the programs"
 base="https://github.com/$REPO/releases/download/dev"
 for b in wsa-guard wsa-dns; do
   curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b" "$base/$b-x86_64" || die "$b download failed"
@@ -60,5 +74,5 @@ for b in wsa-guard wsa-dns; do
   fi
 done
 
-echo "Note: this is a development build - not signed."
+ui_handoff
 WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" WSA_COMMIT="$commit" bash "$tmp/install.sh"

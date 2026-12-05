@@ -10,7 +10,17 @@ die() { echo "Error: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root"
 for b in wsa-guard wsa-dns; do [ -f "$SRC/$b" ] || die "$b binary missing in $SRC"; done
 
-echo "==> Installing packages"
+# The screen: a title bar and one line per step (details in /var/log/wsa/install-*.log). get.sh has usually
+# started it already; run on its own, the installer starts it here.
+# shellcheck source=tools/wsa-ui.sh
+. "$SRC/tools/wsa-ui.sh"
+if [ -z "${WSA_UI_LOG:-}" ]; then
+  UI_TOTAL=$(grep -c '^ *ui_step "' "$0" 2>/dev/null || echo 13)
+  ui_banner "Installing from a local copy ($SRC)"
+fi
+ui_start
+
+ui_step "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev \
@@ -23,13 +33,15 @@ fi
 
 # An update: keep the version that is installed now, to go back to it if the new one does not start
 snap=""
+ui_step "Keeping the installed version to go back to"
 if [ -x /usr/local/sbin/wsa-dns ] && [ -d /etc/wsa ]; then
-  echo "==> Keeping the installed version (to roll back to if this update fails)"
   snap=$(python3 -I "$SRC/tools/wsa-backup" snapshot | sed -n 's/.*"id": "\([0-9-]*\)".*/\1/p') \
     || echo "Warning: could not keep a copy of the installed version." >&2
+else
+  ui_skip "new install"
 fi
 
-echo "==> Installing files"
+ui_step "Installing the filter, web interface and tools"
 install -d -m 755 /etc/wsa /usr/local/lib/wsa /var/lib/wsa/lists /var/log/wsa /etc/sysctl.d /etc/modules-load.d \
   /etc/logrotate.d
 # activity and the admin log are for root (the web interface) only, not every local account
@@ -52,12 +64,14 @@ install -d -m 755 /usr/local/lib/wsa/web/extension/icons
 install -m 644 "$SRC"/webui/extension/*.js* /usr/local/lib/wsa/web/extension/
 install -m 644 "$SRC"/webui/extension/icons/*.png /usr/local/lib/wsa/web/extension/icons/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
+ui_step "Setting up the assistant's Python library"
 # The web UI runs in its own Python environment that still uses Debian's packages; it adds only the assistant's
 # client library (pinned in webui/requirements-assistant.txt). Without it everything works except the assistant.
 [ -x /usr/local/lib/wsa/venv/bin/python3 ] || python3 -m venv --system-site-packages /usr/local/lib/wsa/venv
 /usr/local/lib/wsa/venv/bin/pip install -q --no-cache-dir --disable-pip-version-check \
   -r "$SRC/webui/requirements-assistant.txt" \
   || echo "Warning: could not install the assistant's client library (the assistant stays off; the rest works)." >&2
+ui_step "Intrusion detection and virus scanner"
 install -m 644 "$SRC/sense/wsasense.py" /usr/local/lib/wsa/wsasense.py
 install -m 644 "$SRC/systemd/wsa-sense.service" /etc/systemd/system/wsa-sense.service
 install -m 644 "$SRC/sense/wsaidentify.py" /usr/local/lib/wsa/wsaidentify.py
@@ -92,6 +106,7 @@ if ! dpkg -s clamav-daemon >/dev/null 2>&1 || ! dpkg -s clamav-freshclam >/dev/n
 fi
 install -m 644 "$SRC/systemd/wsa-scan.path" /etc/systemd/system/wsa-scan.path
 install -m 644 "$SRC/systemd/wsa-scan-start.service" /etc/systemd/system/wsa-scan-start.service
+ui_step "Disk health and category list tools"
 # Disk health on the Status page (smartctl, read-only, when the page asks). Without its recommended mail
 # server, and without smartd's own background checks.
 if ! dpkg -s smartmontools >/dev/null 2>&1; then
@@ -134,6 +149,7 @@ install -m 644 "$SRC/dnsfilter/downloads.json" /usr/local/lib/wsa/downloads.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
+ui_step "Accounts and hardware guard settings"
 # who can sign in to the web interface: root, sudo and wsa-admin (administrators); wsa-viewer (help desk, read only)
 for g in wsa-admin wsa-viewer; do getent group "$g" >/dev/null || groupadd --system "$g"; done
 mkdir -p /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
@@ -148,14 +164,14 @@ commit=${WSA_COMMIT:-$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)}
 printf 'branch=%s\ninstalled=%s\n' "${WSA_BRANCH:-local}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /etc/wsa/build
 [ -z "$commit" ] || printf 'commit=%s\n' "$commit" >> /etc/wsa/build
 
-echo "==> Detecting network ports"
+ui_step "Detecting network ports"
 # shellcheck source=tools/wsa-common.sh
 . /usr/local/lib/wsa/common.sh
 wsa_suggest_ports > /etc/wsa/ports.suggested
 wsa_print_ports
 mgmt_ip=$(ip -4 -o addr show dev "$(wsa_mgmt_iface)" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
 
-echo "==> DNS filter and block page"
+ui_step "Setting up the DNS filter"
 modprobe br_netfilter
 modprobe nf_conntrack
 modprobe nf_conntrack_netlink || true
@@ -174,8 +190,9 @@ grep -q '^category = "newly_registered"' /etc/wsa/filter.toml \
   || printf '\n[[list]]\ncategory = "newly_registered"\npath = "/var/lib/wsa/lists/newly_registered.txt"\n' >> /etc/wsa/filter.toml
 check_out=$(/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml check 2>&1) \
   || die "/etc/wsa/filter.toml is not valid: $check_out"
-echo "==> Downloading category lists"
+ui_step "Downloading category lists"
 /usr/local/sbin/wsa-lists update || echo "Warning: some lists did not download; the daily update will retry."
+ui_step "Certificates for the block page and web interface"
 if [ ! -e /etc/wsa/blockpage.pem ]; then
   # Self-signed certificate for the block page over HTTPS (browsers warn; a trusted certificate comes later)
   ( umask 077
@@ -200,7 +217,7 @@ if [ ! -e /etc/wsa/web.pem ] || cmp -s /etc/wsa/web.pem /etc/wsa/blockpage.pem; 
   install -m 600 /etc/wsa/web-builtin.pem /etc/wsa/web.pem
 fi
 
-echo "==> Starting services"
+ui_step "Starting services"
 systemctl daemon-reload
 systemctl enable --now wsa-lists.timer wsa-backup.timer >/dev/null 2>&1
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
@@ -209,6 +226,7 @@ for u in $SERVICES; do
   systemctl enable "$u.service" >/dev/null 2>&1
   systemctl restart "$u.service" || failed="$failed $u"
 done
+ui_step "Checking that everything stays up"
 # still running a few seconds later (and not crashing and being restarted: a service that crashes at start is
 # "active" for a moment after each automatic restart), and the web interface answers?
 sleep 5
@@ -229,7 +247,9 @@ case " $failed " in *" wsa-web "*) ;; *) [ -n "$web_up" ] || failed="$failed wsa
 if [ -n "$failed" ]; then
   for u in $failed; do journalctl -u "$u" -n 15 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true; done
   if [ -n "$snap" ]; then
-    echo "==> Update failed (did not start:$failed): going back to the previous version" >&2
+    ui_end_step fail
+    echo "Update failed (did not start:$failed): going back to the previous version" >&2
+    ui_warn "Did not start:$failed - going back to the previous version"
     /usr/local/sbin/wsa-backup rollback "$snap" >/dev/null \
       || die "rolling back failed too - run: wsa-backup rollback $snap"
     die "this update did not start ($failed). The previous version is running again (nothing else changed).
@@ -237,23 +257,24 @@ if [ -n "$failed" ]; then
   fi
   die "did not start:$failed - see: journalctl -u ${failed# }"
 fi
+ui_done
+ports=$(wsa_print_ports)
+ui_summary_bar "Installed"
+ui_kv "Web interface" "${C_BOLD}https://${mgmt_ip:-this-box}:${web_port}/${C_RESET}"
+ui_note "                       sign in as root or a member of the sudo group; the certificate is self-signed for now"
+ui_kv "Block page" "http://${mgmt_ip:-this-box}/"
+ui_kv "Version" "${WSA_BRANCH:-local}${commit:+ (${commit:0:12})}"
+echo | ui_out
+printf '%s\n' "$ports" | ui_out
+echo | ui_out
 if [ -d /sys/class/net/br0/bridge ]; then
-  next="  Bridge: in place (filtering)."
+  ui_kv "Bridge" "${C_GREEN}in place (filtering)${C_RESET}"
 else
-  next="  Next: put WAN and LAN into the filtering bridge (undoes itself unless you confirm):
-      wsa-bridge apply"
+  ui_kv "Next" "put WAN and LAN into the filtering bridge (undoes itself unless you confirm):"
+  ui_cmd "wsa-bridge apply"
 fi
-cat <<EOF
-
-Installed.
-  Management address: ${mgmt_ip:-unknown}
-$next
-  Status:
-      wsa-bridge status
-  Settings: /etc/wsa/filter.toml (lists: /etc/wsa/lists.conf); after changes: systemctl reload wsa-dns
-  Backups: daily, on the box (Backup page); the previous version is kept:  wsa-backup rollback
-  Activity: /var/log/wsa/dns.jsonl (lookups), /var/log/wsa/flows.jsonl (connections)
-  Web interface: https://${mgmt_ip:-this-box}:${web_port}/  (sign in as root or a member of the sudo group;
-      the certificate is self-signed for now, so the browser warns once)
-  Block page: http://${mgmt_ip:-this-box}/
-EOF
+ui_kv "Status" "wsa-bridge status"
+ui_kv "Go back a version" "wsa-backup rollback"
+ui_kv "Activity" "/var/log/wsa/dns.jsonl, /var/log/wsa/flows.jsonl"
+ui_kv "This install's log" "$UI_LOG"
+echo | ui_out
