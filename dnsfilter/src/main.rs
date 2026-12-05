@@ -483,6 +483,7 @@ fn handle(
             Action::SafeSearch => ("safesearch", None),
             Action::EchStripped => ("ech-stripped", None),
             Action::Canary => ("canary", None),
+            Action::Through => ("through", None),
         };
         let line = serde_json::json!({
             "t": now_secs(), "client": udp.dst.to_string(), "server": udp.src.to_string(),

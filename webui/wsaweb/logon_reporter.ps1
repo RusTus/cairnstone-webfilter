@@ -16,8 +16,11 @@
   Check the connection:      ... -File .\webfilter-logons.ps1 -Test
   Remove:                    ... -File .\webfilter-logons.ps1 -Uninstall
 
-  It runs as a scheduled task ("Web filter logon reporter", as SYSTEM, at startup) from
+  It runs as a scheduled task ("Web filter logon reporter (box name)", as SYSTEM, at startup) from
   C:\ProgramData\WebFilter, which only SYSTEM and Administrators can read (the file holds the token).
+  With a box at each site, install each box's script on every domain controller: each runs as its own task,
+  so every box hears every sign-in, whichever domain controller handled it. About once an hour it also sends
+  Active Directory's Sites and Subnets (site names and subnets only), so each box knows which site it is at.
 #>
 param([switch]$Install, [switch]$Uninstall, [switch]$Test)
 
@@ -25,12 +28,26 @@ $Box   = '@BOX@'
 $Token = '@TOKEN@'
 $Pin   = '@PIN@'
 $Dir   = Join-Path $env:ProgramData 'WebFilter'
-$Task  = 'Web filter logon reporter'
+$Id    = ([Uri]$Box).Host -replace '[^A-Za-z0-9.-]', '-'   # one task and copy per box
+$Task  = "Web filter logon reporter ($Id)"
+$File  = Join-Path $Dir "logon-reporter-$Id.ps1"
+$Old   = 'Web filter logon reporter'                          # the name before one task per box
 $ErrorActionPreference = 'Stop'
+
+# The task from an older script reporting to this same box: replaced by this one.
+function Remove-OldTask {
+    $f = Join-Path $Dir 'logon-reporter.ps1'
+    if ((Test-Path $f) -and (Select-String -LiteralPath $f -SimpleMatch "`$Box   = '$Box'" -Quiet)) {
+        Unregister-ScheduledTask -TaskName $Old -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue
+    }
+}
 
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $Dir -ErrorAction SilentlyContinue
+    Remove-Item -Force -LiteralPath $File -ErrorAction SilentlyContinue
+    Remove-OldTask
+    if ((Test-Path $Dir) -and -not (Get-ChildItem $Dir)) { Remove-Item -Force $Dir }
     Write-Host 'Removed.'
     return
 }
@@ -38,7 +55,8 @@ if ($Uninstall) {
 if ($Install) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     icacls $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-    $dest = Join-Path $Dir 'logon-reporter.ps1'
+    Remove-OldTask
+    $dest = $File
     Copy-Item -Force -LiteralPath $PSCommandPath -Destination $dest
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$dest`""
     $trigger = New-ScheduledTaskTrigger -AtStartup
@@ -80,14 +98,29 @@ public static class WebFilterPin {
 [WebFilterPin]::Pin = $Pin
 [Net.ServicePointManager]::ServerCertificateValidationCallback = [WebFilterPin]::Callback()
 
-function Send-Logons($events) {
-    $body = @{ dc = $env:COMPUTERNAME; events = @($events) } | ConvertTo-Json -Depth 4 -Compress
+# Active Directory's Sites and Subnets: {site name: [subnets]} (read from the directory; nothing else)
+function Get-Sites {
+    $o = @{}
+    try {
+        foreach ($s in [System.DirectoryServices.ActiveDirectory.Forest]::GetCurrentForest().Sites) {
+            $n = New-Object System.Collections.ArrayList
+            foreach ($x in $s.Subnets) { [void]$n.Add([string]$x.Name) }
+            $o[[string]$s.Name] = $n
+        }
+    } catch { return $null }
+    return $o
+}
+
+function Send-Logons($events, $sites) {
+    $b = @{ dc = $env:COMPUTERNAME; events = @($events) }
+    if ($null -ne $sites) { $b.sites = $sites }
+    $body = $b | ConvertTo-Json -Depth 5 -Compress
     Invoke-RestMethod -Method Post -Uri "$Box/api/logons" -Headers @{ Authorization = "Bearer $Token" } `
         -ContentType 'application/json' -Body $body -TimeoutSec 20
 }
 
 if ($Test) {
-    $r = Send-Logons @()
+    $r = Send-Logons @() (Get-Sites)
     Write-Host "Connected to $Box (ok: $($r.ok))."
     return
 }
@@ -119,6 +152,7 @@ function Get-UserGroups([string]$user) {
 $skip = '^(ANONYMOUS LOGON|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|DWM-\d+|UMFD-\d+)$'
 $last = $null
 $lastSend = Get-Date '2000-01-01'
+$sitesSent = Get-Date '2000-01-01'
 while ($true) {
     try {
         if ($null -eq $last) {
@@ -152,10 +186,13 @@ while ($true) {
             [void]$out.Add($item)
         }
         if ($out.Count -gt 0 -or ((Get-Date) - $lastSend).TotalSeconds -ge 60) {
+            $sites = $null
+            if (((Get-Date) - $sitesSent).TotalMinutes -ge 60) { $sites = Get-Sites }
             for ($i = 0; $i -lt [Math]::Max(1, $out.Count); $i += 500) {
                 $batch = if ($out.Count) { $out[$i..([Math]::Min($i + 499, $out.Count - 1))] } else { @() }
-                Send-Logons $batch | Out-Null
+                Send-Logons $batch $(if ($i -eq 0) { $sites } else { $null }) | Out-Null
             }
+            if ($null -ne $sites) { $sitesSent = Get-Date }
             $lastSend = Get-Date
         }
         $last = $top   # only after the filter has them: on a failure they are read again next round

@@ -96,6 +96,10 @@ def explain(client: str, name: str, user: str = Depends(any_user)):
     from . import users
     from .devices import Ident
     d["client"] = client
+    if d.get("through"):  # passing through: another site's, or on the don't-filter list
+        from . import sites
+        others, own = sites.nets()
+        d["through_site"] = bool(sites.at_other_site(client, others, own))
     d["who"] = users.why_assigned(client)
     ident = Ident()
     d["device"] = ident.admin_name(client) or ident.auto_name(client)

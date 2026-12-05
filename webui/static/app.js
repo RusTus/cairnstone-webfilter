@@ -5,6 +5,7 @@
 const ACTIONS = {
   block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
   audit: ['Would block', 'b-warn'], warn: ['Warned', 'b-warn'], continue: ['Continued', 'b-serious'], safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
+  through: ['Passing through', 'b-plain'],
 };
 function actionBadge(a) {
   const x = ACTIONS[a] || [a, 'b-plain'];
@@ -232,6 +233,9 @@ async function dashboard(main) {
 // Activity: who was signed in at the device (with the domain controller that said so), and service accounts
 // (LDAP binds, backups) that signed in there just before
 function actUser(e) {
+  if (e.through) {
+    return '<span class="badge b-plain" title="Passing through, never filtered (Settings, Sites)">Through: ' + esc(e.through) + '</span>';
+  }
   if (e.dc_self) {
     return '<span class="badge b-plain" title="A domain controller\'s own address: nobody signs in here. Its lookups are made ' +
       'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
@@ -254,11 +258,13 @@ async function activity(main) {
     '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
     '<select name="action"><option value="">Any result</option><option value="block">Blocked</option>' +
     '<option value="pass">Allowed (lookups)</option><option value="allow">Allowed (connections)</option>' +
-    '<option value="end">Finished (with data)</option></select>' +
+    '<option value="end">Finished (with data)</option><option value="through">Passing through only</option></select>' +
     '<select name="kind"><option value="">Lookups and connections</option><option value="dns">Lookups</option>' +
     '<option value="conn">Connections</option><option value="end">Data used</option></select>' +
     '<select name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option>' +
-    '<option value="168">Last 7 days</option></select></form>' +
+    '<option value="168">Last 7 days</option></select>' +
+    '<label class="id-switch act-through" title="Other sites and the Don\'t filter list (Settings, Sites): never filtered">' +
+    '<span>Show traffic passing through</span><input type="checkbox" class="switch" name="through" value="true"></label></form>' +
     '<div class="table-wrap" id="act-table"></div></section>';
   const form = document.getElementById('act-filters');
   async function load() {
@@ -280,7 +286,7 @@ async function activity(main) {
           esc(e.site) + '">' + esc(e.site) + '</button>' +
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
-          '</td><td>' + esc(e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
+          '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
           (e.site ? whyBtn(e.client, e.site, e) : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
     wireWhy(t);
@@ -298,6 +304,7 @@ async function activity(main) {
     });
   }
   form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
+  form.addEventListener('change', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
   form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
   await load();
   timer = setInterval(load, 15000);
@@ -344,10 +351,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -624,6 +631,66 @@ async function settingsPage(main) {
       } catch (e) { out.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
     });
   }
+  // Sites: this box's site (from Active Directory's Sites and Subnets) and what only passes through
+  async function drawSites(body) {
+    let S;
+    try { S = await api('/api/sites'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const ad = (S.ad && S.ad.sites) || {};
+    const names = Object.keys(ad).sort();
+    const siteRows = names.map(function (n) {
+      const mine = n === S.site;
+      return '<tr><td><b>' + esc(n) + '</b></td><td class="mono small">' + esc((ad[n] || []).join(', ') || '-') + '</td><td>' +
+        (!S.site ? '<span class="muted">-</span>' : mine ? '<span class="badge b-ok">This box</span>' :
+          '<span class="badge b-plain">Passes through</span>') + '</td></tr>';
+    }).join('');
+    const siteCard = names.length
+      ? '<label>This box is at<select name="site"' + lock + '><option value="">Not chosen (everything is this site\'s)</option>' +
+        names.map(function (n) { return '<option' + (n === S.site ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') +
+        '</select></label><div class="table-wrap"><table><thead><tr><th>Site</th><th>Subnets</th><th></th></tr></thead><tbody>' +
+        siteRows + '</tbody></table></div><p class="hint">From Active Directory\'s Sites and Subnets, sent by ' + esc(S.ad.dc || '') +
+        ' ' + esc(ago(S.ad.t).toLowerCase()) + '. A new subnet in AD is picked up within the hour.</p>'
+      : '<p class="muted">No sites yet. The domain controller script sends them (download it again from <a href="#/users">Users</a> ' +
+        'and run <span class="mono">-Install</span> on each domain controller).</p><input type="hidden" name="site" value="">';
+    const tRow = function (x) {
+      return '<tr><td><input name="net" class="mono" placeholder="192.0.2.0/24 or 192.0.2.7" value="' + esc(x.net || '') + '"' + lock +
+        '></td><td><input name="note" placeholder="Hangar, Backups..." maxlength="64" value="' + esc(x.note || '') + '"' + lock +
+        '></td><td class="num">' + (admin ? '<button type="button" class="icon-btn small" data-del title="Remove">' + icon('x') + '</button>' : '') + '</td></tr>';
+    };
+    const list = S.through.length ? S.through : [{}];
+    body.innerHTML = '<form id="st-sites"><div class="grid two">' +
+      card('blue', 'server', 'This box\'s site', '<div class="card-body form-grid">' +
+        '<p class="muted">With a box at each site, every other site\'s traffic passes through here unfiltered: never blocked or ' +
+        'changed, and left out of reports, alerts and Users. Its lookups are still listed in Activity, under ' +
+        '<i>Show traffic passing through</i>.</p>' + siteCard + '</div>', null, 'sites') +
+      card('amber', 'lock', 'Don\'t filter these', '<div class="card-body form-grid">' +
+        '<p class="muted">Addresses or subnets that pass through the same way: a remote office without its own box, a ' +
+        'backup link, a server. The note is shown in Activity.</p><div class="table-wrap"><table class="st-through"><thead><tr>' +
+        '<th>Address or subnet</th><th>Note</th><th></th></tr></thead><tbody id="st-through">' + list.map(tRow).join('') +
+        '</tbody></table></div>' + (admin ? '<div class="btn-row"><button type="button" class="btn ghost" id="st-through-add">' +
+        icon('plus') + 'Add</button></div>' : '') + '</div>', null, 'through') +
+      '</div>' + saveRow('st-sites-save') + '</form>';
+    const tb = document.getElementById('st-through');
+    const wire = function () {
+      tb.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { b.closest('tr').remove(); }; });
+    };
+    wire();
+    const add = document.getElementById('st-through-add');
+    if (add) add.addEventListener('click', function () { tb.insertAdjacentHTML('beforeend', tRow({})); wire(); });
+    document.getElementById('st-sites').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('st-sites-save-msg');
+      const through = Array.prototype.map.call(tb.querySelectorAll('tr'), function (tr) {
+        return { net: tr.querySelector('[name=net]').value.trim(), note: tr.querySelector('[name=note]').value.trim() };
+      }).filter(function (x) { return x.net; });
+      try {
+        await api('/api/sites', { method: 'PUT', body: { site: this.site.value, through: through } });
+        msg.className = 'save-msg ok'; msg.textContent = 'Saved. The filter picks it up within a few seconds.';
+        setTimeout(function () { drawSites(body); }, 800);
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
+
   async function drawLang(body) {
     let L;
     try { L = await api('/api/settings/language'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
@@ -905,6 +972,7 @@ async function settingsPage(main) {
   async function draw() {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
+    else if (tab === 'sites') await drawSites(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);
@@ -998,7 +1066,11 @@ function whyHtml(d, then) {
         : x.chosen ? 'matches; the filter takes this up within 30 seconds' : 'matches, but an earlier group comes first';
     return esc(x.group) + ': ' + esc(why);
   });
-  if (!d.group) {
+  if (d.through) {
+    g = whyStep('stop', 'Passing through: ' + d.through, 'This address is ' + (d.through_site ? 'at another site' : 'on the Don\'t filter list') +
+      ' (<a href="#/settings?tab=sites">Settings, Sites</a>), so it is never filtered. Its lookups are listed in Activity under ' +
+      '<i>Show traffic passing through</i>.');
+  } else if (!d.group) {
     g = whyStep('stop', 'Policy group', 'No group covers this address, so it is not filtered.');
   } else if (d.how === 'assigned') {
     const c = (w.groups || []).filter(function (x) { return x.group === d.group; })[0];
@@ -3339,7 +3411,9 @@ async function usersPage(main) {
       '<span class="hint">Unblock-File clears the "downloaded from the internet" mark; without it, a Group Policy that ' +
       'asks for signed scripts refuses it.</span></li>' +
       '<li>It shows up here within a minute. <span class="mono">-Test</span> checks the connection, ' +
-      '<span class="mono">-Uninstall</span> removes it.</li></ol>';
+      '<span class="mono">-Uninstall</span> removes it.</li></ol><p class="hint">A box at each site? Install each box\'s ' +
+      'script on every domain controller (each runs as its own task), then pick this box\'s site in ' +
+      '<a href="#/settings?tab=sites">Settings, Sites</a>.</p>';
     main.innerHTML = '<div class="page-head"><h1>Users' + helpTip('users') + '</h1><div class="head-actions">' +
       (nOld ? '<label class="id-switch"><span>Show earlier sign-ins (' + esc(num(nOld)) + ')</span><input type="checkbox" class="switch" id="u-old"' +
         (showOld ? ' checked' : '') + '></label>' : '') + '</div></div>' +

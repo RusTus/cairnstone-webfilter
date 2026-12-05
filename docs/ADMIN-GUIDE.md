@@ -268,6 +268,13 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
 `wsa-system net-apply --mode static --address 192.168.1.5/24 --gateway 192.168.1.1`, then `wsa-system net-keep`
 (or `net-revert`).
 
+- **Sites** (several sites, a box at each): the domain controller script sends Active Directory's Sites and
+  Subnets about once an hour. Pick this box's site; every other site's subnets then pass through unfiltered (never
+  blocked, changed or inspected, left out of reports, alerts and Users), and their lookups are listed in Activity
+  under *Show traffic passing through*. **Don't filter these** adds single addresses or subnets the same way, each
+  with a note (a location without its own box, a backup link). Install each box's script on every domain
+  controller: each runs as its own task, so every box hears every sign-in, whichever domain controller handled it.
+
 ## 6. Watching
 
 - **Dashboard**: today at a glance, and what needs attention.

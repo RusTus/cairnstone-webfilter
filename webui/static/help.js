@@ -98,6 +98,28 @@ const HELP = {
       'gives every matching hourly row for a spreadsheet.',
     ],
   },
+  sites: {
+    title: 'Sites',
+    short: 'With a box at each site: which one this is, and what only passes through',
+    body: [
+      'With a box at each site joined by VPN, each box sees the other sites\' traffic cross it. That traffic passes ' +
+      'through unfiltered: never blocked, changed or inspected, and left out of reports, alerts and the Users page. Its ' +
+      'lookups are still listed in Activity under Show traffic passing through (or Result: Passing through only).',
+      'The sites come from Active Directory\'s Sites and Subnets: the domain controller script sends them about once ' +
+      'an hour. Pick this box\'s site once; a subnet added in AD later follows on its own.',
+      'Install each box\'s script on every domain controller (each runs as its own task), so every box hears every ' +
+      'sign-in whichever domain controller handled it, for example when a site\'s own one is down.',
+    ],
+  },
+  through: {
+    title: "Don't filter these",
+    short: 'Addresses or subnets that pass through unfiltered',
+    body: [
+      'Single addresses (192.0.2.7) or subnets (192.0.2.0/24), each with a note shown in Activity. Use it for a ' +
+      'location without its own box, a backup link or a server. They are never filtered or inspected, and left ' +
+      'out of reports and alerts; their lookups are listed in Activity under Show traffic passing through.',
+    ],
+  },
   users: {
     title: 'Users',
     short: 'Who is signed in at each device, from your domain controllers',

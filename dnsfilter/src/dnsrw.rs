@@ -37,6 +37,8 @@ pub enum Action {
     EchStripped,
     /// A vendor "is DNS filtered here?" check answered "yes" (NXDOMAIN), so the device keeps using this DNS.
     Canary,
+    /// Passing through (another site, the don't-filter list): logged, never changed. `group` holds the label.
+    Through,
 }
 
 /// Names that browsers and phones look up to decide whether to bypass local DNS. The vendors document that
@@ -152,6 +154,16 @@ pub fn process(
     }
     let qname = name_str(&q.name);
     let qtype = q.query_type;
+    if let Some(label) = policy.through_for(client) {
+        return Some(Outcome {
+            qname,
+            qtype: qtype.to_string(),
+            group: label.to_string(),
+            action: Action::Through,
+            answers: answer_summary(&msg),
+            rewritten: None,
+        });
+    }
     let group = policy.group_for(client)?;
     let mut out = Outcome {
         qname: qname.clone(),
@@ -457,6 +469,32 @@ mod tests {
             m.answers[0].data,
             RData::A(A("192.0.2.10".parse().unwrap()))
         );
+    }
+
+    #[test]
+    fn passing_through_is_logged_never_changed() {
+        let mut p = policy();
+        p.through = vec![
+            ("Sales".into(), "10.0.0.0/16".parse().unwrap()),
+            ("Hangar".into(), "10.0.0.0/24".parse().unwrap()),
+        ];
+        let r = response(
+            "www.casino.example.",
+            RecordType::A,
+            vec![a("www.casino.example.", "198.51.100.7")],
+        );
+        let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
+        assert_eq!(o.action, Action::Through);
+        assert_eq!(o.group, "Hangar"); // the most specific subnet
+        assert!(o.rewritten.is_none());
+        assert!(p.group_for(client()).is_none());
+        assert_eq!(
+            p.explain(client(), "www.casino.example")["through"],
+            "Hangar"
+        );
+        // another address is still filtered
+        let o = process(&r, "10.1.0.5".parse().unwrap(), &p, &SafeTargets::default()).unwrap();
+        assert!(matches!(o.action, Action::Block { .. }));
     }
 
     #[test]

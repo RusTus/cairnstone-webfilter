@@ -313,11 +313,38 @@ class Logon(BaseModel):
 class Report(BaseModel):
     dc: str = Field(max_length=64)
     events: list[Logon] = Field(default_factory=list, max_length=1000)
+    # Active Directory's Sites and Subnets {site: [subnets]}, from newer scripts about once an hour
+    sites: dict[str, list[str]] | None = Field(None, max_length=200)
+
+
+def ad_sites() -> dict:
+    """{sites: {name: [subnets]}, t, dc} as a domain controller last sent it ({} before any)."""
+    with _LOCK:
+        return json.loads(json.dumps(_load().get("ad_sites") or {}))
+
+
+def _clean_sites(raw: dict) -> dict[str, list[str]]:
+    out = {}
+    for name, nets in list(raw.items())[:200]:
+        name = " ".join(str(name).split())[:64]
+        if not name or any(c in name for c in '"\\'):
+            continue
+        ok = []
+        for n in nets[:500]:
+            try:
+                ok.append(str(ipaddress.ip_network(str(n).strip(), strict=False)))
+            except ValueError:
+                pass
+        out[name] = sorted(set(ok))
+    return out
 
 
 @logons.post("/api/logons")
 def report(body: Report, request: Request):
     auth = request.headers.get("authorization", "")
+    from . import sites
+    others, own = sites.nets()  # (before the lock: it reads this module's state too)
+    sites_changed = False
     with _LOCK:
         d = _load()
         if not auth.startswith("Bearer ") or not secrets.compare_digest(auth[7:].encode(), d["token"].encode()):
@@ -339,8 +366,8 @@ def report(body: Report, request: Request):
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
             except ValueError:
                 continue
-            if ipaddress.ip_address(ip).is_loopback:
-                continue
+            if ipaddress.ip_address(ip).is_loopback or sites.at_other_site(ip, others, own):
+                continue  # (another site: its own box keeps it)
             if pc:  # a computer signing in to the domain: its name at this address
                 old = d["computers"].get(ip)
                 name = pc.group(1).upper()
@@ -378,6 +405,11 @@ def report(body: Report, request: Request):
                 new["before"] = old["before"]
             d["bindings"][ip] = new
             used += 1
+        if body.sites is not None:
+            new_sites = _clean_sites(body.sites)
+            old = d.get("ad_sites") or {}
+            sites_changed = old.get("sites") != new_sites
+            d["ad_sites"] = {"sites": new_sites, "t": now, "dc": body.dc}
         dc = d["dcs"].setdefault(body.dc, {"first": now, "events": 0})
         dc["last"] = now
         dc["events"] += used
@@ -391,6 +423,8 @@ def report(body: Report, request: Request):
         _save()
         missing = [ip for ip, b in d["bindings"].items() if "groups" not in b and int(time.time()) - b["t"] < 300]
     write_assign()
+    if sites_changed:
+        sites.apply_later()
     if missing:
         _fill_groups_later(missing)
     return {"ok": True, "used": used, "service": seen, "computers": pcs}
@@ -430,11 +464,14 @@ def _fill_groups_later(ips: list[str]) -> None:
 @router.get("")
 def get_users(user: str = Depends(current_user)):
     from .devices import Ident  # (devices imports this module)
+    from . import sites
     ident = Ident()
     now = int(time.time())
+    others, own = sites.nets()
     with _LOCK:
         d = _load()
-        dca = _dc_addrs(d)
+        dca = {**_dc_addrs(d), **{ip: "" for ip in list(d["bindings"]) + list(d["service"])
+                                 if sites.at_other_site(ip, others, own)}}
         rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL, "also": list(d["service"].get(ip, []))}
                 for ip, b in d["bindings"].items() if ip not in dca]
         # addresses where only service accounts signed in: listed too, but they never choose a policy

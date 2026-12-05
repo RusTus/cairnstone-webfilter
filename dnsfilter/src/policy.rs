@@ -74,6 +74,18 @@ pub struct Config {
     pub lists: Vec<ListCfg>,
     #[serde(rename = "group")]
     pub groups: Vec<GroupCfg>,
+    /// Traffic passing through, never filtered: other sites' subnets (from Active Directory) and the admin's
+    /// "don't filter" list. Lookups are logged as "through", nothing is changed or blocked.
+    #[serde(default)]
+    pub through: Vec<ThroughCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThroughCfg {
+    /// Shown in the activity log ("Sales", "Hangar").
+    pub name: String,
+    pub subnets: Vec<IpNet>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -239,6 +251,8 @@ pub struct Group {
 
 pub struct Policy {
     pub groups: Vec<Group>,
+    /// (label, subnet): traffic passing through, never filtered (see Config::through).
+    pub through: Vec<(String, IpNet)>,
     pub lists: DomainLists,
     pub doh: DomainLists,
     pub block_ipv4: Option<std::net::Ipv4Addr>,
@@ -496,6 +510,11 @@ impl Config {
         };
         Policy {
             groups,
+            through: self
+                .through
+                .iter()
+                .flat_map(|t| t.subnets.iter().map(move |n| (t.name.clone(), *n)))
+                .collect(),
             lists,
             doh,
             block_ipv4: self.block_ipv4,
@@ -528,9 +547,22 @@ impl Policy {
         }
     }
 
+    /// The label of the most specific "passing through" subnet containing `ip` (another site, the admin's
+    /// don't-filter list), if any.
+    pub fn through_for(&self, ip: IpAddr) -> Option<&str> {
+        self.through
+            .iter()
+            .filter(|(_, n)| n.contains(&ip))
+            .max_by_key(|(_, n)| n.prefix_len())
+            .map(|(l, _)| l.as_str())
+    }
+
     /// The group assigned to `ip` (AD groups, device names), else the group with the most specific subnet
     /// containing `ip` among the groups chosen by address (on a tie, the later group).
     pub fn group_for(&self, ip: IpAddr) -> Option<&Group> {
+        if self.through_for(ip).is_some() {
+            return None; // passing through: never filtered
+        }
         let assigned = self.assign.0.read().ok().and_then(|m| m.get(&ip).cloned());
         if let Some(name) = assigned
             && let Some(g) = self.groups.iter().find(|g| g.name == name)
@@ -555,6 +587,10 @@ impl Policy {
     pub fn explain(&self, client: IpAddr, name: &str) -> serde_json::Value {
         use serde_json::json;
         let name = name.trim_end_matches('.').to_ascii_lowercase();
+        if let Some(t) = self.through_for(client) {
+            return json!({"name": name, "group": null, "through": t, "subnets": [], "by_who": [],
+                "verdict": "allow", "steps": [], "audit": self.audit, "warn_mode": self.warn});
+        }
         let assigned = self
             .assign
             .0

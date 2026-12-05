@@ -76,8 +76,10 @@ def parse_line(kind: str, line: str) -> Event | None:
 class Tail:
     """Follows one log file across appends and rotation (new inode or shrunk file: start again)."""
 
-    def __init__(self, path: str, kind: str):
-        self.path, self.kind = path, kind
+    def __init__(self, path: str, kind: str, through: list | None = None):
+        """`through`: where lookups passing through (other sites, the don't-filter list) go; None: dropped,
+        so reports, alerts and counts only see this site's own traffic."""
+        self.path, self.kind, self.through = path, kind, through
         self.inode = None
         self.pos = 0
         self.rest = b""
@@ -104,16 +106,21 @@ class Tail:
         for raw in lines:
             if raw:
                 e = parse_line(self.kind, raw.decode("utf-8", "replace"))
-                if e:
+                if e and e.action == "through":
+                    if self.through is not None:
+                        self.through.append(e)
+                elif e:
                     out.append(e)
         return out
 
 
 class Store:
     def __init__(self, log_dir: str = LOG_DIR, max_events: int = MAX_EVENTS):
-        self.tails = [Tail(os.path.join(log_dir, "dns.jsonl"), "dns"),
+        self._new_through: list[Event] = []
+        self.tails = [Tail(os.path.join(log_dir, "dns.jsonl"), "dns", self._new_through),
                       Tail(os.path.join(log_dir, "flows.jsonl"), "conn")]
         self.events: deque[Event] = deque(maxlen=max_events)
+        self.through: deque[Event] = deque(maxlen=max_events // 4)  # passing through, kept apart
         self.lock = threading.Lock()
         self.last = 0.0
 
@@ -127,11 +134,16 @@ class Store:
                 new.extend(t.read_new())
             new.sort(key=lambda e: e.t)
             self.events.extend(new)
+            self.through.extend(self._new_through)
+            self._new_through.clear()
 
-    def snapshot(self) -> list[Event]:
+    def snapshot(self, through: bool = False) -> list[Event]:
+        """This site's events (oldest first); with `through`, traffic passing through merged in."""
         self.refresh()
         with self.lock:
-            return list(self.events)
+            if not through:
+                return list(self.events)
+            return sorted([*self.events, *self.through], key=lambda e: e.t)
 
 
 STORE = Store()
@@ -200,7 +212,10 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
             continue
         if kind and e.kind != kind:
             continue
-        w = users.who_at(e.client, e.t, binds, service, dcs) if binds or service or dcs else {}
+        if e.action == "through":  # another site or the don't-filter list: its label is in `group`
+            w = {"through": e.group}
+        else:
+            w = users.who_at(e.client, e.t, binds, service, dcs) if binds or service or dcs else {}
         if who and who not in w.get("user", "").lower() and not any(who in a["user"].lower() for a in w.get("also", [])):
             continue
         out.append({**e.as_dict(), **w})
@@ -218,6 +233,7 @@ def get_summary(hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(cu
 def get_events(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("", max_length=64),
                site: str = Query("", max_length=253), action: str = Query("", max_length=20),
                kind: str = Query("", max_length=8), limit: int = Query(300, ge=1, le=2000),
-               who: str = Query("", max_length=128), user: str = Depends(current_user)):
-    return search(STORE.snapshot(), int(time.time()) - hours * 3600, client.strip(), site.strip(),
-                  action, kind, limit, who.strip())
+               who: str = Query("", max_length=128), through: bool = False, user: str = Depends(current_user)):
+    """`through`: also traffic passing through (other sites, the don't-filter list); action=through: only it."""
+    return search(STORE.snapshot(through or action == "through"), int(time.time()) - hours * 3600, client.strip(),
+                  site.strip(), action, kind, limit, who.strip())

@@ -97,6 +97,8 @@ python3 webui/tests/test_assign.py || fail=1
 python3 webui/tests/test_unnamed.py || fail=1
 echo "--- users"
 python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" || fail=1
+echo "--- sites"
+python3 webui/tests/test_sites.py "$u" "$tmp/filter.toml" "$tmp/logs" || fail=1
 echo "--- certificate"
 python3 webui/tests/test_certs.py "$u" "$tmp" || fail=1
 echo "--- intrusion detection"
