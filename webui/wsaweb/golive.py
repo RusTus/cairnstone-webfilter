@@ -154,21 +154,28 @@ def _clock() -> dict:
 
 
 def _backup(now: float) -> dict:
+    from .adminlog import _tail
     from .backup import BACKUPS
-    from .setup import _backup_downloaded
-    autos = sorted(glob.glob(os.path.join(BACKUPS, "auto-*.tar.gz")))
-    newest = max((os.path.getmtime(p) for p in autos), default=0)
-    got = _backup_downloaded()
-    if newest and now - newest <= BACKUP_FRESH and got:
-        return _c("backup", "ok", "Settings backed up", f"Last daily backup {_ago(now - newest)}; one downloaded.",
-                  "#/backup")
-    if newest and now - newest <= BACKUP_FRESH:
+    kept = sorted(glob.glob(os.path.join(BACKUPS, "*.tar.gz")))
+    newest = max((os.path.getmtime(p) for p in kept), default=0)
+    autos = [p for p in kept if os.path.basename(p).startswith("auto-")]
+    daily = max((os.path.getmtime(p) for p in autos), default=0)
+    dl = max((r.get("t", 0) for r in _tail() if r.get("action") == "backup" and r.get("what") == "download"), default=0)
+    fresh = lambda t: t and now - t <= BACKUP_FRESH  # noqa: E731
+    if fresh(dl):
+        return _c("backup", "ok", "Settings backed up", f"Downloaded a copy {_ago(now - dl)}"
+                  + (f"; last backup on the box {_ago(now - newest)}." if newest else "."), "#/backup")
+    if fresh(newest) and dl:
+        return _c("backup", "ok", "Settings backed up", f"Last backup on the box {_ago(now - newest)}; one downloaded "
+                  f"{_ago(now - dl)}.", "#/backup")
+    if fresh(newest):
         return _c("backup", "warn", "No backup off the box",
-                  f"Last daily backup {_ago(now - newest)}, but none downloaded. Download one before going live.",
+                  f"Last backup on the box {_ago(now - newest)}, but none downloaded. Download one before going live.",
                   "#/backup")
-    return _c("backup", "warn", "No recent daily backup",
-              "Make one now and download it on the Backup page." + ("" if got else " None downloaded yet."),
-              "#/backup")
+    why = (f" The last daily backup was {_ago(now - daily)}: the daily backup has stopped running (see Status)."
+           if daily else "")
+    return _c("backup", "warn", "No recent backup",
+              "Download one on the Backup page (Download a backup)." + why, "#/backup")
 
 
 def _hardware() -> dict:

@@ -976,3 +976,9 @@ a.btn.ghost:hover { color: var(--link); }
 .un-h.in { background: linear-gradient(180deg, var(--purple), color-mix(in srgb, var(--purple) 60%, var(--blue))); }
 .un-ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
 .upd-night .hint { margin: 6px 0 0; }
+/* Go-live: Check again shows it is checking, then the lines come back in one by one */
+.btn.spinning svg { animation: spin .8s linear infinite; }
+.gl-list li.gl-in { animation: gl-in .35s ease-out both; }
+@keyframes gl-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.gl-when.fresh { color: var(--green); transition: color 2s; }
+@media (prefers-reduced-motion: reduce) { .btn.spinning svg, .gl-list li.gl-in { animation: none; } }

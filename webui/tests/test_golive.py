@@ -67,17 +67,27 @@ os.utime(mal, None)
 bk = os.path.join(tmp, "root", "var", "lib", "wsa", "backups")
 os.makedirs(bk, exist_ok=True)
 for f in os.listdir(bk):
-    if f.startswith("auto-"):
-        os.unlink(os.path.join(bk, f))
+    os.unlink(os.path.join(bk, f))
 _, _, by = get(ad)
-check("no daily backup is amber", by["backup"]["state"] == "warn", by["backup"])
+check("a copy downloaded lately counts, even with no backup kept on the box", by["backup"]["state"] == "ok"
+      and "Downloaded" in by["backup"]["detail"], by["backup"])
+# the downloads were 3 days ago
+alog = os.path.join(tmp, "logs", "admin.jsonl")
+rows = [json.loads(x) for x in open(alog) if x.strip()]
+for r in rows:
+    if r.get("action") == "backup":
+        r["t"] = int(time.time()) - 3 * 86400
+open(alog, "w").write("".join(json.dumps(r) + "\n" for r in rows))
+_, _, by = get(ad)
+check("no recent backup is amber", by["backup"]["state"] == "warn" and by["backup"]["title"] == "No recent backup", by["backup"])
 p = os.path.join(bk, "auto-20261203-020000.tar.gz")
 open(p, "wb").close()
 _, _, by = get(ad)
-check("a recent daily backup and a download", by["backup"]["state"] == "ok", by["backup"])
+check("a recent daily backup and an earlier download", by["backup"]["state"] == "ok", by["backup"])
 os.utime(p, (time.time() - 3 * 86400,) * 2)
 _, _, by = get(ad)
-check("an old daily backup is amber", by["backup"]["state"] == "warn", by["backup"])
+check("an old daily backup is amber and says the daily backup stopped", by["backup"]["state"] == "warn"
+      and "stopped" in by["backup"]["detail"], by["backup"])
 os.unlink(p)
 
 hd = session()

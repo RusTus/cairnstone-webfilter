@@ -4971,9 +4971,16 @@ async function setupPage(main) {
     wire();
     goLive();
   }
-  async function goLive() {
+  async function goLive(ev) {
+    const btn = ev && ev.currentTarget;
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('refresh') + 'Checking…'; btn.classList.add('spinning'); }
     let g;
-    try { g = await api('/api/golive'); } catch (e) { return; }
+    const t0 = Date.now();
+    try { g = await api('/api/golive'); } catch (e) {
+      if (btn) { btn.disabled = false; btn.classList.remove('spinning'); btn.innerHTML = icon('refresh') + 'Check again'; }
+      return;
+    }
+    if (btn) await new Promise(function (r) { setTimeout(r, Math.max(0, 600 - (Date.now() - t0))); });  // long enough to see
     const el = document.getElementById('gl-root');
     if (!el) return;
     const ICON = { ok: 'check', warn: 'alert', bad: 'x', info: 'info' };
@@ -4988,7 +4995,9 @@ async function setupPage(main) {
         return '<li class="gl-' + c.state + '"><span class="gl-i">' + icon(ICON[c.state] || 'info') + '</span><div><b>' + esc(c.title) +
           '</b><span>' + esc(c.detail) + (c.link ? ' <a href="' + esc(c.link) + '">Open</a>' : '') + '</span></div></li>';
       }).join('') + '</ul><p class="hint gl-foot">' + (bad ? 'Fix the red lines before putting the box inline.'
-        : 'Nothing stops going live. Amber lines are worth a look.') + ' Checked ' + esc(timeShort(g.time)) + '.</p></section>';
+        : 'Nothing stops going live. Amber lines are worth a look.') + ' <span class="gl-when' + (btn ? ' fresh' : '') + '">Checked ' +
+        esc(timeShort(g.time)) + (btn ? ' · just now' : '') + '</span>.</p></section>';
+    if (btn) el.querySelectorAll('.gl-list li').forEach(function (li, i) { li.style.animationDelay = (i * 35) + 'ms'; li.classList.add('gl-in'); });
     document.getElementById('gl-again').addEventListener('click', goLive);
   }
   function wire() {
