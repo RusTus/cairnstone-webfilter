@@ -261,7 +261,8 @@ ui_done
 ports=$(wsa_print_ports)
 ui_summary_bar "Installed"
 ui_kv "Web interface" "${C_BOLD}https://${mgmt_ip:-this-box}:${web_port}/${C_RESET}"
-ui_note "                       sign in as root or a member of the sudo group; the certificate is self-signed for now"
+ui_note "                       sign in as root or a member of the sudo group"
+ui_note "                       self-signed certificate for now: the browser warns once"
 ui_kv "Block page" "http://${mgmt_ip:-this-box}/"
 ui_kv "Version" "${WSA_BRANCH:-local}${commit:+ (${commit:0:12})}"
 echo | ui_out
