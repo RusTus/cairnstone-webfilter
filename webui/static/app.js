@@ -2782,7 +2782,7 @@ function jack(p) {
 }
 function portTile(p, way) {
   const out = way === 'relays' && (p.role === 'wan' || p.role === 'lan');
-  const state = !p.up ? '<span class="badge b-plain">Off</span>' : p.link ? '<span class="badge b-ok">' + esc(speedText(p.speed) || 'Link') + '</span>'
+  const state = !p.up ? '<span class="badge b-plain" title="Not turned on. The box turns WAN and LAN on when they join the bridge.">Disabled</span>' : p.link ? '<span class="badge b-ok">' + esc(speedText(p.speed) || 'Link') + '</span>'
     : out ? '<span class="badge b-warn" title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : '<span class="badge b-warn">No cable</span>';
   return '<div class="port-tile role-' + esc(p.role || 'other') + '">' + jack(p) + '<div class="port-text"><b>' +
     esc(PORT_ROLE[p.role] || 'Port') + '</b> <span class="mono small muted">' + esc(p.name) + '</span><div>' + state + '</div>' +
@@ -2816,7 +2816,9 @@ async function portsCard(root) {
     (pa.hardware_bypass || way === 'relays' ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
     '</div>' + end(by.lan, 'LAN') + '</div>' +
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
-    (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') + '</p>';
+    (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') +
+    (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up: run <code>sudo wsa-bridge apply</code> on the box ' +
+      '(over SSH, or Settings, Terminal). It undoes itself unless you confirm.</span>' : '') + '</p>';
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
   const o = v.orientation, wrong = !!(o && o.suspect);
   const warnText = wrong ? '<b>WAN and LAN look the wrong way round.</b> ' + (o.why === 'router'

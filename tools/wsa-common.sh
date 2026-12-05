@@ -97,10 +97,13 @@ _wsa_suggest_ports() {
 wsa_print_ports() {
   local mgmt n mac link role
   mgmt=$(wsa_mgmt_iface)
-  printf '  %-12s %-19s %-6s %s\n' PORT MAC LINK ROLE
+  printf '  %-12s %-19s %-9s %s\n' PORT MAC LINK ROLE
   while read -r n; do
     mac=$(cat "$WSA_SYSFS/$n/address" 2>/dev/null)
     link=$(cat "$WSA_SYSFS/$n/operstate" 2>/dev/null)
+    # not turned on yet (WAN and LAN come on when they join the bridge): "disabled", not the kernel's "down" or
+    # the "unknown" some USB adapters report
+    [ $(( $(cat "$WSA_SYSFS/$n/flags" 2>/dev/null || echo 0) & 1 )) = 0 ] && link=disabled
     role=""
     [ "$n" = "$mgmt" ] && role="management (SSH / web UI)"
     if [ -s /etc/wsa/bridge ]; then  # the bridge is set up: its roles, not the installer's guess
@@ -110,6 +113,6 @@ wsa_print_ports() {
       grep -qx "wan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested WAN"
       grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested LAN"
     fi
-    printf '  %-12s %-19s %-6s %s\n' "$n" "$mac" "$link" "$role"
+    printf '  %-12s %-19s %-9s %s\n' "$n" "$mac" "$link" "$role"
   done < <(wsa_ether_ports)
 }

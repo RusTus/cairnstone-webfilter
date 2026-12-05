@@ -271,6 +271,7 @@ echo | ui_out
 if [ -d /sys/class/net/br0/bridge ]; then
   ui_kv "Bridge" "${C_GREEN}in place (filtering)${C_RESET}"
 else
+  printf '  %s%s The bridge is not set up yet: WAN and LAN stay disabled until it is.%s\n\n' "$C_YELLOW" "$UI_WARNSIGN" "$C_RESET" | ui_out
   ui_kv "Next" "put WAN and LAN into the filtering bridge (undoes itself unless you confirm):"
   ui_cmd "wsa-bridge apply"
 fi
