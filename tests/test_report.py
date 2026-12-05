@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory() as tmp:
     out = report(tmp)
     check("H110 board: appliance platform", "Appliance hardware: MSI H110 board platform" in out)
     check("says which models it was seen in", "seen in Barracuda 310 / 410 / 460 units" in out)
-    check("revision not known yet, asks for the label", "Model and revision: not known yet" in out and "model on the label" in out)
+    check("revision from the board and network chips, whatever the processor",
+          "Model and revision: 410, version 3 (310 and 460 units have the same hardware) (by its board and network chips)" in out
+          and "model on the label" not in out)
     fp = re.search(r"Fingerprint: (hw-[0-9a-f]{10})", out)
     check("fingerprint shown", bool(fp))
     check("mentions the bypass hardware", "relay board on the parallel port" in out)

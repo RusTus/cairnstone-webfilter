@@ -190,10 +190,13 @@ for u in $SERVICES; do
   systemctl enable "$u.service" >/dev/null 2>&1
   systemctl restart "$u.service" || failed="$failed $u"
 done
-# still running a few seconds later, and the web interface answers?
+# still running a few seconds later (and not crashing and being restarted: a service that crashes at start is
+# "active" for a moment after each automatic restart), and the web interface answers?
 sleep 5
 for u in $SERVICES; do
-  case " $failed " in *" $u "*) ;; *) systemctl is-active -q "$u.service" || failed="$failed $u" ;; esac
+  case " $failed " in *" $u "*) ;; *)
+    n=$(systemctl show -p NRestarts --value "$u.service" 2>/dev/null)
+    { systemctl is-active -q "$u.service" && [ "${n:-0}" = 0 ]; } || failed="$failed $u" ;; esac
 done
 web_up=""
 web_port=""  # Settings, Web interface can move it (wsa-system web-port); no file on a fresh install

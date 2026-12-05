@@ -31,11 +31,14 @@
    },
    "revisions": [
     {
-     "name": "410, version 3 (310 units have the same hardware)",
+     "name": "410, version 3 (310 and 460 units have the same hardware)",
      "fingerprints": [
       "hw-c3335a61a1"
      ],
-     "survey": "hardware/surveys/msi-h110-v3"
+     "surveys": [
+      "hardware/surveys/msi-h110-v3",
+      "hardware/surveys/msi-h110-410"
+     ]
     }
    ]
   },

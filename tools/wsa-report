@@ -203,21 +203,26 @@ def classify(d: dict, c: dict, ps: list[dict], fp: str, mem_kb: int) -> tuple[st
         if pf.get("seen_in"):
             name += f" - seen in Barracuda {' / '.join(pf['seen_in'])} units"
             short += f" (as in Barracuda {' / '.join(pf['seen_in'])})"
+        want = pf.get("ports", {})
+        have = sum(p["pci"] in want.get("pci", []) for p in ps)
         rev = next((r for r in pf.get("revisions", []) if fp in r.get("fingerprints", [])), None)
         other_cpu = None
         if not rev:
             b = build_of(d, ps)
             other_cpu = next((r for r in pf.get("revisions", []) if b in r.get("builds", [])), None)
+        # the only revision known on this board, and its ports are all there: that one, whatever the processor
+        by_parts = pf.get("revisions", [None])[0] if len(pf.get("revisions", [])) == 1 and want \
+            and have >= want.get("count", 0) else None
         if rev:
             name += f"\n  Model and revision: {rev['name']}"
         elif other_cpu:
             name += f"\n  Model and revision: {other_cpu['name']} (with a different processor)"
+        elif by_parts:
+            name += f"\n  Model and revision: {by_parts['name']} (by its board and network chips)"
         else:
             name += "\n  Model and revision: not known yet"
             notes.append(f"New unit of a known platform: tell us the model on the label (310 / 410 / 610 ...) and, if "
                          f"known, its revision, with this report. Fingerprint {fp} is then added as that revision.")
-        want = pf.get("ports", {})
-        have = sum(p["pci"] in want.get("pci", []) for p in ps)
         if want and have < want.get("count", 0):
             notes.append(f"Expected {want['count']} x {want['chip']} ports for this platform, found {have}: this "
                          "unit differs (another revision?) - worth telling us.")
