@@ -140,8 +140,8 @@ class Ingest:
                 r[0] = e.category
             if e.kind == "dns" and e.action != "continue":
                 r[1] += 1
-            if e.action in BLOCKED and e.action != "warn":
-                r[2] += 1
+            if e.action in BLOCKED and e.action != "warn" and e.category != "quic":  # (QUIC: turned off so browsers use
+                r[2] += 1                                                          # HTTPS, nothing kept from anyone)
             if e.action == "warn":
                 r[3] += 1
             if e.action == "continue":

@@ -871,3 +871,13 @@ a.btn.ghost:hover { color: var(--link); }
 .silenced-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .silenced-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .silenced-list li > div { min-width: 0; }
+
+/* review blocks before Block */
+.review-banner { display: flex; gap: 10px; align-items: center; padding: 12px 16px; margin: 0 0 16px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) var(--tint), transparent);
+  color: var(--ink); text-decoration: none; }
+.review-banner:hover { border-color: var(--amber); }
+.review-banner .right { margin-left: auto; color: var(--link); white-space: nowrap; }
+.review-head { margin-bottom: 18px; }
+.review-head p { margin: 6px 0 0; }
+.review-table td.actions { white-space: nowrap; text-align: right; }

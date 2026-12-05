@@ -147,6 +147,19 @@ const HELP = {
       'see Admin accounts.',
     ],
   },
+  review: {
+    title: 'Review blocks',
+    short: 'Allow the mistakes before switching to Block',
+    body: [
+      'Every site the policy blocked (in Audit only: would have blocked) in the chosen time, most first, with how many ' +
+      'devices and who. Taken from the hourly history, so it covers days, not just today.',
+      'Allow adds the site to that policy group\'s Always allow list, the same as on the Policy page. Keep blocked marks ' +
+      'it as looked at, so the list shrinks to what is left to decide. Undo puts it back.',
+      'Security categories (malware, phishing, crypto-mining) are marked: allowing one asks first. A site there is ' +
+      'usually a sign of trouble on the device, not a mistake in the list.',
+      'QUIC (HTTP/3) is not listed: the box always turns it off so browsers use HTTPS it can check, and nothing is lost.',
+    ],
+  },
   ids_silence: {
     title: 'Silenced rules',
     short: 'Known false positives, never raised as alerts',

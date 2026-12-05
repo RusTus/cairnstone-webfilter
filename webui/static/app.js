@@ -163,7 +163,7 @@ function route() {
   window.onbeforeunload = null;
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
-    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, assistant: assistantPage,
+    policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, review: reviewPage, assistant: assistantPage,
     backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
@@ -1952,7 +1952,9 @@ async function policyPage(main) {
           esc(m[2]) + '">' + esc(m[1]) + '</button>';
       }).join('') + '</div></div><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
-      '</button></div></div>' + tabs +
+      '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
+        'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
+        '</span><span class="right">Review blocks ›</span></a>' : '') + tabs +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
         esc(g.block_categories.filter(function (c) { return c !== 'doh' && c.indexOf(':') < 0; }).length) + ' on', 'categories') +
@@ -3562,6 +3564,89 @@ async function wallPage(main) {
 }
 
 start();
+
+// ---- review blocks before switching to Block (see wsaweb/review.py) ----
+async function reviewPage(main) {
+  const f = { days: 7, all: false };
+  const admin = ME.role === 'admin';
+  async function draw() {
+    let r;
+    try { r = await api('/api/review?days=' + f.days); } catch (e) {
+      main.innerHTML = '<div class="page-head"><h1>Review blocks</h1></div><p class="form-error">' + esc(e.message) + '</p>'; return;
+    }
+    const audit = r.mode === 'audit';
+    const left = function (x) { return !x.kept && x.groups.some(function (g) { return x.allowed.indexOf(g) < 0; }); };
+    const list = r.sites.filter(function (x) { return f.all || left(x); });
+    const rows = list.map(function (x) {
+      const open = x.groups.filter(function (g) { return x.allowed.indexOf(g) < 0; });
+      const who = x.people.length ? x.people.slice(0, 3).map(function (u) { return esc(u.split('\\').pop()); }).join(', ') +
+        (x.people.length > 3 ? ' +' + (x.people.length - 3) : '') : '';
+      let act;
+      if (x.kept) {
+        act = '<span class="badge b-plain">Kept blocked</span> <button type="button" class="link-btn small" data-unkeep="' + esc(x.site) +
+          '">Undo</button>';
+      } else if (!open.length) {
+        act = '<span class="badge b-ok">Allowed</span>';
+      } else {
+        act = open.map(function (g) {
+          return '<button type="button" class="btn ghost small-btn" data-allow="' + esc(x.site) + '" data-group="' + esc(g) + '"' +
+            (x.security ? ' data-sec="1"' : '') + '>' + icon('check') + 'Allow' + (x.groups.length > 1 || r.groups.length > 1 ?
+              ' for ' + esc(g) : '') + '</button>';
+        }).join(' ') + ' <button type="button" class="btn ghost small-btn" data-keep="' + esc(x.site) + '">' + icon('ban') +
+          'Keep blocked</button>';
+      }
+      return '<tr' + (left(x) ? '' : ' class="dim"') + '><td><a href="#/activity?site=' + encodeURIComponent(x.site) + '">' +
+        esc(x.site) + '</a><div class="sub"><span class="badge ' + (x.security ? 'b-bad' : 'b-warn') + '">' + esc(catName(x.category)) +
+        '</span>' + (x.security ? ' <span class="muted small">security: best kept blocked</span>' : '') + '</div></td>' +
+        '<td class="num">' + esc(num(x.hits)) + '</td><td>' + esc(num(x.devices)) + (x.devices === 1 ? ' device' : ' devices') +
+        (who ? '<div class="sub">' + who + '</div>' : '') + '</td><td>' + esc(ago(x.last)) + '</td><td class="actions">' +
+        (admin ? act : '') + '</td></tr>';
+    }).join('');
+    const seg = '<div class="seg text" id="rv-days">' + [[1, 'Today'], [7, '7 days'], [30, '30 days']].map(function (d) {
+      return '<button type="button" data-d="' + d[0] + '" class="' + (f.days === d[0] ? 'on' : '') + '">' + d[1] + '</button>';
+    }).join('') + '</div>';
+    main.innerHTML = '<div class="page-head"><h1>Review blocks' + helpTip('review') + '</h1><div class="head-actions">' + seg +
+      '<label class="id-switch"><span>Show what is decided</span><input type="checkbox" class="switch" id="rv-all"' +
+      (f.all ? ' checked' : '') + '></label></div></div>' +
+      '<div class="review-head card accent-' + (r.todo ? 'amber' : 'green') + '"><div class="card-body"><b>' +
+      (r.todo ? esc(num(r.todo)) + (r.todo === 1 ? ' site' : ' sites') + ' left to decide' : 'Nothing left to decide') + '</b>' +
+      '<p class="muted">' + (audit ? 'Audit only is on, so nothing below was blocked: these are the sites that would have been. '
+        : 'These sites were blocked. ') + 'For each: <b>Allow</b> it for its group if it is needed for work, or <b>Keep blocked</b> ' +
+      'if it is meant to be. When the list is empty, switching ' + (audit ? 'to Block' : 'on') + ' surprises nobody.' +
+      (audit ? ' <a href="#/policy">Policy</a> has the switch.' : '') + '</p></div></div>' +
+      card('amber', 'list', audit ? 'Would be blocked' : 'Blocked', '<div class="card-body flush">' + (list.length ?
+        '<div class="table-wrap"><table class="review-table"><thead><tr><th>Site</th><th class="num">Times</th><th>Who</th><th>Last</th>' +
+        '<th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="empty">' + (r.sites.length ?
+          'All decided. Turn on "Show what is decided" to see them.' : 'Nothing ' + (audit ? 'would have been' : 'was') +
+          ' blocked in this time.') + '</p>') + '</div>', '<span class="muted small">most first</span>') +
+      '<p class="form-error" id="rv-err" hidden></p>';
+    const err = function (m) { const e = document.getElementById('rv-err'); e.textContent = m; e.hidden = !m; };
+    main.querySelectorAll('#rv-days [data-d]').forEach(function (b) {
+      b.addEventListener('click', function () { f.days = Number(b.dataset.d); draw(); });
+    });
+    document.getElementById('rv-all').addEventListener('change', function (ev) { f.all = ev.target.checked; draw(); });
+    main.querySelectorAll('[data-allow]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (b.dataset.sec && !confirm(b.dataset.allow + ' is in a security category (malware, phishing and the like). ' +
+          'Allow it anyway for ' + b.dataset.group + '?')) return;
+        b.disabled = true;
+        try { await api('/api/review/allow', { method: 'POST', body: { site: b.dataset.allow, groups: [b.dataset.group] } }); }
+        catch (e) { err(e.message); b.disabled = false; return; }
+        draw();
+      });
+    });
+    main.querySelectorAll('[data-keep],[data-unkeep]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const site = b.dataset.keep || b.dataset.unkeep;
+        try { await api('/api/review/keep', { method: 'POST', body: { site: site, keep: !!b.dataset.keep } }); }
+        catch (e) { err(e.message); return; }
+        draw();
+      });
+    });
+  }
+  main.innerHTML = '<div class="page-head"><h1>Review blocks</h1></div><p class="muted">Loading…</p>';
+  await draw();
+}
 
 // ---- users (from the domain controllers' logon events; see wsaweb/users.py) ----
 // one row per person (A-Z): their computers and the servers they signed in through, one line each; today's numbers.
