@@ -90,6 +90,28 @@ _, w = call("GET", "/api/wall/feed")
 check("wall: can be turned off", not any(a["kind"] == "ids" for a in w["alerts"]))
 call("PUT", "/api/wall/levels", {"levels": ws["levels"]})
 
+# silencing a known false positive: on one device, then everywhere; still listed, never raised
+def walls():
+    return {a["signature"]: a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "ids"}
+
+
+check("wall alert carries its rule number", walls().get("ET MALWARE Test Trojan Checkin", {}).get("sid") == 2027865)
+check("silence: a bad device address is refused", call("POST", "/api/ids/silence", {"sid": 2027865, "device": "nope"})[0] == 422)
+st, r = call("POST", "/api/ids/silence", {"sid": 2027865, "device": "192.0.2.99", "sig": "ET MALWARE Test Trojan Checkin"})
+check("silence on another device: this one still raised", st == 200 and "ET MALWARE Test Trojan Checkin" in walls(), r)
+call("POST", "/api/ids/silence", {"sid": 2027865, "device": "192.0.2.10", "sig": "ET MALWARE Test Trojan Checkin"})
+check("silence on this device: not raised", "ET MALWARE Test Trojan Checkin" not in walls() and "GPL ATTACK_RESPONSE id check returned root" in walls())
+a = [x for x in call("GET", "/api/ids/alerts")[1]["alerts"] if x["sid"] == 2027865]
+check("silenced: still listed, marked", a and all(x["silenced"] for x in a), a[:1])
+call("POST", "/api/ids/silence", {"sid": 2100498})
+check("silence everywhere", "GPL ATTACK_RESPONSE id check returned root" not in walls())
+check("silenced rules listed", len(call("GET", "/api/ids")[1]["silenced"]) == 3)
+for sid, dev in ((2027865, "192.0.2.99"), (2027865, "192.0.2.10"), (2100498, None)):
+    q = f"/api/ids/silence?sid={sid}" + (f"&device={dev}" if dev else "")
+    check(f"undo {sid} {dev}", call("DELETE", q)[0] == 200)
+check("undo: raised again", "ET MALWARE Test Trojan Checkin" in walls())
+check("undo twice: not found", call("DELETE", "/api/ids/silence?sid=2100498")[0] == 404)
+
 sysd = json.load(open(f"{tmp}/systemctl.json"))
 sysd["active"]["wsa-ids.service"] = False
 json.dump(sysd, open(f"{tmp}/systemctl.json", "w"))

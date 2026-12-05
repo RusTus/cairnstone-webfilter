@@ -2760,6 +2760,25 @@ function timeShort(t) {
   return (Date.now() - d < 86400000 ? '' : d.toLocaleDateString(...LOC({ month: 'short', day: 'numeric' })) + ' ') +
     d.toLocaleTimeString(...LOC({ hour: 'numeric', minute: '2-digit' }));
 }
+// silence an intrusion rule (a known false positive): on this device or everywhere. Replaces the button with the choices.
+function silenceChooser(btn, sid, device, sig, done) {
+  const box = document.createElement('span');
+  box.className = 'silence-pick';
+  box.innerHTML = '<span class="muted small">Silence:</span>' + (device ? '<button type="button" class="btn ghost small-btn" data-w="dev">' +
+    'This device</button>' : '') + '<button type="button" class="btn ghost small-btn" data-w="all">Everywhere</button>' +
+    '<button type="button" class="link-btn small" data-w="no">Cancel</button>';
+  btn.replaceWith(box);
+  box.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', async function (ev) {
+      ev.stopPropagation();
+      if (b.dataset.w === 'no') { box.replaceWith(btn); return; }
+      try {
+        await api('/api/ids/silence', { method: 'POST', body: { sid: Number(sid), device: b.dataset.w === 'dev' ? device : null, sig: sig || '' } });
+      } catch (e) { alert(e.message); return; }
+      done();
+    });
+  });
+}
 async function idsPage(main) {
   const f = { hours: 24, sev: 0, quiet: false, device: '' };
   async function draw() {
@@ -2803,11 +2822,22 @@ async function idsPage(main) {
         (s.interface ? '' : '<p class="hint">Set up the bridge first (Status page).</p>') + '</div>') + settings + '</div>';
     } else {
       const bs = r.by_sev;
+      const sl = (s.silenced || []);
+      const silencedCard = card('amber', 'belloff', 'Silenced rules', '<div class="card-body">' + (sl.length ? '<ul class="silenced-list">' +
+        sl.map(function (x) {
+          return '<li><div><b>' + esc(x.sig || 'Rule ' + x.sid) + '</b><div class="sub">Rule ' + esc(x.sid) + ' · ' +
+            (x.device ? 'on ' + esc((r.names[x.device] || {}).name || x.device) : 'everywhere') + ' · by ' + esc(x.user) + ', ' +
+            esc(ago(x.t).toLowerCase()) + '</div></div>' + (ME.role === 'admin' ? '<button type="button" class="btn ghost small-btn" data-unsilence="' +
+            esc(x.sid) + '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
+        }).join('') + '</ul>' : '<p class="muted">None. Known false positives (a phone system tripping a router rule) can be ' +
+        'silenced from an alert: still listed here, never raised as an alert.</p>') + '</div>', null, 'ids_silence');
       const rows = r.alerts.map(function (a) {
         const sv = SEV[a.sev] || SEV[3];
         return '<tr' + (a.quiet ? ' class="dim"' : '') + '><td class="nowrap">' + esc(timeShort(a.t)) + '<div><span class="badge ' +
           sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
-          '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') + '</td><td class="mono small">' +
+          (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : ME.role === 'admin' && !a.quiet ?
+            ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
+            '" data-ssig="' + esc(a.sig) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') + '</td><td class="mono small">' +
           esc((a.other || '') + (a.device === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + '<div class="sub">' +
           esc([a.proto, a.app].filter(Boolean).join(' · ')) + '</div></td></tr>';
       }).join('');
@@ -2835,7 +2865,7 @@ async function idsPage(main) {
         '</div><div class="filters ids-filters">' + chips + '</div><div class="grid ids-grid">' +
         card('red', 'bug', 'Alerts', '<div class="card-body flush">' + table + '</div>',
           '<span class="muted small">' + esc(num(r.total)) + '</span>') +
-        '<div class="stack">' + card('purple', 'chart', 'Summary', tops) + settings +
+        '<div class="stack">' + card('purple', 'chart', 'Summary', tops) + silencedCard + settings +
         '<div class="btn-row"><button type="button" class="btn ghost" id="ids-off">Turn off intrusion detection</button></div></div></div>';
     }
     root.innerHTML = body;
@@ -2855,6 +2885,18 @@ async function idsPage(main) {
     on('ids-sev', 'change', function (ev) { f.sev = Number(ev.target.value); draw(); });
     on('ids-quiet', 'change', function (ev) { f.quiet = ev.target.checked; draw(); });
     on('ids-dev', 'click', function () { f.device = ''; draw(); });
+    document.querySelectorAll('[data-silence]').forEach(function (b) {
+      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, draw); });
+    });
+    document.querySelectorAll('[data-unsilence]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try {
+          await api('/api/ids/silence?sid=' + b.dataset.unsilence + (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
+            { method: 'DELETE' });
+        } catch (e) { alert(e.message); }
+        draw();
+      });
+    });
     document.querySelectorAll('#ids-hours [data-h]').forEach(function (b) {
       b.addEventListener('click', function () { f.hours = Number(b.dataset.h); draw(); });
     });
@@ -3395,7 +3437,10 @@ async function wallPage(main) {
         (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
-          esc(a.id) + '">' + icon('check') + 'Handled</button>') + '</td></tr>';
+          esc(a.id) + '">' + icon('check') + 'Handled</button>' + (a.kind === 'ids' && a.sid && ME.role === 'admin' ?
+          '<button type="button" class="btn ghost small-btn" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
+          '" data-ssig="' + esc(a.signature || '') + '" title="A known false positive: stop raising this rule">' + icon('belloff') +
+          'Silence</button>' : '')) + '</td></tr>';
     }).join('');
     el.innerHTML = w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
       '<th>What</th><th class="w-dev">Device</th><th class="num w-n">Times</th><th class="w-ago">Last</th><th class="w-act"></th></tr></thead><tbody>' +
@@ -3403,6 +3448,9 @@ async function wallPage(main) {
       'until they are marked as handled.</p>';
     document.getElementById('wall-count').textContent = w.alerts.length ? w.alerts.length + ' open' : '';
     document.getElementById('wall-all').hidden = !w.alerts.some(function (a) { return !a.box; });
+    el.querySelectorAll('[data-silence]').forEach(function (b) {
+      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, drawAlerts); });
+    });
     el.querySelectorAll('[data-handled]').forEach(function (b) {
       b.addEventListener('click', async function () {
         b.disabled = true;

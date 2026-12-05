@@ -17,7 +17,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .auth import current_user
+from .auth import STATE_DIR, admin_user, current_user
 
 CONF = os.environ.get("WSA_IDS_CONF", "/etc/wsa/ids.conf")
 EVE = os.environ.get("WSA_IDS_EVE", "/var/log/wsa/ids/eve.json")
@@ -32,8 +32,36 @@ FIRST_READ = 32 << 20
 # Rules that describe ordinary activity rather than an attack: listed, but never raised on the wall screen.
 QUIET = re.compile(r"^(ET INFO|ET POLICY|ET HUNTING|ET GAMES|ET CHAT|ET USER_AGENTS|SURICATA )")
 
+SILENCE = os.path.join(STATE_DIR, "ids-silence.json")
 router = APIRouter(prefix="/api/ids")
 _LOCK = threading.Lock()
+
+
+# ---- silenced rules: known false positives (a SIP trunk tripping a router exploit rule). Still listed on the
+# Intrusions page, marked; never raised as an alert. [{sid, device (None: everywhere), sig, user, t}] ----
+def silenced() -> list[dict]:
+    try:
+        with open(SILENCE) as f:
+            d = json.load(f)
+        return [x for x in d if isinstance(x, dict) and isinstance(x.get("sid"), int)] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_silenced(lst: list[dict]) -> None:
+    import tempfile
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".ids-silence-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(lst, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, SILENCE)
+
+
+def silencer(lst: list[dict] | None = None):
+    """A function (sid, device) -> silenced?"""
+    pairs = {(x["sid"], x.get("device")) for x in (silenced() if lst is None else lst)}
+    return lambda sid, dev: (sid, None) in pairs or (sid, dev) in pairs
 
 
 def _ctl(*args: str) -> subprocess.CompletedProcess:
@@ -198,6 +226,7 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
     if setting == "off":
         return []
     nets = _home_nets()
+    quiet = silencer()
     groups: dict[str, dict] = {}
     for a in ALERTS.refresh():
         if a["t"] < since:
@@ -206,11 +235,13 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         if not lv:
             continue
         dev, other = _device_of(a, nets)
+        if quiet(a["sid"], dev):
+            continue
         aid = f"ids|{dev or other}|{a['sid']}"
         g = groups.get(aid)
         if not g:
             g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
-                               "device": dev, "signature": a["sig"], "category": "ids", "rule_category": a["cat"],
+                               "device": dev, "sid": a["sid"], "signature": a["sig"], "category": "ids", "rule_category": a["cat"],
                                "other": other, "site": other, "count": 0, "first": a["t"], "last": a["t"]}
         g["count"] += 1
         g["last"] = max(g["last"], a["t"])
@@ -239,7 +270,7 @@ def _status() -> dict:
     upd = _state(UPDATE, "is-active")
     return {"enabled": on, "state": _state(SERVICE, "is-active"), "rules": _rules(),
             "updating": upd in ("activating", "active"), "update_failed": _state(UPDATE, "is-failed") == "failed",
-            "home": _read_conf()["home"], "interface": _lan(), "memory": system().get("mem_total")}
+            "home": _read_conf()["home"], "interface": _lan(), "memory": system().get("mem_total"), "silenced": silenced()}
 
 
 @router.get("")
@@ -303,6 +334,7 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     nets = _home_nets()
     since = time.time() - hours * 3600
     rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
+    quiet_ = silencer()
     for a in ALERTS.refresh():
         if a["t"] < since:
             continue
@@ -317,7 +349,7 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         sigs[(a["sid"], a["sig"], a["sev"])] += 1
         if dev:
             devs[dev] += 1
-        rows.append({**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"]))})
+        rows.append({**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])), "silenced": quiet_(a["sid"], dev)})
     rows.reverse()
     names = {}
     for ip in {r["device"] for r in rows[:limit] if r["device"]} | set(dict(devs.most_common(8))):
@@ -325,3 +357,41 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
             "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n} for (s, g, v), n in sigs.most_common(8)],
             "top_devices": [{"ip": ip, "count": n} for ip, n in devs.most_common(8)], "names": names}
+
+
+class Silence(BaseModel):
+    sid: int = Field(ge=1, le=2**32)
+    device: str | None = Field(None, max_length=64)
+    sig: str = Field("", max_length=300)
+
+
+@router.get("/silence")
+def get_silence(user: str = Depends(current_user)):
+    return {"silenced": silenced()}
+
+
+@router.post("/silence")
+def add_silence(body: Silence, user: str = Depends(admin_user)):
+    if body.device is not None:
+        try:
+            ipaddress.ip_address(body.device)
+        except ValueError:
+            raise HTTPException(422, "Not a device address.")
+    with _LOCK:
+        lst = [x for x in silenced() if (x["sid"], x.get("device")) != (body.sid, body.device)]
+        lst.append({"sid": body.sid, "device": body.device, "sig": body.sig[:300], "user": user, "t": int(time.time())})
+        _save_silenced(lst[-500:])
+    _audit(user, {"what": "silence", "sid": body.sid, "device": body.device})
+    return {"silenced": silenced()}
+
+
+@router.delete("/silence")
+def del_silence(sid: int = Query(ge=1), device: str | None = Query(None, max_length=64), user: str = Depends(admin_user)):
+    with _LOCK:
+        lst = silenced()
+        new = [x for x in lst if (x["sid"], x.get("device")) != (sid, device)]
+        if len(new) == len(lst):
+            raise HTTPException(404, "That rule is not silenced.")
+        _save_silenced(new)
+    _audit(user, {"what": "unsilence", "sid": sid, "device": device})
+    return {"silenced": new}

@@ -864,3 +864,9 @@ a.btn.ghost:hover { color: var(--link); }
 .u-gap { height: 18px; }
 .u-setup { margin-top: 18px; }
 @media (max-width: 1100px) { .u-det { grid-template-columns: 1fr; gap: 8px; } .u-open td { padding-left: 16px; } }
+
+/* intrusion rules silenced as known false positives */
+.silence-pick { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.silenced-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.silenced-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.silenced-list li > div { min-width: 0; }

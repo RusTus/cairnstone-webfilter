@@ -147,6 +147,18 @@ const HELP = {
       'see Admin accounts.',
     ],
   },
+  ids_silence: {
+    title: 'Silenced rules',
+    short: 'Known false positives, never raised as alerts',
+    body: [
+      'Some intrusion rules fire on ordinary traffic. A phone system can trip a rule written for a router bug, because ' +
+      'both use the same phone-call protocol (SIP). Once you have checked an alert and know it is harmless, silence its rule.',
+      'On this device: only that device\'s alerts for the rule go quiet, so the same rule still warns about any other ' +
+      'device. Everywhere: the rule is never raised.',
+      'Silenced alerts are still listed on this page (marked Silenced), so nothing is hidden for good. Undo puts the ' +
+      'rule back.',
+    ],
+  },
   servers: {
     title: 'Servers',
     short: 'Why a mail or remote desktop server is listed here',
