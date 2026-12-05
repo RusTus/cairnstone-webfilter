@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Users from domain controller logon reports, against a running dev server (see tests/test_webui.sh).
-Usage: test_users.py URL ASSIGN_FILE"""
+Usage: test_users.py URL ASSIGN_FILE LOG_DIR"""
 import http.cookiejar
 import json
 import sys
@@ -191,7 +191,21 @@ check("people: one entry for a person, their computer first, then the servers",
       and sorted(m3[0]["names"]) == ["mailuser3", "mailuser3@example.org"], m3)
 keys = [x["key"] for x in pp["people"]]
 check("people: A-Z", keys == sorted(keys), keys)
+# today's numbers: the domain's own names and QUIC (turned off so browsers use HTTPS) are not sites or blocks
+with open(f"{sys.argv[3]}/dns.jsonl", "a") as f:
+    for name, action, cat in (("dc1.corp.local", "pass", None), ("www.example.com", "pass", None), ("_ldap._tcp.dc.corp.local", "pass", None),
+                              ("1.2.0.192.in-addr.arpa", "pass", None), ("casino.example", "audit", "gambling")):
+        f.write(json.dumps({"t": int(time.time()), "client": "192.0.2.122", "server": "192.0.2.1", "group": "Everyone",
+                            "name": name, "type": "A", "action": action, "category": cat, "answers": []}) + "\n")
+with open(f"{sys.argv[3]}/flows.jsonl", "a") as f:
+    f.write(json.dumps({"t": int(time.time()), "client": "192.0.2.122", "server": "198.51.100.9", "port": 443, "proto": "quic",
+                        "action": "block", "category": "quic", "group": "Everyone"}) + "\n")
+time.sleep(1.2)
 st, one = call("GET", "/api/users/people/MailUser3@example.org")
+td = one.get("today", {})
+check("people: today's numbers leave out the domain's own names and QUIC",
+      td.get("lookups") == 5 and td.get("sites") == 2 and td.get("would") == 1 and td.get("blocked") == 0
+      and [x[0] for x in td.get("top", [])] == ["example.com"], td)
 check("people: one person in detail", st == 200 and one["key"] == "mailuser3" and "today" in one, one)
 check("people: nobody of that name", call("GET", "/api/users/people/nobody-here")[0] == 404)
 _, ev = call("GET", "/api/users")

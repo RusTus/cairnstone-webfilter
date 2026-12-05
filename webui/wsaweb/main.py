@@ -81,6 +81,8 @@ async def security_headers(request, call_next):
                                         "script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
     if request.url.path.startswith("/api/"):
         h["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/"):  # asked again each time (a quick "not changed"): after an update the
+        h["Cache-Control"] = "no-cache"            # browser never keeps running the old page
     return response
 
 

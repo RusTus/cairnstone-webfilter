@@ -64,6 +64,8 @@ fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fail=1; fi; }
 c() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -b "$tmp/jar" -c "$tmp/jar" "$@"; }
 check "page loads" "$(c "$u/")" 200
+check "the page's scripts are asked for again after an update" \
+  "$(curl -s --noproxy '*' -o /dev/null -D - "$u/static/app.js" | tr -d '\r' | grep -i '^cache-control:' | cut -d' ' -f2)" no-cache
 check "api needs sign-in" "$(c "$u/api/activity/summary")" 401
 check "login without X-WSA header refused" \
   "$(c -H 'Content-Type: application/json' -d '{"username":"admin","password":"admin"}' "$u/api/auth/login")" 403
@@ -103,7 +105,7 @@ echo "--- policy groups by who"
 python3 webui/tests/test_assign.py || fail=1
 python3 webui/tests/test_unnamed.py || fail=1
 echo "--- users"
-python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" || fail=1
+python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" "$tmp/logs" || fail=1
 echo "--- sites"
 python3 webui/tests/test_sites.py "$u" "$tmp/filter.toml" "$tmp/logs" || fail=1
 echo "--- certificate"

@@ -774,6 +774,13 @@ def people(detail: str | None = None) -> dict:
     # today, on their own computers (a server's traffic is the server's, not theirs)
     owner = {x["ip"]: p["key"] for p in by.values() for x in p["places"] if x["kind"] == "computer" and not p["site"]}
     since = _today()
+    # the domain's own names (CORP.EXAMPLE, *.local, reverse lookups): Windows talking to the domain controllers,
+    # not a site anyone visits
+    own = tuple("." + x.lower() for x in {p["domain"] for p in by.values() if "." in p.get("domain", "")})
+
+    def internal(name: str) -> bool:
+        n = "." + name.rstrip(".").lower()
+        return "." not in n[1:] or n.endswith((".local", ".lan", ".arpa", ".internal", ".home.arpa") + own)
     st = {k: {"lookups": 0, "blocked": 0, "would": 0, "sites": set(), "hours": [0] * 24, "bytes": 0, "top": {},
               "cats": {}, "recent": []} for k in set(owner.values())}
     for e in reversed(activity.STORE.snapshot()):
@@ -786,8 +793,8 @@ def people(detail: str | None = None) -> dict:
         if e.kind == "end":
             s["bytes"] += e.bytes_up + e.bytes_down
             continue
-        if e.action in activity.BLOCKED:
-            s["would" if e.action == "audit" else "blocked"] += 1
+        if e.action in activity.BLOCKED and e.category != "quic":  # (QUIC is turned off so browsers use HTTPS the
+            s["would" if e.action == "audit" else "blocked"] += 1   # filter can see: nothing is kept from anyone)
             c = e.category or "other"
             s["cats"][c] = s["cats"].get(c, 0) + 1
             if k == detail and len(s["recent"]) < 8:
@@ -797,6 +804,8 @@ def people(detail: str | None = None) -> dict:
             continue
         s["lookups"] += 1
         s["hours"][time.localtime(e.t).tm_hour] += 1
+        if internal(e.site):
+            continue
         b = base_site(e.site)
         s["sites"].add(b)
         if e.action not in activity.BLOCKED:
