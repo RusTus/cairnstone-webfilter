@@ -77,6 +77,14 @@ st, w = call(ad, "POST", "/api/directory/lookup", {"name": "itech"})
 check("check a person: nested groups, role", st == 200 and w["groups"] == ["Filter Admins", "IT Staff"] and w["role"] == "admin"
       and w["signs_in_as"] == "itech@school.local", w)
 check("unknown person", call(ad, "POST", "/api/directory/lookup", {"name": "nobody"})[0] == 404)
+# a group given by its full name means exactly that group (security audit: a same-named copy elsewhere is not it)
+call(ad, "PUT", "/api/directory", {**cfg, "bind_password": "", "admin_groups": ["CN=Filter Admins, OU=Groups, DC=school, DC=local"]})
+st, w = call(ad, "POST", "/api/directory/lookup", {"name": "itech"})
+check("role by the group's full name", st == 200 and w["role"] == "admin", w)
+call(ad, "PUT", "/api/directory", {**cfg, "bind_password": "", "admin_groups": ["CN=Filter Admins,OU=Elsewhere,DC=school,DC=local"]})
+st, w = call(ad, "POST", "/api/directory/lookup", {"name": "itech"})
+check("...a group of the same name elsewhere does not count", st == 200 and w["role"] is None, w)
+call(ad, "PUT", "/api/directory", {**cfg, "bind_password": ""})
 
 it, st = session("itech", "ian-pass")
 me = call(it, "GET", "/api/auth/me")[1]

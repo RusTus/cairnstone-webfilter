@@ -663,7 +663,9 @@ async function settingsPage(main) {
         '<label>Help desk (read only): members of<textarea name="viewer_groups" rows="2" spellcheck="false" placeholder="IT Help Desk"' + lock + '>' +
         esc(c.viewer_groups.join('\n')) + '</textarea></label></div>' +
         '<span class="hint">Groups inside these groups count too. People sign in with their usual name and password and show as ' +
-        '<span class="mono">name@domain</span>. The box\u2019s own accounts keep working, so a directory outage never locks you out.</span>' +
+        '<span class="mono">name@domain</span>. The box\u2019s own accounts keep working, so a directory outage never locks you out. ' +
+        'Safest: give a group by its full name (<span class="mono">CN=Filter Admins,OU=IT,DC=example,DC=org</span>) - a short name ' +
+        'matches any group of that name, which someone allowed to create groups could copy.</span>' +
         '<label class="check-row"><input type="checkbox" name="lookup_groups"' + chk(c.lookup_groups) + lock + '> Look up the groups of signed-in people ' +
         '(for policy groups by AD group) when the domain controller script does not send them</label>' +
         '<span class="hint">The current script sends them itself; older copies do not. The Policy page can also search the directory for group names.</span>' +

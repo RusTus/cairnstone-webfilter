@@ -263,7 +263,7 @@ def find_user(c, base: str, d: dict, name: str) -> dict | None:
     return {"dn": e["dn"], "uid": uid, "name": _first(e, "displayName") or _first(e, "cn") or uid}
 
 
-def groups_of(c, base: str, dn: str, uid: str = "") -> list[str]:
+def groups_of(c, base: str, dn: str, uid: str = "", dns: set | None = None) -> list[str]:
     """The names (cn) of every group the entry is in, nested groups included."""
     seen: dict[str, str] = {}
     todo = [dn]
@@ -280,6 +280,8 @@ def groups_of(c, base: str, dn: str, uid: str = "") -> list[str]:
             if g and e.get("type", "searchResEntry") == "searchResEntry" and g.lower() not in seen:
                 seen[g.lower()] = _first(e, "cn")
                 todo.append(g)
+    if dns is not None:
+        dns.update(seen)  # (the groups' full names, lower-cased, for roles pinned to one group: see sign_in)
     return sorted({n for n in seen.values() if n}, key=str.lower)
 
 
@@ -327,17 +329,26 @@ def sign_in(name: str, password: str) -> tuple[str, str] | None:
             connect(d, server, u["dn"], password).unbind()  # the person's own password, checked by the directory
         except Problem:
             return None
-        gs = {g.lower() for g in groups_of(c, base, u["dn"], u["uid"])}
+        dns: set = set()
+        gs = {g.lower() for g in groups_of(c, base, u["dn"], u["uid"], dns)}
     finally:
         c.unbind()
-    role = "admin" if gs & {g.lower() for g in d["admin_groups"]} else \
-        "viewer" if gs & {g.lower() for g in d["viewer_groups"]} else None
+    role = role_for(d, gs, dns)
     if not role:
         return None
     # always name@domain, so a directory name never clashes with an account on the box ("root"); a base without
     # dc= parts (o=corp) gets "directory" as its domain
     dom = domain_of(base) or "directory"
     return f"{u['uid']}@{dom}".lower(), role
+
+
+def role_for(d: dict, names: set[str], dns: set[str]) -> str | None:
+    """The role a person's groups give. A group given by its full name (CN=Box admins,OU=IT,DC=...) means exactly
+    that group; a short name means any group called that under the base, which anyone allowed to create groups
+    there could copy."""
+    def member(wanted: list[str]) -> bool:
+        return any((re.sub(r",\s+", ",", w.lower()) in dns) if "=" in w else (w.lower() in names) for w in wanted)
+    return "admin" if member(d["admin_groups"]) else "viewer" if member(d["viewer_groups"]) else None
 
 
 def is_directory_user(user: str) -> bool:
@@ -491,12 +502,11 @@ def lookup(body: Who, user: str = Depends(current_user)):
         u = find_user(c, base, d, body.name)
         if not u:
             raise HTTPException(404, f"No one called {body.name} in the directory.")
-        gs = groups_of(c, base, u["dn"], u["uid"])
+        dns: set = set()
+        gs = groups_of(c, base, u["dn"], u["uid"], dns)
     finally:
         c.unbind()
-    low = {g.lower() for g in gs}
-    role = "admin" if low & {g.lower() for g in d["admin_groups"]} else \
-        "viewer" if low & {g.lower() for g in d["viewer_groups"]} else None
-    dom = domain_of(base)
+    role = role_for(d, {g.lower() for g in gs}, dns)
+    dom = domain_of(base) or "directory"
     return {"user": u["name"], "uid": u["uid"], "dn": u["dn"], "groups": gs, "role": role if d["signin"] else None,
-            "signs_in_as": (f"{u['uid']}@{dom}" if dom else u["uid"]).lower()}
+            "signs_in_as": f"{u['uid']}@{dom}".lower()}
