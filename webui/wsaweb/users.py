@@ -715,6 +715,30 @@ def base_site(name: str) -> str:
     return ".".join(p[-2:])
 
 
+def directory_names(domains: set[str]) -> tuple[tuple[str, ...], set[str]]:
+    """The directory's own names: (domain suffixes such as ".corp.example.com", exact server names). From the sign-ins'
+    domains and Settings, Directory (the base DN and each directory server), so a .com domain counts too."""
+    from . import directory
+    doms = {x.strip(".").lower() for x in domains if "." in x}
+    exact: set[str] = set()
+    try:
+        d = directory.load()
+    except Exception:  # noqa: BLE001 - a broken settings file is no reason to fail the page
+        d = {"base": "", "servers": []}
+    dc = [x.split("=", 1)[1].strip() for x in d.get("base", "").split(",") if x.strip().lower().startswith("dc=")]
+    if len(dc) >= 2:
+        doms.add(".".join(dc).lower())
+    for srv in d.get("servers", []):
+        host = re.sub(r"^[a-z]+://", "", str(srv).strip().lower()).split("/")[0]
+        host = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+        try:
+            ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            if "." in host:
+                exact.add(host.rstrip("."))
+    return tuple("." + x for x in doms if x), exact
+
+
 def _today() -> int:
     t = time.localtime()
     return int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1)))
@@ -776,11 +800,12 @@ def people(detail: str | None = None) -> dict:
     since = _today()
     # the domain's own names (CORP.EXAMPLE, *.local, reverse lookups): Windows talking to the domain controllers,
     # not a site anyone visits
-    own = tuple("." + x.lower() for x in {p["domain"] for p in by.values() if "." in p.get("domain", "")})
+    own, exact = directory_names({p["domain"] for p in by.values()})
 
     def internal(name: str) -> bool:
         n = "." + name.rstrip(".").lower()
-        return "." not in n[1:] or n.endswith((".local", ".lan", ".arpa", ".internal", ".home.arpa") + own)
+        return ("." not in n[1:] or n[1:] in exact
+                or n.endswith((".local", ".lan", ".arpa", ".internal", ".home.arpa") + own))
     st = {k: {"lookups": 0, "blocked": 0, "would": 0, "sites": set(), "hours": [0] * 24, "bytes": 0, "top": {},
               "cats": {}, "recent": []} for k in set(owner.values())}
     for e in reversed(activity.STORE.snapshot()):
