@@ -105,7 +105,7 @@ const HELP = {
       'With a box at each site joined by VPN, each box sees the other sites\' traffic cross it. That traffic passes ' +
       'through unfiltered: never blocked, changed or inspected, and left out of reports and alerts. Its lookups are still ' +
       'listed in Activity under Show traffic passing through (or Result: Passing through only), with who is signed in ' +
-      'there; the Users page lists those people under Show other sites.',
+      'there; the Logged-on users page lists those people under Show other sites.',
       'The sites come from Active Directory\'s Sites and Subnets: the domain controller script sends them about once ' +
       'an hour. Pick this box\'s site once; a subnet added in AD later follows on its own.',
       'Install each box\'s script on every domain controller (each runs as its own task), so every box hears every ' +
@@ -134,7 +134,7 @@ const HELP = {
     ],
   },
   users: {
-    title: 'Users',
+    title: 'Logged-on users',
     short: 'Who is signed in at each device, from your domain controllers',
     body: [
       'A small script on each domain controller reads its own Security log (logon event 4624 and Kerberos event 4768) ' +
@@ -143,6 +143,8 @@ const HELP = {
       'Nothing is installed on the PCs and no domain password is kept on this box. A sign-in counts as current for ' +
       '12 hours, or until someone else signs in at the same address. Computer accounts (names ending in $) and ' +
       'system accounts are left out; add service and admin accounts that sign in everywhere (LDAP binds, backups) to Service accounts: they are shown under the person at that device instead of replacing them.',
+      'This page only shows who is logged on where; nobody is added or removed here. To choose who can manage this box, ' +
+      'see Admin accounts.',
     ],
   },
   ad_groups: {
@@ -403,7 +405,7 @@ const HELP = {
       'internet. It renews itself, keeping the same key.',
       'Or upload a certificate from your own certificate authority. The domain controller script trusts this box by the ' +
       'certificate\'s key: when the key changes (first Let\'s Encrypt certificate, an upload, going back to built-in), ' +
-      'download the script again from the Users page.',
+      'download the script again from the Logged-on users page.',
     ],
   },
   users_dc: {
@@ -464,7 +466,7 @@ const HELP = {
     short: 'Where the box gets the right time from',
     body: [
       'Standard uses Debian\'s public pool on the internet. In a Windows domain, list your domain controllers instead: ' +
-      'they are the time source for every computer in the domain, and matching sign-ins to devices (Users page) works ' +
+      'they are the time source for every computer in the domain, and matching sign-ins to devices (Logged-on users page) works ' +
       'best when all clocks agree. Kerberos refuses clocks more than 5 minutes apart.',
     ],
   },

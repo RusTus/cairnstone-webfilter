@@ -768,7 +768,7 @@ async function settingsPage(main) {
         '</select></label><div class="table-wrap"><table><thead><tr><th>Site</th><th>Subnets</th><th></th></tr></thead><tbody>' +
         siteRows + '</tbody></table></div><p class="hint">From Active Directory\'s Sites and Subnets, sent by ' + esc(S.ad.dc || '') +
         ' ' + esc(ago(S.ad.t).toLowerCase()) + '. A new subnet in AD is picked up within the hour.</p>'
-      : '<p class="muted">No sites yet. The domain controller script sends them (download it again from <a href="#/users">Users</a> ' +
+      : '<p class="muted">No sites yet. The domain controller script sends them (download it again from <a href="#/users">Logged-on users</a> ' +
         'and run <span class="mono">-Install</span> on each domain controller).</p><input type="hidden" name="site" value="">';
     const tRow = function (x) {
       return '<tr><td><input name="net" class="mono" placeholder="192.0.2.0/24 or 192.0.2.7" value="' + esc(x.net || '') + '"' + lock +
@@ -1673,7 +1673,7 @@ async function policyPage(main) {
       });
       return (pats.length ? 'Device names match ' + esc(num(hit.length)) + ' of the devices seen this week' +
         (hit.length ? ' (' + esc(hit.slice(0, 4).map(function (a) { return SEEN_NAMES[a][0]; }).join(', ') + (hit.length > 4 ? '…' : '') + ')') : '') + '. ' : '') +
-        ((x.ad_groups || []).length ? 'Signed-in members of the AD groups get it too (the Users page shows who is where).' : '');
+        ((x.ad_groups || []).length ? 'Signed-in members of the AD groups get it too (the Logged-on users page shows who is where).' : '');
     }
     const byAddr = groups.filter(function (y) { return !isByWho(y); });
     const mine = all.filter(function (a) { return groupOf(byAddr, a) === byAddr.indexOf(x); });
@@ -1925,7 +1925,7 @@ async function policyPage(main) {
       icon('plus') + 'Add</button></div>' +
       '<label>Device names<textarea data-f="device_names" rows="2" spellcheck="false" placeholder="KIOSK-*">' +
       esc(lines(g.device_names || [])) + '</textarea></label>' +
-      '<p class="hint">Signed-in members of these groups (needs the domain controller script, Users page), or devices whose ' +
+      '<p class="hint">Signed-in members of these groups (needs the domain controller script, Logged-on users page), or devices whose ' +
       'name matches: * is any characters, so KIOSK-* is every kiosk. Leave both empty to choose devices by address only, ' +
       'like printers or phones on their own subnet.</p>' +
       '<h3 class="sub-head" id="addr-head">' + (byWho ? 'Where it applies' : 'Which devices') + '</h3>' +
@@ -3232,7 +3232,7 @@ async function certCard(wrap, tab) {
       return '<button type="button" data-ct="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + esc(t[1]) + '</button>';
     }).join('') + '</div>' + form + '</div></div>', null, 'cert');
   const KEYNOTE = '\n\nThe web interface restarts. If the key changes, download the domain controller script again ' +
-    '(Users page) and install it on each domain controller.';
+    '(Logged-on users page) and install it on each domain controller.';
   wrap.querySelectorAll('[data-ct]').forEach(function (b) {
     b.addEventListener('click', function () { certCard(wrap, b.dataset.ct); });
   });
@@ -3538,7 +3538,7 @@ async function usersPage(main) {
       '<span class="mono">-Uninstall</span> removes it.</li></ol><p class="hint">A box at each site? Install each box\'s ' +
       'script on every domain controller (each runs as its own task), then pick this box\'s site in ' +
       '<a href="#/settings?tab=sites">Settings, Sites</a>.</p>';
-    main.innerHTML = '<div class="page-head"><h1>Users' + helpTip('users') + '</h1><div class="head-actions">' +
+    main.innerHTML = '<div class="page-head"><h1>Logged-on users' + helpTip('users') + '</h1><div class="head-actions">' +
       (nOld ? '<label class="id-switch"><span>Show earlier sign-ins (' + esc(num(nOld)) + ')</span><input type="checkbox" class="switch" id="u-old"' +
         (showOld ? ' checked' : '') + '></label>' : '') +
       (nSites ? helpTip('other_sites') + '<label class="id-switch"><span>Show other sites (' + esc(num(nSites)) + ')' +
@@ -3588,7 +3588,7 @@ async function usersPage(main) {
       });
     });
   }
-  main.innerHTML = '<div class="page-head"><h1>Users</h1></div><p class="muted">Loading…</p>';
+  main.innerHTML = '<div class="page-head"><h1>Logged-on users</h1></div><p class="muted">Loading…</p>';
   await draw();
   timer = setInterval(function () { if (!main.contains(document.activeElement) || document.activeElement === document.body) draw(); }, 30000);
 }
@@ -4120,7 +4120,7 @@ async function requestsPage(main) {
 
 // ---- sign-in: two-step sign-in for your own account; who can sign in (administrators) ----
 async function accountsPage(main) {
-  main.innerHTML = '<div class="page-head"><h1>Sign-in' + helpTip('twostep') + '</h1></div>' +
+  main.innerHTML = '<div class="page-head"><h1>Admin accounts' + helpTip('twostep') + '</h1></div>' +
     '<div class="stack"><div id="tf-root"><p class="muted">Loading…</p></div><div id="acc-root"></div></div>';
   function saveCodes(codes) {
     const a = document.createElement('a');

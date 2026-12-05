@@ -69,9 +69,9 @@ sudo adduser NAME wsa-viewer
 
 (or `wsa-admin` for an administrator). The **Sign-in** page lists who can sign in.
 
-**Two-step sign-in.** On the Sign-in page each person can turn on a code from an authenticator app on their phone,
+**Two-step sign-in.** On the Admin accounts page each person can turn on a code from an authenticator app on their phone,
 on top of the password. Scan the QR code, type the code the app shows, and keep the 8 recovery codes somewhere safe:
-each works once if the phone is lost. An administrator can reset it for someone (Sign-in page, Reset).
+each works once if the phone is lost. An administrator can reset it for someone (Admin accounts page, Reset).
 Recommended for every administrator.
 
 After 5 wrong sign-ins from one address, that address waits 15 minutes.
@@ -101,7 +101,7 @@ live; amber lines are worth a look. It only reads. The full checklist, with a qu
 
 **Policy** page. One or more groups; a device can be put in a group two ways ("Applies to"):
 
-- **By who**: Active Directory groups (signed-in users, with the domain controller script: Users page) or device
+- **By who**: Active Directory groups (signed-in users, with the domain controller script: Logged-on users page) or device
   names with `*` patterns (`KIOSK-*` is every kiosk). The group follows them anywhere on the network; its addresses
   then only limit where it applies (empty, or 0.0.0.0/0 and ::/0, means everywhere; a site's subnet means only
   there). Example: Kiosks (`KIOSK-*`), Mechanical engineers (AD group).
@@ -271,7 +271,7 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
 - **Sites** (several sites, a box at each): the domain controller script sends Active Directory's Sites and
   Subnets about once an hour. Pick this box's site; every other site's subnets then pass through unfiltered (never
   blocked, changed or inspected, left out of reports and alerts), and their lookups are listed in Activity under
-  *Show traffic passing through*, with who is signed in there. The Users page lists those people under *Show other
+  *Show traffic passing through*, with who is signed in there. The Logged-on users page lists those people under *Show other
   sites*. **Don't filter these** adds single addresses or subnets the same way, each
   with a note (a location without its own box, a backup link). Install each box's script on every domain
   controller: each runs as its own task, so every box hears every sign-in, whichever domain controller handled it.
@@ -383,7 +383,7 @@ the sender name, the tag at the start of each subject, and the footer. Branding 
 | Low on memory | Turn off a large category list (Status page) or intrusion detection, or add memory. |
 | Category lists out of date | The box cannot reach the list sources: check its DNS and internet access. |
 | Forgot the password | Change it on the box: `sudo passwd NAME`. |
-| Lost the two-step phone | Use a recovery code, or ask another administrator to reset it (Sign-in page). |
+| Lost the two-step phone | Use a recovery code, or ask another administrator to reset it (Admin accounts page). |
 | No traffic in reports | Check the bridge ports and cables; `sudo wsa-bridge status`. |
 
 **Asking for help.** The **Diagnostic report** (Status page, administrators; or `sudo wsa-report` on the box) puts
