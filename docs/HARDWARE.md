@@ -138,7 +138,7 @@ asked for (Settings, Hardware bypass card), never during an install or update.
 
 | Card | Chip (Linux driver) | Ports | Status |
 |------|---------------------|-------|--------|
-| Silicom PEG2BPi5 | Intel 82571 or 82576 (e1000e / igb) | 2 x 1 GbE copper | card in hand, survey next |
+| Silicom PEG2BPi5 | Intel 82576 (igb): PCI 8086:10c9, subsystem 1374:0300 (Silicom) | 2 x 1 GbE copper, PCIe x4 | surveyed; power-off test next |
 | Silicom PE2G2BPi35 | Intel i350 (igb) | 2 x 1 GbE copper | planned, card being bought |
 | Other Silicom 82571 / 82576 / i350 bypass cards | as above | 2 or 4 ports | expected to work, untested |
 
