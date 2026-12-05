@@ -429,7 +429,7 @@ button.help svg.i { width: 15px; height: 15px; vertical-align: 0; }
 .card-head .right .small-btn { margin-left: 10px; }
 #wall-mode { display: inline-flex; }
 .alerts-table .w-lvl { width: 100px; } .alerts-table .w-dev { width: 220px; } .alerts-table .w-n { width: 70px; }
-.alerts-table .w-ago { width: 100px; } .alerts-table .w-act { width: 130px; }
+.alerts-table .w-ago { width: 100px; } .alerts-table .w-act { width: 170px; }
 a.btn { display: inline-block; } a.btn:hover { color: #fff; }
 
 /* ---- category list downloads (Status page) ---- */
@@ -866,7 +866,8 @@ a.btn.ghost:hover { color: var(--link); }
 @media (max-width: 1100px) { .u-det { grid-template-columns: 1fr; gap: 8px; } .u-open td { padding-left: 16px; } }
 
 /* intrusion rules silenced as known false positives */
-.silence-pick { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.silence-pick { position: absolute; right: 8px; top: calc(100% - 6px); z-index: 5; display: flex; gap: 6px; align-items: center;
+  white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: var(--shadow); }
 .silenced-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .silenced-list li { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .silenced-list li > div { min-width: 0; }

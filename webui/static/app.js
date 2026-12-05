@@ -2767,11 +2767,13 @@ function silenceChooser(btn, sid, device, sig, done) {
   box.innerHTML = '<span class="muted small">Silence:</span>' + (device ? '<button type="button" class="btn ghost small-btn" data-w="dev">' +
     'This device</button>' : '') + '<button type="button" class="btn ghost small-btn" data-w="all">Everywhere</button>' +
     '<button type="button" class="link-btn small" data-w="no">Cancel</button>';
-  btn.replaceWith(box);
+  btn.parentNode.style.position = 'relative';
+  btn.after(box);
+  btn.disabled = true;
   box.querySelectorAll('button').forEach(function (b) {
     b.addEventListener('click', async function (ev) {
       ev.stopPropagation();
-      if (b.dataset.w === 'no') { box.replaceWith(btn); return; }
+      if (b.dataset.w === 'no') { box.remove(); btn.disabled = false; return; }
       try {
         await api('/api/ids/silence', { method: 'POST', body: { sid: Number(sid), device: b.dataset.w === 'dev' ? device : null, sig: sig || '' } });
       } catch (e) { alert(e.message); return; }
@@ -3439,8 +3441,8 @@ async function wallPage(main) {
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
           esc(a.id) + '">' + icon('check') + 'Handled</button>' + (a.kind === 'ids' && a.sid && ME.role === 'admin' ?
           '<button type="button" class="btn ghost small-btn" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
-          '" data-ssig="' + esc(a.signature || '') + '" title="A known false positive: stop raising this rule">' + icon('belloff') +
-          'Silence</button>' : '')) + '</td></tr>';
+          '" data-ssig="' + esc(a.signature || '') + '" title="Silence this rule (a known false positive)" aria-label="Silence this rule">' +
+          icon('belloff') + '</button>' : '')) + '</td></tr>';
     }).join('');
     el.innerHTML = w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
       '<th>What</th><th class="w-dev">Device</th><th class="num w-n">Times</th><th class="w-ago">Last</th><th class="w-act"></th></tr></thead><tbody>' +
