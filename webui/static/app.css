@@ -891,3 +891,16 @@ a.btn.ghost:hover { color: var(--link); }
 .scan-why { margin: 12px 0; padding: 12px 14px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); font-size: 13px; }
 .scan-why p { margin: 0 0 8px; }
 .scan-log { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; max-height: 140px; overflow: auto; }
+/* device quick look */
+.dev-peek { position: fixed; z-index: 1000; width: 300px; padding: 12px 14px; border-radius: 10px; background: var(--card);
+  border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.35); font-size: 13px; line-height: 1.4; }
+.dev-peek .dp-head b { font-size: 14px; }
+.dev-peek .dp-kv { display: grid; grid-template-columns: 78px 1fr; gap: 3px 8px; margin: 10px 0; }
+.dev-peek .dp-kv dt { color: var(--muted); } .dev-peek .dp-kv dd { margin: 0; overflow-wrap: anywhere; }
+.dev-peek .dp-kv svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
+.dev-peek .dp-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.dev-peek .dp-nums div { display: flex; flex-direction: column; } .dev-peek .dp-nums span { color: var(--muted); font-size: 11.5px; }
+.dev-peek .dp-warn { color: var(--amber); }
+.dev-peek .dp-top { margin-top: 8px; } .dev-peek .dp-top div { display: flex; justify-content: space-between; gap: 8px; }
+.dev-peek .dp-top div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-peek .dp-foot { margin-top: 8px; }

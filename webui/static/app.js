@@ -205,6 +205,80 @@ function linkDevices(root) {
   });
 }
 
+// ---- device quick look: hover (or focus) any device name for who, what and today's numbers; click for everything ----
+const DEVPEEK = { cache: {}, timer: null, el: null, at: null };
+function devPeekTarget(t) {
+  const a = t && t.closest ? t.closest('a[href^="#/device?ip="], [data-device]') : null;
+  if (!a || a.closest('.dev-peek')) return null;
+  const ip = a.dataset.device || decodeURIComponent((a.getAttribute('href') || '').split('ip=')[1] || '').split('&')[0];
+  return ip ? { a: a, ip: ip } : null;
+}
+function devPeekHide() {
+  clearTimeout(DEVPEEK.timer);
+  if (DEVPEEK.el) DEVPEEK.el.remove();
+  DEVPEEK.el = null; DEVPEEK.at = null;
+}
+function devPeekHtml(ip, d) {
+  if (!d) return '<p class="muted small">Loading…</p>';
+  if (d.error) return '<p class="muted small">' + esc(d.error) + '</p>';
+  const ab = d.about || {};
+  const what = [ab.maker, ab.kind, ab.os].filter(Boolean).join(' · ');
+  const top = (d.blocked_sites || []).slice(0, 3);
+  return '<div class="dp-head"><b>' + esc(d.name || d.auto_name || ip) + '</b> <span class="mono muted small">' + esc(ip) + '</span></div>' +
+    (what ? '<div class="sub">' + esc(what) + '</div>' : '') +
+    '<dl class="dp-kv">' +
+    '<dt>Signed in</dt><dd>' + (d.user ? icon('user') + esc(d.user) : '<span class="muted">Nobody (from the domain controllers)</span>') + '</dd>' +
+    (d.domain_pc ? '<dt>Computer</dt><dd>' + esc(typeof d.domain_pc === 'string' ? d.domain_pc : d.domain_pc.name || '') + '</dd>' : '') +
+    '<dt>Policy</dt><dd>' + esc(d.group || 'Default') + '</dd>' +
+    '<dt>Last seen</dt><dd>' + (d.last ? esc(ago(d.last)) : '<span class="muted">Not today</span>') + '</dd></dl>' +
+    '<div class="dp-nums"><div><b>' + esc(num(d.lookups)) + '</b><span>lookups</span></div><div><b class="' + (d.blocks ? 'dp-warn' : '') + '">' +
+    esc(num(d.blocks)) + '</b><span>blocked</span></div><div><b>' + esc(num(d.sites)) + '</b><span>sites</span></div><div><b>' +
+    esc(bytes((d.bytes_up || 0) + (d.bytes_down || 0))) + '</b><span>data</span></div></div>' +
+    (top.length ? '<div class="dp-top"><span class="muted small">Most blocked</span>' + top.map(function (x) {
+      return '<div><span>' + esc(x[0]) + '</span><span class="num">' + esc(num(x[1])) + '</span></div>';
+    }).join('') + '</div>' : '') +
+    '<div class="dp-foot muted small">Last 24 hours · click the name for everything</div>';
+}
+function devPeekPlace(a) {
+  const el = DEVPEEK.el;
+  if (!el) return;
+  const r = a.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+  let x = Math.min(window.innerWidth - w - 12, Math.max(12, r.left));
+  let y = r.bottom + 6;
+  if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 6);
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+}
+async function devPeekShow(tg) {
+  devPeekHide();
+  DEVPEEK.at = tg.ip;
+  const el = DEVPEEK.el = document.createElement('div');
+  el.className = 'dev-peek'; el.setAttribute('role', 'tooltip');
+  const c = DEVPEEK.cache[tg.ip];
+  const fresh = c && Date.now() - c.t < 60000;
+  el.innerHTML = devPeekHtml(tg.ip, fresh ? c.d : null);
+  document.body.appendChild(el);
+  devPeekPlace(tg.a);
+  if (fresh) return;
+  let d;
+  try { d = await api('/api/devices/' + encodeURIComponent(tg.ip) + '?hours=24'); } catch (e) { d = { error: e.message }; }
+  if (!d.error) DEVPEEK.cache[tg.ip] = { t: Date.now(), d: d };
+  if (DEVPEEK.at === tg.ip && DEVPEEK.el === el) { el.innerHTML = devPeekHtml(tg.ip, d); devPeekPlace(tg.a); }
+}
+document.addEventListener('mouseover', function (ev) {
+  if (ev.target.closest && ev.target.closest('.dev-peek')) { clearTimeout(DEVPEEK.timer); return; }
+  const tg = devPeekTarget(ev.target);
+  if (!tg) { if (DEVPEEK.el || DEVPEEK.timer) { clearTimeout(DEVPEEK.timer); DEVPEEK.timer = setTimeout(devPeekHide, 250); } return; }
+  if (DEVPEEK.at === tg.ip && DEVPEEK.el) { clearTimeout(DEVPEEK.timer); return; }
+  clearTimeout(DEVPEEK.timer);
+  DEVPEEK.timer = setTimeout(function () { devPeekShow(tg); }, 400);
+});
+document.addEventListener('focusin', function (ev) {
+  const tg = devPeekTarget(ev.target);
+  if (tg) { clearTimeout(DEVPEEK.timer); DEVPEEK.timer = setTimeout(function () { devPeekShow(tg); }, 400); }
+});
+['scroll', 'hashchange', 'keydown'].forEach(function (k) { window.addEventListener(k, devPeekHide, true); });
+document.addEventListener('click', function (ev) { if (!(ev.target.closest && ev.target.closest('.dev-peek'))) devPeekHide(); });
+
 async function dashboard(main) {
   async function draw() {
     let s, w = null;
@@ -2202,7 +2276,8 @@ async function policyPage(main) {
       (r.connections ? '<p><b>' + esc(num(r.connections)) + '</b> ' + (r.connections === 1 ? 'connection' : 'connections') + ' from <b>' + esc(num(r.devices)) + '</b> ' +
         (r.devices === 1 ? 'device' : 'devices') + ' (' + how.join(', ') + ').</p>' +
         '<ul class="pv-top">' + r.top.map(function (t) {
-          return '<li><span>' + esc(t.name || t.client) + (t.name ? ' <span class="muted mono">' + esc(t.client) + '</span>' : '') +
+          return '<li><span><a href="#/device?ip=' + encodeURIComponent(t.client) + '">' + esc(t.name || t.client) + '</a>' +
+            (t.name ? ' <span class="muted mono">' + esc(t.client) + '</span>' : '') +
             '</span><span class="num">' + esc(num(t.connections)) + '</span></li>';
         }).join('') + '</ul>'
         : '<p>None seen. Blocking it now changes nothing that happened this week.</p>') +
