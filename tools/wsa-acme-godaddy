@@ -60,15 +60,18 @@ def call(method: str, path: str, body=None):
         raise Fail(f"cannot reach GoDaddy ({getattr(e, 'reason', e)})")
 
 
-def explain(code: int, info) -> str:
+def explain(code: int, info, zone: str = "") -> str:
     msg = (info or {}).get("message") or (info or {}).get("code") or ""
     if code == 401:
         return "GoDaddy did not accept the key and secret (check both; use a Production key, not OTE)"
     if code == 403:
         return ("GoDaddy refused this account access to its DNS API (" + (msg or "ACCESS_DENIED") + "). GoDaddy only "
                 "allows the API on some accounts; the other ways are below the form")
+    if code == 404 and zone:
+        return (f"GoDaddy would not change the DNS records of {zone}" + (f" ({msg})" if msg else "") + ". Usually the domain's "
+                "DNS is not hosted at GoDaddy (its name servers are elsewhere), or GoDaddy keeps this account off its DNS API")
     if code == 404:
-        return "this domain is not in the GoDaddy account the key belongs to"
+        return "this domain is not in the GoDaddy account the key belongs to" + (f" ({msg})" if msg else "")
     if code == 429:
         return "GoDaddy says too many requests; try again in a minute"
     return f"GoDaddy answered {code}" + (f": {msg}" if msg else "")
@@ -83,6 +86,11 @@ def zone_of(name: str) -> tuple[str, str]:
         code, info = call("GET", "/v1/domains/" + urllib.parse.quote(zone))
         if code == 200:
             rel = ".".join(["_acme-challenge"] + labels[:i])
+            # registered at GoDaddy but its DNS hosted elsewhere: GoDaddy's API cannot change it
+            ns = [str(x).lower().rstrip(".") for x in (info or {}).get("nameServers") or []]
+            if ns and not any(x.endswith(".domaincontrol.com") for x in ns):
+                raise Fail(f"{zone} is registered at GoDaddy, but its DNS is hosted elsewhere (name servers: "
+                           f"{', '.join(ns[:4])}). The record must be made there; GoDaddy's API cannot change it")
             return zone, rel
         if code in (401, 403, 429):
             raise Fail(explain(code, info))
@@ -110,7 +118,7 @@ def auth() -> None:
     code, info = call("PATCH", f"/v1/domains/{urllib.parse.quote(zone)}/records",
                       [{"type": "TXT", "name": rel, "data": value, "ttl": 600}])
     if code not in (200, 204):
-        raise Fail(explain(code, info))
+        raise Fail(explain(code, info, zone))
     print(f"added TXT {rel}.{zone}; waiting {WAIT} s for GoDaddy's name servers", flush=True)
     time.sleep(WAIT)
 
@@ -120,7 +128,7 @@ def cleanup() -> None:
     zone, rel = zone_of(name)
     code, info = call("DELETE", records_path(zone, rel))
     if code not in (200, 204, 404):
-        print("could not remove the challenge record: " + explain(code, info), file=sys.stderr)
+        print("could not remove the challenge record: " + explain(code, info, zone), file=sys.stderr)
 
 
 def check(name: str) -> None:
@@ -128,10 +136,16 @@ def check(name: str) -> None:
     if not NAME.fullmatch(name):
         raise Fail("not a valid name")
     zone, rel = zone_of(name)
-    code, info = call("GET", records_path(zone, rel))
-    if code not in (200, 404):
-        raise Fail(explain(code, info))
-    print(f"ok: zone {zone}, record {rel}")
+    # a real test: add a record under the challenge name and take it away again (reading alone can work on
+    # accounts GoDaddy does not let change records)
+    code, info = call("PATCH", f"/v1/domains/{urllib.parse.quote(zone)}/records",
+                      [{"type": "TXT", "name": rel, "data": "wsa-key-check", "ttl": 600}])
+    if code not in (200, 204):
+        raise Fail(explain(code, info, zone))
+    code, info = call("DELETE", records_path(zone, rel))
+    if code not in (200, 204, 404):
+        raise Fail("the test record could not be removed again: " + explain(code, info, zone))
+    print(f"ok: zone {zone}, record {rel} (added and removed a test record)")
 
 
 def main(argv: list[str]) -> int:

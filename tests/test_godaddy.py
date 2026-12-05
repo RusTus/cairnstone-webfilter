@@ -14,7 +14,7 @@ TOOL = os.path.join(REPO, "tools", "wsa-acme-godaddy")
 tmp = tempfile.mkdtemp()
 fails = 0
 state = {"records": [], "deny": False, "calls": []}
-ZONES = {"example.com"}
+ZONES = {"example.com", "example.org"}   # example.org: registered here, DNS hosted elsewhere
 
 
 def check(name, ok, info=""):
@@ -47,7 +47,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if zone not in ZONES:
             return self.reply(404, {"code": "NOT_FOUND"})
         if len(parts) == 4 and self.command == "GET":
-            return self.reply(200, {"domain": zone})
+            ns = ["ns1.dns-host.example", "ns2.dns-host.example"] if zone == "example.org" else \
+                ["ns51.domaincontrol.com", "ns52.domaincontrol.com"]
+            return self.reply(200, {"domain": zone, "nameServers": ns})
+        if state.get("no_write") and self.command in ("PATCH", "DELETE"):
+            return self.reply(404, {"code": "NOT_FOUND", "message": "Not Found"})
         if len(parts) == 5 and self.command == "PATCH":
             state["records"] += [dict(r, zone=zone) for r in body]
             return self.reply(200)
@@ -85,6 +89,16 @@ def run(*args, **env):
 VAL = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
 rc, out = run("check", "filter.office.example.com")
 check("check: finds the zone and the record name", rc == 0 and "zone example.com" in out and "_acme-challenge.filter.office" in out, out)
+check("check: writes a test record and removes it again", state["records"] == []
+      and any(c[0] == "PATCH" for c in state["calls"]) and any(c[0] == "DELETE" for c in state["calls"]), state["calls"][-3:])
+rc, out = run("check", "filter.example.org")
+check("DNS hosted elsewhere is named, with its name servers", rc == 1 and "hosted elsewhere" in out
+      and "ns1.dns-host.example" in out, out)
+state["no_write"] = True
+rc, out = run("check", "filter.example.com")
+check("can read but not change records: found by the check, not by Let's Encrypt", rc == 1
+      and "would not change the DNS records of example.com" in out, out)
+state["no_write"] = False
 rc, out = run("auth", CERTBOT_DOMAIN="filter.office.example.com", CERTBOT_VALIDATION=VAL)
 check("auth: adds the TXT record in the right zone", rc == 0 and state["records"] == [
     {"type": "TXT", "name": "_acme-challenge.filter.office", "data": VAL, "ttl": 600, "zone": "example.com"}], (out, state["records"]))
