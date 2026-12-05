@@ -2,7 +2,7 @@
 
 A company with several sites (one box at each) joined by site-to-site VPNs sees the other sites' traffic cross
 each box. That traffic is never filtered: it passes through, its lookups are logged as "through" (kept apart in
-Activity, left out of reports, alerts and the Users page).
+Activity with who is signed in there, left out of reports and alerts; the Users page shows those people on request).
 
   Other sites   the domain controller script sends Active Directory's Sites and Subnets; the admin picks this
                 box's site once, and every other site's subnets pass through (new subnets in AD follow).

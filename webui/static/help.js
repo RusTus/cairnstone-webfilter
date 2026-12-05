@@ -103,12 +103,25 @@ const HELP = {
     short: 'With a box at each site: which one this is, and what only passes through',
     body: [
       'With a box at each site joined by VPN, each box sees the other sites\' traffic cross it. That traffic passes ' +
-      'through unfiltered: never blocked, changed or inspected, and left out of reports, alerts and the Users page. Its ' +
-      'lookups are still listed in Activity under Show traffic passing through (or Result: Passing through only).',
+      'through unfiltered: never blocked, changed or inspected, and left out of reports and alerts. Its lookups are still ' +
+      'listed in Activity under Show traffic passing through (or Result: Passing through only), with who is signed in ' +
+      'there; the Users page lists those people under Show other sites.',
       'The sites come from Active Directory\'s Sites and Subnets: the domain controller script sends them about once ' +
       'an hour. Pick this box\'s site once; a subnet added in AD later follows on its own.',
       'Install each box\'s script on every domain controller (each runs as its own task), so every box hears every ' +
       'sign-in whichever domain controller handled it, for example when a site\'s own one is down.',
+    ],
+  },
+  other_sites: {
+    title: 'Other sites',
+    short: 'People signed in at your other sites',
+    body: [
+      'Your domain controllers report every sign-in in the domain, including those at your other sites. This box ' +
+      'keeps them so the traffic passing through from those sites shows who it is (for example a phone or laptop ' +
+      'you cannot place, but someone is signed in on it).',
+      'It is mostly people signing in to a domain controller here across the VPN, or their traffic heading for ' +
+      'servers at this site. It is never filtered or inspected here, never chooses a policy, and is left out of ' +
+      'reports and alerts. That site\'s own box filters it.',
     ],
   },
   through: {

@@ -233,9 +233,8 @@ async function dashboard(main) {
 // Activity: who was signed in at the device (with the domain controller that said so), and service accounts
 // (LDAP binds, backups) that signed in there just before
 function actUser(e) {
-  if (e.through) {
-    return '<span class="badge b-plain" title="Passing through, never filtered (Settings, Sites)">Through: ' + esc(e.through) + '</span>';
-  }
+  const thru = e.through ? '<span class="badge b-plain" title="Passing through, never filtered (Settings, Sites)">Through: ' +
+    esc(e.through) + '</span>' : '';
   if (e.dc_self) {
     return '<span class="badge b-plain" title="A domain controller\'s own address: nobody signs in here. Its lookups are made ' +
       'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
@@ -246,7 +245,7 @@ function actUser(e) {
       esc(a.user) + '</button>' + (a.dc ? ' <span class="mono">(' + esc(a.dc) + ')</span>' : '');
   }).join(', ');
   return (e.user ? '<button class="link-btn plain-link" data-filter-who="' + esc(e.user) + '" title="Show only ' + esc(e.user) +
-    '">' + esc(e.user) + '</button>' + dc(e.dc) : '') + (also ? '<div class="sub">' + (e.user ? 'Also: ' : 'Service: ') + also + '</div>' : '');
+    '">' + esc(e.user) + '</button>' + dc(e.dc) : '') + (thru ? (e.user ? ' ' : '') + thru : '') + (also ? '<div class="sub">' + (e.user ? 'Also: ' : 'Service: ') + also + '</div>' : '');
 }
 
 async function activity(main) {
@@ -3372,11 +3371,13 @@ start();
 
 // ---- users (from the domain controllers' logon events; see wsaweb/users.py) ----
 async function usersPage(main) {
-  let showOld = false;
+  let showOld = false, showSites = false;
   async function draw() {
     let d, setup;
     try { d = await api('/api/users'); setup = await api('/api/users/setup'); } catch (e) { return; }
-    const list = d.users.filter(function (u) { return showOld || u.current; });
+    const here = d.users.filter(function (u) { return !u.site; });
+    const nSites = d.users.length - here.length;
+    const list = (showSites ? d.users : here).filter(function (u) { return showOld || u.current; });
     const rows = list.map(function (u) {
       const dev = '<a href="#/device?ip=' + encodeURIComponent(u.ip) + '">' + esc(u.device || u.ip) + '</a>' +
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
@@ -3386,6 +3387,8 @@ async function usersPage(main) {
       }).join(', ');
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
         (u.service ? ' <span class="badge b-plain" title="On the service accounts list: never chooses a policy">Service account</span>' : '') +
+        (u.site ? ' <span class="badge b-plain" title="At another site: its traffic passes through this box unfiltered">' +
+          esc(u.site) + '</span>' : '') +
         (also ? '<div class="sub">' + (u.service ? 'Also: ' : 'Also signed in: ') + also + '</div>' : '') +
         (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
         '</td><td>' + (u.dc ? '<span class="badge b-plain mono" title="Reported by this domain controller">' + esc(u.dc) + '</span>' : '') +
@@ -3393,7 +3396,7 @@ async function usersPage(main) {
         esc((u.groups || []).length + ' groups') + '">' + esc(u.policy) + '</span>' : '<span class="muted">-</span>') +
         '</td><td>' + esc(ago(u.t)) + '</td></tr>';
     }).join('');
-    const nOld = d.users.length - d.users.filter(function (u) { return u.current; }).length;
+    const nOld = (showSites ? d.users : here).filter(function (u) { return !u.current; }).length;
     const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Reported by</th><th>Device</th>' +
       '<th>Policy' + helpTip('ad_groups') + '</th><th>Signed in</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
@@ -3417,10 +3420,12 @@ async function usersPage(main) {
       '<a href="#/settings?tab=sites">Settings, Sites</a>.</p>';
     main.innerHTML = '<div class="page-head"><h1>Users' + helpTip('users') + '</h1><div class="head-actions">' +
       (nOld ? '<label class="id-switch"><span>Show earlier sign-ins (' + esc(num(nOld)) + ')</span><input type="checkbox" class="switch" id="u-old"' +
-        (showOld ? ' checked' : '') + '></label>' : '') + '</div></div>' +
+        (showOld ? ' checked' : '') + '></label>' : '') +
+      (nSites ? helpTip('other_sites') + '<label class="id-switch"><span>Show other sites (' + esc(num(nSites)) + ')' +
+        '</span><input type="checkbox" class="switch" id="u-sites"' + (showSites ? ' checked' : '') + '></label>' : '') + '</div></div>' +
       '<div class="grid users-grid">' +
       card('green', 'users', 'Signed in', '<div class="card-body flush">' + table + '</div>',
-        '<span class="muted small">' + esc(num(d.users.filter(function (u) { return u.current; }).length)) + ' now</span>') +
+        '<span class="muted small">' + esc(num(here.filter(function (u) { return u.current; }).length)) + ' now</span>') +
       '<div class="stack">' +
       card('blue', 'server', 'Domain controllers', '<div class="card-body">' + dcs + steps +
         '<div class="btn-row"><a class="btn" href="/api/users/script" download>' + icon('download') + 'Download the script</a>' +
@@ -3440,6 +3445,8 @@ async function usersPage(main) {
       ' hours, or until someone else signs in at that address.</p>';
     const old = document.getElementById('u-old');
     if (old) old.addEventListener('change', function () { showOld = old.checked; draw(); });
+    const st = document.getElementById('u-sites');
+    if (st) st.addEventListener('change', function () { showSites = st.checked; draw(); });
     document.getElementById('u-token').addEventListener('click', async function () {
       if (!confirm('Make a new token? Scripts already installed stop reporting until you download the script again and ' +
         'install it on each domain controller.')) return;

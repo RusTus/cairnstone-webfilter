@@ -74,15 +74,17 @@ check("filter: other sites and the list pass through", t == [
 st, r = call("POST", "/api/logons", {"dc": "DC09", "events": [
     {"t": now, "user": "eastperson", "domain": "CORP", "ip": "203.0.113.20"},
     {"t": now, "user": "hqperson", "domain": "CORP", "ip": "198.51.100.20"}]}, auth, op=plain)
-check("sign-ins at other sites are left out", r.get("used") == 1, r)
+check("sign-ins at other sites are kept too", r.get("used") == 2, r)
 r = call("POST", "/api/logons", {"dc": "DC09", "events": [
     {"t": now, "user": "EAST-PC-01$", "domain": "CORP", "ip": "203.0.113.21", "how": "kerberos"}]}, auth, op=plain)[1]
 _, dev = call("GET", "/api/devices/203.0.113.21")
 check("a computer at another site is still named (its traffic passing through)", r.get("computers") == 1
       and dev.get("auto_name") == "EAST-PC-01", (r, dev.get("auto_name")))
 _, u = call("GET", "/api/users")
-check("users list: this site only", not any(x["user"] == "eastperson" for x in u["users"])
-      and any(x["user"] == "hqperson" for x in u["users"]))
+east = [x for x in u["users"] if x["user"] == "eastperson"]
+hq = [x for x in u["users"] if x["user"] == "hqperson"]
+check("users list: other sites' people marked with their site, never a policy",
+      len(east) == 1 and east[0]["site"] == "East" and east[0]["policy"] is None and hq and hq[0]["site"] is None, (east, hq))
 
 # AD changes: a new subnet follows on its own
 st, r = call("POST", "/api/logons", {"dc": "DC09", "events": [], "sites": {**SITES, "East": ["203.0.113.0/25", "192.0.2.64/26"]}},
@@ -103,7 +105,8 @@ time.sleep(1.2)
 _, ev = call("GET", "/api/activity/events?site=through-test&limit=10")
 check("passing through: hidden by default", ev == [], ev)
 _, ev = call("GET", "/api/activity/events?site=through-test&limit=10&through=true")
-check("passing through: shown when asked, with its site", len(ev) == 1 and ev[0]["through"] == "East", ev)
+check("passing through: shown when asked, with its site and who is signed in there",
+      len(ev) == 1 and ev[0]["through"] == "East" and ev[0].get("user") == "eastperson", ev)
 _, ev = call("GET", "/api/activity/events?action=through&limit=10")
 check("passing through only", ev and all(x["action"] == "through" for x in ev), ev[:1])
 _, summ = call("GET", "/api/activity/summary?hours=1")

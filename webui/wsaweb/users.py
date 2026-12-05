@@ -343,7 +343,6 @@ def _clean_sites(raw: dict) -> dict[str, list[str]]:
 def report(body: Report, request: Request):
     auth = request.headers.get("authorization", "")
     from . import sites
-    others, own = sites.nets()  # (before the lock: it reads this module's state too)
     sites_changed = False
     with _LOCK:
         d = _load()
@@ -368,7 +367,6 @@ def report(body: Report, request: Request):
                 continue
             if ipaddress.ip_address(ip).is_loopback:
                 continue
-            elsewhere = sites.at_other_site(ip, others, own)
             if pc:  # (names at other sites too: their traffic passing through is listed by name)  # a computer signing in to the domain: its name at this address
                 old = d["computers"].get(ip)
                 name = pc.group(1).upper()
@@ -384,7 +382,7 @@ def report(body: Report, request: Request):
                     d["computers"][ip] = new
                 pcs += 1
                 continue
-            if ip in dcs or elsewhere:  # (a person at another site: that site's box keeps them)
+            if ip in dcs:  # (people at other sites are kept: their traffic passing through shows who it is)
                 continue
             if ignored(user, d["ignore"]):  # shown beside the person, never in their place
                 _note_service(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t,
@@ -471,8 +469,7 @@ def get_users(user: str = Depends(current_user)):
     others, own = sites.nets()
     with _LOCK:
         d = _load()
-        dca = {**_dc_addrs(d), **{ip: "" for ip in list(d["bindings"]) + list(d["service"])
-                                 if sites.at_other_site(ip, others, own)}}
+        dca = _dc_addrs(d)
         rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL, "also": list(d["service"].get(ip, []))}
                 for ip, b in d["bindings"].items() if ip not in dca]
         # addresses where only service accounts signed in: listed too, but they never choose a policy
@@ -480,7 +477,9 @@ def get_users(user: str = Depends(current_user)):
                  for ip, lst in d["service"].items() if lst and ip not in d["bindings"] and ip not in dca]
         dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
-    assigned = assignments({r["ip"]: r for r in rows}, now)
+    for r in rows + extra:  # another site's people: shown on request (their traffic only passes through here)
+        r["site"] = sites.at_other_site(r["ip"], others, own)
+    assigned = assignments({r["ip"]: r for r in rows if not r["site"]}, now)
     rows += extra
     for r in rows:
         r["device"] = ident.admin_name(r["ip"]) or ident.auto_name(r["ip"])

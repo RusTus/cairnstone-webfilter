@@ -212,10 +212,9 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
             continue
         if kind and e.kind != kind:
             continue
+        w = users.who_at(e.client, e.t, binds, service, dcs) if binds or service or dcs else {}
         if e.action == "through":  # another site or the don't-filter list: its label is in `group`
-            w = {"through": e.group}
-        else:
-            w = users.who_at(e.client, e.t, binds, service, dcs) if binds or service or dcs else {}
+            w = {**w, "through": e.group}
         if who and who not in w.get("user", "").lower() and not any(who in a["user"].lower() for a in w.get("also", [])):
             continue
         out.append({**e.as_dict(), **w})
