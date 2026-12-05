@@ -884,3 +884,7 @@ a.btn.ghost:hover { color: var(--link); }
 .u-alerts { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; text-decoration: none; }
 .u-alerts svg { width: 13px; height: 13px; }
 .wall-only { margin: 0; padding: 10px 16px 4px; }
+.ib-intro { margin: 0; }
+.ib-table .w-port { width: 190px; } .ib-table .w-st { width: 120px; } .ib-table .w-n { width: 110px; }
+.ib-table .w-ago { width: 120px; } .ib-table .w-src { width: 150px; } .ib-table .w-act { width: 120px; }
+.ib-table tr.dim td { opacity: .6; }

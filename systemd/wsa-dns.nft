@@ -19,6 +19,9 @@ table inet wsa_dns {
 		# the first packets of other connections: apps recognised by their greeting or (where the admin turned
 		# it on) their port (web on port 80 and DNS are left out: their names are checked through DNS)
 		iifname "br0" ct direction original ct original packets < 5 tcp dport != { 80, 443, 853 } queue num 1 bypass
+		# the first packet of web connections on port 80: only counted, for those coming in from the internet
+		# (what is open to the internet); from devices inside, their names are checked through DNS
+		iifname "br0" ct direction original ct original packets < 2 tcp dport 80 queue num 1 bypass
 		iifname "br0" ct direction original ct original packets < 3 udp dport != { 53, 123, 443 } queue num 1 bypass
 	}
 }

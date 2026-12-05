@@ -14,6 +14,7 @@ mod divert;
 mod dnsrw;
 mod downloads;
 mod flows;
+mod inbound;
 mod inspect;
 mod lists;
 mod packet;
@@ -352,6 +353,8 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     }
     let mut log = open_log(&cfg.log_file);
     let mut flow_log = open_log(&cfg.flow_log_file);
+    let mut inbound = inbound::Inbound::default();
+    let mut inbound_saved = Instant::now();
     eprintln!(
         "wsa-dns: DNS answers on queue {}, connections on queue {}",
         cfg.queue, cfg.flow_queue
@@ -359,6 +362,10 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
 
     while !stop.load(Ordering::Relaxed) {
         last_loop.store(now_secs(), Ordering::Relaxed);
+        if inbound_saved.elapsed() >= Duration::from_secs(60) {
+            inbound.save(&cfg.inbound_file);
+            inbound_saved = Instant::now();
+        }
         if reload.swap(false, Ordering::Relaxed) {
             match load(&path) {
                 Ok((c, mut p)) => {
@@ -399,6 +406,12 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
             if msg.get_queue_num() == cfg.flow_queue {
                 // only connections started from the LAN side (not visitors to your own servers)
                 let from_lan = lan.is_none_or(|l| msg.get_physindev() == l);
+                // ...those are let through, and counted: what is open to the internet
+                if !from_lan {
+                    inbound.packet(msg.get_payload(), now_secs());
+                }
+                // web on port 80 is queued for the count above only (its names are checked through DNS)
+                let web80 = packet::parse_tcp(msg.get_payload()).is_some_and(|s| s.dst_port == 80);
                 // a device to inspect on the bridge: its first connection waits for the firewall to divert it
                 if from_lan
                     && divert.on.load(Ordering::Relaxed)
@@ -414,6 +427,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                     continue;
                 }
                 let block = from_lan
+                    && !web80
                     && handle_flow(
                         &msg,
                         &policy,

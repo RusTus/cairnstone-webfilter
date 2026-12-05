@@ -160,6 +160,21 @@ const HELP = {
       'QUIC (HTTP/3) is not listed: the box always turns it off so browsers use HTTPS it can check, and nothing is lost.',
     ],
   },
+  inbound: {
+    title: 'Open to the internet',
+    short: 'Devices here that people on the internet can connect to',
+    body: [
+      'Most connections start inside: a computer reaches out to a website. A few start outside: someone on the internet ' +
+      'connects in to a device here, through a port forward (a VIP) on the firewall. That is how a mail server, a web ' +
+      'site or a phone system is reached from outside.',
+      'Each line is one device and port that took such connections, with how many, when, and a few of the addresses ' +
+      'they came from. If the firewall changes those addresses to its own (NAT on the inbound policy), its address shows instead.',
+      '"Worth a look" marks services that are rarely meant to face the internet: Remote Desktop, file sharing, ' +
+      'databases, remote control, cameras. They are a favourite way in for attackers. If one is not needed, close ' +
+      'the forward on the firewall. If it is, mark it Expected and it moves out of the way.',
+      'Counted by the filter as connections cross the box; nothing is scanned and nothing is blocked.'
+    ]
+  },
   ids_silence: {
     title: 'Silenced rules',
     short: 'Known false positives, never raised as alerts',

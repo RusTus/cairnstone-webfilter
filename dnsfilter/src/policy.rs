@@ -40,6 +40,9 @@ pub struct Config {
     pub socket: PathBuf,
     #[serde(default = "d_heartbeat")]
     pub heartbeat_file: PathBuf,
+    /// What is open to the internet (connections started from the WAN side), for the web UI.
+    #[serde(default = "d_inbound")]
+    pub inbound_file: PathBuf,
     /// Address -> group name, for devices whose signed-in user is in a group's AD groups (JSON object).
     #[serde(default = "d_assign")]
     pub assign_file: PathBuf,
@@ -195,6 +198,9 @@ fn d_socket() -> PathBuf {
 }
 fn d_assign() -> PathBuf {
     "/var/lib/wsa/web/assign.json".into()
+}
+fn d_inbound() -> PathBuf {
+    "/run/wsa/inbound.json".into()
 }
 fn d_heartbeat() -> PathBuf {
     "/run/wsa/filter.heartbeat".into()

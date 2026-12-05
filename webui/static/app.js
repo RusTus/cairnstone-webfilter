@@ -2952,10 +2952,66 @@ async function idsPage(main) {
     if (b1) b1.addEventListener('click', function () { put(true); });
     if (b2) b2.addEventListener('click', function () { if (confirm('Turn off virus scanning?')) put(false); });
   }
+  let ibDays = 30, ibKnown = false;
+  async function drawInbound() {
+    let d;
+    try { d = await api('/api/inbound?days=' + ibDays); } catch (e) { return; }
+    const el = document.getElementById('ib-root');
+    if (!el) return;
+    const admin = ME.role === 'admin';
+    const shown = d.open.filter(function (r) { return ibKnown || !r.known; });
+    const hidden = d.open.length - shown.length;
+    const risky = d.open.filter(function (r) { return r.risky && !r.known; }).length;
+    const row = function (r) {
+      return '<tr class="' + (r.known ? 'dim' : '') + '"><td><a href="#/device?ip=' + encodeURIComponent(r.ip) + '" data-device="' +
+        esc(r.ip) + '">' + esc(r.name || r.ip) + '</a>' + (r.name ? ' <span class="muted small mono">' + esc(r.ip) + '</span>' : '') +
+        (r.user ? '<div class="sub">' + icon('user') + esc(r.user) + '</div>' : '') + '</td>' +
+        '<td><span class="mono">' + esc(r.proto.toUpperCase() + ' ' + r.port) + '</span>' +
+        '<div class="sub">' + esc(r.service || 'Unknown service') + '</div></td>' +
+        '<td>' + (r.known ? '<span class="badge b-plain" title="' + esc('Marked by ' + r.known.user + (r.known.note ? ': ' + r.known.note : '')) +
+          '">Expected</span>' : r.risky ? '<span class="badge b-warn" title="A service that is rarely meant to be reachable from the internet">Worth a look</span>'
+          : '<span class="badge b-info">Usual</span>') + '</td>' +
+        '<td class="num">' + esc(num(r.count)) + '</td>' +
+        '<td>' + esc(ago(r.last)) + '<div class="sub">first ' + esc(ago(r.first)) + '</div></td>' +
+        '<td class="mono small ib-src">' + r.sources.slice(0, 3).map(esc).join('<br>') + '</td>' +
+        '<td class="num">' + (admin ? '<button type="button" class="btn ghost small-btn" data-ib="' + esc(r.ip + '|' + r.proto + '|' + r.port) +
+          '" data-ibk="' + (r.known ? '0' : '1') + '">' + (r.known ? icon('undo') + 'Undo' : icon('check') + 'Expected') + '</button>' : '') + '</td></tr>';
+    };
+    el.innerHTML = card(risky ? 'amber' : 'blue', 'globe', 'Open to the internet',
+      '<div class="card-body"><p class="muted small ib-intro">Devices here that answer connections started from the internet ' +
+      '(a port forward on the firewall). ' + (d.open.length ? (risky ? '<b>' + risky + ' worth a look:</b> services that are rarely meant ' +
+        'to face the internet. Close the forward on the firewall if it is not needed; mark it Expected if it is.' :
+        'Nothing unusual.') : d.watching ? 'Nothing has come in from the internet in the last ' + ibDays + ' days.' :
+        'The filter is not running, so nothing is counted yet.') + '</p></div>' +
+      (shown.length ? '<div class="table-wrap"><table class="fixed ib-table"><thead><tr><th>Device</th><th class="w-port">Port</th>' +
+        '<th class="w-st"></th><th class="num w-n">Connections</th><th class="w-ago">Last</th><th class="w-src">From</th><th class="w-act"></th></tr></thead><tbody>' +
+        shown.map(row).join('') + '</tbody></table></div>' : '') +
+      (hidden || ibKnown ? '<div class="card-body"><button type="button" class="link-btn" id="ib-known">' +
+        (ibKnown ? 'Hide the expected ones' : 'Show ' + hidden + ' expected') + '</button></div>' : ''),
+      '<div class="seg text" id="ib-days">' + [7, 30, 90].map(function (n) {
+        return '<button type="button" data-d="' + n + '" class="' + (n === ibDays ? 'on' : '') + '">' + n + ' days</button>';
+      }).join('') + '</div>', 'inbound');
+    el.querySelectorAll('#ib-days [data-d]').forEach(function (b) {
+      b.addEventListener('click', function () { ibDays = +b.dataset.d; drawInbound(); });
+    });
+    const kb = document.getElementById('ib-known');
+    if (kb) kb.addEventListener('click', function () { ibKnown = !ibKnown; drawInbound(); });
+    el.querySelectorAll('[data-ib]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const p = b.dataset.ib.split('|'), on = b.dataset.ibk === '1';
+        const note = on ? prompt('Expected. A note for the other administrators (optional), e.g. "mail server"', '') : '';
+        if (note === null) return;
+        b.disabled = true;
+        try { await api('/api/inbound/known', { method: 'POST', body: { ip: p[0], proto: p[1], port: +p[2], known: on, note: note || '' } }); }
+        catch (e) { alert(e.message); }
+        drawInbound();
+      });
+    });
+  }
   main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>' +
-    '<div id="scan-root"></div>';
-  await Promise.all([draw(), drawScan()]);
-  timer = setInterval(function () { draw(); drawScan(); }, 20000);
+    '<div id="scan-root"></div><div id="ib-root"></div>';
+  await Promise.all([draw(), drawScan(), drawInbound()]);
+  timer = setInterval(function () { draw(); drawScan(); drawInbound(); }, 20000);
 }
 
 // ---- assistant: questions in plain language, answered from this box's own lookups ----
