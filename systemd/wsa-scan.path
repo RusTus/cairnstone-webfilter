@@ -1,11 +1,14 @@
-# Virus scanning (turned on in the web UI): starts clamd once freshclam has downloaded the virus database
-# (Debian's clamav-daemon.service does not start without one). Off with virus scanning.
+# Virus scanning (turned on in the web UI): starts clamd once freshclam has downloaded the virus database. Debian's
+# clamav-daemon.service does not start without both main and daily; freshclam fetches them one after the other, so
+# this watches the folder (each finished file is moved in) and wsa-scan-start checks both are there. (Watching for
+# daily alone started clamd before main was in: it did not start, the watch fired again and again until systemd
+# stopped it, and clamd was never started.) Off with virus scanning.
 [Unit]
 Description=Start the virus scanner when its database is in
 
 [Path]
-PathExistsGlob=/var/lib/clamav/daily.c[lv]d
-Unit=clamav-daemon.service
+PathChanged=/var/lib/clamav
+Unit=wsa-scan-start.service
 
 [Install]
 WantedBy=multi-user.target

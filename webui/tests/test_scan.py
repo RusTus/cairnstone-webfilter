@@ -59,6 +59,7 @@ check("alert text", text == "Virus blocked (Win.Trojan.Example-1): PC-9 (192.0.2
 
 check("needs sign-in", call("GET", "/api/scan")[0] == 401)
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
+check("try again: only when on", call("POST", "/api/scan/retry")[0] == 409)
 st, d = call("GET", "/api/scan")
 check("off by default", st == 200 and d["enabled"] is False and d["running"] is False and d["max_mb"] == 25, (st, d))
 
@@ -88,6 +89,17 @@ u = units()
 check("ClamAV's updater and the start-when-ready unit on", u.get("clamav-freshclam.service") and u.get("wsa-scan.path")
       and u.get("clamav-daemon.service"), u)
 check("not running yet (no scanner answering)", d["enabled"] and not d["running"], d)
+check("not running: says which part of the database is missing", d["missing"] == ["main", "daily"] and d["log"] == [], d)
+os.makedirs(os.path.join(tmp, "clamav"), exist_ok=True)
+open(os.path.join(tmp, "clamav", "daily.cld"), "wb").write(b"x" * 10)
+with open(os.path.join(tmp, "freshclam.log"), "w") as f:
+    f.write("--------------------------------------\nWed Dec  4 10:00:00 2026 -> daily.cld updated\n"
+            "Wed Dec  4 10:00:05 2026 -> ^Can't download main.cvd from https://database.clamav.net/main.cvd\n")
+_, d = call("GET", "/api/scan")
+check("not running: main missing, freshclam's last lines", d["missing"] == ["main"] and len(d["log"]) == 2
+      and "main.cvd" in d["log"][-1], d)
+st, d = call("POST", "/api/scan/retry")
+check("try again", st == 200 and "clamav-freshclam.service" in json.load(open(os.path.join(tmp, "systemctl.json")))["active"], (st, d))
 check("no 'not running' alert while it starts", scan.box_alert(int(time.time())) == [])
 old = time.time() - 3600
 os.utime(CONF, (old, old))

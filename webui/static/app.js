@@ -2916,9 +2916,21 @@ async function idsPage(main) {
     if (!root) return;
     const db = v.version && v.version.database ? 'Version ' + esc(v.version.database) +
       (v.version.database_date ? ' · ' + esc(ago(v.version.database_date).toLowerCase()) : '') : '';
+    const downloading = v.updater === 'active' && v.missing && v.missing.length;
     const state = !v.enabled ? '<span class="badge b-plain">Off</span>' : v.running ? '<span class="badge b-ok">Scanning</span>'
-      : v.updater === 'active' ? '<span class="badge b-info">Downloading the virus database…</span>'
+      : downloading ? '<span class="badge b-info">Downloading the virus database…</span>'
+      : v.missing && !v.missing.length ? '<span class="badge b-info">Starting (loading the database takes a minute or two)…</span>'
       : '<span class="badge b-bad">Not running (files pass unscanned)</span>';
+    // turned on, not answering: what is missing, and what freshclam last said
+    const why = v.enabled && !v.running && v.missing ? '<div class="scan-why"><p>' + (v.missing.length
+      ? 'Waiting for the virus database: ' + esc(v.missing.join(' and ')) + ' not downloaded yet. ' +
+        (v.updater === 'active' ? 'The updater (freshclam) is running; the first download can take several minutes.'
+          : '<b>The updater (freshclam) is not running</b>, so it will not arrive by itself. Try again; if it stops again, its ' +
+            'last lines below say why (often the firewall blocking database.clamav.net).')
+      : 'The database is in; the scanner (clamd) ' + (v.state === 'active' || v.state === 'activating' ? 'is loading it.' :
+        'is not running (' + esc(v.state) + '). Try again.')) + '</p>' +
+      (v.log && v.log.length ? '<div class="field-label">freshclam, last lines</div><pre class="scan-log">' + esc(v.log.join('\n')) + '</pre>' : '') +
+      '</div>' : '';
     const low = v.memory_mb && v.memory_mb < v.need_mb;
     const about = '<p>Scans files people download with ClamAV, the free open-source virus scanner, and blocks the ones ' +
       'with a virus (in audit mode they are only reported). It sees plain HTTP through the proxy and HTTPS in groups with ' +
@@ -2929,7 +2941,8 @@ async function idsPage(main) {
       (db || '<span class="muted">Not loaded yet</span>') + '</dd><dt>Engine</dt><dd>' + esc(v.version ? 'ClamAV ' + v.version.engine : '-') +
       '</dd>' : '') + '<dt>Memory</dt><dd>About ' + esc(v.need_mb / 1024) + ' GB' + (v.memory_mb ? ' (this box has ' +
       esc((v.memory_mb / 1024).toFixed(1)) + ' GB)' : '') + (low ? ' <span class="badge b-warn">Low</span>' : '') + '</dd></dl>';
-    const btn = v.enabled ? '<button type="button" class="btn ghost" id="scan-off">Turn off virus scanning</button>'
+    const btn = v.enabled ? (v.running ? '' : '<button type="button" class="btn" id="scan-retry">' + icon('refresh') + 'Try again</button>') +
+      '<button type="button" class="btn ghost" id="scan-off">Turn off virus scanning</button>'
       : '<button type="button" class="btn" id="scan-on">' + icon('shield') + 'Turn on virus scanning</button>';
     const found = v.recent.length ? '<div class="table-wrap"><table><thead><tr><th>Time</th><th>Device</th><th>File</th>' +
       '<th>Virus</th></tr></thead><tbody>' + v.recent.map(function (x) {
@@ -2937,7 +2950,7 @@ async function idsPage(main) {
           esc(x.name || x.client) + '</a></td><td><b>' + esc(x.file || '-') + '</b><div class="sub">' + esc(x.site) + '</div></td><td class="mono small">' +
           esc(x.virus) + '<div class="sub">' + actionBadge(x.action) + '</div></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">' + (v.enabled ? 'No viruses found in the last 7 days.' : 'Off.') + '</p>';
-    root.innerHTML = '<div class="grid two">' + card('green', 'shield', 'Virus scanning', '<div class="card-body">' + about + kv +
+    root.innerHTML = '<div class="grid two">' + card('green', 'shield', 'Virus scanning', '<div class="card-body">' + about + kv + why +
       '<div class="btn-row">' + btn + '</div></div>', null, 'scan') +
       card('red', 'bug', 'Viruses found', '<div class="card-body flush">' + found + '</div>',
         '<span class="muted small">Last 7 days</span>') + '</div>';
@@ -2950,6 +2963,12 @@ async function idsPage(main) {
     }
     const b1 = document.getElementById('scan-on'), b2 = document.getElementById('scan-off');
     if (b1) b1.addEventListener('click', function () { put(true); });
+    const b3 = document.getElementById('scan-retry');
+    if (b3) b3.addEventListener('click', async function () {
+      b3.disabled = true;
+      try { await api('/api/scan/retry', { method: 'POST' }); } catch (e) { alert(e.message); }
+      drawScan();
+    });
     if (b2) b2.addEventListener('click', function () { if (confirm('Turn off virus scanning?')) put(false); });
   }
   let ibDays = 30, ibKnown = false;

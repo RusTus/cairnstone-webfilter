@@ -1,0 +1,8 @@
+# Started by wsa-scan.path (and the web UI when virus scanning is turned on): starts clamd when the whole virus
+# database is in. Does nothing until then, or when clamd already runs (it reloads new databases itself).
+[Unit]
+Description=Start the virus scanner if its database is in
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for f in main daily; do ls /var/lib/clamav/$f.c[lv]d >/dev/null 2>&1 || exit 0; done; exec systemctl start --no-block clamav-daemon.service'

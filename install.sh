@@ -84,6 +84,7 @@ if ! dpkg -s clamav-daemon >/dev/null 2>&1 || ! dpkg -s clamav-freshclam >/dev/n
   [ -z "$norc" ] || rm -f /usr/sbin/policy-rc.d
 fi
 install -m 644 "$SRC/systemd/wsa-scan.path" /etc/systemd/system/wsa-scan.path
+install -m 644 "$SRC/systemd/wsa-scan-start.service" /etc/systemd/system/wsa-scan-start.service
 # Disk health on the Status page (smartctl, read-only, when the page asks). Without its recommended mail
 # server, and without smartd's own background checks.
 if ! dpkg -s smartmontools >/dev/null 2>&1; then
@@ -95,6 +96,14 @@ if ! grep -Eq '"on": *true' /etc/wsa/scan.json 2>/dev/null; then
   for u in wsa-scan.path clamav-daemon.socket clamav-daemon.service clamav-freshclam.service; do
     systemctl disable --now "$u" >/dev/null 2>&1 || true
   done
+else
+  # turned on: the new watch, and start clamd now if its database is already in (an earlier watch could stop
+  # for good before the whole database was in)
+  systemctl daemon-reload
+  systemctl reset-failed wsa-scan.path clamav-daemon.service clamav-freshclam.service >/dev/null 2>&1 || true
+  systemctl enable --now clamav-freshclam.service >/dev/null 2>&1 || true
+  systemctl restart wsa-scan.path >/dev/null 2>&1 || true
+  systemctl start --no-block wsa-scan-start.service >/dev/null 2>&1 || true
 fi
 install -m 755 "$SRC/tools/wsa-lists" /usr/local/sbin/wsa-lists
 install -m 644 "$SRC/systemd/wsa-lists.service" /etc/systemd/system/wsa-lists.service
