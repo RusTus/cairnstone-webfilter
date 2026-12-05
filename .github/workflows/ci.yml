@@ -4,11 +4,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# tests only: no job needs to write anything, and checkouts keep no token
+permissions:
+  contents: read
 jobs:
   scripts:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Shell scripts parse and pass shellcheck
         run: |
           set -e
@@ -31,6 +36,8 @@ jobs:
     container: debian:trixie
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install the same packages the box uses
         run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-venv curl openssl
       - name: Compiles
@@ -57,6 +64,8 @@ jobs:
         working-directory: guard
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -67,6 +76,8 @@ jobs:
         working-directory: dnsfilter
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -83,6 +94,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the two programs
         run: |
           cargo build --release --locked --manifest-path guard/Cargo.toml

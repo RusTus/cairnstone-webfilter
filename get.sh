@@ -39,23 +39,23 @@ if [ -n "$want" ]; then
   printf '%s' "$want" | grep -Eq '^[0-9a-f]{40}$' || die "not a commit: $want"
   commit=$want
 else
-  commit=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github.sha' \
+  commit=$(curl -fsSL --proto =https --tlsv1.2 --retry 2 -H 'Accept: application/vnd.github.sha' \
     "https://api.github.com/repos/$REPO/commits/$BRANCH" 2>/dev/null) || commit=""
   printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || commit=""
 fi
 echo "==> Downloading $REPO ($BRANCH${commit:+, ${commit:0:12}})"
-curl -fsSL --retry 3 "https://codeload.github.com/$REPO/tar.gz/${commit:-refs/heads/$BRANCH}" \
+curl -fsSL --proto =https --tlsv1.2 --retry 3 "https://codeload.github.com/$REPO/tar.gz/${commit:-refs/heads/$BRANCH}" \
   | tar xz -C "$tmp" --strip-components=1 || die "download failed"
 
 echo "==> Downloading the programs (development build)"
 base="https://github.com/$REPO/releases/download/dev"
 for b in wsa-guard wsa-dns; do
-  curl -fsSL --retry 3 -o "$tmp/$b" "$base/$b-x86_64" || die "$b download failed"
-  curl -fsSL --retry 3 -o "$tmp/$b.sha256" "$base/$b-x86_64.sha256" || die "$b checksum download failed"
+  curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b" "$base/$b-x86_64" || die "$b download failed"
+  curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b.sha256" "$base/$b-x86_64.sha256" || die "$b checksum download failed"
   ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) \
     || die "$b download is corrupt (checksum mismatch)"
   if [ -n "$want" ]; then
-    got=$(curl -fsSL --retry 3 "$base/$b-x86_64.commit" 2>/dev/null | tr -d '[:space:]') || got=""
+    got=$(curl -fsSL --proto =https --tlsv1.2 --retry 3 "$base/$b-x86_64.commit" 2>/dev/null | tr -d '[:space:]') || got=""
     [ "$got" = "$want" ] || die "the programs on offer are for another version (a newer one is being built). Nothing was changed; check for updates again in a few minutes."
   fi
 done

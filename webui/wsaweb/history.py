@@ -310,7 +310,7 @@ def get_csv(days: int = Query(7, ge=1, le=3660), since: int = Query(0, ge=0), un
                                 f"FROM hourly WHERE {where} ORDER BY hour, client LIMIT 200000", args):
                 # a cell starting with = + - @ would be a formula in a spreadsheet
                 w.writerow([time.strftime("%Y-%m-%d %H:00", time.localtime(r[0]))] +
-                           [("'" + x if isinstance(x, str) and x[:1] in "=+-@" else x) for x in r[1:]])
+                           [("'" + x if isinstance(x, str) and x and x[0] in "=+-@\t\r" else x) for x in r[1:]])
         finally:
             db.close()
     return Response(buf.getvalue(), media_type="text/csv",

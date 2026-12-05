@@ -174,6 +174,9 @@ def login(body: Login, request: Request, response: Response):
     return {"user": user}
 
 
+ROLE_RECHECK = 120  # seconds
+
+
 def _session(request: Request) -> dict | None:
     s = SESSIONS.get(request.cookies.get(COOKIE, ""))
     now = time.time()
@@ -183,6 +186,15 @@ def _session(request: Request) -> dict | None:
     if idle and now - s.get("seen", now) > idle:
         return None  # signed out for being idle (Settings, Web interface)
     s["seen"] = now  # (kept in memory; after a restart the idle time starts again)
+    # an account on the box taken out of the admin or help desk group (or removed) loses its sessions within
+    # minutes, not at the end of the day (directory accounts are checked by the directory at each sign-in)
+    if "@" not in s["user"] and now - s.get("checked", 0) > ROLE_RECHECK:
+        role = role_of(s["user"])
+        if role != s.get("role", "admin"):
+            with _LOCK:
+                SESSIONS.pop(request.cookies.get(COOKIE, ""), None)
+            return None
+        s["checked"] = now
     return s
 
 

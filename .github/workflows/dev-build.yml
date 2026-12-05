@@ -1,35 +1,60 @@
 name: Dev build
 # Builds the programs (guard, DNS filter) on every push to main and publishes it as the rolling "dev" pre-release that get.sh
 # downloads. Not signed - signed releases come with the release-signing key.
+# Two jobs: the build (runs the crates' build scripts) has read-only access and keeps no token in the checkout;
+# only the small publish job, which runs no project code, may write the release.
 on:
   push:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: dev-build
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build
         run: |
           (cd guard && cargo build --release --locked)
           (cd dnsfilter && cargo build --release --locked)
       - name: Package
         run: |
+          mkdir out
           for b in guard/target/release/wsa-guard dnsfilter/target/release/wsa-dns; do
             n=$(basename "$b")-x86_64
-            cp "$b" "$n"
-            sha256sum "$n" > "$n.sha256"
-            echo "$GITHUB_SHA" > "$n.commit"
+            cp "$b" "out/$n"
+            (cd out && sha256sum "$n" > "$n.sha256")
+            echo "$GITHUB_SHA" > "out/$n.commit"
           done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: out/
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: programs
+          path: out
       - name: Publish to the dev pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          cd out
+          sha256sum -c wsa-*-x86_64.sha256
           gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
           gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit --clobber

@@ -53,6 +53,7 @@ TEXTS = os.environ.get("WSA_BLOCKPAGE_TEXTS") or next(
     (p for p in (os.path.join(_here, "blockpage-texts.json"), os.path.join(_here, "texts.json")) if os.path.exists(p)),
     os.path.join(_here, "blockpage-texts.json"))
 MAX_REQUESTS = 5
+MAX_REQUESTS_ALL = 300  # from everyone, an hour
 _asked: dict = {}  # device -> [(time, site)]
 _asked_lock = threading.Lock()
 # signs the Continue button, so only a warning page this box showed can open a site (not a link from elsewhere)
@@ -641,14 +642,24 @@ class Handler(BaseHTTPRequestHandler):
         if not reason:
             return self._html(400, msg("not_sent", "say_why"))
         now = time.time()
+        # an IPv6 device can take a new address any time: count per /64 (its network), and all together too
+        try:
+            a = ipaddress.ip_address(client)
+            who_key = str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 else client
+        except ValueError:
+            who_key = client
         with _asked_lock:
-            mine = [x for x in _asked.get(client, []) if x[0] > now - 3600]
+            if len(_asked) > 5000:
+                for k in [k for k, v in _asked.items() if not v or v[-1][0] <= now - 3600]:
+                    del _asked[k]
+            mine = [x for x in _asked.get(who_key, []) if x[0] > now - 3600]
             if any(x[1] == site for x in mine):
                 return self._html(200, msg("already", "already_text", True))
-            if len(mine) >= MAX_REQUESTS:
+            total = sum(1 for v in _asked.values() for x in v if x[0] > now - 3600)
+            if len(mine) >= MAX_REQUESTS or total >= MAX_REQUESTS_ALL:
                 return self._html(429, msg("not_sent", "too_many"))
             mine.append((now, site))
-            _asked[client] = mine
+            _asked[who_key] = mine
         rec = {"t": int(now), "client": client, "site": site, "category": info.get("category"),
                "group": info.get("group"), "who": who, "why": reason}
         try:
