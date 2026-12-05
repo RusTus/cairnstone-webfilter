@@ -3664,12 +3664,13 @@ async function usersPage(main) {
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
       const also = (u.also || []).map(function (a) {
         return '<span title="' + esc((a.dc ? 'Reported by ' + a.dc + ', ' : '') + new Date(a.t * 1000).toLocaleString()) + '">' +
-          esc(a.user) + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
-      }).join(', ');
+          esc(a.user) + (a.dc ? ' <span class="mono muted">(' + esc(a.dc) + ')</span>' : '') + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
+      }).map(function (x) { return '<div class="sub">' + x + '</div>'; }).join('');
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td>' + dev + '</td><td>' + (u.server
         ? '<span class="badge b-info" title="On the Servers list: people sign in through it; it never takes their policy">Server</span>' + helpTip('servers')
         : '<span class="badge b-plain" title="Only service accounts signed in here: they never choose a policy">Service accounts</span>') +
-        '</td><td>Latest: <b>' + esc(u.user) + '</b> · ' + esc(ago(u.t).toLowerCase()) + (also ? '<div class="sub">Earlier: ' + also + '</div>' : '') +
+        '</td><td>Latest: <b>' + esc(u.user) + '</b>' + (u.dc ? ' <span class="mono muted">(' + esc(u.dc) + ')</span>' : '') + ' · ' +
+        esc(ago(u.t).toLowerCase()) + (also ? '<div class="sub">Earlier:</div>' + also : '') +
         '</td><td>' + (u.policy ? '<span class="badge b-info" title="Chosen by its device name">' + esc(u.policy) + '</span>' :
           '<span class="muted">Default</span>') + '</td></tr>';
     }).join('');
