@@ -65,7 +65,8 @@ check("models come from the API", st == 200 and [m["id"] for m in r["models"]] =
 check("the models list was asked with that key over HTTPS (certificate checked)", sent()[-1]["key"] == KEY)
 
 call("PUT", "/api/devices/192.0.2.11", {"name": "Front desk printer"})
-st, s = call("PUT", "/api/assistant", {"enabled": True, "key": KEY, "model": "test-large", "effort": "low", "mask": True})
+st, s = call("PUT", "/api/assistant", {"enabled": True, "key": KEY, "model": "test-large", "effort": "low", "mask": True,
+                                          "price_in": 4, "price_out": 20})
 check("turned on", st == 200 and s["enabled"] and s["has_key"] and s["key_hint"] == "…WXYZ" and s["mask"], s)
 check("the key is never sent back", KEY not in json.dumps(call("GET", "/api/assistant")[1]))
 check("settings file is private (0600)", oct(os.stat(f"{tmp}/assistant.json").st_mode & 0o777) == "0o600")
@@ -79,6 +80,10 @@ check("two lookups, listed with links", [x["tool"] for x in j["steps"]] == ["lis
 check("the lookup shown uses the real address", j["steps"][1]["input"]["device"].startswith("192.0.2."), j["steps"])
 check("the answer shows real addresses, not placeholders", "192.0.2." in j["answer"] and "addr-" not in j["answer"], j["answer"])
 check("tokens counted", j["usage"]["input"] > 0 and j["usage"]["output"] > 0, j["usage"])
+check("a rough cost from the prices typed in", abs(j["cost"] - (j["usage"]["input"] * 4 + j["usage"]["output"] * 20) / 1e6) < 1e-9
+      and j["cost"] > 0, (j["cost"], j["usage"]))
+_, s2 = call("GET", "/api/assistant")
+check("this month's total", s2["month"]["questions"] >= 1 and s2["month"]["cost"] > 0 and s2["price_in"] == 4, s2["month"])
 reqs = [x for x in sent(n0) if x["body"]]
 blob = json.dumps([x["body"] for x in reqs])
 check("three requests to the API", len(reqs) == 3, len(reqs))

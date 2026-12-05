@@ -2933,6 +2933,9 @@ function assistSteps(steps) {
         (st.error ? ' <span class="err-text small">· ' + esc(st.error) + '</span>' : '') + '</li>';
     }).join('') + '</ol></details>';
 }
+function dollars(x) {  // a rough cost: cents below a dollar
+  return x < 0.01 ? 'under 1¢' : x < 1 ? Math.round(x * 100) + '¢' : '$' + x.toFixed(2);
+}
 function assistTurn(t) {
   const j = t.job || {};
   const running = j.status === 'running';
@@ -2941,7 +2944,8 @@ function assistTurn(t) {
     : (j.answer ? '<div class="as-answer">' + assistFormat(j.answer) + '</div>' : '') +
       (j.error ? '<p class="form-error">' + esc(j.error) + '</p>' : '');
   const foot = running ? '' : '<div class="as-foot muted small">' + (j.hidden ? icon('lock') + 'Names and addresses hidden · ' : '') +
-    esc(num((j.usage || {}).input || 0)) + ' in / ' + esc(num((j.usage || {}).output || 0)) + ' out tokens' + '</div>';
+    esc(num((j.usage || {}).input || 0)) + ' in' + ((j.usage || {}).cached ? ' (+' + esc(num(j.usage.cached)) + ' cached)' : '') +
+    ' / ' + esc(num((j.usage || {}).output || 0)) + ' out tokens' + (j.cost != null ? ' · about ' + esc(dollars(j.cost)) : '') + '</div>';
   return '<div class="as-turn"><div class="as-q">' + icon('user') + '<span>' + esc(t.q) + '</span></div><div class="as-a">' +
     body + assistSteps(j.steps) + foot + '</div></div>';
 }
@@ -2973,12 +2977,20 @@ async function assistantPage(main) {
         ['medium', 'Medium'], ['high', 'High (most careful)']].map(function (x) {
         return '<option value="' + x[0] + '"' + (s.effort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
       }).join('') + '</select></label>' +
+      '<div class="grid two st-inner"><label>Price, input<input type="number" id="as-pin" min="0" max="1000" step="0.01" ' +
+        'placeholder="$ per million tokens" value="' + (s.price_in || '') + '"></label><label>Price, output<input type="number" ' +
+        'id="as-pout" min="0" max="1000" step="0.01" placeholder="$ per million tokens" value="' + (s.price_out || '') + '"></label></div>' +
+      '<p class="hint">Optional, just for a rough cost under each answer: the chosen model\'s prices in dollars per million ' +
+        'tokens, from the vendor\'s price list. Cached input is counted at a tenth of the input price. The Console\'s usage page ' +
+        'has the real bill.' + (s.month && s.month.questions ? ' This month: ' + esc(num(s.month.questions)) +
+        (s.month.questions === 1 ? ' question' : ' questions') + (s.month.cost != null ? ', about ' + esc(dollars(s.month.cost)) : '') + '.' : '') + '</p>' +
       '<label class="switch-row"><span><b>Hide names and addresses</b><small class="muted">User names, device names and local ' +
       'addresses are replaced with placeholders before anything is sent, and put back in the answer here.</small></span>' +
       '<input type="checkbox" class="switch" id="as-mask"' + (s.mask ? ' checked' : '') + '></label>' +
       '<div class="btn-row"><button type="button" class="btn" id="as-save">' + icon('check') + (s.enabled ? 'Save' : 'Save and turn on') +
       '</button>' + (s.enabled ? '<button type="button" class="btn ghost" id="as-off">Turn off</button>' : '') +
-      (s.has_key ? '<button type="button" class="btn ghost" id="as-forget">Remove the key</button>' : '') + '</div>' +
+      (s.has_key ? '<button type="button" class="btn ghost" id="as-forget">Remove the key</button>' : '') +
+      '<span class="save-msg" id="as-msg"></span></div>' +
       '<p class="form-error" id="as-err" hidden></p></div>', null, 'assistant');
   }
   function draw() {
@@ -3011,11 +3023,16 @@ async function assistantPage(main) {
   function err(m) { const e = document.getElementById('as-err'); if (e) { e.textContent = m; e.hidden = !m; } }
   function form() {
     return { key: document.getElementById('as-key').value.trim(), model: document.getElementById('as-model').value,
-      effort: document.getElementById('as-effort').value, mask: document.getElementById('as-mask').checked };
+      effort: document.getElementById('as-effort').value, mask: document.getElementById('as-mask').checked,
+      price_in: parseFloat(document.getElementById('as-pin').value) || 0, price_out: parseFloat(document.getElementById('as-pout').value) || 0 };
   }
   async function save(enabled, extra) {
-    try { s = await api('/api/assistant', { method: 'PUT', body: Object.assign(form(), { enabled: enabled }, extra || {}) }); draw(); }
-    catch (e) { err(e.message); }
+    try {
+      s = await api('/api/assistant', { method: 'PUT', body: Object.assign(form(), { enabled: enabled }, extra || {}) });
+      draw();
+      const m = document.getElementById('as-msg');
+      if (m) { m.className = 'save-msg ok'; m.textContent = !s.enabled ? 'Turned off.' : extra && extra.forget_key ? 'Key removed.' : 'Saved.'; }
+    } catch (e) { err(e.message); }
   }
   async function ask(q) {
     q = q.trim();

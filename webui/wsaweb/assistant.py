@@ -28,9 +28,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .auth import current_user
+from .auth import STATE_DIR, current_user
 
 CONF = os.environ.get("WSA_ASSISTANT_CONF", "/etc/wsa/assistant.json")
+SPEND = os.path.join(STATE_DIR, "assistant-spend.json")  # this month's tokens (for the rough cost on the page)
+CACHED_SHARE = 0.1  # cached input is billed at about a tenth of the input price (the rough cost only)
 API_URL = os.environ.get("WSA_ASSISTANT_URL") or None       # tests: a stand-in API
 API_CA = os.environ.get("WSA_ASSISTANT_CA") or None         # tests: the stand-in's certificate (still verified)
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
@@ -67,7 +69,54 @@ def _load() -> dict:
         d = {}
     return {"enabled": bool(d.get("enabled")), "key": str(d.get("key", "")), "model": str(d.get("model", "")),
             "effort": d.get("effort", "medium") if d.get("effort", "medium") in EFFORTS else "medium",
-            "mask": d.get("mask", True) is not False}
+            "mask": d.get("mask", True) is not False,
+            # $ per million tokens, typed in by an administrator from the vendor's price list (0: no cost shown)
+            "price_in": _price(d.get("price_in")), "price_out": _price(d.get("price_out"))}
+
+
+def _price(v) -> float:
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if 0 <= v <= 1000 else 0.0
+
+
+def cost(u: dict, d: dict) -> float | None:
+    """Rough dollars for these tokens, from the prices typed in (None when there are none)."""
+    if not d["price_in"] and not d["price_out"]:
+        return None
+    return ((u.get("input", 0) + u.get("cached", 0) * CACHED_SHARE) * d["price_in"] + u.get("output", 0) * d["price_out"]) / 1e6
+
+
+def _month() -> dict:
+    m = time.strftime("%Y-%m")
+    try:
+        with open(SPEND) as f:
+            s = json.load(f)
+        if isinstance(s, dict) and s.get("month") == m:
+            return s
+    except (OSError, ValueError):
+        pass
+    return {"month": m, "questions": 0, "input": 0, "cached": 0, "output": 0}
+
+
+def _add_spend(u: dict) -> None:
+    with _SPEND_LOCK:
+        s = _month()
+        s["questions"] += 1
+        for k in ("input", "cached", "output"):
+            s[k] += int(u.get(k, 0))
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            with open(SPEND + ".new", "w") as f:
+                json.dump(s, f)
+            os.replace(SPEND + ".new", SPEND)
+        except OSError:
+            pass
+
+
+_SPEND_LOCK = threading.Lock()
 
 
 def _save(d: dict) -> None:
@@ -90,7 +139,8 @@ def _audit(user: str, what: dict) -> None:
 def _public(d: dict) -> dict:
     return {"installed": sdk() is not None, "enabled": d["enabled"], "has_key": bool(d["key"]),
             "key_hint": ("…" + d["key"][-4:]) if len(d["key"]) >= 8 else "", "model": d["model"],
-            "effort": d["effort"], "mask": d["mask"]}
+            "effort": d["effort"], "mask": d["mask"], "price_in": d["price_in"], "price_out": d["price_out"],
+            "month": {**_month(), "cost": cost(_month(), d)}}
 
 
 def _client(key: str):
@@ -440,8 +490,8 @@ def _run(job: dict, cfg: dict, question: str, history: list, user: str) -> None:
         while True:
             r = _create(client, cfg, msgs)
             u = r.usage
-            job["usage"]["input"] += (u.input_tokens or 0) + (getattr(u, "cache_read_input_tokens", 0) or 0) + \
-                (getattr(u, "cache_creation_input_tokens", 0) or 0)
+            job["usage"]["input"] += (u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+            job["usage"]["cached"] += getattr(u, "cache_read_input_tokens", 0) or 0
             job["usage"]["output"] += u.output_tokens or 0
             job["model"] = r.model
             text = "".join(b.text for b in r.content if b.type == "text")
@@ -493,6 +543,8 @@ def _run(job: dict, cfg: dict, question: str, history: list, user: str) -> None:
         job["error"] = _api_error(e) if sdk() else str(e)
     job["status"] = "error" if job.get("error") and not job.get("answer") else "done"
     job["done"] = int(time.time())
+    job["cost"] = cost(job["usage"], cfg)
+    _add_spend(job["usage"])
     _audit(user, {"what": "question", "question": question[:500], "lookups": lookups, "model": job.get("model"),
                   "tokens": job["usage"], "hidden": cfg["mask"], "error": job.get("error")})
 
@@ -520,6 +572,8 @@ class Settings(BaseModel):
     effort: str = Field("medium", max_length=10)
     mask: bool = True
     forget_key: bool = False
+    price_in: float = Field(0, ge=0, le=1000)   # $ per million tokens (0: no cost shown)
+    price_out: float = Field(0, ge=0, le=1000)
 
 
 @router.put("")
@@ -532,7 +586,8 @@ def put_settings(body: Settings, user: str = Depends(current_user)):
         raise HTTPException(422, "Unknown effort level.")
     if body.model and not re.fullmatch(r"[A-Za-z0-9._:@\-]{1,100}", body.model):
         raise HTTPException(422, "Unknown model name.")
-    new = {**d, "enabled": body.enabled, "model": body.model.strip(), "effort": body.effort, "mask": body.mask}
+    new = {**d, "enabled": body.enabled, "model": body.model.strip(), "effort": body.effort, "mask": body.mask,
+           "price_in": body.price_in, "price_out": body.price_out}
     if body.forget_key:
         new["key"], new["enabled"] = "", False
     elif key:
@@ -545,7 +600,7 @@ def put_settings(body: Settings, user: str = Depends(current_user)):
         if not new["model"]:
             raise HTTPException(422, "Choose a model first.")
     _save(new)
-    changes = {k: new[k] for k in ("enabled", "model", "effort", "mask") if new[k] != d[k]}
+    changes = {k: new[k] for k in ("enabled", "model", "effort", "mask", "price_in", "price_out") if new[k] != d[k]}
     if key and key != d["key"]:
         changes["key"] = "changed"
     if body.forget_key and d["key"]:
@@ -608,7 +663,7 @@ def ask(body: Ask, user: str = Depends(current_user)):
         jid = secrets.token_urlsafe(12)
         job = _JOBS[jid] = {"id": jid, "user": user, "t": int(time.time()), "status": "running", "question":
                             body.question.strip(), "steps": [], "answer": "", "error": None,
-                            "usage": {"input": 0, "output": 0}, "model": cfg["model"], "hidden": cfg["mask"]}
+                            "usage": {"input": 0, "cached": 0, "output": 0}, "model": cfg["model"], "hidden": cfg["mask"]}
     threading.Thread(target=_run, args=(job, cfg, body.question.strip(), [t.model_dump() for t in body.history],
                                         user), daemon=True).start()
     return _out(job)
