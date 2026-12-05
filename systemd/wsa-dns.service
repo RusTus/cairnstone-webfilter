@@ -18,7 +18,15 @@ RestartSec=2
 RuntimeDirectory=wsa
 RuntimeDirectoryPreserve=yes
 LogsDirectory=wsa
+# (activity logs: root only; systemd sets this mode at each start)
+LogsDirectoryMode=0750
 StateDirectory=wsa
+# light sandboxing that cannot get in the filter's way: no new privileges, no home folders, its own /tmp,
+# new files not readable by everyone
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target
