@@ -3,6 +3,9 @@ Description=Block page (what people see when a site is blocked)
 After=network.target wsa-dns.service
 
 [Service]
+# a flood of connections must not take the whole box down
+MemoryMax=256M
+TasksMax=512
 ExecStart=/usr/bin/python3 -I /usr/local/lib/wsa/blockpage.py
 Environment=WSA_CERT=%d/blockpage.pem
 EnvironmentFile=-/etc/wsa/blockpage.env

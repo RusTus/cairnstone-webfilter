@@ -59,5 +59,21 @@ check("AD group limited to its networks: inside", a.get("10.2.0.9") == "Plant fl
 check("...outside: not assigned (addresses decide)", "10.1.0.9" not in a, a)
 check("a sign-in that is no longer current does not count", "10.1.0.8" not in a, a)
 check("groups by address are not in the file (the filter matches those itself)", "172.16.1.20" not in a, a)
+
+# security audit: a name the device gives itself (DHCP, mDNS, NetBIOS) must not choose its policy group
+class FakeIdent:
+    mac_of = {"10.9.0.1": "aa:bb:cc:00:00:01", "10.9.0.2": "aa:bb:cc:00:00:02"}
+    sense = {"aa:bb:cc:00:00:01": {"names": {"KIOSK-99": 1}}}
+
+    def name_maps(self):
+        return {"10.9.0.3": "Kiosk-03"}, {"10.9.0.1": "KIOSK-99"}
+
+
+users.computer_names = lambda now=None: {"10.9.0.2": ("KIOSK-07", now or 0)}
+dn = users.device_names(FakeIdent())
+check("self-announced names are not used for groups", "10.9.0.1" not in dn, dn)
+check("the computer's name in the domain is", dn.get("10.9.0.2") == {"kiosk-07"}, dn)
+check("a name given by an admin is", dn.get("10.9.0.3") == {"kiosk-03"}, dn)
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

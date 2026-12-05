@@ -19,6 +19,11 @@ const PENDING_TTL: Duration = Duration::from_secs(30);
 const DONE_TTL: Duration = Duration::from_secs(120);
 /// The same client reaching the same site with the same result is logged once per this period (browsers
 /// open several connections at once, and retry blocked ones).
+/// Connections being read at once (each holds up to 32 KB): a flood of new connections must not use up the
+/// box's memory. Past it, new connections pass without being read (the filter fails open, as on a crash).
+const MAX_PENDING: usize = 4096;
+/// Small "already decided" tables: past this they are emptied (those connections are only looked at again).
+const MAX_DONE: usize = 262_144;
 const REPEAT_QUIET: Duration = Duration::from_secs(60);
 
 type Key = (IpAddr, u16, IpAddr, u16);
@@ -227,6 +232,19 @@ impl Flows {
             return (Decision::Block { reset: true }, Some(ev));
         }
 
+        if !self.pending.contains_key(&key) && self.pending.len() >= MAX_PENDING {
+            // (at most once a second: under a flood a sweep per packet would cost more than it saves)
+            if self
+                .last_gc
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))
+            {
+                self.last_gc = None;
+            }
+            self.gc(now);
+            if self.pending.len() >= MAX_PENDING {
+                return (Decision::Accept, None);
+            }
+        }
         let p = self.pending.entry(key).or_insert(Pending {
             next_seq: seg.seq,
             buf: Vec::new(),
@@ -379,6 +397,19 @@ impl Flows {
             }
             return (Decision::Accept, None);
         };
+        if !self.quic_pending.contains_key(&key) && self.quic_pending.len() >= MAX_PENDING {
+            // (at most once a second: under a flood a sweep per packet would cost more than it saves)
+            if self
+                .last_gc
+                .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))
+            {
+                self.last_gc = None;
+            }
+            self.gc(now);
+            if self.quic_pending.len() >= MAX_PENDING {
+                return (Decision::Accept, None);
+            }
+        }
         let p = self.quic_pending.entry(key).or_insert(QuicPending {
             hello: Default::default(),
             packets: 0,
@@ -475,6 +506,15 @@ impl Flows {
             .retain(|_, p| now.duration_since(p.since) < PENDING_TTL);
         self.recent
             .retain(|_, t| now.duration_since(*t) < REPEAT_QUIET);
+        if self.done.len() > MAX_DONE {
+            self.done.clear();
+        }
+        if self.udp_done.len() > MAX_DONE {
+            self.udp_done.clear();
+        }
+        if self.recent.len() > MAX_DONE {
+            self.recent.clear();
+        }
         // connections whose end report never came (missed under load): forget after a day
         if let Some(Ok(mut m)) = self.open.as_ref().map(|o| o.lock()) {
             m.retain(|_, f| now.duration_since(f.started) < Duration::from_secs(86400));

@@ -195,7 +195,16 @@ function bars(items, fmt, nameFmt, link) {
       '"></div></div></li>';
   }).join('') + '</ul>';
 }
-function sizeBars(root) { root.querySelectorAll('.fill[data-w]').forEach(function (el) { el.style.width = el.dataset.w + '%'; }); }
+function sizeBars(root) {
+  root.querySelectorAll('[data-w]').forEach(function (el) { if (/^\d+(\.\d+)?$/.test(el.dataset.w)) el.style.width = el.dataset.w + '%'; });
+}
+// (the CSP refuses style="" in HTML: bars carry data-w and get their width here, also when drawn later)
+let sizePending = false;
+new MutationObserver(function () {
+  if (sizePending) return;
+  sizePending = true;
+  requestAnimationFrame(function () { sizePending = false; sizeBars(document.body); });
+}).observe(document.documentElement, { childList: true, subtree: true });
 function linkDevices(root) {
   root.querySelectorAll('[data-device]').forEach(function (b) {
     b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
@@ -1952,7 +1961,7 @@ async function policyPage(main) {
     SEEN = devs.map(function (d) { return d.ip; }).filter(function (a) { return ip4(a) !== null; });
     SEEN_NAMES = {}; SEEN_USERS = {};
     devs.forEach(function (d) { if (d.user) SEEN_USERS[d.ip] = d.user; });
-    devs.forEach(function (d) { const n = [d.name, d.auto_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
+    devs.forEach(function (d) { const n = [d.name, d.pc_name].filter(Boolean); if (n.length) SEEN_NAMES[d.ip] = n; });
   } catch (e) { SEEN = []; }
   let A = null;
   let SEEN_APPS = {};
@@ -2279,7 +2288,8 @@ async function policyPage(main) {
       '<label>Device names<textarea data-f="device_names" rows="2" spellcheck="false" placeholder="KIOSK-*">' +
       esc(lines(g.device_names || [])) + '</textarea></label>' +
       '<p class="hint">Signed-in members of these groups (needs the domain controller script, Logged-on users page), or devices whose ' +
-      'name matches: * is any characters, so KIOSK-* is every kiosk. Leave both empty to choose devices by address only, ' +
+      'name matches (a name you gave on the Devices page, or the computer\'s name in the domain - never a name a device gives itself, ' +
+      'which anyone could change): * is any characters, so KIOSK-* is every kiosk. Leave both empty to choose devices by address only, ' +
       'like printers or phones on their own subnet.</p>' +
       '<h3 class="sub-head" id="addr-head">' + (byWho ? 'Where it applies' : 'Which devices') + '</h3>' +
       '<label><span id="addr-label">' + (byWho ? 'Only on these networks' : 'Addresses or subnets') + '</span>' +
@@ -2831,7 +2841,7 @@ async function healthCard(root) {
   if (!document.body.contains(root)) return;
   const bar = function (val, max, warn) {
     const pct = Math.max(2, Math.min(100, Math.round(val * 100 / max)));
-    return '<span class="meter' + (warn === 2 ? ' bad' : warn ? ' warn' : '') + '"><span style="width:' + pct + '%"></span></span>';
+    return '<span class="meter' + (warn === 2 ? ' bad' : warn ? ' warn' : '') + '"><span data-w="' + pct + '"></span></span>';
   };
   const temps = v.temps.slice(0, 6).map(function (t) {
     const lim = t.crit || t.max || 100, w = t.crit && t.c >= t.crit ? 2 : t.c >= lim - 5 ? 1 : 0;
@@ -3252,7 +3262,7 @@ async function idsPage(main) {
     document.querySelectorAll('[data-unsilence]').forEach(function (b) {
       b.addEventListener('click', async function () {
         try {
-          await api('/api/ids/silence?sid=' + b.dataset.unsilence + (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
+          await api('/api/ids/silence?sid=' + encodeURIComponent(b.dataset.unsilence) + (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
             { method: 'DELETE' });
         } catch (e) { alert(e.message); }
         draw();
@@ -4111,7 +4121,7 @@ function topBars(top) {
   const m = top.length ? top[0][1] : 1;
   return top.map(function (x) {
     return '<a class="u-top" href="#/activity?site=' + encodeURIComponent(x[0]) + '"><span>' + esc(x[0]) + '</span><span class="mono muted">' +
-      esc(num(x[1])) + '</span><i><b style="width:' + Math.max(2, Math.round(x[1] / m * 100)) + '%"></b></i></a>';
+      esc(num(x[1])) + '</span><i><b data-w="' + Math.max(2, Math.round(x[1] / m * 100)) + '"></b></i></a>';
   }).join('');
 }
 function hm(t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })); }

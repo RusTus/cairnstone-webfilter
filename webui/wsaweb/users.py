@@ -242,15 +242,15 @@ def _within(ip: str, g: dict) -> bool:
 
 
 def device_names(ident) -> dict[str, set[str]]:
-    """address -> every name the box knows for the device (given by an admin, DHCP, NetBIOS, mDNS...), lower-cased."""
+    """address -> the device's names that its user cannot choose, lower-cased: given by an admin (Devices), or the
+    computer's name in the domain (from its sign-ins). Names a device announces itself (DHCP, NetBIOS, mDNS) are
+    left out: anyone could rename a laptop "KIOSK-1" to get a kinder policy group."""
     out: dict[str, set[str]] = {}
-    admin, auto = ident.name_maps()
-    for m in (admin, auto):
-        for ip, n in m.items():
-            out.setdefault(ip, set()).add(n.lower())
-    for ip, mac in ident.mac_of.items():
-        for n in (ident.sense.get(mac) or {}).get("names") or {}:
-            out.setdefault(ip, set()).add(str(n).lower())
+    admin, _ = ident.name_maps()
+    for ip, n in admin.items():
+        out.setdefault(ip, set()).add(n.lower())
+    for ip, (n, _t) in computer_names().items():
+        out.setdefault(ip, set()).add(n.lower())
     return out
 
 

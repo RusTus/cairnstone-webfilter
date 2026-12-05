@@ -42,7 +42,10 @@ def fake_filter():
         while True:
             c, _ = s.accept()
             with c:
-                cmd, ip, name = c.makefile().readline().split()
+                parts = c.makefile().readline().split()
+                if len(parts) != 3:
+                    continue
+                cmd, ip, name = parts
                 if cmd == "continue":
                     continued.append((ip, name))
                     r = {"ok": name.endswith("casino.example")}
@@ -225,5 +228,46 @@ st, text = req("GET", "files.example", "/r.zip", headers={"X-WSA-Download": "cat
 check("virus: its own page with the file and the virus", st == 403 and "This file holds a virus" in text
       and "report.zip" in text and "Eicar-Test-Signature" in text and "/__request" not in text, text[:1200])
 check("virus: name from the header", bp.download_of("127.0.0.1", "category=virus; file=a; virus=X%20Y")["virus"] == "X Y")
+
+# ---- denial of service (security audit) ----
+import ssl, subprocess, time  # noqa: E401,E402
+st, hdrs = None, {}
+c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+c.request("GET", "/", headers={"Host": "games.example"})
+r = c.getresponse()
+r.read()
+check("pages cannot be framed by another site", r.getheader("X-Frame-Options") == "DENY"
+      and "frame-ancestors 'none'" in (r.getheader("Content-Security-Policy") or ""))
+s1 = socket.create_connection(("127.0.0.1", port), timeout=5)
+s1.sendall(b"POST /__continue HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n" + b"a" * 100000)
+s1.settimeout(5)
+try:
+    got = s1.recv(100)
+except OSError:
+    got = b""
+s1.close()
+check("a negative Content-Length is not read to the end of the connection", got.startswith(b"HTTP/1."), got)
+d = tempfile.mkdtemp()
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=t",
+                "-keyout", d + "/k", "-out", d + "/c"], capture_output=True, check=True)
+with open(d + "/p", "w") as f:
+    f.write(open(d + "/k").read() + open(d + "/c").read())
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(d + "/p")
+tsrv = bp.Server(("127.0.0.1", 0), bp.Handler, ctx)
+threading.Thread(target=tsrv.serve_forever, daemon=True).start()
+idle = socket.create_connection(("127.0.0.1", tsrv.server_address[1]))  # says nothing at all
+time.sleep(0.2)
+cc = ssl.create_default_context()
+cc.check_hostname, cc.verify_mode = False, ssl.CERT_NONE  # (test only: its own throwaway certificate)
+try:
+    c = http.client.HTTPSConnection("127.0.0.1", tsrv.server_address[1], timeout=5, context=cc)
+    c.request("GET", "/", headers={"Host": "games.example"})
+    ok = c.getresponse().status == 403
+except OSError as e:
+    ok = False
+check("HTTPS: one silent connection does not hold up the others", ok)
+idle.close()
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -28,7 +28,9 @@ const SALT_V2: [u8; 20] = [
     0xf9, 0xbd, 0x2e, 0xd9,
 ];
 /// Largest ClientHello put together (bigger ones are not looked at).
-const MAX_HELLO: usize = 64 * 1024;
+/// A ClientHello is a few KB (post-quantum key shares included); a piece claiming to sit further out is not one,
+/// and must not make the filter set aside memory for it.
+const MAX_HELLO: usize = 16 * 1024;
 
 pub(crate) struct Keys {
     pub(crate) key: [u8; 16],
@@ -193,8 +195,8 @@ pub enum Progress {
 impl Assembly {
     pub fn add(&mut self, pieces: Vec<(u64, Vec<u8>)>) -> Progress {
         for (off, data) in pieces {
-            let end = off + data.len() as u64;
-            if end as usize > MAX_HELLO {
+            let end = off.saturating_add(data.len() as u64);
+            if end > MAX_HELLO as u64 {
                 return Progress::Unreadable;
             }
             if self.buf.len() < end as usize {
@@ -328,6 +330,22 @@ pub(crate) mod tests {
                 _ => panic!("not read"),
             }
         }
+    }
+
+    #[test]
+    fn far_offset_sets_no_memory_aside() {
+        // security audit: one piece at offset 65000 used to make a 64 KB buffer per connection
+        let mut a = Assembly::default();
+        assert!(matches!(
+            a.add(vec![(65_000, vec![1; 10])]),
+            Progress::Unreadable
+        ));
+        assert!(a.buf.capacity() < 1024);
+        let mut a = Assembly::default();
+        assert!(matches!(
+            a.add(vec![(u64::MAX - 2, vec![1; 10])]),
+            Progress::Unreadable
+        ));
     }
 
     #[test]

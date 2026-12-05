@@ -441,6 +441,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
         d["auto_name"] = ident.auto_name(d["ip"])
+        d["pc_name"] = (ident.computers().get(d["ip"]) or [None])[0]  # (the name policy groups may match on)
         d["user"] = ident.user(d["ip"])
         rec = ident.record(d["ip"]) or {}
         d.update({"mac": rec.get("mac"), "maker": rec.get("maker"), "kind": rec.get("kind"), "os": rec.get("os"),

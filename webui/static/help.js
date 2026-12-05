@@ -228,8 +228,9 @@ const HELP = {
     body: [
       'Active Directory groups: when a member is signed in at a device (as reported by the domain controller script), ' +
       'that device gets this group. Nested groups count; names are matched without regard to case.',
-      'Device names: devices whose name matches get this group - the name you gave it on the Devices page, or the one ' +
-      'it gave itself (DHCP, Windows, Bonjour). * is any characters and ? one character: KIOSK-* is every kiosk.',
+      'Device names: devices whose name matches get this group - the name you gave it on the Devices page, or the ' +
+      'computer\'s name in the domain (from its sign-ins). Names a device gives itself (DHCP, Bonjour) do not count: ' +
+      'anyone could rename a laptop to get a kinder group. * is any characters and ? one character: KIOSK-* is every kiosk.',
       'A group with either is chosen by who or what the device is, wherever it is. Its addresses then only limit where ' +
       'it applies: leave them as the whole network, or list one site\'s subnets.',
       'A device that fits several such groups gets the first one from the left (use Move left to change the order). ' +

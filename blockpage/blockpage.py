@@ -498,6 +498,13 @@ def is_ip(host: str) -> bool:
 class Handler(BaseHTTPRequestHandler):
     server_version = "blockpage"
     sys_version = ""
+    timeout = 15  # (a client that stops sending gives up its thread)
+
+    def end_headers(self):
+        # no other site may show these pages in a frame (and trick a click on Continue)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()
 
     def do_GET(self):
         host = (self.headers.get("Host") or "").strip().lower()[:253]
@@ -577,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_continue(self, client: str, theme: str):
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 4096)
+            n = max(0, min(int(self.headers.get("Content-Length") or 0), 4096))
         except ValueError:
             n = 0
         form = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
@@ -604,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _form(self) -> dict:
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 8192)
+            n = max(0, min(int(self.headers.get("Content-Length") or 0), 8192))
         except ValueError:
             n = 0
         form = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
@@ -663,14 +670,49 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+MAX_CONNECTIONS = 200
+
+
+class Server(ThreadingHTTPServer):
+    """At most MAX_CONNECTIONS at once; the TLS handshake happens in the connection's own thread, with a time
+    limit (in accept() one silent client would hold up everyone)."""
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, addr, handler, ctx=None):
+        super().__init__(addr, handler)
+        self.ctx, self.tls, self.slots = ctx, ctx is not None, threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            if self.ctx:
+                request.settimeout(10)
+                try:
+                    request = self.ctx.wrap_socket(request, server_side=True)
+                except (ssl.SSLError, OSError):
+                    self.shutdown_request(request)
+                    return
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 def serve(port: int, tls: bool):
-    srv = ThreadingHTTPServer(("", port), Handler)
-    srv.tls = tls
+    ctx = None
     if tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(CERT)
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    srv.serve_forever()
+    Server(("", port), Handler, ctx).serve_forever()
 
 
 def main():
