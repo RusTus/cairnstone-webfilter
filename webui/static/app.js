@@ -248,6 +248,13 @@ function actUser(e) {
       'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
   }
   const dc = function (x) { return x ? ' <span class="badge b-plain mono small" title="Reported by this domain controller">' + esc(x) + '</span>' : ''; };
+  if (e.server) {  // on the Servers list: who signed in through it around then, nobody in particular
+    const who = (e.also || []).map(function (a) {
+      return '<button class="link-btn plain-link" data-filter-who="' + esc(a.user) + '" title="Show only ' + esc(a.user) + '">' + esc(a.user) + '</button>';
+    }).join(', ');
+    return '<span class="badge b-info" title="On the Servers list (Logged-on users page)">Server</span>' + (thru ? ' ' + thru : '') +
+      (who ? '<div class="sub">Signed in through it: ' + who + '</div>' : '');
+  }
   const also = (e.also || []).map(function (a) {
     return '<button class="link-btn plain-link" data-filter-who="' + esc(a.user) + '" title="Show only ' + esc(a.user) + '">' +
       esc(a.user) + '</button>' + (a.dc ? ' <span class="mono">(' + esc(a.dc) + ')</span>' : '');
@@ -3522,11 +3529,20 @@ async function usersPage(main) {
         return '<span title="' + esc((a.dc ? 'Reported by ' + a.dc + ', ' : '') + new Date(a.t * 1000).toLocaleString()) + '">' +
           esc(a.user) + (a.dc ? ' <span class="mono">(' + esc(a.dc) + ')</span>' : '') + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
       }).join(', ');
+      if (u.server) {  // a server: its latest sign-ins, nobody in particular
+        return '<tr' + (u.current ? '' : ' class="dim"') + '><td><span class="badge b-info" title="On the Servers list: people sign in ' +
+          'through it; it never takes their policy">Server</span>' + helpTip('servers') + '<div class="sub">Latest: <b>' + esc(u.user) + '</b> · ' +
+          esc(ago(u.t).toLowerCase()) + '</div>' + (also ? '<div class="sub">Earlier: ' + also + '</div>' : '') + '</td><td>' +
+          esc(u.domain || '') + '</td><td>' + (u.dc ? '<span class="badge b-plain mono">' + esc(u.dc) + '</span>' : '') + '</td><td>' + dev +
+          '</td><td>' + (u.policy ? '<span class="badge b-info" title="Chosen by its device name">' + esc(u.policy) + '</span>' :
+          '<span class="muted" title="Servers never take a person\'s policy">Default</span>') + '</td><td>' + esc(ago(u.t)) + '</td></tr>';
+      }
       return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
-        (u.service ? ' <span class="badge b-plain" title="On the service accounts list: never chooses a policy">Service account</span>' : '') +
+        (u.server ? ' <span class="badge b-info" title="On the Servers list: people sign in through it; it never takes their policy">' +
+          'Server</span>' : u.service ? ' <span class="badge b-plain" title="On the service accounts list: never chooses a policy">Service account</span>' : '') +
         (u.site ? ' <span class="badge b-plain" title="At another site: its traffic passes through this box unfiltered">' +
           esc(u.site) + '</span>' : '') +
-        (also ? '<div class="sub">' + (u.service ? 'Also: ' : 'Also signed in: ') + also + '</div>' : '') +
+        (also ? '<div class="sub">' + (u.server ? 'Earlier: ' : u.service ? 'Also: ' : 'Also signed in: ') + also + '</div>' : '') +
         (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
         '</td><td>' + (u.dc ? '<span class="badge b-plain mono" title="Reported by this domain controller">' + esc(u.dc) + '</span>' : '') +
         '</td><td>' + dev + '</td><td>' + (u.policy ? '<span class="badge b-info" title="' +
@@ -3576,7 +3592,14 @@ async function usersPage(main) {
         'always a service account.</p><textarea id="u-ignore" rows="5" ' +
         'class="mono" spellcheck="false">' + esc(d.ignore.join('\n')) + '</textarea><div class="btn-row">' +
         '<button type="button" class="btn" id="u-save">' + icon('check') + 'Save</button><span class="save-msg" id="u-msg">' +
-        '</span></div></div>') + '</div></div>' +
+        '</span></div></div>') +
+      card('purple', 'server', 'Servers', '<div class="card-body"><p class="muted">One per line: an address (192.0.2.20), a ' +
+        'subnet, or a device name (* for any characters: EXCH*). Machines many people sign in through: mail, remote desktop, ' +
+        'a firewall checking VPN users. Their sign-ins are listed there, but none of them becomes the person at the server, ' +
+        'so it never takes their policy. It is still filtered, with the default policy (or a policy group by device name).</p>' +
+        '<textarea id="u-servers" rows="4" class="mono" spellcheck="false">' + esc((d.servers || []).join('\n')) + '</textarea>' +
+        '<div class="btn-row"><button type="button" class="btn" id="u-srv-save">' + icon('check') + 'Save</button>' +
+        '<span class="save-msg" id="u-srv-msg"></span></div></div>', null, 'servers') + '</div></div>' +
       '<p class="hint">Each domain controller sends who signed in at which address (logon and Kerberos events). Nothing ' +
       'is installed on the PCs and no password is kept on this box. A sign-in is shown as current for ' + esc(d.ttl / 3600) +
       ' hours, or until someone else signs in at that address.</p>';
@@ -3589,6 +3612,14 @@ async function usersPage(main) {
         'install it on each domain controller.')) return;
       try { await api('/api/users/token', { method: 'POST' }); } catch (e) { alert(e.message); }
       draw();
+    });
+    document.getElementById('u-srv-save').addEventListener('click', async function () {
+      const m = document.getElementById('u-srv-msg');
+      try {
+        await api('/api/users/servers', { method: 'PUT', body: { servers: document.getElementById('u-servers').value.split('\n') } });
+        await draw();
+        const m2 = document.getElementById('u-srv-msg'); m2.textContent = 'Saved.'; m2.className = 'save-msg ok';
+      } catch (e) { m.textContent = e.message; m.className = 'save-msg bad'; }
     });
     document.getElementById('u-save').addEventListener('click', async function () {
       const m = document.getElementById('u-msg');

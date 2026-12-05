@@ -147,6 +147,26 @@ const HELP = {
       'see Admin accounts.',
     ],
   },
+  servers: {
+    title: 'Servers',
+    short: 'Why a mail or remote desktop server is listed here',
+    body: [
+      'Think of the mail server as a front desk. When someone checks their mail from their phone or from home, the ' +
+      'mail server takes their password to the domain controller for them. The domain controller only sees who came ' +
+      'to the front desk, so it reports "this person signed in at the mail server".',
+      'Without this list, the box would think the last person who checked their mail is sitting at the mail server, and ' +
+      'give the server that person\'s policy. A minute later it would be someone else\'s. The server\'s own traffic ' +
+      '(updates, spam lists, its connections to Microsoft) would keep changing rules, which makes for odd blocks.',
+      'Put a machine here and the box knows it is a front desk, not a person: everyone who signs in through it is ' +
+      'still shown beside it (and in Activity), but none of them chooses its policy.',
+      'It is still filtered: with the default policy, or a policy group chosen by its device name on the Policy page. ' +
+      'Nothing is let through just because it is on this list. To let something through without filtering at all, ' +
+      'use Don\'t filter these (Settings, Sites).',
+      'Good candidates: the mail server (Exchange), remote desktop servers, the firewall or VPN that checks passwords, ' +
+      'and monitoring tools that sign in to many machines.',
+      'One per line: an address, a subnet, or a device name with * for any characters (EXCH*).',
+    ],
+  },
   ad_groups: {
     title: 'Who a group is for',
     short: 'People by Active Directory group, devices by name',

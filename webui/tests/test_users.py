@@ -155,6 +155,39 @@ nowho = [*groups[:-1], {**groups[-1], "ad_groups": []}]
 check("a group needs devices or AD groups", call("PUT", "/api/policy", {"version": pol["version"], "groups": nowho})[0] == 422)
 call("PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"][:-1]})
 
+# Servers: many people sign in through them (mail, remote desktop); none of them becomes "the" person there
+now = int(time.time())
+report(token, [{"t": now - 40, "user": "mailuser1", "domain": "CORP", "ip": "192.0.2.120"},
+               {"t": now - 30, "user": "mailuser2", "domain": "CORP", "ip": "192.0.2.120"},
+               {"t": now - 30, "user": "MAILSRV2$", "domain": "CORP", "ip": "192.0.2.121", "how": "kerberos"},
+               {"t": now - 20, "user": "mailuser4", "domain": "CORP", "ip": "192.0.2.121"}])
+check("a server: everything is refused", call("PUT", "/api/users/servers", {"servers": ["*"]})[0] == 422)
+check("a server: every address is refused", call("PUT", "/api/users/servers", {"servers": ["0.0.0.0/0"]})[0] == 422)
+check("a server: odd text is refused", call("PUT", "/api/users/servers", {"servers": ["a b"]})[0] == 422)
+st, r = call("PUT", "/api/users/servers", {"servers": [" 192.0.2.120 ", "", "192.0.2.120/32", "mailsrv*"]})
+check("servers list saved", st == 200 and r["servers"] == ["192.0.2.120", "mailsrv*"], r)
+
+
+def row(ip_):
+    return [x for x in call("GET", "/api/users")[1]["users"] if x["ip"] == ip_]
+
+
+r = row("192.0.2.120")
+check("a server by address: its sign-ins listed there, marked", len(r) == 1 and r[0].get("server") and r[0]["user"] == "mailuser2"
+      and [a["user"] for a in r[0]["also"]] == ["mailuser1"], r)
+r = row("192.0.2.121")
+check("a server by its name in the domain", len(r) == 1 and r[0].get("server") and r[0]["user"] == "mailuser4", r)
+report(token, [{"t": now - 10, "user": "mailuser3", "domain": "CORP", "ip": "192.0.2.120"}])
+r = row("192.0.2.120")
+check("a new sign-in at a server: still the server", len(r) == 1 and r[0].get("server") and r[0]["user"] == "mailuser3"
+      and len(r[0]["also"]) == 2, r)
+_, ev = call("GET", "/api/users")
+check("the list comes back", ev["servers"] == ["192.0.2.120", "mailsrv*"], ev["servers"])
+call("PUT", "/api/users/servers", {"servers": []})
+r = row("192.0.2.120")
+check("taken off the list: the newest is the person there again", len(r) == 1 and not r[0].get("server")
+      and r[0]["user"] == "mailuser3", r)
+
 call("POST", "/api/users/token")
 check("new token: the old one stops working", report(token, [])[0] == 401)
 _, setup2 = call("GET", "/api/users/setup")
@@ -175,6 +208,9 @@ check("who: before it, the one before", who_at("192.0.2.9", 800, binds, svc) == 
 check("who: a service account just before is shown", who_at("192.0.2.9", 1200, binds, svc)["also"] == [{"user": "LDAP_AUTH", "dc": "DC3"}])
 check("who: not long after", "also" not in who_at("192.0.2.9", 990 + 3600, binds, svc))
 check("who: nobody", who_at("192.0.2.10", 1200, binds, svc) == {})
+srv = {"192.0.2.30": [{"user": "mailuser2", "t": 1150, "dc": "DC1", "server": True}]}
+check("who: a server is nobody in particular, with who signed in through it",
+      who_at("192.0.2.30", 1200, binds, srv) == {"server": True, "also": [{"user": "mailuser2", "dc": "DC1"}]})
 check("who: a domain controller's own address is never a person",
       who_at("192.0.2.9", 1200, binds, svc, {"192.0.2.9": "DC3"}) == {"dc_self": "DC3"})
 

@@ -38,6 +38,8 @@ PC_TTL = 30 * 24 * 3600  # a computer's name is kept at its address this long af
 # service accounts that are always known as such: Azure AD Connect's MSOL_... / AAD_..., Exchange's HealthMailbox...
 AUTO_SERVICE = re.compile(r"^(msol_[0-9a-f]+|aad_[0-9a-f]+|healthmailbox[0-9a-f]*)$", re.I)
 SERVICE_KEEP = 5  # service accounts remembered per address
+SHARED_KEEP = 8  # people remembered per server (the Servers list)
+SERVER_ENTRY = re.compile(r"^[A-Za-z0-9*?._:/-]{1,128}$")
 
 
 def ignored(user: str, patterns) -> bool:
@@ -54,6 +56,54 @@ def _note_service(d: dict, ip: str, s: dict) -> None:
     if not any(x["user"].lower() == s["user"].lower() for x in lst):
         lst.append(s)
     d["service"][ip] = sorted(lst, key=lambda x: -x["t"])[:SERVICE_KEEP]
+
+
+# ---- servers: addresses where many people sign in through the machine (Exchange, remote desktop, a firewall's VPN
+# check). Their sign-ins are listed there, but nobody is "the" person at a server: it never takes their policy. ----
+def _note_shared(d: dict, ip: str, s: dict) -> None:
+    lst = [x for x in d["shared"].get(ip, []) if x["user"].lower() != s["user"].lower() or x["t"] > s["t"]]
+    if not any(x["user"].lower() == s["user"].lower() for x in lst):
+        lst.append(s)
+    d["shared"][ip] = sorted(lst, key=lambda x: -x["t"])[:SHARED_KEEP]
+
+
+def server_matcher(entries: list[str] | None = None):
+    """A function address -> is it on the Servers list (an address, a subnet, or a device name with * and ?)."""
+    if entries is None:
+        with _LOCK:
+            entries = list(_load()["servers"])
+    nets, pats = [], []
+    for x in entries:
+        try:
+            nets.append(ipaddress.ip_network(x, strict=False))
+        except ValueError:
+            pats.append(x.lower())
+    names: dict[str, set[str]] = {}
+    if pats:
+        from .devices import Ident  # (devices imports this module)
+        names = device_names(Ident())
+
+    def match(ip: str) -> bool:
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        if any(a.version == n.version and a in n for n in nets):
+            return True
+        return any(fnmatch.fnmatchcase(n, p) for p in pats for n in names.get(ip, ()))
+    return match
+
+
+def _move_to_servers(d: dict, srv) -> bool:
+    """Sign-ins kept as "the person" at an address that is (now) a server: listed at the server instead."""
+    moved = False
+    for ip in [ip for ip in d["bindings"] if srv(ip)]:
+        b = d["bindings"].pop(ip)
+        for x in (b.get("before"), b):
+            if x:
+                _note_shared(d, ip, {"user": x["user"], "domain": x.get("domain", ""), "t": x["t"], "dc": b.get("dc")})
+        moved = True
+    return moved
 
 router = APIRouter(prefix="/api/users")
 logons = APIRouter()
@@ -75,6 +125,8 @@ def _load() -> dict:
     d.setdefault("dcs", {})
     d.setdefault("ignore", [])
     d.setdefault("service", {})
+    d.setdefault("servers", [])  # the Servers list: addresses, subnets or device names
+    d.setdefault("shared", {})  # server address -> people who signed in through it [{user, domain, t, dc}]
     d.setdefault("computers", {})  # address -> {name, t, dc}: the computer account that signed in from there  # address -> service accounts seen there [{user, domain, t, dc}]
     if not isinstance(d.get("token"), str) or len(d["token"]) < 20:
         d["token"] = secrets.token_urlsafe(32)
@@ -97,10 +149,14 @@ def bindings() -> dict[str, dict]:
 
 
 def snapshot() -> tuple[dict, dict, dict]:
-    """(address -> binding, address -> service accounts seen there, domain controller address -> name), copies."""
+    """(address -> binding, address -> service accounts seen there (and, at a server, the people who signed in
+    through it, marked server), domain controller address -> name), copies."""
     with _LOCK:
         d = _load()
-        return dict(d["bindings"]), {ip: list(v) for ip, v in d["service"].items()}, _dc_addrs(d)
+        service = {ip: list(v) for ip, v in d["service"].items()}
+        for ip, lst in d["shared"].items():
+            service[ip] = [{**x, "server": True} for x in lst] + service.get(ip, [])
+        return dict(d["bindings"]), service, _dc_addrs(d)
 
 
 def computer_names(now: int | None = None) -> dict[str, tuple[str, int]]:
@@ -133,6 +189,10 @@ def who_at(ip: str, t: int, binds: dict, service: dict, dcs: dict | None = None)
     lookups are made for other devices."""
     if dcs and ip in dcs:
         return {"dc_self": dcs[ip]}
+    svc = service.get(ip, [])
+    if svc and svc[0].get("server"):  # a server: whoever signed in through it lately, nobody in particular
+        near = [{"user": x["user"], "dc": x.get("dc")} for x in svc if -60 <= t - x["t"] <= SERVICE_NEAR]
+        return {"server": True, **({"also": near} if near else {})}
     out: dict = {}
     b = binds.get(ip)
     for c in (b, (b or {}).get("before")):
@@ -344,6 +404,7 @@ def report(body: Report, request: Request):
     auth = request.headers.get("authorization", "")
     from . import sites
     sites_changed = False
+    srv = server_matcher()  # (before the lock: device names read this module's state too)
     with _LOCK:
         d = _load()
         if not auth.startswith("Bearer ") or not secrets.compare_digest(auth[7:].encode(), d["token"].encode()):
@@ -389,6 +450,11 @@ def report(body: Report, request: Request):
                                       "dc": body.dc})
                 seen += 1
                 continue
+            if srv(ip):  # a server: listed there, never "the" person at it
+                _note_shared(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t, "dc": body.dc})
+                d["bindings"].pop(ip, None)
+                used += 1
+                continue
             old = d["bindings"].get(ip)
             if old and old["t"] > e.t:
                 continue
@@ -404,6 +470,9 @@ def report(body: Report, request: Request):
                 new["before"] = old["before"]
             d["bindings"][ip] = new
             used += 1
+        _move_to_servers(d, srv)  # (a name on the list learnt since)
+        if len(d["shared"]) > 5000:
+            d["shared"] = dict(sorted(d["shared"].items(), key=lambda kv: -kv[1][0]["t"])[:5000])
         if body.sites is not None:
             new_sites = _clean_sites(body.sites)
             old = d.get("ad_sites") or {}
@@ -474,7 +543,12 @@ def get_users(user: str = Depends(current_user)):
                 for ip, b in d["bindings"].items() if ip not in dca]
         # addresses where only service accounts signed in: listed too, but they never choose a policy
         extra = [{"ip": ip, **lst[0], "also": lst[1:], "service": True, "current": now - lst[0]["t"] <= USER_TTL}
-                 for ip, lst in d["service"].items() if lst and ip not in d["bindings"] and ip not in dca]
+                 for ip, lst in d["service"].items() if lst and ip not in d["bindings"] and ip not in d["shared"]
+                 and ip not in dca]
+        # servers: the people who signed in through them, newest first; never a policy
+        extra += [{"ip": ip, **lst[0], "also": lst[1:] + list(d["service"].get(ip, [])), "server": True,
+                   "current": now - lst[0]["t"] <= USER_TTL} for ip, lst in d["shared"].items() if lst and ip not in dca]
+        servers = list(d["servers"])
         dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
     for r in rows + extra:  # another site's people: shown on request (their traffic only passes through here)
@@ -485,7 +559,7 @@ def get_users(user: str = Depends(current_user)):
         r["device"] = ident.admin_name(r["ip"]) or ident.auto_name(r["ip"])
         r["policy"] = assigned.get(r["ip"])
     rows.sort(key=lambda r: -r["t"])
-    return {"users": rows, "dcs": dcs, "ignore": ignore, "ttl": USER_TTL}
+    return {"users": rows, "dcs": dcs, "ignore": ignore, "servers": servers, "ttl": USER_TTL}
 
 
 def cert_pin() -> str | None:
@@ -570,6 +644,48 @@ def set_ignore(body: Ignore, user: str = Depends(current_user)):
     write_assign()
     _audit(user, what="logon-ignore", ignore=names)
     return {"ignore": names}
+
+
+class Servers(BaseModel):
+    servers: list[str] = Field(default_factory=list, max_length=200)
+
+
+@router.put("/servers")
+def set_servers(body: Servers, user: str = Depends(admin_user)):
+    out, seen = [], set()
+    for x in body.servers:
+        x = x.strip()
+        if not x:
+            continue
+        if not SERVER_ENTRY.match(x):
+            raise HTTPException(422, f"Not an address, subnet or device name: {x[:64]}")
+        try:
+            n = ipaddress.ip_network(x, strict=False)
+            if n.prefixlen == 0:
+                raise HTTPException(422, "That would make every address a server.")
+            x = str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n)
+        except ValueError:
+            if x.strip("*?") == "":
+                raise HTTPException(422, "That would make every device a server.")
+        if x.lower() not in seen:
+            seen.add(x.lower())
+            out.append(x)
+    srv = server_matcher(out)
+    with _LOCK:
+        d = _load()
+        d["servers"] = out
+        _move_to_servers(d, srv)
+        for ip in [ip for ip in d["shared"] if not srv(ip)]:  # taken off the list: the newest is the person there again
+            lst = d["shared"].pop(ip)
+            if lst and not ignored(lst[0]["user"], d["ignore"]):
+                b = {**lst[0], "how": "before"}
+                if len(lst) > 1:
+                    b["before"] = {k: lst[1][k] for k in ("user", "domain", "t") if k in lst[1]}
+                d["bindings"][ip] = b
+        _save()
+    write_assign()
+    _audit(user, what="servers", servers=out)
+    return {"servers": out}
 
 
 @router.delete("/dcs/{name}")

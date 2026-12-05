@@ -275,6 +275,10 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
   sites*. **Don't filter these** adds single addresses or subnets the same way, each
   with a note (a location without its own box, a backup link). Install each box's script on every domain
   controller: each runs as its own task, so every box hears every sign-in, whichever domain controller handled it.
+- **Servers** (Logged-on users page): the mail server, remote desktop servers, a firewall checking VPN passwords.
+  People sign in *through* them, so the domain controller reports their sign-ins at the server's address. On this
+  list a server never takes the last person's policy: their sign-ins are shown beside it, and it is filtered with the
+  default policy (or a policy group by its device name). One per line: an address, a subnet or a name (`EXCH*`).
 
 ## 6. Watching
 
