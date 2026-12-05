@@ -439,10 +439,11 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']].map(function (t) {
+    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
+      .concat(admin ? [['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -1195,11 +1196,84 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  // Terminal: a root shell on the box (terminal.py). Off by default; password (and two-step code) every time.
+  async function drawTerminal(body) {
+    let t;
+    try { t = await api('/api/terminal'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const guards = [['shield', 'Off until turned on'], ['user', 'Administrators only'], ['lock', 'Password' + (t.twostep ? ' and phone code' : '') + ' every time'],
+      ['clock', 'Closes after ' + t.idle_minutes + ' min idle'], ['list', 'Every open and close in the Admin log']];
+    const creds = function (id, label) {
+      return '<div class="tm-creds"><label>Your password<input type="password" id="' + id + '-pw" autocomplete="current-password"></label>' +
+        (t.twostep ? '<label>Code from your phone<input id="' + id + '-code" inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label>' : '') +
+        '<button type="button" class="btn" id="' + id + '-go">' + icon('terminal') + label + '</button></div>';
+    };
+    const shells = t.open.length ? '<div class="table-wrap"><table><thead><tr><th>Open terminals</th><th>From</th><th>Opened</th><th>Idle</th><th></th></tr></thead><tbody>' +
+      t.open.map(function (o) {
+        return '<tr><td>' + esc(o.user) + (o.mine ? ' <span class="muted small">(you)</span>' : '') + '</td><td class="mono">' + esc(o.ip) + '</td><td>' +
+          esc(ago(o.start)) + '</td><td>' + esc(Math.floor(o.idle / 60) + ' min') + '</td><td class="actions"><button type="button" class="btn ghost small-btn" data-tm-close="' +
+          esc(o.id) + '">' + icon('x') + 'Close</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '';
+    body.innerHTML = '<div class="stack">' + card('purple', 'terminal', 'Web terminal', '<div class="card-body">' +
+      '<div class="tm-hero' + (t.enabled ? ' on' : '') + '"><div class="tm-screen"><span class="tm-prompt">root@box:~#</span><span class="tm-cursor"></span></div>' +
+      '<div><p>A root shell on this box, in the browser: for the odd job without SSH. Anything typed runs as root, so it is guarded:</p>' +
+      '<ul class="tm-guards">' + guards.map(function (g) { return '<li>' + icon(g[0]) + '<span>' + esc(g[1]) + '</span></li>'; }).join('') + '</ul></div></div>' +
+      '<label class="id-switch"><span>Allow the web terminal</span><input type="checkbox" class="switch" id="tm-on"' + (t.enabled ? ' checked' : '') + '></label>' +
+      (t.enabled && t.by ? '<p class="hint">Turned on by ' + esc(t.by) + ' ' + esc(ago(t.t)) + '. Turn it off when you are done; that also closes open terminals.</p>' : '') +
+      '<div id="tm-turn-on" hidden><p class="hint">Turning it on needs your password' + (t.twostep ? ' and phone code' : '') + '.</p>' + creds('tm-en', 'Turn on') + '</div>' +
+      (t.enabled ? '<h3 class="tm-h">Open a terminal</h3>' + creds('tm-op', 'Open terminal') +
+        '<p class="hint">At most ' + t.max_open + ' at once, each for up to ' + t.max_hours + ' hours. Closing the page closes the shell.</p>' : '') +
+      '<p class="form-error" id="tm-err" hidden></p>' + shells + '</div>', null, 'terminal') +
+      '<div id="tm-frame-card" hidden></div></div>';
+    const err = function (m) { const e = document.getElementById('tm-err'); e.textContent = m || ''; e.hidden = !m; };
+    const val = function (id) { const e = document.getElementById(id); return e ? e.value : ''; };
+    const needCode = function (e, id) { if (e.status === 428) { const c = document.getElementById(id + '-code'); if (c) c.focus(); } };
+    document.getElementById('tm-on').addEventListener('change', async function (ev) {
+      err('');
+      if (ev.target.checked) { ev.target.checked = false; document.getElementById('tm-turn-on').hidden = false; document.getElementById('tm-en-pw').focus(); return; }
+      if (!confirm('Turn the web terminal off? Open terminals close.')) { ev.target.checked = true; return; }
+      try { await api('/api/terminal/settings', { method: 'PUT', body: { enabled: false } }); } catch (e) { err(e.message); ev.target.checked = true; return; }
+      drawTerminal(body);
+    });
+    const go = function (id, fn) { const b = document.getElementById(id + '-go'); if (!b) return;
+      b.addEventListener('click', fn);
+      [id + '-pw', id + '-code'].forEach(function (f) { const el = document.getElementById(f);
+        if (el) el.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); fn(); } }); }); };
+    go('tm-en', async function () {
+      err('');
+      try { await api('/api/terminal/settings', { method: 'PUT', body: { enabled: true, password: val('tm-en-pw'), code: val('tm-en-code') } }); }
+      catch (e) { err(e.message); needCode(e, 'tm-en'); return; }
+      drawTerminal(body);
+    });
+    go('tm-op', async function () {
+      err('');
+      let r;
+      try { r = await api('/api/terminal/open', { method: 'POST', body: { password: val('tm-op-pw'), code: val('tm-op-code') } }); }
+      catch (e) { err(e.message); needCode(e, 'tm-op'); return; }
+      document.getElementById('tm-op-pw').value = '';
+      const c = document.getElementById('tm-op-code'); if (c) c.value = '';
+      const fc = document.getElementById('tm-frame-card');
+      fc.hidden = false;
+      fc.innerHTML = card('green', 'terminal', 'Terminal', '<iframe class="tm-frame" id="tm-frame" title="Terminal" allow="fullscreen" src="/terminal#t=' +
+        encodeURIComponent(r.ticket) + '&idle=' + t.idle_minutes + '"></iframe><div class="btn-row pad"><button type="button" class="btn ghost" id="tm-full">' +
+        icon('maximize') + 'Full screen</button><button type="button" class="btn ghost" id="tm-shut">' + icon('x') + 'Close terminal</button></div>', null, null);
+      document.getElementById('tm-full').addEventListener('click', function () { const f = document.getElementById('tm-frame'); if (f.requestFullscreen) f.requestFullscreen(); });
+      document.getElementById('tm-shut').addEventListener('click', function () { fc.innerHTML = ''; fc.hidden = true; setTimeout(function () { drawTerminal(body); }, 800); });
+      fc.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setTimeout(function () { const f = document.getElementById('tm-frame'); if (f) f.focus(); }, 300);
+    });
+    document.querySelectorAll('[data-tm-close]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/terminal/close', { method: 'POST', body: { id: b.dataset.tmClose } }); } catch (e) { err(e.message); return; }
+        setTimeout(function () { drawTerminal(body); }, 500);
+      });
+    });
+  }
   async function draw() {
     const body = document.getElementById('st-body');
     if (tab === 'network') await drawNet(body); else if (tab === 'web') await drawWeb(body);
     else if (tab === 'sites') await drawSites(body);
     else if (tab === 'updates') await drawUpdates(body);
+    else if (tab === 'terminal') await drawTerminal(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);

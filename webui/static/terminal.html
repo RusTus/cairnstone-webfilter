@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Terminal - Cynthology Web Filter</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/xterm.css">
+<script src="/static/theme.js"></script>
+</head>
+<body class="term-page">
+<header class="term-bar">
+  <span class="term-live" id="t-dot"></span>
+  <b>Root shell on this box</b>
+  <span class="term-meta" id="t-state">Connecting…</span>
+  <span class="term-right"><span class="term-chip" title="Time open"><span class="term-k">Open</span> <span id="t-open">0:00</span></span>
+  <span class="term-chip" id="t-idle-chip" title="Closes when nothing is typed for this long"><span class="term-k">Idle close</span> <span id="t-idle">–</span></span></span>
+</header>
+<div class="term-wrap"><div id="term"></div>
+  <div class="term-over" id="t-over" hidden><div><div class="term-over-i">■</div><b id="t-over-title">Closed</b><p id="t-over-text"></p>
+  <p class="hint">Open a new one from Settings, Terminal (password again).</p></div></div>
+  <div class="term-toast" id="t-toast" hidden></div>
+</div>
+<script src="/static/xterm.js"></script>
+<script src="/static/xterm-fit.js"></script>
+<script src="/static/terminal.js"></script>
+</body>
+</html>

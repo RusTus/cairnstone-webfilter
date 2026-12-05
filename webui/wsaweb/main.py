@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import dnsvia, inbound, review, sites, update  # noqa: F401 (routers)
+from . import dnsvia, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import activity, adminlog, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
@@ -52,6 +52,7 @@ app.include_router(bypass.router)
 app.include_router(health.router)
 app.include_router(golive.router)
 app.include_router(update.router)
+app.include_router(terminal.router)
 history.start()
 sync.start()
 alerts.start()
@@ -78,6 +79,12 @@ async def security_headers(request, call_next):
         h["X-Frame-Options"] = "SAMEORIGIN"
         h["Content-Security-Policy"] = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
                                         "frame-ancestors 'self'; form-action 'none'; sandbox")
+    elif request.url.path == "/terminal":
+        # the web terminal (Settings, Terminal): framed by the Settings page; xterm.js keeps its colours in a <style>
+        h["X-Frame-Options"] = "SAMEORIGIN"
+        h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                        "script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; "
+                                        "form-action 'none'")
     else:
         h["X-Frame-Options"] = "DENY"
         h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
@@ -95,6 +102,12 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 @app.get("/")
 def index():
     return FileResponse(os.path.join(STATIC, "index.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/terminal")
+def terminal_page():
+    """The web terminal's page (see terminal.py); it opens nothing without a ticket from the Settings page."""
+    return FileResponse(os.path.join(STATIC, "terminal.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/wall")

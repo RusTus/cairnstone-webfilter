@@ -428,6 +428,19 @@ const HELP = {
       'The box also makes a backup every night and keeps the last 14.',
     ],
   },
+  terminal: {
+    title: 'Web terminal',
+    short: 'A root shell on the box, in the browser, guarded',
+    body: [
+      'For the odd job without SSH: check a service, read a log, run the diagnostic report. Anything typed runs as root, ' +
+      'with full access to the box, so it is off until an administrator turns it on (with their password).',
+      'Each time a terminal opens, the administrator types their password again, and the code from their phone when the ' +
+      'account has two-step sign-in. It closes after 15 minutes with nothing typed (a notice comes a minute before), after ' +
+      '8 hours in any case, and when the page is closed. At most 3 are open at once; any administrator can close one.',
+      'Turning it on and off, every terminal opened and closed (how long, and why), and refused attempts go in the Admin log. ' +
+      'Turn it off again when you are done; that closes open terminals too.',
+    ],
+  },
   updates: {
     title: 'Updates',
     short: 'A newer tested version: told, then installed with one click or by itself at night',
