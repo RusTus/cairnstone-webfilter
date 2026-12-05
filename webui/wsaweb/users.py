@@ -696,3 +696,133 @@ def forget_dc(name: str, user: str = Depends(current_user)):
             raise HTTPException(404, "Unknown domain controller.")
         _save()
     return {"ok": True}
+
+
+# ---- people: everything about one person on one row (their computers, the servers they signed in through, today) ----
+def person_key(user: str) -> str:
+    """CORP\\jdoe, jdoe and jdoe@example.org are one person (the name before the @ is the account name in AD)."""
+    return user.split("\\")[-1].split("@")[0].strip().lower()
+
+
+_SLD = {"co", "com", "org", "net", "gov", "ac", "edu", "ne", "or"}
+
+
+def base_site(name: str) -> str:
+    """outlook.office365.com -> office365.com; www.bbc.co.uk -> bbc.co.uk (rough: for a person's top sites)."""
+    p = name.rstrip(".").lower().split(".")
+    if len(p) >= 3 and len(p[-1]) == 2 and p[-2] in _SLD:
+        return ".".join(p[-3:])
+    return ".".join(p[-2:])
+
+
+def _today() -> int:
+    t = time.localtime()
+    return int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1)))
+
+
+def people(detail: str | None = None) -> dict:
+    """{people: [...] (A-Z), servers, service, ...}. Each person: names, places (their computers and the servers they
+    signed in through), policy, and today's lookups on their computers; `detail` (a person key): more for that one."""
+    from . import activity
+    u = get_users("")
+    by: dict[str, dict] = {}
+    servers, service_only = [], []
+
+    def person(name: str) -> dict:
+        k = person_key(name)
+        return by.setdefault(k, {"key": k, "names": [], "places": [], "t": 0, "current": False, "site": None,
+                                 "policy": None, "domain": ""})
+
+    def add(p: dict, name: str, place: dict) -> None:
+        if name not in p["names"]:
+            p["names"].append(name)
+        p["places"].append(place)
+        p["t"] = max(p["t"], place["t"])
+        p["current"] = p["current"] or place["current"]
+
+    now = int(time.time())
+    with _LOCK:
+        ign = list(_load()["ignore"])
+    for r in u["users"]:
+        if r.get("service"):
+            service_only.append(r)
+            continue
+        if r.get("server"):
+            servers.append(r)
+            for x in [r, *r.get("also", [])]:
+                if ignored(x["user"], ign):
+                    continue
+                add(person(x["user"]), x["user"], {"kind": "server", "ip": r["ip"], "device": r["device"], "t": x["t"],
+                                                   "dc": x.get("dc"), "current": now - x["t"] <= USER_TTL})
+            continue
+        p = person(r["user"])
+        add(p, r["user"], {"kind": "computer", "ip": r["ip"], "device": r["device"], "t": r["t"], "dc": r.get("dc"),
+                           "current": r["current"], "policy": r["policy"], "how": r.get("how"),
+                           "also": [a["user"] for a in r.get("also", [])]})
+        p["domain"] = p["domain"] or r.get("domain", "")
+        p["site"] = p["site"] or r.get("site")
+        if r.get("groups") and len(r["groups"]) > len(p.get("groups", [])):
+            p["groups"] = r["groups"]
+    for p in by.values():
+        p["places"].sort(key=lambda x: (x["kind"] != "computer", not x["current"], -x["t"]))
+        pcs = [x for x in p["places"] if x["kind"] == "computer"]
+        live = [x for x in pcs if x["current"]] or pcs
+        p["policy"] = live[0]["policy"] if live else None
+        p["names"].sort(key=lambda n: ("@" in n or "\\" in n, n.lower()))
+        if detail != p["key"]:
+            p.pop("groups", None)
+    # today, on their own computers (a server's traffic is the server's, not theirs)
+    owner = {x["ip"]: p["key"] for p in by.values() for x in p["places"] if x["kind"] == "computer" and not p["site"]}
+    since = _today()
+    st = {k: {"lookups": 0, "blocked": 0, "would": 0, "sites": set(), "hours": [0] * 24, "bytes": 0, "top": {},
+              "cats": {}, "recent": []} for k in set(owner.values())}
+    for e in reversed(activity.STORE.snapshot()):
+        if e.t < since:
+            break
+        k = owner.get(e.client)
+        if not k:
+            continue
+        s = st[k]
+        if e.kind == "end":
+            s["bytes"] += e.bytes_up + e.bytes_down
+            continue
+        if e.action in activity.BLOCKED:
+            s["would" if e.action == "audit" else "blocked"] += 1
+            c = e.category or "other"
+            s["cats"][c] = s["cats"].get(c, 0) + 1
+            if k == detail and len(s["recent"]) < 8:
+                s["recent"].append({"t": e.t, "site": e.site, "action": e.action, "category": e.category,
+                                    "device": next((x["device"] or x["ip"] for x in by[k]["places"] if x["ip"] == e.client), e.client)})
+        if e.kind != "dns":
+            continue
+        s["lookups"] += 1
+        s["hours"][time.localtime(e.t).tm_hour] += 1
+        b = base_site(e.site)
+        s["sites"].add(b)
+        if e.action not in activity.BLOCKED:
+            s["top"][b] = s["top"].get(b, 0) + 1
+    for k, s in st.items():
+        p = by[k]
+        p["today"] = {"lookups": s["lookups"], "blocked": s["blocked"], "would": s["would"], "sites": len(s["sites"]),
+                      "hours": s["hours"], "bytes": s["bytes"],
+                      "top": sorted(s["top"].items(), key=lambda kv: -kv[1])[:8 if k == detail else 3],
+                      "categories": sorted(s["cats"].items(), key=lambda kv: -kv[1])[:6]}
+        if k == detail:
+            p["today"]["recent_blocks"] = s["recent"]
+    out = sorted(by.values(), key=lambda p: (p["key"], -p["t"]))
+    return {"people": out, "servers": servers, "service": service_only, "dcs": u["dcs"], "ignore": u["ignore"],
+            "server_list": u["servers"], "ttl": USER_TTL, "since": since}
+
+
+@router.get("/people")
+def get_people(user: str = Depends(current_user)):
+    return people()
+
+
+@router.get("/people/{key}")
+def get_person(key: str, user: str = Depends(current_user)):
+    d = people(person_key(key))
+    p = next((x for x in d["people"] if x["key"] == person_key(key)), None)
+    if not p:
+        raise HTTPException(404, "Nobody of that name has signed in lately.")
+    return p
