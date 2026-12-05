@@ -3514,46 +3514,165 @@ async function wallPage(main) {
 start();
 
 // ---- users (from the domain controllers' logon events; see wsaweb/users.py) ----
+// one row per person (A-Z): their computers and the servers they signed in through, one line each; today's numbers.
+// A click opens the row for the rest (/api/users/people/{key}).
+function hourBars(h, w, ht, axis) {
+  const m = Math.max.apply(null, h) || 1, bw = w / 24;
+  let s = '<svg class="u-spark" width="' + w + '" height="' + (ht + (axis ? 14 : 0)) + '" role="img" aria-label="Lookups by hour">';
+  h.forEach(function (v, i) {
+    if (!v) return;
+    const bh = Math.max(2, v / m * ht);
+    s += '<rect x="' + (i * bw + 0.6).toFixed(1) + '" y="' + (ht - bh).toFixed(1) + '" width="' + (bw - 1.2).toFixed(1) +
+      '" height="' + bh.toFixed(1) + '" rx="1.5"><title>' + String(i).padStart(2, '0') + ':00 · ' + num(v) + ' lookups</title></rect>';
+  });
+  s += '<line x1="0" x2="' + w + '" y1="' + (ht - 0.5) + '" y2="' + (ht - 0.5) + '"></line>';
+  if (axis) [0, 6, 12, 18, 24].forEach(function (x) {
+    s += '<text x="' + (x / 24 * w) + '" y="' + (ht + 12) + '" text-anchor="' + (x === 0 ? 'start' : x === 24 ? 'end' : 'middle') + '">' +
+      String(x).padStart(2, '0') + '</text>';
+  });
+  return s + '</svg>';
+}
+function topBars(top) {
+  const m = top.length ? top[0][1] : 1;
+  return top.map(function (x) {
+    return '<a class="u-top" href="#/activity?site=' + encodeURIComponent(x[0]) + '"><span>' + esc(x[0]) + '</span><span class="mono muted">' +
+      esc(num(x[1])) + '</span><i><b style="width:' + Math.max(2, Math.round(x[1] / m * 100)) + '%"></b></i></a>';
+  }).join('');
+}
+function hm(t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })); }
+function placeLine(x) {
+  const pc = x.kind === 'computer';
+  return '<div class="u-pl' + (x.current ? '' : ' old') + '"><span class="u-ic ' + (pc ? 'pc' : 'srv') + '" title="' +
+    (pc ? 'Their computer' : 'A server they signed in through') + '">' + (pc ? '■' : '◆') + '</span>' +
+    '<a href="#/device?ip=' + encodeURIComponent(x.ip) + '">' + esc(x.device || x.ip) + '</a>' +
+    (x.device ? ' <span class="muted small mono">' + esc(x.ip) + '</span>' : '') +
+    (pc ? '' : ' <span class="badge b-info">Server</span>') +
+    ' <span class="muted small">' + esc(x.t >= Date.now() / 1000 - 86400 ? hm(x.t) : ago(x.t).toLowerCase()) +
+    '</span></div>';
+}
+function personStats(p) {
+  const s = p.today || { lookups: 0, blocked: 0, would: 0, sites: 0, bytes: 0 };
+  const bl = s.blocked + s.would;
+  return '<div class="u-mini"><div><b>' + esc(num(s.lookups)) + '</b><span>lookups</span></div><div><b class="' + (bl ? 'warn' : '') + '">' +
+    esc(num(bl)) + '</b><span>' + (s.would && !s.blocked ? 'would block' : 'blocked') + '</span></div><div><b>' + esc(num(s.sites)) +
+    '</b><span>sites</span></div><div><b>' + esc(bytes(s.bytes)) + '</b><span>data</span></div></div>';
+}
+function personDetail(p) {
+  const s = p.today || {}, pcs = p.places.filter(function (x) { return x.kind === 'computer'; });
+  const pc = pcs.filter(function (x) { return x.current; })[0] || pcs[0];
+  const cats = (s.categories || []).map(function (c) {
+    return '<span class="badge b-warn">' + esc(catName(c[0])) + '</span> ' + esc(num(c[1]));
+  }).join(' · ');
+  const recent = (s.recent_blocks || []).map(function (e) {
+    return '<div><span class="mono muted">' + esc(hm(e.t)) + '</span> ' + esc(e.site) + ' <span class="muted">on ' + esc(e.device) +
+      (e.action === 'audit' ? ' (would block)' : '') + '</span></div>';
+  }).join('');
+  const signins = p.places.map(function (x) {
+    return '<div><span class="mono muted">' + esc(x.t >= Date.now() / 1000 - 86400 ? hm(x.t) : ago(x.t)) + '</span> ' +
+      (x.kind === 'computer' ? 'at ' : 'through ') + esc(x.device || x.ip) + (x.dc ? ' · reported by ' + esc(x.dc) : '') +
+      (x.how ? ' · ' + esc(x.how) : '') + '</div>';
+  }).join('');
+  const groups = p.groups || [], gshow = groups.slice(0, 12);
+  const who = encodeURIComponent(p.names[0]);
+  return '<div class="u-det">' +
+    '<div><div class="u-sec">Lookups by hour, today</div>' + (s.lookups ? hourBars(s.hours, 420, 80, true) :
+      '<p class="muted small">Nothing from a computer of theirs today.</p>') +
+    '<div class="u-sec">' + (s.would && !s.blocked ? 'Would block' : 'Blocked') + ' today</div>' +
+    (cats ? '<div>' + cats + '</div><div class="u-tl small">' + recent + '</div>' : '<p class="muted small">Nothing.</p>') + '</div>' +
+    '<div><div class="u-sec">Sign-ins</div><div class="u-tl">' + signins + '</div>' +
+    '<div class="u-sec">Policy</div><p class="small">' + (p.policy ? '<span class="badge b-info">' + esc(p.policy) + '</span> from ' +
+      'their sign-in at ' + esc(pc.device || pc.ip) + ' (their AD groups or the device\'s name). Servers keep their own.'
+      : pc ? 'The default policy: none of their groups is in a policy group.' :
+        'None: they are not at a computer here, only signed in through a server.') + '</p>' +
+    (groups.length ? '<div class="u-sec">AD groups</div><div class="u-chips">' + gshow.map(function (g) {
+      return '<span>' + esc(g) + '</span>'; }).join('') + (groups.length > 12 ? '<span class="muted">+' + (groups.length - 12) + ' more</span>' : '') +
+      '</div>' : '') + '</div>' +
+    '<div><div class="u-sec">Top sites today</div>' + ((s.top || []).length ? topBars(s.top) : '<p class="muted small">None yet.</p>') +
+    '<div class="u-links"><a href="#/activity?who=' + who + '">Activity</a> · <a href="#/reports?user=' + who + '">Reports</a>' +
+    (pc ? ' · <a href="#/device?ip=' + encodeURIComponent(pc.ip) + '">Why was it blocked?</a>' : '') + '</div></div></div>';
+}
 async function usersPage(main) {
-  let showOld = false, showSites = false;
+  let showOld = false, showSites = false, find = '';
+  const open = {}, details = {};
+  let d = null;
+  function shown() {
+    const f = find.toLowerCase();
+    return d.people.filter(function (p) {
+      if (!showSites && p.site) return false;
+      if (!showOld && !p.current) return false;
+      return !f || p.names.some(function (n) { return n.toLowerCase().indexOf(f) >= 0; }) ||
+        p.places.some(function (x) { return (x.device || '').toLowerCase().indexOf(f) >= 0 || x.ip.indexOf(f) >= 0; });
+    });
+  }
+  function personRow(p) {
+    const s = p.today, o = !!open[p.key];
+    const main1 = p.names[0].indexOf('@') > 0 ? p.key : p.names[0];
+    const other = p.names.filter(function (n) { return n !== main1; });
+    return '<tr class="u-row' + (o ? ' open' : '') + (p.current ? '' : ' dim') + '" data-key="' + esc(p.key) + '" tabindex="0" aria-expanded="' + o + '">' +
+      '<td><div class="u-who"><span class="u-chev">' + (o ? '▾' : '▸') + '</span><span class="u-av">' + esc(main1.slice(0, 2).toUpperCase()) +
+      '</span><div><b>' + esc(main1) + '</b>' + (p.domain ? ' <span class="muted small">' + esc(p.domain) + '</span>' : '') +
+      (other.length ? '<div class="sub">also ' + esc(other.join(', ')) + '</div>' : '') + '<div class="sub">' +
+      (p.policy ? '<span class="badge b-info">' + esc(p.policy) + '</span> ' : p.places.some(function (x) { return x.kind === 'computer'; }) ?
+        '<span class="muted">Default policy</span> ' : '<span class="muted">No policy: not at a computer</span> ') +
+      (p.site ? '<span class="badge b-plain" title="At another site: its traffic passes through this box unfiltered">' + esc(p.site) + '</span> ' : '') +
+      '</div></div></div></td>' +
+      '<td>' + p.places.map(placeLine).join('') + '</td>' +
+      '<td>' + (s && s.lookups ? hourBars(s.hours, 150, 34, false) : '<span class="muted small">Nothing from a computer of theirs today</span>') + '</td>' +
+      '<td>' + personStats(p) + '</td><td class="u-tops">' + (s ? topBars(s.top || []) : '') + '</td></tr>' +
+      (o ? '<tr class="u-open"><td colspan="5">' + (details[p.key] ? personDetail(details[p.key]) : '<p class="muted">Loading…</p>') + '</td></tr>' : '');
+  }
+  function drawRows() {
+    const tb = document.getElementById('u-people');
+    if (!tb) return;
+    const list = shown();
+    tb.innerHTML = list.length ? list.map(personRow).join('') : '<tr><td colspan="5" class="muted">' +
+      (find ? 'Nobody matches.' : 'Nobody signed in.') + '</td></tr>';
+    tb.querySelectorAll('tr.u-row').forEach(function (tr) {
+      function toggle(ev) {
+        if (ev.target.closest('a')) return;
+        const k = tr.dataset.key;
+        open[k] = !open[k];
+        drawRows();
+        if (open[k]) loadDetail(k);
+      }
+      tr.addEventListener('click', toggle);
+      tr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(ev); } });
+    });
+  }
+  async function loadDetail(k) {
+    try { details[k] = await api('/api/users/people/' + encodeURIComponent(k)); } catch (e) { delete open[k]; }
+    drawRows();
+  }
   async function draw() {
-    let d, setup;
-    try { d = await api('/api/users'); setup = await api('/api/users/setup'); } catch (e) { return; }
-    const here = d.users.filter(function (u) { return !u.site; });
-    const nSites = d.users.length - here.length;
-    const list = (showSites ? d.users : here).filter(function (u) { return showOld || u.current; });
-    const rows = list.map(function (u) {
+    let setup;
+    try { d = await api('/api/users/people'); setup = await api('/api/users/setup'); } catch (e) { return; }
+    Object.keys(open).forEach(function (k) { if (open[k]) loadDetail(k); });
+    const here = d.people.filter(function (p) { return !p.site; });
+    const nSites = d.people.length - here.length;
+    const nOld = (showSites ? d.people : here).filter(function (p) { return !p.current; }).length;
+    const nNow = here.filter(function (p) { return p.current; }).length;
+    const people = d.people.length ? '<div class="u-find"><input type="search" id="u-find" placeholder="Find a person, computer or address" value="' +
+      esc(find) + '"><span class="muted small">A–Z · click a person for more</span></div><div class="table-wrap"><table class="u-table"><thead><tr>' +
+      '<th>Person</th><th>Where (one line each)' + helpTip('servers') + '</th><th>Today</th><th>Today\'s numbers</th><th>Top sites</th></tr></thead>' +
+      '<tbody id="u-people"></tbody></table></div>'
+      : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
+        : 'No domain controller is connected yet. Set one up below.') + '</p>';
+    // servers and addresses where only service accounts signed in: who signed in there, never a policy
+    const other = d.servers.concat(d.service).filter(function (u) { return (showSites || !u.site) && (showOld || u.current); });
+    const rows = other.map(function (u) {
       const dev = '<a href="#/device?ip=' + encodeURIComponent(u.ip) + '">' + esc(u.device || u.ip) + '</a>' +
         (u.device ? ' <span class="muted small mono">' + esc(u.ip) + '</span>' : '');
       const also = (u.also || []).map(function (a) {
         return '<span title="' + esc((a.dc ? 'Reported by ' + a.dc + ', ' : '') + new Date(a.t * 1000).toLocaleString()) + '">' +
-          esc(a.user) + (a.dc ? ' <span class="mono">(' + esc(a.dc) + ')</span>' : '') + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
+          esc(a.user) + ' · ' + esc(ago(a.t).toLowerCase()) + '</span>';
       }).join(', ');
-      if (u.server) {  // a server: its latest sign-ins, nobody in particular
-        return '<tr' + (u.current ? '' : ' class="dim"') + '><td><span class="badge b-info" title="On the Servers list: people sign in ' +
-          'through it; it never takes their policy">Server</span>' + helpTip('servers') + '<div class="sub">Latest: <b>' + esc(u.user) + '</b> · ' +
-          esc(ago(u.t).toLowerCase()) + '</div>' + (also ? '<div class="sub">Earlier: ' + also + '</div>' : '') + '</td><td>' +
-          esc(u.domain || '') + '</td><td>' + (u.dc ? '<span class="badge b-plain mono">' + esc(u.dc) + '</span>' : '') + '</td><td>' + dev +
-          '</td><td>' + (u.policy ? '<span class="badge b-info" title="Chosen by its device name">' + esc(u.policy) + '</span>' :
-          '<span class="muted" title="Servers never take a person\'s policy">Default</span>') + '</td><td>' + esc(ago(u.t)) + '</td></tr>';
-      }
-      return '<tr' + (u.current ? '' : ' class="dim"') + '><td><b>' + esc(u.user) + '</b>' +
-        (u.server ? ' <span class="badge b-info" title="On the Servers list: people sign in through it; it never takes their policy">' +
-          'Server</span>' : u.service ? ' <span class="badge b-plain" title="On the service accounts list: never chooses a policy">Service account</span>' : '') +
-        (u.site ? ' <span class="badge b-plain" title="At another site: its traffic passes through this box unfiltered">' +
-          esc(u.site) + '</span>' : '') +
-        (also ? '<div class="sub">' + (u.server ? 'Earlier: ' : u.service ? 'Also: ' : 'Also signed in: ') + also + '</div>' : '') +
-        (u.before ? '<div class="sub">Before: ' + esc(u.before.user) + '</div>' : '') + '</td><td>' + esc(u.domain || '') +
-        '</td><td>' + (u.dc ? '<span class="badge b-plain mono" title="Reported by this domain controller">' + esc(u.dc) + '</span>' : '') +
-        '</td><td>' + dev + '</td><td>' + (u.policy ? '<span class="badge b-info" title="' +
-        esc((u.groups || []).length + ' groups') + '">' + esc(u.policy) + '</span>' : '<span class="muted">-</span>') +
-        '</td><td>' + esc(ago(u.t)) + '</td></tr>';
+      return '<tr' + (u.current ? '' : ' class="dim"') + '><td>' + dev + '</td><td>' + (u.server
+        ? '<span class="badge b-info" title="On the Servers list: people sign in through it; it never takes their policy">Server</span>' + helpTip('servers')
+        : '<span class="badge b-plain" title="Only service accounts signed in here: they never choose a policy">Service accounts</span>') +
+        '</td><td>Latest: <b>' + esc(u.user) + '</b> · ' + esc(ago(u.t).toLowerCase()) + (also ? '<div class="sub">Earlier: ' + also + '</div>' : '') +
+        '</td><td>' + (u.policy ? '<span class="badge b-info" title="Chosen by its device name">' + esc(u.policy) + '</span>' :
+          '<span class="muted">Default</span>') + '</td></tr>';
     }).join('');
-    const nOld = (showSites ? d.users : here).filter(function (u) { return !u.current; }).length;
-    const table = list.length ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Domain</th><th>Reported by</th><th>Device</th>' +
-      '<th>Policy' + helpTip('ad_groups') + '</th><th>Signed in</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<p class="empty">' + (d.dcs.length ? 'Nobody has signed in since the domain controllers were connected.'
-        : 'No domain controller is connected yet. Set one up on the right.') + '</p>';
     const dcs = d.dcs.length ? '<ul class="dc-list">' + d.dcs.map(function (c) {
       return '<li><span class="badge ' + (c.ok ? 'b-ok' : 'b-bad') + '">' + (c.ok ? 'Connected' : 'Not reporting') + '</span>' +
         '<span class="dc-info"><b>' + esc(c.name) + '</b> <span class="muted small">' + esc(c.address || '') +
@@ -3576,10 +3695,12 @@ async function usersPage(main) {
         (showOld ? ' checked' : '') + '></label>' : '') +
       (nSites ? helpTip('other_sites') + '<label class="id-switch"><span>Show other sites (' + esc(num(nSites)) + ')' +
         '</span><input type="checkbox" class="switch" id="u-sites"' + (showSites ? ' checked' : '') + '></label>' : '') + '</div></div>' +
-      '<div class="grid users-grid">' +
-      card('green', 'users', 'Signed in', '<div class="card-body flush">' + table + '</div>',
-        '<span class="muted small">' + esc(num(here.filter(function (u) { return u.current; }).length)) + ' now</span>') +
-      '<div class="stack">' +
+      card('green', 'users', 'People', '<div class="card-body flush">' + people + '</div>',
+        '<span class="muted small">' + esc(num(nNow)) + ' now</span>') +
+      (rows ? '<div class="u-gap"></div>' + card('purple', 'server', 'Servers and service accounts', '<div class="card-body flush"><div class="table-wrap"><table>' +
+        '<thead><tr><th>Device</th><th>What</th><th>Who signed in there</th><th>Policy</th></tr></thead><tbody>' + rows +
+        '</tbody></table></div></div>', null, 'servers') : '') +
+      '<div class="grid three u-setup">' +
       card('blue', 'server', 'Domain controllers', '<div class="card-body">' + dcs + steps +
         '<div class="btn-row"><a class="btn" href="/api/users/script" download>' + icon('download') + 'Download the script</a>' +
         '<button type="button" class="btn ghost" id="u-token">' + icon('refresh') + 'New token</button></div>' +
@@ -3597,12 +3718,15 @@ async function usersPage(main) {
         'subnet, or a device name (* for any characters: EXCH*). Machines many people sign in through: mail, remote desktop, ' +
         'a firewall checking VPN users. Their sign-ins are listed there, but none of them becomes the person at the server, ' +
         'so it never takes their policy. It is still filtered, with the default policy (or a policy group by device name).</p>' +
-        '<textarea id="u-servers" rows="4" class="mono" spellcheck="false">' + esc((d.servers || []).join('\n')) + '</textarea>' +
+        '<textarea id="u-servers" rows="4" class="mono" spellcheck="false">' + esc((d.server_list || []).join('\n')) + '</textarea>' +
         '<div class="btn-row"><button type="button" class="btn" id="u-srv-save">' + icon('check') + 'Save</button>' +
-        '<span class="save-msg" id="u-srv-msg"></span></div></div>', null, 'servers') + '</div></div>' +
+        '<span class="save-msg" id="u-srv-msg"></span></div></div>', null, 'servers') + '</div>' +
       '<p class="hint">Each domain controller sends who signed in at which address (logon and Kerberos events). Nothing ' +
       'is installed on the PCs and no password is kept on this box. A sign-in is shown as current for ' + esc(d.ttl / 3600) +
       ' hours, or until someone else signs in at that address.</p>';
+    drawRows();
+    const fi = document.getElementById('u-find');
+    if (fi) fi.addEventListener('input', function () { find = fi.value.trim(); drawRows(); });
     const old = document.getElementById('u-old');
     if (old) old.addEventListener('change', function () { showOld = old.checked; draw(); });
     const st = document.getElementById('u-sites');

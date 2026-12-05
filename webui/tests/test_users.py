@@ -181,6 +181,19 @@ report(token, [{"t": now - 10, "user": "mailuser3", "domain": "CORP", "ip": "192
 r = row("192.0.2.120")
 check("a new sign-in at a server: still the server", len(r) == 1 and r[0].get("server") and r[0]["user"] == "mailuser3"
       and len(r[0]["also"]) == 2, r)
+# people: one entry per person, whatever form of the name, at their computer and through servers
+report(token, [{"t": now - 8, "user": "mailuser3@example.org", "domain": "CORP", "ip": "192.0.2.121"},
+               {"t": now - 7, "user": "mailuser3", "domain": "CORP", "ip": "192.0.2.122"}])
+_, pp = call("GET", "/api/users/people")
+m3 = [x for x in pp["people"] if x["key"] == "mailuser3"]
+check("people: one entry for a person, their computer first, then the servers",
+      len(m3) == 1 and [x["kind"] for x in m3[0]["places"]] == ["computer", "server", "server"]
+      and sorted(m3[0]["names"]) == ["mailuser3", "mailuser3@example.org"], m3)
+keys = [x["key"] for x in pp["people"]]
+check("people: A-Z", keys == sorted(keys), keys)
+st, one = call("GET", "/api/users/people/MailUser3@example.org")
+check("people: one person in detail", st == 200 and one["key"] == "mailuser3" and "today" in one, one)
+check("people: nobody of that name", call("GET", "/api/users/people/nobody-here")[0] == 404)
 _, ev = call("GET", "/api/users")
 check("the list comes back", ev["servers"] == ["192.0.2.120", "mailsrv*"], ev["servers"])
 call("PUT", "/api/users/servers", {"servers": []})
