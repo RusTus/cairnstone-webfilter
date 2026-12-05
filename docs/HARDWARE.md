@@ -156,6 +156,19 @@ are common, for small cases. Used cards often sell for well under $50.
 3. After installing: Settings, Hardware bypass card - Detect, then Normal / Bypass / Disconnect with a ping
    running; stop the filter and watch the watchdog drop into bypass; pull the power cord.
 
+**Tiny PCs:** the box needs three ports today: WAN and LAN (the filtered pair) plus a management port. The best
+small option is a fanless "firewall mini PC" (Intel N100 / N150 class) with 2-4 built-in Intel i226 2.5 GbE ports
+(Debian's igc driver): no adapters, quiet, fast. A two-port box will be able to use a management address on the
+bridge itself (planned).
+
+**USB network adapters** work (any wired port is accepted; they show up as `enx` plus the MAC address):
+
+- best as the **management port**; for the filtered pair prefer built-in or PCIe ports;
+- no relays, so no hardware fail-open (software fail-open still applies);
+- USB 3 gigabit adapters (Realtek RTL8153, ASIX AX88179 - drivers built into Debian) are fine for a small office;
+  avoid USB 2.0 ones (about 300 Mbit/s at best); cheap ones can drop out under constant load;
+- the name follows the adapter's MAC address: after swapping an adapter, run the port setup again.
+
 **In a virtual machine:** a virtual port has no relays, so a VM alone has no hardware fail-open (software
 fail-open still covers the filter stopping). For real fail-open, pass the bypass card through to the VM (VMware
 DirectPath I/O, or VFIO on Proxmox / KVM): the VM then drives the real card, and its watchdog and relays still
