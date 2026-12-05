@@ -2794,6 +2794,12 @@ async function portsCard(root) {
   let v;
   try { v = await api('/api/health/ports'); } catch (e) { return; }
   if (!document.body.contains(root)) return;
+  // someone is choosing ports in the set-up row: leave the card as it is until they are done
+  if (root.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
+    clearTimeout(root._t);
+    root._t = setTimeout(function () { portsCard(root); }, 3000);
+    return;
+  }
   const pa = v.path || {}, by = {};
   v.ports.forEach(function (p) { if (p.role) by[p.role] = p; });
   const way = pa.way;
@@ -2811,18 +2817,35 @@ async function portsCard(root) {
         : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
   };
   const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
-  const diagram = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
+  const diagram0 = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
     '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
     (pa.hardware_bypass || way === 'relays' ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
     '</div>' + end(by.lan, 'LAN') + '</div>' +
     '<p class="path-why">' + label + (pa.reason && pa.mode === 'bypass' && way !== 'none' ? ' <span class="muted">' + esc(pa.reason) + '</span>' : '') +
     (wanDown ? ' <span class="badge b-bad">No link on WAN: the internet is unreachable from here</span>' : '') +
     (pa.unconfirmed ? '<span class="confirm-row"><span class="badge b-warn">Waiting for confirmation</span> <span class="small">' +
-      'Set up with wsa-bridge apply but not confirmed: it is removed again 2 minutes after it was set up.</span>' +
+      (pa.revert_in != null ? 'Not kept yet: it is removed again in ' + esc(Math.floor(pa.revert_in / 60) + ':' +
+        String(pa.revert_in % 60).padStart(2, '0')) + ' unless you keep it.'
+        : 'Set up with wsa-bridge apply but not confirmed: it is removed again 2 minutes after it was set up.') + '</span>' +
       (ME.role === 'admin' ? ' <button type="button" class="btn small-btn" id="bridge-keep">' + icon('check') + 'Keep the bridge</button>' : '') +
       '</span>' : '') +
-    (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up: run <code>sudo wsa-bridge apply</code> on the box ' +
-      '(over SSH, or Settings, Terminal). It undoes itself unless you confirm.</span>' : '') + '</p>';
+    (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up' +
+      (ME.role === 'admin' ? ' (below, or <code>sudo wsa-bridge apply</code> on the box).' : ': an administrator sets it up here.') + '</span>' : '') + '</p>';
+  const free = v.ports.filter(function (p) { return p.role !== 'mgmt'; });
+  const sug = pa.suggested || {};
+  const pick = root._pick || { wan: sug.wan || (free[0] && free[0].name), lan: sug.lan || (free[1] && free[1].name) };
+  root._pick = pick;
+  const portOpts = function (sel) {
+    return free.map(function (p) {
+      return '<option value="' + esc(p.name) + '"' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+    }).join('');
+  };
+  const setup = way === 'none' && ME.role === 'admin' && free.length >= 2 ? '<div class="bridge-setup">' +
+    '<label><span>WAN <span class="muted small">(to the router)</span></span><select id="br-wan">' + portOpts(pick.wan) + '</select></label>' +
+    '<label><span>LAN <span class="muted small">(to your network)</span></span><select id="br-lan">' + portOpts(pick.lan) + '</select></label>' +
+    '<button type="button" class="btn" id="br-go">' + icon('shield') + 'Set up the bridge</button>' +
+    '<span class="muted small">Not sure which is which? Set it up, then use Swap WAN and LAN if the box says they look the wrong way round.</span></div>' : '';
+  const diagram = diagram0 + setup;
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
   const o = v.orientation, wrong = !!(o && o.suspect);
   const warnText = wrong ? '<b>WAN and LAN look the wrong way round.</b> ' + (o.why === 'router'
@@ -2834,6 +2857,23 @@ async function portsCard(root) {
     (ME.role === 'admin' ? '<button type="button" class="btn ' + (wrong ? '' : 'ghost ') + 'small-btn" id="port-swap">' +
       icon('refresh') + 'Swap WAN and LAN</button>' : '') + '</div>' : '';
   root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + '</div>', null, 'ports');
+  ['wan', 'lan'].forEach(function (k) {
+    const s = document.getElementById('br-' + k);
+    if (s) s.addEventListener('change', function () { pick[k] = s.value; });
+  });
+  const bg = document.getElementById('br-go');
+  if (bg) bg.addEventListener('click', async function () {
+    const wan = document.getElementById('br-wan').value, lan = document.getElementById('br-lan').value;
+    if (wan === lan) { alert('Pick two different ports for WAN and LAN.'); return; }
+    if (!confirm('Set up the filtering bridge?\n\n' + wan + ' is WAN (the cable to your router) and ' + lan + ' is LAN (the cable to ' +
+      'your network). Traffic then goes through the box.\n\nIt is removed again after 2 minutes unless you click Keep the bridge, ' +
+      'so if this page stops answering, it undoes itself.')) return;
+    bg.disabled = true;
+    bg.textContent = 'Setting up (checking for a loop)…';
+    try { await api('/api/health/bridge', { method: 'POST', body: { wan: wan, lan: lan } }); } catch (e) { alert(e.message); }
+    root._pick = null;
+    portsCard(root);
+  });
   const kb = document.getElementById('bridge-keep');
   if (kb) kb.addEventListener('click', async function () {
     kb.disabled = true;

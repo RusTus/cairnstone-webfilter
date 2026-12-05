@@ -19,6 +19,7 @@ import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from .auth import admin_user, audit, current_user
 
@@ -35,6 +36,12 @@ BRIDGE_SWAP = shlex.split(os.environ.get("WSA_BRIDGE_SWAP",
 
 BRIDGE_CONFIRM = shlex.split(os.environ.get("WSA_BRIDGE_CONFIRM",
                                             "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge confirm"))
+
+BRIDGE_APPLY = shlex.split(os.environ.get("WSA_BRIDGE_APPLY",
+                                          "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge apply"))
+PORTS_SUGGESTED = os.environ.get("WSA_PORTS_SUGGESTED", "/etc/wsa/ports.suggested")
+REVERT_SECS = 120       # wsa-bridge removes an unconfirmed bridge this long after `apply`
+PORT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
 
 router = APIRouter(prefix="/api/health")
 _lock = threading.Lock()
@@ -134,10 +141,15 @@ def path() -> dict:
     if testing and bypass._test.get("phase") == "inline" and br.get("link"):
         way = "filter"          # the bypass test has put the box inline: traffic runs through the bridge
     # `wsa-bridge apply` without `wsa-bridge confirm`: the bridge is removed again 2 minutes after it was set up
-    conf = os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")
-    pending = bool(br.get("up")) and _kv(conf).get("confirmed") == "no"
+    state = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
+    pending = bool(br.get("up")) and state.get("confirmed") == "no"
+    revert_in = None
+    if pending and (state.get("applied") or "").isdigit():
+        revert_in = max(0, int(state["applied"]) + REVERT_SECS - int(time.time()))
+    sugg = _kv(PORTS_SUGGESTED) if way == "none" else {}
     return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up")),
-            "unconfirmed": pending,
+            "unconfirmed": pending, "revert_in": revert_in,
+            "suggested": {"wan": sugg.get("wan") or None, "lan": sugg.get("lan") or None},
             "testing": bypass._test.get("phase") if testing else None}
 
 
@@ -353,6 +365,34 @@ def get_ports(user: str = Depends(current_user)):
 def get_health(user: str = Depends(current_user)):
     s, ds, sp = sensors(), disks(), space()
     return {**s, "disks": ds, "space": sp, "problems": problems(s, ds, sp), "smartctl": bool(shutil.which(SMARTCTL[0]))}
+
+
+class BridgeSetup(BaseModel):
+    wan: str = Field(max_length=15)
+    lan: str = Field(max_length=15)
+
+
+@router.post("/bridge")
+def setup_bridge(b: BridgeSetup, user: str = Depends(admin_user)):
+    """Put two ports into the filtering bridge (wsa-bridge apply). It is removed again after 2 minutes unless kept
+    (POST /confirm), so a bridge that cuts this page off undoes itself."""
+    if os.path.isdir(os.path.join(SYS_NET, "br0", "bridge")):
+        raise HTTPException(409, "The bridge is already set up.")
+    free = {p["name"] for p in ports() if p["role"] != "mgmt"}
+    for n in (b.wan, b.lan):
+        if not PORT_NAME.fullmatch(n) or n not in free:
+            raise HTTPException(422, f"{n} is not a free network port on this box.")
+    if b.wan == b.lan:
+        raise HTTPException(422, "WAN and LAN must be different ports.")
+    try:
+        r = subprocess.run([*BRIDGE_APPLY, b.wan, b.lan], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, f"Could not set up the bridge: {e}")
+    if r.returncode:
+        msg = [x for x in (r.stderr or r.stdout).strip().splitlines() if x.strip()]
+        raise HTTPException(409, " ".join(x.strip() for x in msg[-2:]).removeprefix("Error: ") or "Setting up the bridge failed.")
+    audit(user, "bridge-apply", wan=b.wan, lan=b.lan)
+    return {"ok": True}
 
 
 @router.post("/confirm")

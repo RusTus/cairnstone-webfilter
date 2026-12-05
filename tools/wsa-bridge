@@ -127,7 +127,7 @@ cmd_apply() {
   systemctl enable -q systemd-networkd
   systemctl restart systemd-networkd
   networkctl reload 2>/dev/null || true
-  printf 'wan=%s\nlan=%s\nconfirmed=no\n' "$wan" "$lan" > "$STATE"
+  printf 'wan=%s\nlan=%s\nconfirmed=no\napplied=%s\n' "$wan" "$lan" "$(date +%s)" > "$STATE"
   # the filter checks connections started from the LAN port
   systemctl reload wsa-dns.service 2>/dev/null || true
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
@@ -152,9 +152,12 @@ cmd_swap() {
   need_root swap
   [ -e "$STATE" ] || die "no bridge - run 'wsa-bridge apply' first"
   local wan lan confirmed
+  local applied
   wan=$(sed -n 's/^wan=//p' "$STATE"); lan=$(sed -n 's/^lan=//p' "$STATE"); confirmed=$(sed -n 's/^confirmed=//p' "$STATE")
+  applied=$(sed -n 's/^applied=//p' "$STATE")
   [ -n "$wan" ] && [ -n "$lan" ] || die "$STATE does not name both ports"
   printf 'wan=%s\nlan=%s\nconfirmed=%s\n' "$lan" "$wan" "${confirmed:-no}" > "$STATE.new"
+  [ -z "$applied" ] || printf 'applied=%s\n' "$applied" >> "$STATE.new"
   mv "$STATE.new" "$STATE"
   [ -e "$NETDIR/50-wsa-ports.network" ] && sed -i "1s/.*/# managed by wsa-bridge - WAN=$lan LAN=$wan/" "$NETDIR/50-wsa-ports.network"
   local u
