@@ -208,7 +208,8 @@ async function load() {
   const key = hashParam('key');
   try {
     const r = await fetch('/api/wall/feed', { credentials: 'same-origin', cache: 'no-store',
-      headers: key ? { 'X-Wall-Key': key } : {} });
+      // (a wall screen is meant to stay on: it counts as someone watching, so it is not signed out for being idle)
+      headers: key ? { 'X-Wall-Key': key } : { 'X-WSA-Active': '1' } });
     if (r.status === 403) {
       const d = await r.json().catch(function () { return {}; });
       last = null;

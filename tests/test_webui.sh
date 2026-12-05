@@ -118,6 +118,7 @@ python3 webui/tests/test_report_api.py "$u" || fail=1
 echo "--- settings (time, network)"
 python3 webui/tests/test_settings_api.py "$u" "$tmp/root" "$tmp/syscmds" || fail=1
 python3 webui/tests/test_webconf.py || fail=1
+python3 webui/tests/test_idle.py || fail=1
 echo "--- directory"
 python3 webui/tests/test_directory.py "$u" "$tmp" || fail=1
 echo "--- language"

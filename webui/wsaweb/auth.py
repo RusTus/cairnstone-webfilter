@@ -185,7 +185,11 @@ def _session(request: Request) -> dict | None:
     idle = webconf.load()["idle_minutes"] * 60
     if idle and now - s.get("seen", now) > idle:
         return None  # signed out for being idle (Settings, Web interface)
-    s["seen"] = now  # (kept in memory; after a restart the idle time starts again)
+    # only what the person does counts as activity: changes, and pages that say someone clicked or typed in the
+    # last moments (X-WSA-Active) - not the refreshes an open tab makes by itself every 15-30 s, or a forgotten
+    # tab would never sign out
+    if getattr(request, "method", "GET") not in ("GET", "HEAD") or request.headers.get("x-wsa-active") == "1":
+        s["seen"] = now  # (kept in memory; after a restart the idle time starts again)
     # an account on the box taken out of the admin or help desk group (or removed) loses its sessions within
     # minutes, not at the end of the day (directory accounts are checked by the directory at each sign-in)
     if "@" not in s["user"] and now - s.get("checked", 0) > ROLE_RECHECK:

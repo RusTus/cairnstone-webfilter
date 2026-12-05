@@ -26,11 +26,17 @@ function devLink(ip) {
   return '<a href="#/device?ip=' + encodeURIComponent(ip) + '" title="' + esc(ip) + '">' + esc(devLabel(ip)) + '</a>';
 }
 
+// the last time the person clicked, typed or scrolled: background refreshes don't keep a forgotten tab signed in
+let lastInput = Date.now();
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+  document.addEventListener(ev, function () { lastInput = Date.now(); }, { capture: true, passive: true });
+});
 async function api(path, opts) {
   opts = opts || {};
   const r = await fetch(path, {
     method: opts.method || 'GET', credentials: 'same-origin',
-    headers: Object.assign({ 'X-WSA': '1' }, opts.body ? { 'Content-Type': 'application/json' } : {}),
+    headers: Object.assign({ 'X-WSA': '1', 'X-WSA-Active': Date.now() - lastInput < 20000 ? '1' : '0' },
+      opts.body ? { 'Content-Type': 'application/json' } : {}),
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (r.status === 401 && !opts.noRedirect) { showLogin(); throw new Error('signed out'); }
