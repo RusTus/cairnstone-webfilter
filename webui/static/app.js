@@ -685,8 +685,9 @@ async function settingsPage(main) {
       }).filter(function (x) { return x.net; });
       try {
         await api('/api/sites', { method: 'PUT', body: { site: this.site.value, through: through } });
-        msg.className = 'save-msg ok'; msg.textContent = 'Saved. The filter picks it up within a few seconds.';
-        setTimeout(function () { drawSites(body); }, 800);
+        await drawSites(body);  // (the site column follows the choice)
+        const m2 = document.getElementById('st-sites-save-msg');
+        m2.className = 'save-msg ok'; m2.textContent = 'Saved. The filter picks it up within a few seconds.';
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
