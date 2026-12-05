@@ -207,6 +207,16 @@ check("people: today's numbers leave out the domain's own names and QUIC",
       td.get("lookups") == 5 and td.get("sites") == 2 and td.get("would") == 1 and td.get("blocked") == 0
       and [x[0] for x in td.get("top", [])] == ["example.com"], td)
 check("people: one person in detail", st == 200 and one["key"] == "mailuser3" and "today" in one, one)
+before = one.get("alerts") or {"count": 0}
+check("people: the gambling hit is an alert on their row", before.get("level") == "serious", before)
+with open(f"{sys.argv[3]}/dns.jsonl", "a") as f:
+    f.write(json.dumps({"t": int(time.time()), "client": "192.0.2.122", "server": "192.0.2.1", "group": "Everyone",
+                        "name": "bad.malware.example", "type": "A", "action": "block", "category": "malware", "answers": []}) + "\n")
+time.sleep(1.2)
+_, pp = call("GET", "/api/users/people")
+m3 = next(x for x in pp["people"] if x["key"] == "mailuser3")
+check("people: an alert on their computer, on their row", m3.get("alerts") == {"count": before["count"] + 1, "level": "critical",
+      "devices": ["192.0.2.122"]}, m3.get("alerts"))
 check("people: nobody of that name", call("GET", "/api/users/people/nobody-here")[0] == 404)
 _, ev = call("GET", "/api/users")
 check("the list comes back", ev["servers"] == ["192.0.2.120", "mailsrv*"], ev["servers"])

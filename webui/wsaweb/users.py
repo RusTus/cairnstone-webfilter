@@ -843,6 +843,18 @@ def people(detail: str | None = None) -> dict:
                       "categories": sorted(s["cats"].items(), key=lambda kv: -kv[1])[:6]}
         if k == detail:
             p["today"]["recent_blocks"] = s["recent"]
+    # open alerts (warning and worse, not marked handled) on their computers: a badge on the row
+    try:
+        from . import wall
+        al = [a for a in wall.feed(box={})["alerts"] if a.get("device") and wall.LEVELS[a["level"]] <= wall.LEVELS["warning"]]
+    except Exception:  # noqa: BLE001 - the people list must not fail for this
+        al = []
+    for p in by.values():
+        ips = {x["ip"] for x in p["places"] if x["kind"] == "computer"}
+        mine = [a for a in al if a["device"] in ips]
+        if mine:
+            p["alerts"] = {"count": len(mine), "level": min((a["level"] for a in mine), key=lambda v: wall.LEVELS[v]),
+                           "devices": sorted({a["device"] for a in mine})}
     out = sorted(by.values(), key=lambda p: (p["key"], -p["t"]))
     return {"people": out, "servers": servers, "service": service_only, "dcs": u["dcs"], "ignore": u["ignore"],
             "server_list": u["servers"], "ttl": USER_TTL, "since": since}

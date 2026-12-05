@@ -881,3 +881,6 @@ a.btn.ghost:hover { color: var(--link); }
 .review-head { margin-bottom: 18px; }
 .review-head p { margin: 6px 0 0; }
 .review-table td.actions { white-space: nowrap; text-align: right; }
+.u-alerts { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; text-decoration: none; }
+.u-alerts svg { width: 13px; height: 13px; }
+.wall-only { margin: 0; padding: 10px 16px 4px; }

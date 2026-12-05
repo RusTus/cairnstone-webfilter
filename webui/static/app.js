@@ -3431,6 +3431,14 @@ async function wallPage(main) {
     try { w = await api('/api/wall/feed'); } catch (e) { return; }
     const el = document.getElementById('wall-alerts');
     if (!el) return;
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    const only = (q.get('devices') || '').split(',').filter(Boolean);
+    if (only.length) {
+      w.alerts = w.alerts.filter(function (a) { return only.indexOf(a.device) >= 0; });
+      const note = '<p class="wall-only muted small">Only ' + esc(q.get('who') ? q.get('who') + "'s computers" : only.join(', ')) +
+        ' · <a href="#/wall">show all</a></p>';
+      el.dataset.only = note;
+    } else delete el.dataset.only;
     const rows = w.alerts.map(function (a) {
       const lv = LEVEL_BADGE[a.level];
       let t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
@@ -3446,10 +3454,10 @@ async function wallPage(main) {
           '" data-ssig="' + esc(a.signature || '') + '" title="Silence this rule (a known false positive)" aria-label="Silence this rule">' +
           icon('belloff') + '</button>' : '')) + '</td></tr>';
     }).join('');
-    el.innerHTML = w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
+    el.innerHTML = (el.dataset.only || '') + (w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
       '<th>What</th><th class="w-dev">Device</th><th class="num w-n">Times</th><th class="w-ago">Last</th><th class="w-act"></th></tr></thead><tbody>' +
       rows + '</tbody></table></div>' : '<p class="empty">Nothing needs attention. Alerts from the last 24 hours show here ' +
-      'until they are marked as handled.</p>';
+      'until they are marked as handled.</p>');
     document.getElementById('wall-count').textContent = w.alerts.length ? w.alerts.length + ' open' : '';
     document.getElementById('wall-all').hidden = !w.alerts.some(function (a) { return !a.box; });
     el.querySelectorAll('[data-silence]').forEach(function (b) {
@@ -3749,6 +3757,10 @@ async function usersPage(main) {
       (other.length ? '<div class="sub">also ' + esc(other.join(', ')) + '</div>' : '') + '<div class="sub">' +
       (p.policy ? '<span class="badge b-info">' + esc(p.policy) + '</span> ' : p.places.some(function (x) { return x.kind === 'computer'; }) ?
         '<span class="muted">Default policy</span> ' : '<span class="muted">No policy: not at a computer</span> ') +
+      (p.alerts ? '<div><a class="badge u-alerts ' + (LEVEL_BADGE[p.alerts.level] || ['', 'b-warn'])[1] + '" href="#/wall?who=' +
+        encodeURIComponent(main1) + '&devices=' + encodeURIComponent(p.alerts.devices.join(',')) +
+        '" title="Open alerts on their computers (last 24 hours, not marked handled)">' + icon('alert') +
+        p.alerts.count + ' alert' + (p.alerts.count === 1 ? '' : 's') + '</a></div>' : '') +
       (p.site ? '<span class="badge b-plain" title="At another site: its traffic passes through this box unfiltered">' + esc(p.site) + '</span> ' : '') +
       '</div></div></div></td>' +
       '<td>' + p.places.map(placeLine).join('') + '</td>' +
