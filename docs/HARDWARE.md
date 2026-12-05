@@ -124,3 +124,41 @@ A new board gets its own platform entry (board match, expected network chips, by
 | 310   |       |     |     |      |                      |                       |                    |        |       |
 | 410   |       |     |     |      |                      |                       |                    |        |       |
 | 610   |       |     |     |      |                      |                       |                    |        |       |
+
+## Build your own: any PC plus a bypass card
+
+Fail-open does not need an appliance. A plain PC (two spare Intel ports, or the card's own two) plus a plug-in
+**bypass network card** gets the same behaviour: relays on the card join WAN to LAN directly when the box hangs,
+the filter stops or the power goes off. The card has its own watchdog; `wsa-guard` keeps it reset only while
+filtering works.
+
+**Status: planned (task "bypass card support"), not in a release yet.** Control is being written from Silicom's
+public documentation and their GPL Linux driver (once in the kernel's staging tree). Detection runs only when
+asked for (Settings, Hardware bypass card), never during an install or update.
+
+| Card | Chip (Linux driver) | Ports | Status |
+|------|---------------------|-------|--------|
+| Silicom PEG2BPi5 | Intel 82571 or 82576 (e1000e / igb) | 2 x 1 GbE copper | card in hand, survey next |
+| Silicom PE2G2BPi35 | Intel i350 (igb) | 2 x 1 GbE copper | planned, card being bought |
+| Other Silicom 82571 / 82576 / i350 bypass cards | as above | 2 or 4 ports | expected to work, untested |
+
+Silicom's names read as: PE2 = PCIe gen 2, G2 = two gigabit ports, BP = bypass, i35 = Intel i350.
+
+**Buying one second hand:** look for "Silicom" and "BP" (bypass) in the model; the two copper ports are marked
+LAN and WAN, and the bracket usually explains the modes (BYP = bypass, DIS = disconnect). Low-profile brackets
+are common, for small cases. Used cards often sell for well under $50.
+
+**Check a card** (before trusting it in line):
+
+1. `lspci -nn`: the Intel network chip, and the card maker in the subsystem ID.
+2. **Power-off test:** with the PC off, a laptop on WAN and one on LAN (static addresses, same subnet) must ping
+   each other. That is the relays failing open with no power at all.
+3. After installing: Settings, Hardware bypass card - Detect, then Normal / Bypass / Disconnect with a ping
+   running; stop the filter and watch the watchdog drop into bypass; pull the power cord.
+
+**In a virtual machine:** a virtual port has no relays, so a VM alone has no hardware fail-open (software
+fail-open still covers the filter stopping). For real fail-open, pass the bypass card through to the VM (VMware
+DirectPath I/O, or VFIO on Proxmox / KVM): the VM then drives the real card, and its watchdog and relays still
+fail open if the VM hangs or the host loses power. Needs IOMMU (VT-d / AMD-Vi) on, and **both** ports passed to
+the same VM. On VMware, DirectPath needs a full memory reservation and rules out vMotion. For ordinary virtual
+ports, vmxnet3 (VMware) is the fastest; e1000 and e1000e also work.
