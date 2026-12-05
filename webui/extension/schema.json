@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "token": { "type": "string", "description": "The key the filter box gave out (Settings, Browser extension)." },
+    "send_query": { "type": "boolean", "description": "Also send the part of the address after '?' (search terms, ids)." }
+  }
+}

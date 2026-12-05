@@ -159,6 +159,8 @@ python3 webui/tests/test_golive.py "$u" "$tmp" || fail=1
 python3 webui/tests/test_dnsvia.py "$u" "$tmp/logs" || fail=1
 echo "--- web terminal"
 python3 webui/tests/test_terminal.py "$u" "$tmp/logs" || fail=1
+echo "--- browser extension"
+python3 webui/tests/test_extension.py "$u" "$tmp" || fail=1
 echo "--- sign out"
 check "logout" "$(c -X POST -H 'X-WSA: 1' "$u/api/auth/logout")" 200
 check "signed out" "$(c "$u/api/auth/me")" 401

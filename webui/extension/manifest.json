@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "__NAME__ activity",
+  "description": "Reports the pages opened in this browser, and how long each was in use, to this network's web filter.",
+  "version": "__VERSION__",
+  "minimum_chrome_version": "110",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["webNavigation", "tabs", "idle", "storage", "alarms"],
+  "host_permissions": ["__BOX__/*"],
+  "storage": { "managed_schema": "schema.json" },
+  "incognito": "spanning",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+}

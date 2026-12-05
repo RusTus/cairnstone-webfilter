@@ -428,6 +428,22 @@ const HELP = {
       'The box also makes a backup every night and keeps the last 14.',
     ],
   },
+  extension: {
+    title: 'Browser extension',
+    short: 'Which pages people open, how, and for how long, from Chrome and Edge',
+    body: [
+      'The network sees site names, and a lot of traffic nobody asked for: ads, trackers, updates, pages loading their parts. ' +
+      'The browser knows what a person actually did: this extension reports each page opened in a tab, its title, how it was ' +
+      'opened (a clicked link, a typed address, a bookmark, a search from the address bar, back or forward, a reload), and how ' +
+      'long it was in front while someone was at the keyboard (no keyboard or mouse for a minute counts as away).',
+      'It never sends what is on a page, anything typed into one, passwords or cookies. The part of the address after "?" ' +
+      '(search terms, ids) only when you turn that on.',
+      'The box builds and signs the extension itself, with its own key, and offers it at its own address. Group Policy puts ' +
+      'it on the PCs (force-installed, so people cannot remove it) and gives it the key for its reports. Browsers only fetch it ' +
+      'from a box whose certificate the PCs trust: Let\'s Encrypt, or a certificate from your own certificate authority.',
+      'People should know: tell staff in writing that browsing on work computers is recorded (in many places the law requires it).',
+    ],
+  },
   terminal: {
     title: 'Web terminal',
     short: 'A root shell on the box, in the browser, guarded',

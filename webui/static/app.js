@@ -439,11 +439,11 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
     [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
-      .concat(admin ? [['terminal', 'Terminal']] : []).map(function (t) {
+      .concat(admin ? [['extension', 'Browser extension'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -1196,6 +1196,95 @@ async function settingsPage(main) {
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
+  // Browser extension (extension.py): built and signed by the box, put on the PCs by Group Policy
+  async function drawExtension(body) {
+    let x, pg;
+    try { x = await api('/api/ext'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    try { pg = x.enabled ? await api('/api/ext/pages?hours=24') : null; } catch (e) { pg = null; }
+    const HOWC = { 'Clicked a link': 'b-info', 'Typed the address': 'b-purple', 'Bookmark': 'b-teal', 'Searched from the address bar': 'b-warn',
+      'Sent a form': 'b-info', 'Back or forward': 'b-plain' };
+    const hero = '<div class="ex-hero"><div class="ex-browser"><div class="ex-tabs"><span class="ex-dot"></span><span class="ex-dot"></span><span class="ex-dot"></span>' +
+      '<span class="ex-tab on">Quarterly report</span><span class="ex-tab">Supplier portal</span></div><div class="ex-bar">' + icon('lock') + '<span>example.com/reports/q3</span></div>' +
+      '<div class="ex-page"><span class="ex-line w60"></span><span class="ex-line w80"></span><span class="ex-line w40"></span><span class="ex-click"></span></div></div>' +
+      '<div class="ex-flow"><span class="ex-pulse"></span><span class="ex-pulse d2"></span><span class="ex-pulse d3"></span></div>' +
+      '<div class="ex-box">' + icon('shield') + '<b>This box</b><span>Page · how it was opened · time in front</span></div></div>';
+    const sends = '<div class="grid two ex-what"><div><h3>' + icon('check') + 'Sent</h3><ul><li>Each page opened in a tab, with its title</li>' +
+      '<li>How: a clicked link, typed address, bookmark, search, back/forward, reload</li><li>How long it was in front, with someone at the keyboard</li>' +
+      '<li>Which browser (Chrome or Edge)</li></ul></div><div><h3>' + icon('x') + 'Never sent</h3><ul><li>What is on the page</li><li>Anything typed into pages, passwords, cookies</li>' +
+      '<li>Background loads, ads and trackers</li><li>The part of the address after "?" (unless turned on below)</li></ul></div></div>';
+    const cert = x.cert.self_signed ? '<p class="form-warn">' + icon('alert') + '<span>This box uses its own certificate, which the PCs do not trust, so the browsers ' +
+      'will not download the extension or send it anything. Give the box a trusted certificate first (<a href="#/status">Status, Certificate</a>: ' +
+      'Let\'s Encrypt, or one from your own certificate authority).</span></p>' : '';
+    let on = '';
+    if (x.enabled && x.id) {
+      const steps = [
+        ['Download the policy', 'The settings for Chrome and Edge as a registry file: <a class="btn ghost small-btn" href="/api/ext/policy.reg?browser=both" download>' + icon('download') +
+          'Chrome and Edge</a> <a class="link-btn" href="/api/ext/policy.reg?browser=chrome" download>Chrome only</a> · <a class="link-btn" href="/api/ext/policy.reg?browser=edge" download>Edge only</a>'],
+        ['Put it in a Group Policy', 'Group Policy Management: a GPO linked to the computers, Computer Configuration, Preferences, Windows Settings, Registry: ' +
+          'add the keys from the file (or, with the Chrome and Edge templates: "Configure the list of force-installed apps and extensions" = <span class="mono">' +
+          esc(x.id + ';' + x.update_url) + '</span>, and the token under the extension\'s own policy).'],
+        ['Check one PC', 'Run <span class="mono">gpupdate /force</span>, restart the browser, then open <span class="mono">chrome://policy</span> or ' +
+          '<span class="mono">edge://policy</span> and <span class="mono">chrome://extensions</span>. It shows in the list below within a couple of minutes.'],
+      ];
+      on = '<dl class="kv ex-kv"><dt>Extension</dt><dd><span class="mono">' + esc(x.id) + '</span> <span class="muted small">version ' + esc(x.version) + '</span></dd>' +
+        '<dt>Downloads from</dt><dd class="mono">' + esc(x.update_url) + '</dd><dt>Key for reports</dt><dd><span class="mono ex-token">' + esc(x.token) + '</span> ' +
+        '<button type="button" class="link-btn" id="ex-newkey">New key</button></dd></dl>' + cert +
+        '<ol class="ex-steps">' + steps.map(function (s, i) { return '<li><span class="ex-n">' + (i + 1) + '</span><div><b>' + s[0] + '</b><p>' + s[1] + '</p></div></li>'; }).join('') + '</ol>' +
+        '<p class="hint">Private windows: a force-installed extension does not run in them unless the person allows it. To cover them, turn them off by policy ' +
+        '(Chrome: IncognitoModeAvailability = 1; Edge: InPrivateModeAvailability = 1).</p>';
+    }
+    const devs = x.devices.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Signed in</th><th>Browser</th><th>Last report</th>' +
+      '<th class="num">Pages</th><th class="num">In front</th></tr></thead><tbody>' + x.devices.map(function (d) {
+        return '<tr><td><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(d.name || d.ip) + '</a>' + (d.name ? ' <span class="muted small mono">' + esc(d.ip) + '</span>' : '') +
+          '</td><td>' + esc(d.user || '–') + '</td><td>' + esc(d.browser || '') + ' <span class="muted small">' + esc(d.version || '') + '</span></td><td>' + esc(ago(d.last)) +
+          '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : (x.enabled ? '<p class="muted pad">No browser has reported yet.</p>' : '');
+    let pages = '';
+    if (pg) {
+      const max = pg.front.length ? pg.front[0].secs : 1;
+      const top = pg.front.map(function (f) {
+        return '<div class="ex-site"><span class="ex-host">' + esc(f.host) + '</span><span class="ex-barw"><span data-w="' + Math.max(3, Math.round(f.secs / max * 100)) +
+          '"></span></span><span class="ex-secs">' + esc(duration(f.secs)) + '</span></div>';
+      }).join('');
+      const rows = pg.pages.filter(function (p) { return p.person; }).slice(0, 60).map(function (p) {
+        return '<li><span class="ex-time">' + esc(timeShort(p.t)) + '</span><span class="ex-i ' + (HOWC[p.how] || 'b-plain') + '"></span><div><b>' + esc(p.title || p.host) +
+          '</b><span class="muted small">' + esc(p.host) + ' · ' + esc(p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') + '</span></div><span class="badge ' +
+          (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') + '</li>';
+      }).join('');
+      pages = card('blue', 'clock', 'Pages opened, last 24 hours', '<div class="card-body"><div class="ex-stats"><div><span class="ex-big">' + esc(num(pg.count)) +
+        '</span><span>pages opened</span></div><div><span class="ex-big">' + esc(num(pg.by_person)) + '</span><span>by a person (clicked, typed, bookmark…)</span></div>' +
+        '<div><span class="ex-big">' + esc(duration(pg.front_secs)) + '</span><span>in front, someone at the keyboard</span></div></div>' +
+        (top ? '<h3 class="tm-h">Most time in front</h3>' + top : '') + (rows ? '<h3 class="tm-h">Opened by a person</h3><ul class="ex-feed">' + rows + '</ul>' :
+          '<p class="muted">Nothing yet.</p>') + '</div>', null, null);
+    }
+    body.innerHTML = '<div class="stack">' + card('teal', 'puzzle', 'Browser extension', '<div class="card-body">' + hero +
+      '<p>An extension for Chrome and Edge, put on the PCs by Group Policy. The network only sees site names and a lot of background traffic; the browser ' +
+      'knows which pages a person actually opened, how, and how long they looked at them.</p>' + sends +
+      '<label class="id-switch"><span>Build and offer the extension</span><input type="checkbox" class="switch" id="ex-on"' + (x.enabled ? ' checked' : '') + '></label>' +
+      '<div class="ex-form"><label>The address PCs use for this box<input id="ex-box" value="' + esc(x.box || x.suggested_box) + '" placeholder="https://filter.example.org:8443"></label>' +
+      '<label class="check"><input type="checkbox" id="ex-q"' + (x.send_query ? ' checked' : '') + '> Also send the part of the address after "?" (search terms, ids)</label>' +
+      (x.enabled ? '<button type="button" class="btn ghost" id="ex-save">Save</button>' : '') + '</div>' + (x.enabled ? on : cert) +
+      '<p class="form-error" id="ex-err" hidden></p>' + devs + '</div>', null, 'extension') + pages + '</div>';
+    body.querySelectorAll('.ex-barw [data-w]').forEach(function (b) { b.style.width = b.dataset.w + '%'; });  // (no inline styles: CSP)
+    const err = function (m) { const e = document.getElementById('ex-err'); e.textContent = m || ''; e.hidden = !m; };
+    const save = async function (enabled) {
+      err('');
+      try { await api('/api/ext/settings', { method: 'PUT', body: { enabled: enabled, box: document.getElementById('ex-box').value.trim(), send_query: document.getElementById('ex-q').checked } }); }
+      catch (e) { err(e.message); return false; }
+      drawExtension(body); return true;
+    };
+    document.getElementById('ex-on').addEventListener('change', async function (ev) {
+      if (!ev.target.checked && !confirm('Stop offering the extension? Browsers that have it stop reporting.')) { ev.target.checked = true; return; }
+      if (!(await save(ev.target.checked))) ev.target.checked = !ev.target.checked;
+    });
+    const sv = document.getElementById('ex-save'); if (sv) sv.addEventListener('click', function () { save(true); });
+    const nk = document.getElementById('ex-newkey');
+    if (nk) nk.addEventListener('click', async function () {
+      if (!confirm('Make a new key? Browsers stop reporting until the PCs get the updated policy (download it again).')) return;
+      try { await api('/api/ext/token', { method: 'POST' }); } catch (e) { err(e.message); return; }
+      drawExtension(body);
+    });
+  }
   // Terminal: a root shell on the box (terminal.py). Off by default; password (and two-step code) every time.
   async function drawTerminal(body) {
     let t;
@@ -1274,6 +1363,7 @@ async function settingsPage(main) {
     else if (tab === 'sites') await drawSites(body);
     else if (tab === 'updates') await drawUpdates(body);
     else if (tab === 'terminal') await drawTerminal(body);
+    else if (tab === 'extension') await drawExtension(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);

@@ -1,0 +1,146 @@
+// Browser extension for the web filter (built and signed by the filter box; see webui/wsaweb/extension.py).
+// Reports to the box, about once a minute:
+//   - each page opened in a tab (not frames, not background loads), with its title and HOW it was opened:
+//     a clicked link, typed in the address bar, a bookmark, back/forward, a reload, a form...
+//   - how long each page was in front: its tab active, the browser window focused, the person not idle.
+// Not sent: what is on the page, anything typed into it, cookies, passwords. The part of the address after '?' only
+// when the administrator turns that on (Group Policy: send_query).
+'use strict';
+const BOX = '__BOX__';
+const FLUSH_MINUTES = 1;
+const IDLE_SECONDS = 60;
+const SEGMENT_SECONDS = 300;   // a page in front for a long time is reported in 5-minute pieces (the live view)
+const MAX_QUEUE = 5000;
+
+const now = () => Math.floor(Date.now() / 1000);
+const local = (k, d) => chrome.storage.local.get(k).then((o) => (o[k] === undefined ? d : o[k]));
+const session = (k, d) => chrome.storage.session.get(k).then((o) => (o[k] === undefined ? d : o[k]));
+
+async function managed() {
+  try { return await chrome.storage.managed.get(null); } catch (e) { return {}; }
+}
+
+async function installId() {
+  let id = await local('install', '');
+  if (!id) { id = crypto.randomUUID(); await chrome.storage.local.set({ install: id }); }
+  return id;
+}
+
+function clean(u, keepQuery) {
+  try {
+    const x = new URL(u);
+    if (x.protocol !== 'http:' && x.protocol !== 'https:') return null;
+    if (BOX && u.startsWith(BOX + '/')) return null;   // the box itself
+    x.hash = ''; x.username = ''; x.password = '';
+    if (!keepQuery) x.search = '';
+    return x.href.slice(0, 600);
+  } catch (e) { return null; }
+}
+
+// One queue, kept in storage so nothing is lost when the browser stops the worker.
+let chain = Promise.resolve();
+function queue(ev) {
+  chain = chain.then(async () => {
+    const q = await local('queue', []);
+    q.push(ev);
+    if (q.length > MAX_QUEUE) q.splice(0, q.length - MAX_QUEUE);
+    await chrome.storage.local.set({ queue: q });
+  });
+  return chain;
+}
+
+// ---- pages opened ----
+const titles = new Map();  // "tab url" -> title, as titles come in (the tab may have moved on when the report is made)
+chrome.tabs.onUpdated.addListener((id, info, tab) => {
+  if (info.title && tab.url) {
+    titles.set(id + ' ' + clean(tab.url, true), info.title.slice(0, 300));
+    if (titles.size > 500) titles.delete(titles.keys().next().value);
+  }
+});
+chrome.webNavigation.onCommitted.addListener(async (d) => {
+  if (d.frameId !== 0 || d.tabId < 0) return;
+  const m = await managed();
+  const url = clean(d.url, m.send_query === true);
+  if (!url) return;
+  const t = now();
+  setTimeout(async () => {  // the title comes a moment later
+    let title = '', incog = false;
+    try {
+      const tab = await chrome.tabs.get(d.tabId);
+      incog = !!tab.incognito;
+      const full = clean(d.url, true);
+      if (tab.url && clean(tab.url, true) === full) title = (tab.title || '').slice(0, 300);
+      else title = titles.get(d.tabId + ' ' + full) || '';
+    } catch (e) { /* closed */ }
+    queue({ k: 'nav', t, url, title, how: d.transitionType, q: d.transitionQualifiers || [], tab: d.tabId, incog });
+  }, 4000);
+  refocus();
+});
+
+// ---- time in front ----
+async function current() {
+  if ((await session('idle', 'active')) !== 'active') return null;
+  const w = await chrome.windows.getLastFocused({ populate: false }).catch(() => null);
+  if (!w || !w.focused) return null;
+  const [tab] = await chrome.tabs.query({ active: true, windowId: w.id });
+  if (!tab || !tab.url) return null;
+  const m = await managed();
+  const url = clean(tab.url, m.send_query === true);
+  return url ? { url, title: (tab.title || '').slice(0, 300), tab: tab.id, incog: !!tab.incognito } : null;
+}
+
+let focusChain = Promise.resolve();
+function refocus(force) {
+  focusChain = focusChain.then(async () => {
+    const was = await session('front', null);
+    const cur = await current();
+    const t = now();
+    const same = was && cur && was.url === cur.url && was.tab === cur.tab;
+    if (same && !force) {
+      if (cur.title && cur.title !== was.title) { was.title = cur.title; await chrome.storage.session.set({ front: was }); }
+      return;
+    }
+    if (was) {
+      const secs = t - was.start;
+      if (secs >= 2) await queue({ k: 'active', t: was.start, secs, url: was.url, title: cur && same ? cur.title : was.title });
+    }
+    await chrome.storage.session.set({ front: cur ? { ...cur, start: t } : null });
+  });
+  return focusChain;
+}
+
+chrome.tabs.onActivated.addListener(() => refocus());
+chrome.tabs.onUpdated.addListener((id, info) => { if (info.title || info.url) refocus(); });
+chrome.windows.onFocusChanged.addListener(() => refocus());
+chrome.idle.setDetectionInterval(IDLE_SECONDS);
+chrome.idle.onStateChanged.addListener(async (s) => { await chrome.storage.session.set({ idle: s }); refocus(); });
+
+// ---- sending ----
+async function flush() {
+  const m = await managed();
+  if (!m.token || !BOX) return;
+  const front = await session('front', null);
+  if (front && now() - front.start >= SEGMENT_SECONDS) await refocus(true);
+  await chain;
+  const q = await local('queue', []);
+  if (!q.length) return;
+  const batch = q.slice(0, 500);
+  const brands = (navigator.userAgentData && navigator.userAgentData.brands || []).map((b) => b.brand).join(' ');
+  const body = { v: 1, install: await installId(), version: chrome.runtime.getManifest().version,
+    browser: /Edge/.test(brands) ? 'Edge' : /Chrome/.test(brands) ? 'Chrome' : 'Chromium', events: batch };
+  try {
+    const r = await fetch(BOX + '/api/ext/events', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WSA-Ext': m.token },
+      body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+    if (!r.ok) return;  // kept for the next try
+  } catch (e) { return; }
+  chain = chain.then(async () => {
+    const rest = (await local('queue', [])).slice(batch.length);
+    await chrome.storage.local.set({ queue: rest });
+  });
+  await chain;
+}
+
+chrome.alarms.create('flush', { periodInMinutes: FLUSH_MINUTES });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'flush') flush(); });
+chrome.runtime.onStartup.addListener(() => refocus());
+chrome.runtime.onInstalled.addListener(() => { installId(); refocus(); });

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import dnsvia, inbound, review, sites, terminal, update  # noqa: F401 (routers)
+from . import dnsvia, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import activity, adminlog, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
@@ -53,6 +53,8 @@ app.include_router(health.router)
 app.include_router(golive.router)
 app.include_router(update.router)
 app.include_router(terminal.router)
+app.include_router(extension.router)
+app.include_router(extension.public)
 history.start()
 sync.start()
 alerts.start()
@@ -64,7 +66,9 @@ update.start()
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    if not webconf.allowed(request.client.host if request.client else ""):
+    # the browser extension's download and reports come from every PC, also when only some networks may open the UI
+    ext = request.url.path.startswith("/ext/") or request.url.path == "/api/ext/events"
+    if not ext and not webconf.allowed(request.client.host if request.client else ""):
         # Settings, Web interface: only some networks may open it
         response = PlainTextResponse("This address may not open the web interface of this box.", status_code=403)
     else:

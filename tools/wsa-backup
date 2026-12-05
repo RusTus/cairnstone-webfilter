@@ -37,10 +37,11 @@ MAX_SIZE = 50 << 20
 SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
             "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/proxy.json", "/etc/wsa/proxy.pac", "/etc/wsa/inspect.json", "/etc/wsa/inspect-ca.pem", "/etc/wsa/web.pem", "/etc/wsa/acme",
             "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
-            "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json"]
-# the HTTPS inspection CA's private key: only in backups with a passphrase (never in a plain file)
-ENCRYPTED_ONLY = ["/etc/wsa/inspect-ca.key"]
-SECRET = {"/etc/wsa/inspect-ca.key", "/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
+            "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json", "/var/lib/wsa/web/extension.json"]
+# private keys only in backups with a passphrase (never in a plain file): the HTTPS inspection CA's, and the browser
+# extension's signing key (without it a restored box signs with a new key: a new extension id for Group Policy)
+ENCRYPTED_ONLY = ["/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem"]
+SECRET = {"/etc/wsa/inspect-ca.key", "/var/lib/wsa/web/extension.pem", "/var/lib/wsa/web/extension.json", "/etc/wsa/assistant.json", "/etc/wsa/directory.json", "/etc/wsa/alerts.json", "/etc/wsa/web.pem", "/var/lib/wsa/web/users.json"}
 # a previous version: the programs and their service files, plus the settings as they were then
 PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/sbin/wsa-bridge",
             "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",

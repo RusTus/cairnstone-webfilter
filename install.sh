@@ -44,6 +44,10 @@ install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static
 install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
+# the browser extension's files (the box builds and signs it with its own address: Settings, Browser extension)
+install -d -m 755 /usr/local/lib/wsa/web/extension/icons
+install -m 644 "$SRC"/webui/extension/*.js* /usr/local/lib/wsa/web/extension/
+install -m 644 "$SRC"/webui/extension/icons/*.png /usr/local/lib/wsa/web/extension/icons/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
 # The web UI runs in its own Python environment that still uses Debian's packages; it adds only the assistant's
 # client library (pinned in webui/requirements-assistant.txt). Without it everything works except the assistant.

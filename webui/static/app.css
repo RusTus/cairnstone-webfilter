@@ -1026,3 +1026,61 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .tm-frame { display: block; width: 100%; height: 560px; border: 0; background: #0e1318; }
 @media (max-width: 700px) { .tm-hero { grid-template-columns: 1fr; } .tm-screen { height: 70px; } }
 @media (prefers-reduced-motion: reduce) { .tm-hero.on .tm-cursor { animation: none; } }
+/* Settings, Browser extension */
+.b-purple { --b: var(--purple); --bi: var(--purple); } .b-teal { --b: var(--teal); --bi: var(--teal); }
+.ex-hero { display: flex; align-items: center; gap: 0; margin: 4px 0 16px; max-width: 760px; }
+.ex-browser { flex: 0 0 300px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); box-shadow: var(--shadow); }
+.ex-tabs { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 0; background: var(--chrome); }
+.ex-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); margin: 0 1px 8px; }
+.ex-tab { font-size: 10.5px; padding: 4px 10px; border-radius: 6px 6px 0 0; color: var(--muted); white-space: nowrap; }
+.ex-tab.on { background: var(--bg); color: var(--ink); }
+.ex-bar { display: flex; align-items: center; gap: 6px; margin: 6px 8px; padding: 3px 8px; border-radius: 10px; background: var(--card); font-size: 11px; color: var(--muted); }
+.ex-bar svg { width: 11px; height: 11px; color: var(--green); }
+.ex-page { position: relative; padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 7px; }
+.ex-line { height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 25%, transparent); }
+.ex-line.w60 { width: 60%; background: color-mix(in srgb, var(--blue) 45%, transparent); } .ex-line.w80 { width: 80%; } .ex-line.w40 { width: 40%; }
+.ex-click { position: absolute; left: 34%; top: 9px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--blue); animation: ex-ripple 2.4s ease-out infinite; }
+@keyframes ex-ripple { 0% { transform: scale(.4); opacity: 1; } 60%, 100% { transform: scale(2.2); opacity: 0; } }
+.ex-flow { position: relative; flex: 1; min-width: 80px; height: 4px; margin: 0 -1px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--blue), var(--teal)); opacity: .9; }
+.ex-pulse { position: absolute; top: -3px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--teal);
+  box-shadow: 0 0 8px var(--teal); animation: ex-move 2.4s linear infinite; }
+.ex-pulse.d2 { animation-delay: .8s; } .ex-pulse.d3 { animation-delay: 1.6s; }
+@keyframes ex-move { from { left: 0; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } to { left: calc(100% - 10px); opacity: 0; } }
+.ex-box { flex: 0 0 170px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 14px 10px;
+  border-radius: 10px; border: 1px solid color-mix(in srgb, var(--teal) 50%, var(--line)); background: color-mix(in srgb, var(--teal) var(--tint), var(--card)); }
+.ex-box svg { width: 26px; height: 26px; color: var(--teal); }
+.ex-box span { font-size: 11.5px; color: var(--muted); }
+.ex-what h3 { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 6px 0; }
+.ex-what h3 svg { width: 16px; height: 16px; }
+.ex-what > div:first-child h3 svg { color: var(--green); } .ex-what > div:last-child h3 svg { color: var(--red); }
+.ex-what ul { margin: 0 0 10px; padding-left: 20px; font-size: 13.5px; } .ex-what li { margin: 3px 0; }
+.ex-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 6px 0 12px; }
+.ex-form > label:first-child { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.ex-form input#ex-box { width: 320px; }
+.ex-form label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 8px; }
+.ex-kv { margin-bottom: 10px; } .ex-token { filter: blur(4px); transition: filter .2s; cursor: default; } .ex-token:hover { filter: none; }
+.ex-steps { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.ex-steps li { display: flex; gap: 12px; align-items: flex-start; }
+.ex-steps p { margin: 2px 0 0; font-size: 13.5px; }
+.ex-n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff;
+  background: linear-gradient(135deg, var(--teal), var(--blue)); }
+.ex-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 8px; }
+.ex-stats > div { padding: 12px; border-radius: 8px; background: color-mix(in srgb, var(--blue) 8%, var(--card)); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.ex-big { font-size: 24px; font-weight: 700; color: var(--ink); }
+.ex-site { display: grid; grid-template-columns: 220px 1fr 70px; gap: 10px; align-items: center; font-size: 13px; margin: 4px 0; }
+.ex-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-barw { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--line) 70%, transparent); overflow: hidden; }
+.ex-barw span { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--blue), var(--teal)); }
+.ex-secs { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ex-feed { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); margin-left: 76px; }
+.ex-feed li { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 0 6px 16px; }
+.ex-feed li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ex-feed li > div b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ex-time { position: absolute; left: -84px; width: 70px; text-align: right; font-size: 12px; color: var(--muted); }
+.ex-i { position: absolute; left: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--b, var(--muted)); box-shadow: 0 0 0 3px var(--card); }
+@media (max-width: 760px) { .ex-hero { flex-direction: column; } .ex-flow { width: 4px; height: 40px; min-width: 0; flex: none; }
+  .ex-stats { grid-template-columns: 1fr; } .ex-site { grid-template-columns: 1fr 1fr 60px; } .ex-form input#ex-box { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .ex-click, .ex-pulse { animation: none; } }
+.ex-barw span { width: 0; transition: width .6s ease-out; }
