@@ -1971,6 +1971,48 @@ async function policyPage(main) {
   function appsOn(g) {
     return g.block_categories.filter(function (c) { return /^app:[^:]+$/.test(c); }).length;
   }
+  // how a device gets its group: by who (tab order, first match), then by address (most specific), then the catch-all
+  let flowOpen = true;
+  try { flowOpen = localStorage.getItem('wsa-order-flow') !== '0'; } catch (e) { /* default open */ }
+  function orderFlow() {
+    const all = function (x) { return (x.subnets || []).some(function (n) { return n === '0.0.0.0/0' || n === '::/0'; }); };
+    const who = [], addr = [];
+    let rest = null;
+    groups.forEach(function (x, i) {
+      if (isByWho(x)) who.push(i);
+      else if (all(x) && rest === null) rest = i;
+      else addr.push(i);
+    });
+    const chip = function (i, n) {
+      const x = groups[i];
+      const what = isByWho(x) ? (x.ad_groups || []).concat(x.device_names || []).slice(0, 2).join(', ') +
+        ((x.ad_groups || []).length + (x.device_names || []).length > 2 ? '…' : '') : (x.subnets || []).slice(0, 2).join(', ');
+      return '<button type="button" class="of-chip' + (i === sel ? ' on' : '') + '" data-of="' + i + '">' +
+        (n ? '<span class="of-n">' + n + '</span>' : '') + '<span><b>' + esc(x.name) + '</b>' +
+        (what ? '<small>' + esc(what) + '</small>' : '') + '</span></button>';
+    };
+    const stage = function (k, title, rule, body) {
+      return '<div class="of-stage"><div class="of-k">' + k + '</div><div class="of-title">' + title + '</div><div class="of-rule">' + rule +
+        '</div><div class="of-chips">' + body + '</div></div>';
+    };
+    const head = '<button type="button" class="of-toggle" id="of-toggle" aria-expanded="' + flowOpen + '">' + icon('arrow') +
+      '<b>How a device gets its group</b><span class="muted small">' + (flowOpen ? 'Hide' : 'Show') + '</span></button>';
+    if (!flowOpen) return '<section class="order-flow closed">' + head + '</section>';
+    return '<section class="order-flow">' + head +
+      '<p class="of-intro">Like firewall rules read from the top: each device is checked in this order and gets the <b>first</b> group ' +
+      'it matches. The groups after that are not looked at.</p>' +
+      '<div class="of-stages">' +
+      stage('1', 'By who', 'Signed-in person\'s AD groups, or the device\'s name. Tabs left to right: <b>first match wins</b>' +
+        (who.length > 1 ? ' (use Move left to change the order)' : '') + '.',
+        who.length ? who.map(function (i, n) { return chip(i, n + 1); }).join('<span class="of-then">›</span>') : '<span class="muted small">None yet</span>') +
+      stage('2', 'By address', 'The <b>most specific</b> address wins: one computer beats a subnet, a small subnet beats a big one. Order does not matter.',
+        addr.length ? addr.map(function (i) { return chip(i); }).join('') : '<span class="muted small">None yet</span>') +
+      stage('3', 'Everyone else', 'Every device nothing above took.',
+        rest !== null ? chip(rest) : '<span class="of-warn">' + icon('alert') + 'No group covers every device: the rest are not filtered.</span>') +
+      '</div><div class="of-arrow" aria-hidden="true"><span>Checked this way</span></div>' +
+      '<p class="of-foot muted small">Before all this, addresses passing through from other sites (and the don\'t-filter list) are never filtered. ' +
+      'Why? next to any line in Activity shows these steps for that device.</p></section>';
+  }
   function draw() {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
@@ -2028,7 +2070,7 @@ async function policyPage(main) {
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
         'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
-        '</span><span class="right">Review blocks ›</span></a>' : '') + tabs +
+        '</span><span class="right">Review blocks ›</span></a>' : '') + tabs + orderFlow() +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
         esc(g.block_categories.filter(function (c) { return c !== 'doh' && c.indexOf(':') < 0; }).length) + ' on', 'categories') +
@@ -2066,6 +2108,15 @@ async function policyPage(main) {
   }
   function wire() {
     const g = groups[sel];
+    const oft = document.getElementById('of-toggle');
+    if (oft) oft.addEventListener('click', function () {
+      flowOpen = !flowOpen;
+      try { localStorage.setItem('wsa-order-flow', flowOpen ? '1' : '0'); } catch (e) { /* not kept */ }
+      draw();
+    });
+    main.querySelectorAll('[data-of]').forEach(function (b) {
+      b.addEventListener('click', function () { sel = +b.dataset.of; draw(); });
+    });
     main.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
