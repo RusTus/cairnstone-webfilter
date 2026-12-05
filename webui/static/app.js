@@ -232,6 +232,10 @@ async function dashboard(main) {
 // Activity: who was signed in at the device (with the domain controller that said so), and service accounts
 // (LDAP binds, backups) that signed in there just before
 function actUser(e) {
+  if (e.dc_self) {
+    return '<span class="badge b-plain" title="A domain controller\'s own address: nobody signs in here. Its lookups are made ' +
+      'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
+  }
   const dc = function (x) { return x ? ' <span class="badge b-plain mono small" title="Reported by this domain controller">' + esc(x) + '</span>' : ''; };
   const also = (e.also || []).map(function (a) {
     return '<button class="link-btn plain-link" data-filter-who="' + esc(a.user) + '" title="Show only ' + esc(a.user) + '">' +

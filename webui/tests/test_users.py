@@ -165,5 +165,7 @@ check("who: before it, the one before", who_at("192.0.2.9", 800, binds, svc) == 
 check("who: a service account just before is shown", who_at("192.0.2.9", 1200, binds, svc)["also"] == [{"user": "LDAP_AUTH", "dc": "DC3"}])
 check("who: not long after", "also" not in who_at("192.0.2.9", 990 + 3600, binds, svc))
 check("who: nobody", who_at("192.0.2.10", 1200, binds, svc) == {})
+check("who: a domain controller's own address is never a person",
+      who_at("192.0.2.9", 1200, binds, svc, {"192.0.2.9": "DC3"}) == {"dc_self": "DC3"})
 
 sys.exit(1 if fails else 0)

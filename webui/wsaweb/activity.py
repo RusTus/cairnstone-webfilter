@@ -185,7 +185,7 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
     """Newest first. Each event carries who was signed in at the device then (user, domain, dc, also: service
     accounts); `who` keeps the events of user names containing it (service accounts too)."""
     from . import users
-    binds, service = users.snapshot()
+    binds, service, dcs = users.snapshot()
     who = who.lower()
     site = site.lower()
     out = []
@@ -200,7 +200,7 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
             continue
         if kind and e.kind != kind:
             continue
-        w = users.who_at(e.client, e.t, binds, service) if binds or service else {}
+        w = users.who_at(e.client, e.t, binds, service, dcs) if binds or service or dcs else {}
         if who and who not in w.get("user", "").lower() and not any(who in a["user"].lower() for a in w.get("also", [])):
             continue
         out.append({**e.as_dict(), **w})

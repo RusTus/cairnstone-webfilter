@@ -92,20 +92,28 @@ def bindings() -> dict[str, dict]:
         return dict(_load()["bindings"])
 
 
-def snapshot() -> tuple[dict, dict]:
-    """(address -> binding, address -> service accounts seen there), copies."""
+def snapshot() -> tuple[dict, dict, dict]:
+    """(address -> binding, address -> service accounts seen there, domain controller address -> name), copies."""
     with _LOCK:
         d = _load()
-        return dict(d["bindings"]), {ip: list(v) for ip, v in d["service"].items()}
+        return dict(d["bindings"]), {ip: list(v) for ip, v in d["service"].items()}, _dc_addrs(d)
+
+
+def _dc_addrs(d: dict) -> dict[str, str]:
+    """The domain controllers' own addresses (where their reports come from) -> name."""
+    return {v["address"]: k for k, v in d["dcs"].items() if v.get("address")}
 
 
 SERVICE_NEAR = 15 * 60  # a service account counts as part of an event when it signed in this long before it
 
 
-def who_at(ip: str, t: int, binds: dict, service: dict) -> dict:
+def who_at(ip: str, t: int, binds: dict, service: dict, dcs: dict | None = None) -> dict:
     """Who was signed in at an address at time t: {user, domain, dc} (the newest logon there at or before t, or
     the one before it) and the service accounts that signed in there shortly before ({also: [...]}); {} when
-    nobody is known."""
+    nobody is known. A domain controller's own address is {dc_self: its name}: nobody sits there, and its DNS
+    lookups are made for other devices."""
+    if dcs and ip in dcs:
+        return {"dc_self": dcs[ip]}
     out: dict = {}
     b = binds.get(ip)
     for c in (b, (b or {}).get("before")):
@@ -297,6 +305,12 @@ def report(body: Report, request: Request):
             raise HTTPException(401, "Wrong token.")
         now = int(time.time())
         used = seen = 0
+        dcs = {a.removeprefix("::ffff:") for a in _dc_addrs(d)}
+        if request.client:
+            dcs.add(request.client.host.removeprefix("::ffff:"))
+        for ip in dcs:  # someone signed in at the domain controller itself (an admin): never a device's user
+            d["bindings"].pop(ip, None)
+            d["service"].pop(ip, None)
         for e in body.events:
             user = " ".join(e.user.split())
             if not user or SKIP.match(user) or e.t > now + 300:
@@ -305,7 +319,7 @@ def report(body: Report, request: Request):
                 ip = str(ipaddress.ip_address(e.ip.strip().removeprefix("::ffff:")))
             except ValueError:
                 continue
-            if ipaddress.ip_address(ip).is_loopback:
+            if ipaddress.ip_address(ip).is_loopback or ip in dcs:
                 continue
             if ignored(user, d["ignore"]):  # shown beside the person, never in their place
                 _note_service(d, ip, {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t,
@@ -330,7 +344,7 @@ def report(body: Report, request: Request):
         dc = d["dcs"].setdefault(body.dc, {"first": now, "events": 0})
         dc["last"] = now
         dc["events"] += used
-        dc["address"] = request.client.host if request.client else None
+        dc["address"] = request.client.host.removeprefix("::ffff:") if request.client else None
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
         if len(d["service"]) > 20000:
@@ -381,11 +395,12 @@ def get_users(user: str = Depends(current_user)):
     now = int(time.time())
     with _LOCK:
         d = _load()
+        dca = _dc_addrs(d)
         rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL, "also": list(d["service"].get(ip, []))}
-                for ip, b in d["bindings"].items()]
+                for ip, b in d["bindings"].items() if ip not in dca]
         # addresses where only service accounts signed in: listed too, but they never choose a policy
         extra = [{"ip": ip, **lst[0], "also": lst[1:], "service": True, "current": now - lst[0]["t"] <= USER_TTL}
-                 for ip, lst in d["service"].items() if lst and ip not in d["bindings"]]
+                 for ip, lst in d["service"].items() if lst and ip not in d["bindings"] and ip not in dca]
         dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
     assigned = assignments({r["ip"]: r for r in rows}, now)
