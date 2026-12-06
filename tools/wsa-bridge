@@ -258,7 +258,7 @@ cmd_apply() {
   if [ -n "$m" ]; then
     rm -rf "$MGMT_SAVED"; install -d -m 700 "$MGMT_SAVED"
     cp -p "$file" "$MGMT_SAVED/file"; printf '%s\n' "$file" > "$MGMT_SAVED/path"
-    oldaddr=$(ip -4 -o addr show dev "$m" scope global 2>/dev/null | awk '{print $4; exit}')
+    oldaddr=$({ ip -4 -o addr show dev "$m" scope global 2>/dev/null || true; } | awk 'NR == 1 {print $4}')
     # down while Debian's settings for it are still in place, so a DHCP client it started is stopped too
     ifdown --force "$m" >/dev/null 2>&1 || true
     ip addr flush dev "$m" 2>/dev/null || true
@@ -272,7 +272,7 @@ cmd_apply() {
   networkctl reload 2>/dev/null || true
   printf 'wan=%s\nlan=%s\nconfirmed=no\napplied=%s\n' "$wan" "$lan" "$(date +%s)" > "$STATE"
   [ -z "$m" ] || printf 'mgmt=%s\n' "$m" >> "$STATE"
-  [ "$mode" != dhcp ] || [ -z "$oldaddr" ] || keep_old_address "${oldaddr%/*}"
+  [ "${mode:-}" != dhcp ] || [ -z "$oldaddr" ] || keep_old_address "${oldaddr%/*}"
   # the filter checks connections started from the LAN port
   systemctl reload wsa-dns.service 2>/dev/null || true
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
@@ -290,7 +290,8 @@ cmd_apply() {
 
 # The bridge's own address from DHCP (not the old one kept for the trial), or nothing
 bridge_address() {
-  ip -4 -o addr show dev br0 scope global 2>/dev/null | awk -v o="$1/32" '$4 != o {sub(/\/.*/, "", $4); print $4; exit}'
+  { ip -4 -o addr show dev br0 scope global 2>/dev/null || true; } |
+    awk -v o="$1/32" '$4 != o && !done {sub(/\/.*/, "", $4); print $4; done = 1}'
 }
 
 # keep_old_address ADDR: a two-port box on DHCP whose router hands the bridge a different address would drop the
