@@ -131,8 +131,14 @@ fn main() -> ExitCode {
             }
             Err(_) => ExitCode::from(2),
         },
+        ["explain-all", name] => {
+            println!("{}", policy.explain_all(name));
+            ExitCode::SUCCESS
+        }
         _ => {
-            eprintln!("usage: wsa-dns [--config FILE] [check | why | explain CLIENT-IP NAME]");
+            eprintln!(
+                "usage: wsa-dns [--config FILE] [check | why | explain CLIENT-IP NAME | explain-all NAME]"
+            );
             ExitCode::from(2)
         }
     }
@@ -244,6 +250,7 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
                         Ok(ip) => p.explain(ip, name).to_string(),
                         Err(_) => r#"{"error":"bad address"}"#.into(),
                     },
+                    (["explain-all", name], Ok(p)) => p.explain_all(name).to_string(),
                     (["continue", ip, name], Ok(p)) => match ip.parse() {
                         Ok(ip) => continue_to(&p, ip, name, &log_file),
                         Err(_) => r#"{"error":"bad address"}"#.into(),

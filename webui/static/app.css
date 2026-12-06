@@ -1173,3 +1173,6 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .wait-note { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; }
 .wait-note > span { flex: 1; }
 .wait-note .btn { flex: none; }
+.site-check { margin-bottom: 16px; }
+.site-check .pc-label { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.site-check .pc-label svg.i { width: 18px; height: 18px; color: var(--blue); }

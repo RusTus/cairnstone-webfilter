@@ -746,8 +746,40 @@ impl Policy {
             return json!({"name": name, "group": null, "subnets": subnets, "by_who": by_who,
                 "verdict": "allow", "steps": [], "audit": self.audit, "warn_mode": self.warn});
         };
+        let (v, category, audited, steps) = self.explain_steps(g, Some(client), &name);
+        json!({"name": name, "group": g.name, "kind": g.kind, "how": how, "subnets": subnets, "by_who": by_who,
+            "verdict": v, "audited": audited, "category": category,
+            "steps": steps, "audit": self.audit, "warn_mode": self.warn})
+    }
+
+    /// What each group would do with `name` (no device: no time limits or Continue passes).
+    pub fn explain_all(&self, name: &str) -> serde_json::Value {
+        use serde_json::json;
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let groups: Vec<_> = self
+            .groups
+            .iter()
+            .map(|g| {
+                let (v, category, audited, steps) = self.explain_steps(g, None, &name);
+                json!({"group": g.name, "kind": g.kind, "verdict": v, "category": category,
+                    "audited": audited, "steps": steps})
+            })
+            .collect();
+        json!({"name": name, "groups": groups, "audit": self.audit, "warn_mode": self.warn})
+    }
+
+    /// The steps for one group: (verdict, category, audited, steps). With a client, its used-up time limits
+    /// and Continue passes count too.
+    fn explain_steps(
+        &self,
+        g: &Group,
+        client: Option<IpAddr>,
+        name: &str,
+    ) -> (&'static str, Option<String>, bool, Vec<serde_json::Value>) {
+        use serde_json::json;
+        let name = name.to_string();
         let mut steps = Vec::new();
-        let mut verdict: Option<(&str, String)> = None;
+        let mut verdict: Option<(&'static str, String)> = None;
         let allow = g.allow.lookup_entry(&name);
         steps.push(
             json!({"step": "allow", "entry": allow.as_ref().map(|e| &e.0),
@@ -824,7 +856,7 @@ impl Policy {
         }
         let (mut v, mut category) = verdict.unwrap_or(("allow", String::new()));
         if v == "allow"
-            && let Some(c) = self.limits.over(client, self.lists.lookup(&name))
+            && let Some(c) = client.and_then(|ip| self.limits.over(ip, self.lists.lookup(&name)))
         {
             steps.push(json!({"step": "limit", "category": c, "result": "stop"}));
             v = "block";
@@ -848,7 +880,7 @@ impl Policy {
                     v = "monitor";
                 }
                 Act::Warn => {
-                    let passed = self.passes.has(client, &name);
+                    let passed = client.is_some_and(|ip| self.passes.has(ip, &name));
                     if own.is_some() {
                         steps.push(json!({"step": "action", "action": "warn"}));
                     }
@@ -860,10 +892,17 @@ impl Policy {
                 steps.push(json!({"step": "warn", "hard": true, "continued": false}));
             }
         }
-        json!({"name": name, "group": g.name, "kind": g.kind, "how": how, "subnets": subnets, "by_who": by_who,
-            "verdict": v, "audited": v == "block" && self.audits(g, &category),
-            "category": if category.is_empty() { None } else { Some(category) },
-            "steps": steps, "audit": self.audit, "warn_mode": self.warn})
+        let audited = v == "block" && self.audits(g, &category);
+        (
+            v,
+            if category.is_empty() {
+                None
+            } else {
+                Some(category)
+            },
+            audited,
+            steps,
+        )
     }
 
     /// A whole address (plain HTTP, or inspected HTTPS): the group's path entries first, then the name.
@@ -1148,6 +1187,37 @@ mod tests {
             .build(&mut |_| {});
         p3.lists.add_domain("gambling", "casino.example");
         assert_eq!(kind(&p3, "casino.example"), "block");
+    }
+
+    #[test]
+    fn explain_every_group() {
+        let c = Config::parse(
+            r#"
+            block_ipv4 = "192.0.2.10"
+            [[group]]
+            name = "Staff"
+            subnets = ["10.0.0.0/8"]
+            block_categories = ["malware", "games"]
+            category_actions = ["games=warn"]
+            [[group]]
+            name = "Guests"
+            subnets = ["192.168.0.0/16"]
+            block_categories = ["malware"]
+            allow = ["play.example"]
+        "#,
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("games", "play.example");
+        let r = p.explain_all("www.play.example.");
+        assert_eq!(r["name"], "www.play.example");
+        let gs = r["groups"].as_array().unwrap();
+        assert_eq!(gs.len(), 2);
+        assert_eq!(gs[0]["group"], "Staff");
+        assert_eq!(gs[0]["verdict"], "warn");
+        assert_eq!(gs[0]["category"], "games");
+        assert_eq!(gs[1]["group"], "Guests");
+        assert_eq!(gs[1]["verdict"], "allowlisted");
     }
 
     #[test]

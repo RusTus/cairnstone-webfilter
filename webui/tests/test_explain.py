@@ -40,5 +40,11 @@ check("list line and source added", cat.get("line") == 1 and cat.get("sources") 
 check("who: signed-in user and names", st == 200 and "who" in d and "names" in d["who"] and d["client"] == "192.0.2.10", d)
 check("bad address refused", q("nope", "x.example")[0] == 422)
 check("bad name refused", q("192.0.2.10", "x y")[0] == 422 and q("192.0.2.10", "localhost")[0] == 422)
+st, d = call("GET", "/api/explain/all?name=" + urllib.parse.quote("https://www.Malware-1.example/some/page"))
+g = (d.get("groups") or [{}])[0] if st == 200 else {}
+check("check a site for every group: one answer per group", st == 200 and d["name"] == "www.malware-1.example"
+      and g.get("group") and g.get("verdict") == "block", (st, d))
+check("...with the list line", (g.get("steps") or [{}])[-1].get("line") == 1, g)
+check("...a bad name is refused", call("GET", "/api/explain/all?name=x%20y")[0] == 422)
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -1773,6 +1773,42 @@ function whyHtml(d, then) {
   return '<p class="muted">' + site + ' for ' + esc(d.device || d.client) + ', with today’s settings:</p>' + note +
     '<ol class="trail">' + out.join('') + '</ol>' + allowBtn;
 }
+// ---- Check a site for every policy group (Policy page) ----
+function siteCheckReason(g, name) {
+  const st = (g.steps || []).find(function (x) { return x.result === 'stop'; });
+  const at = function (x) { return x.entry && x.entry !== name ? ' as <span class="mono">' + esc(x.entry) + '</span>' : ''; };
+  const line = function (x) { return x.line ? ', line ' + num(x.line) : ''; };
+  if (st) {
+    if (st.step === 'allow') return 'On its Always allow list' + at(st) + line(st);
+    if (st.step === 'deny') return 'On its Always block list' + at(st) + line(st);
+    if (st.step === 'doh') return 'An encrypted DNS server' + at(st) + ' (a way around the filter)';
+    if (st.step === 'app') return (st.protected && !/^app:/.test(g.category || '') ? 'Belongs to a protected app: ' : 'Belongs to a blocked app: ') +
+      esc(APP_NAMES[st.app] || st.app);
+    if (st.step === 'categories') return 'Listed in <b>' + esc(catName(st.category)) + '</b>' + at(st) + line(st);
+    if (st.step === 'allow_only') return 'Allow list only, and it is not on the list';
+  }
+  const c = (g.steps || []).find(function (x) { return x.step === 'categories' && x.category; });
+  if (c) return 'Listed in ' + esc(catName(c.category)) + at(c) + ', which this group does not block';
+  return 'Not on any list this group blocks';
+}
+function siteCheckHtml(r) {
+  const V = { block: ['Blocked', 'b-bad'], warn: ['Warning page', 'b-warn'], allow: ['Allowed', 'b-ok'],
+    allowlisted: ['Allowed (Always allow)', 'b-ok'], monitor: ['Allowed (monitored)', 'b-info'] };
+  const rows = (r.groups || []).map(function (g) {
+    const v = V[g.verdict] || [g.verdict, 'b-plain'];
+    const stopped = g.verdict === 'block' || g.verdict === 'warn';
+    const st = (g.steps || []).find(function (x) { return x.result === 'stop'; }) || {};
+    const btn = stopped && ME.role === 'admin' ? '<button type="button" class="btn ghost small-btn" data-allow-now="' +
+      esc(JSON.stringify({ site: r.name, group: g.group, category: g.category || '', entry: st.entry || '' })) + '">' + icon('check') +
+      'Allow…</button>' : '';
+    return '<tr><td><b>' + (g.kind === 'iot' ? icon('plug') + ' ' : '') + esc(g.group) + '</b></td><td><span class="badge ' + v[1] + '">' +
+      esc(v[0]) + '</span>' + (g.audited ? ' <span class="muted small">would block (Audit only)</span>' : '') + '</td><td class="wrap">' +
+      siteCheckReason(g, r.name) + '</td><td class="num">' + btn + '</td></tr>';
+  }).join('');
+  return '<div class="table-wrap"><table><thead><tr><th>Group</th><th>Result</th><th>Why</th><th></th></tr></thead><tbody>' + rows +
+    '</tbody></table></div><p class="hint pad">For <span class="mono">' + esc(r.name) + '</span> with today’s settings. Time limits ' +
+    'and Continue on a warning page depend on the device: check those on the device’s page.</p>';
+}
 // ---- Allow a blocked site (from "Why?", from a blocked row in Activity, or from the block page's administrator link) ----
 const ALLOW_WARN_CATS = ['malware', 'phishing', 'cryptojacking', 'threats'];
 function parentOf(site) {
@@ -2821,7 +2857,7 @@ async function policyPage(main) {
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
         'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
-        '</span><span class="right">Review blocks ›</span></a>' : '') + tabs + orderFlow() +
+        '</span><span class="right">Review blocks ›</span></a>' : '') + '<div id="pc-slot"></div>' + tabs + orderFlow() +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
         esc(g.block_categories.filter(function (c) { return c !== 'doh' && c.indexOf(':') < 0; }).length) + ' on', 'categories') +
@@ -2836,6 +2872,7 @@ async function policyPage(main) {
       '<div class="grid one apps-grid">' + card('teal', 'clock', 'Time and data limits', limitBody(g),
         (g.limit || []).length ? esc((g.limit || []).length) + ((g.limit || []).length === 1 ? ' limit' : ' limits') : null, 'limits') + '</div>' +
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
+    document.getElementById('pc-slot').appendChild(siteCheck);
     wire();
     if (g.kind === 'iot') iotView(g);
     modeNote('policy');
@@ -3186,6 +3223,32 @@ async function policyPage(main) {
       if (f) { f.focus(); if (t[0] === 'copy') f.select(); }
     });
   }
+  // Check a site: what every group does with it (kept across redraws)
+  const siteCheck = document.createElement('section');
+  siteCheck.className = 'card accent-blue site-check';
+  siteCheck.innerHTML = '<form class="card-body why-form" id="pc-form"><span class="pc-label">' + icon('search') + '<b>Check a site</b>' +
+    helpTip('site_check') + '</span><input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
+    '<button class="btn" type="submit">Check</button></form><div id="pc-out"></div>';
+  async function runCheck(site) {
+    const out = siteCheck.querySelector('#pc-out');
+    out.innerHTML = '<p class="muted pad">Checking…</p>';
+    let r;
+    try { r = await api('/api/explain/all?name=' + encodeURIComponent(site)); }
+    catch (e) { out.innerHTML = '<p class="form-error pad">' + esc(e.message) + '</p>'; return; }
+    out.innerHTML = siteCheckHtml(r);
+    wireAllow(out, async function () {
+      try {
+        const fresh = await api('/api/policy');
+        if (!dirty) { groups = fresh.groups; version = fresh.version; draw(); }
+      } catch (e) { /* keep */ }
+      runCheck(site);
+    });
+  }
+  siteCheck.querySelector('#pc-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    const v = ev.currentTarget.site.value.trim();
+    if (v) runCheck(v);
+  });
   // Review the Always allow list: unused for 90 days, or now in a security category
   async function reviewPanel(g) {
     if (dirty) { alert('Save or undo your other changes first.'); return; }

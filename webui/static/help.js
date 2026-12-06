@@ -41,6 +41,17 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  site_check: {
+    title: 'Check a site',
+    short: 'What every policy group does with a site, and why',
+    body: [
+      'Type a site (facebook.com, or a whole address) and press Check. Each group shows Blocked, Warning page, Allowed or ' +
+      'Allowed (monitored), and the reason: the Always allow or Always block entry, or the category list and the line that matched.',
+      'Blocked or warned in a group? Allow… adds it to that group’s Always allow list, after you confirm.',
+      'It uses the saved settings, so save your changes first. Daily time limits and Continue on a warning page depend on ' +
+      'the device: the device’s own page has a Why? check for that.',
+    ],
+  },
   undo_change: {
     title: 'Undo a policy change',
     short: 'Every policy change in the admin log has an Undo button',

@@ -399,6 +399,11 @@ today or for 1 week. A timed allow comes off the Always allow list by itself whe
 card on the Policy page lists them under **For a while**, with **Keep for good** and **End now**. A site already
 allowed for good stays allowed for good.
 
+**Check a site.** At the top of the Policy page, type a site and press **Check**: every group shows Blocked, Warning
+page, Allowed or Allowed (monitored), with the reason (the Always allow or Always block entry, or the category list and
+line that matched) and an **Allow…** button where it is blocked. It uses the saved settings. Time limits and Continue
+depend on the device; the **Why?** check on a device's page covers those.
+
 **Review this list.** Under a group's Always allow list, **Review this list…** shows each entry with its lookups in the last
 90 days. Entries nobody used in that time, and entries for sites that are now on a malware, phishing, crypto-mining or threat
 list (Always allow beats those lists), come ticked. **Take the ticked off** removes them in one go; nothing is removed by itself.

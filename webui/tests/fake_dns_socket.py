@@ -21,6 +21,13 @@ srv.listen(8)
 
 def answer(line: str) -> str:
     parts = line.split()
+    if len(parts) == 2 and parts[0] == "explain-all":
+        if real:
+            r = subprocess.run([real, "--config", filt, "explain-all", parts[1]], capture_output=True, text=True, timeout=30)
+            return r.stdout.strip() or json.dumps({"error": r.stderr.strip()})
+        return json.dumps({"name": parts[1], "audit": False, "warn_mode": False, "groups": [
+            {"group": "Everyone", "kind": "", "verdict": "block", "category": "malware", "audited": False,
+             "steps": [{"step": "categories", "entry": "malware-1.example", "category": "malware", "result": "stop"}]}]})
     if len(parts) != 3 or parts[0] != "explain":
         return json.dumps({"error": "usage"})
     _, ip, name = parts
