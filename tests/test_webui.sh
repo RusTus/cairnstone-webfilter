@@ -54,7 +54,7 @@ printf '#!/bin/sh\necho "==> Installing"\nprintf "branch=%%s\\ninstalled=2026-12
 chmod +x "$tmp/fake-update"
 export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 WSA_UPDATE_NIGHT=0-24 \
   WSA_UPDATE_RUN="python3 $PWD/webui/tests/fake_systemd_run.py" WSA_UPDATER="$tmp/fake-update"
-export WSA_DNS_SOCKET="$tmp/dns.sock" WSA_TERMINAL_CMD=sh WSA_TERMINAL_IDLE=6 WSA_TEMPALLOW_EVERY=1
+export WSA_DNS_SOCKET="$tmp/dns.sock" WSA_TERMINAL_CMD=sh WSA_TERMINAL_IDLE=6 WSA_TEMPALLOW_EVERY=1 WSA_STAFF_EVERY=1
 WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
@@ -161,6 +161,8 @@ echo "--- review the allow list"
 python3 webui/tests/test_allowreview.py "$u" "$tmp" || fail=1
 echo "--- undo a policy change"
 python3 webui/tests/test_undo.py "$u" || fail=1
+echo "--- my status (block page)"
+python3 webui/tests/test_staffstatus.py "$u" "$tmp" || fail=1
 echo "--- help desk, two-step sign-in, admin log"
 python3 webui/tests/test_hardening.py "$u" || fail=1
 echo "--- getting started"

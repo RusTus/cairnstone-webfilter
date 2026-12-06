@@ -378,6 +378,12 @@ security categories). Requests appear on the **Requests** page (with a count in 
 alerts. **Allow** adds the site to the Always allow list of the person's group (or another you choose); **Decline**
 just records it. The form can be turned off on the Requests page.
 
+**What is blocked for me.** People can see their own status: open the filter's address in a browser (or the link
+**What is blocked for me?** at the bottom of any block page). It shows their device's policy group, the categories it
+blocks and warns about, its daily limits and SafeSearch, and that device's access requests of the last 30 days
+(waiting, allowed, allowed until when, declined). Each device sees only its own requests; no names or reasons are shown.
+It is updated within a minute of a change.
+
 **Allowing without copy and paste.** The block page shows what matched (the entry on the list, like `casino.example`
 for `www.casino.example`). Under the form, **Administrator: allow this site** opens the web interface on an Allow box:
 pick the exact site, the entry that matched or the whole domain, and the groups; one click puts it on their Always

@@ -47,6 +47,7 @@ NO_REQUEST = {"malware", "phishing", "cryptojacking", "threats"}
 BRANDING = os.environ.get("WSA_BRANDING", "/etc/wsa/branding.json")
 LOGO = os.environ.get("WSA_BRANDING_LOGO", "/etc/wsa/branding-logo")
 LANGUAGE = os.environ.get("WSA_LANGUAGE", "/etc/wsa/language.json")  # Settings, Language (written by the web UI)
+STAFF = os.path.join(REQUESTS_DIR, "staff-status.data")  # written by the web interface: what "My status" shows
 PAC = os.environ.get("WSA_PROXY_PAC", "/etc/wsa/proxy.pac")  # Settings, Proxy: browser setup file (WPAD)
 _here = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.environ.get("WSA_BLOCKPAGE_TEXTS") or next(
@@ -131,13 +132,13 @@ def label_of(cat: str | None, t: dict) -> str:
     return t["cats"].get(cat or "", (cat or "").replace("_", " ").capitalize() or t["filtered"])
 
 
-def when_text() -> str:
+def when_text(at: float | None = None) -> str:
     """The time on the block page, in the box's date and clock format (Settings, Language)."""
     d = language()
     h12 = d["clock"] == "12" or (d["clock"] != "24" and d["region"] in ("en-US", "en-CA", "en-AU", "en-NZ", "en-IN", "en-PH"))
     date = {"en-US": "%m/%d/%Y", "en-GB": "%d/%m/%Y", "en-IE": "%d/%m/%Y", "en-AU": "%d/%m/%Y", "en-NZ": "%d/%m/%Y",
             "en-ZA": "%Y/%m/%d", "en-IN": "%d/%m/%Y", "en-CA": "%Y-%m-%d"}.get(d["region"], "%Y-%m-%d")
-    return time.strftime(date + (" %I:%M %p" if h12 else " %H:%M"))
+    return time.strftime(date + (" %I:%M %p" if h12 else " %H:%M"), time.localtime(at))
 
 
 def texts(b: dict, t: dict) -> dict:
@@ -253,11 +254,11 @@ def token_ok(client_ip: str, site: str, t: str, mac: str) -> bool:
 PALETTES = """
 :root{--bg:#12171d;--card:#1b222b;--line:#2c3540;--ink:#e6e9ee;--muted:#9aa5b1;--red:#ff7a68;
 --amber:#f7b545;--warn-ink:#f7b545;
---bad-ink:#ff8a7a;--blue:#5b97cc;--shadow:0 1px 3px rgba(0,0,0,.35);--tint:18%;color-scheme:dark}
+--bad-ink:#ff8a7a;--blue:#5b97cc;--green:#3cc98d;--ok-ink:#3cc98d;--shadow:0 1px 3px rgba(0,0,0,.35);--tint:18%;color-scheme:dark}
 """
 LIGHT = """--bg:#f4f6f9;--card:#ffffff;--line:#e6e9ee;--ink:#1f2933;--muted:#6b7785;--red:#ff6854;
 --amber:#f0a020;--warn-ink:#a86b00;
---bad-ink:#c62f2b;--blue:#447fb3;--shadow:0 1px 3px rgba(20,30,40,.08);--tint:13%;color-scheme:light"""
+--bad-ink:#c62f2b;--blue:#447fb3;--green:#2db87d;--ok-ink:#1e8a4c;--shadow:0 1px 3px rgba(20,30,40,.08);--tint:13%;color-scheme:light"""
 
 
 def css(theme: str) -> str:
@@ -301,6 +302,15 @@ form.ask input,form.ask textarea{font:inherit;color:var(--ink);background:var(--
 border-radius:4px;padding:8px 10px;width:100%}
 form.ask textarea{resize:vertical}
 form.ask button{justify-self:start;background:var(--blue);color:#fff}
+.me{margin-top:14px;font-size:13px}.me a{color:var(--blue)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.cat.w{color:var(--warn-ink);background:color-mix(in srgb,var(--amber) var(--tint),var(--card))}
+.cat.ok{color:var(--ok-ink);background:color-mix(in srgb,var(--green) var(--tint),var(--card))}
+dd ul{margin:0;padding-left:18px}
+h2{margin:6px 0 10px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.reqs{list-style:none;margin:0 0 14px;padding:0;border-top:1px solid var(--line)}
+.reqs li{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.site-s{font-weight:600;overflow-wrap:anywhere;flex:1 1 12em}.muted-s{color:var(--muted);font-size:13px}
 """
 
 
@@ -395,7 +405,8 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
 <dt>{e(t["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
 <dt>{e(t["time"])}</dt><dd>{e(when_text())}</dd>
-</dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}{admin_link(site, info, t) if form else ""}</div></main></body></html>"""
+</dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}{admin_link(site, info, t) if form else ""}
+<p class="me"><a href="/__me">{e(t["me_link"])}</a></p></div></main></body></html>"""
 
 
 def fill_line(template: str, v: dict) -> str:
@@ -486,6 +497,78 @@ def info_page(site: str, client_ip: str, info: dict, theme: str, own: bool, lang
 </dl><p>{e(text)}</p></div></main></body></html>"""
 
 
+def staff_data() -> dict:
+    try:
+        with open(STAFF) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def my_requests(client_ip: str, data: dict) -> list[dict]:
+    """This device's requests: answered ones from the web interface, and ones it has not picked up yet."""
+    out = [r for r in (data.get("requests") or {}).get(client_ip, []) if isinstance(r, dict)]
+    try:
+        names = [n for n in os.listdir(REQUESTS_DIR) if n.endswith(".json") and not n.startswith(".")][-500:]
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            with open(os.path.join(REQUESTS_DIR, n)) as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(r, dict) and r.get("client") == client_ip and not any(
+                x.get("site") == r.get("site") and x.get("status") == "pending" for x in out):
+            out.append({"site": r.get("site"), "t": r.get("t"), "status": "pending"})
+    return sorted(out, key=lambda r: -(r.get("t") or 0))[:20]
+
+
+def status_page(client_ip: str, info: dict, theme: str, lang: str = "en") -> str:
+    """My status: the device's policy group, what is blocked or warned for it, its limits and its requests."""
+    e = html.escape
+    t = T(lang)
+    data = staff_data()
+    name = info.get("group") or ""
+    g = (data.get("groups") or {}).get(name) or {}
+    pill = lambda c, cls="cat": f'<span class="{cls}">{e(label_of(c, t))}</span>'  # noqa: E731
+    rows = [f'<dt>{e(t["policy"])}</dt><dd>{e(name or "-")}</dd>', f'<dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>']
+    if g.get("allow_only"):
+        rows.append(f'<dt>{e(t["me_blocked"])}</dt><dd>{e(t["me_allow_only"])}</dd>')
+    elif g.get("block"):
+        rows.append(f'<dt>{e(t["me_blocked"])}</dt><dd class="pills">{"".join(pill(c) for c in g["block"])}</dd>')
+    if g.get("warn"):
+        rows.append(f'<dt>{e(t["me_warned"])}</dt><dd class="pills">{"".join(pill(c, "cat w") for c in g["warn"])}</dd>')
+    lim = []
+    for x in g.get("limits") or []:
+        what = ", ".join(label_of(c, t) for c in x.get("categories") or []) or t["me_everything"]
+        amount = " + ".join(fill_line(t[k], {"n": x[n]}) for n, k in (("minutes", "me_minutes"), ("mb", "me_mb")) if x.get(n))
+        lim.append(f"<li>{e(what)}: {e(amount)}</li>")
+    if lim:
+        rows.append(f'<dt>{e(t["me_limits"])}</dt><dd><ul>{"".join(lim)}</ul></dd>')
+    if g.get("safe_search"):
+        rows.append(f'<dt>{e(t["me_search"])}</dt><dd>{e(t["me_safe_search"])}</dd>')
+    reqs = my_requests(client_ip, data)
+    state = {"pending": t["me_pending"], "allowed": t["me_allowed"], "declined": t["me_declined"]}
+    items = []
+    for r in reqs:
+        st = state.get(r.get("status"), "")
+        if r.get("status") == "allowed" and r.get("until"):
+            st = fill_line(t["me_allowed_until"], {"time": when_text(r["until"])}) if r["until"] > time.time() else t["me_ended"]
+        cls = {"pending": "w", "declined": "", "allowed": "ok"}.get(r.get("status"), "")
+        items.append(f'<li><span class="site-s">{e(str(r.get("site") or ""))}</span><span class="muted-s">'
+                     f'{e(when_text(r.get("t")))}</span><span class="cat {cls}">{e(st)}</span></li>')
+    req_html = f'<ul class="reqs">{"".join(items)}</ul>' if items else f'<p>{e(t["me_no_requests"])}</p>'
+    return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{e(t["me_title"])}</title><style>{css(theme)}</style></head><body>
+<main class="card info">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK}</div><div>
+<h1>{e(t["filter"])}</h1><div class="site">{e(t["me_title"])}</div></div></div>
+<div class="body"><dl>{"".join(rows)}</dl>
+<h2>{e(t["me_requests"])}</h2>{req_html}<p class="note">{e(t["me_note"])}</p></div></main></body></html>"""
+
+
 def client_of(peer: str, forwarded: str | None) -> str:
     """Who is asking: the connection's address, or (from the proxy on this box only) X-WSA-Client."""
     peer = peer.removeprefix("::ffff:")
@@ -559,7 +642,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST" and self.path == "/__request":
             return self.do_request(client, theme)
         dl = download_of(self.client_address[0], self.headers.get("X-WSA-Download"))
-        if dl:
+        if path.split("?")[0] == "/__me" or (own and path.split("?")[0] == "/"):
+            status, text = 200, status_page(client, info, theme, lang)
+        elif dl:
             # (the site itself is allowed, so a request form there would reach the site: the page says whom to ask)
             status, text = 403, page(site, client, {**info, **dl, "blocked": True}, theme, form=False, lang=lang)
         # no answer from the filter: a name that led here was blocked, so say so

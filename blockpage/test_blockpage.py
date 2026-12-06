@@ -227,6 +227,32 @@ with open(os.environ["WSA_PROXY_PAC"], "w") as f:
     f.write('function FindProxyForURL(url, host) { return "PROXY %ADDR%:3128; DIRECT"; }')
 st, text = req("GET", "wpad", "/wpad.dat")
 check("proxy: WPAD file with this box's address", st == 200 and "PROXY 127.0.0.1:3128; DIRECT" in text, text)
+# My status: the group's blocked and warned categories, limits, and this device's own requests only
+import time as _t  # noqa: E402
+with open(bp.STAFF, "w") as f:
+    json.dump({"groups": {"Everyone": {"block": ["malware", "gambling"], "warn": ["games"], "safe_search": True,
+                                       "limits": [{"categories": ["social_networks"], "minutes": 30}]}},
+               "requests": {"127.0.0.1": [{"site": "allowed.example", "t": 1700000000, "status": "allowed",
+                                           "until": int(_t.time()) + 3600},
+                                          {"site": "no.example", "t": 1700000100, "status": "declined"}],
+                            "192.0.2.9": [{"site": "someone-else.example", "t": 1700000000, "status": "pending"}]}}, f)
+with open(os.path.join(bp.REQUESTS_DIR, "1700000200-abc.json"), "w") as f:
+    json.dump({"t": 1700000200, "client": "127.0.0.1", "site": "fresh.example", "why": "work"}, f)
+st, text = req("GET", "127.0.0.1")
+check("the filter's own address shows My status", st == 200 and "What is blocked for me" in text, text[:300])
+check("...the group's blocked and warned categories", "Gambling" in text and "Malware" in text and "Games" in text)
+check("...limits and SafeSearch", "30 minutes a day" in text and "Social networks" in text and "SafeSearch is on" in text)
+check("...this device's requests, answered and not yet picked up", "allowed.example" in text and "Allowed until" in text
+      and "Declined" in text and "fresh.example" in text and "Waiting" in text)
+check("...not another device's", "someone-else.example" not in text)
+st, text = req("GET", "games.example", "/__me")
+check("/__me on any name", st == 200 and "What is blocked for me" in text and "Staff" in text, text[:300])
+check("the block page links to it", 'href="/__me"' in req("GET", "games.example")[1])
+os.unlink(bp.STAFF)
+check("no status file yet: the page still works", req("GET", "127.0.0.1")[0] == 200)
+for n in os.listdir(bp.REQUESTS_DIR):
+    os.unlink(os.path.join(bp.REQUESTS_DIR, n))
+
 # a blocked download (named by the proxy on this box): its own title, the file, no request form
 lang_conf(people="en", fallback="en")
 st, text = req("GET", "files.example", "/get/x.exe", headers={"X-WSA-Client": "10.9.8.7",
