@@ -41,6 +41,18 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  allow_review: {
+    title: 'Review the Always allow list',
+    short: 'Entries nobody used for 90 days, and entries for sites that are now dangerous',
+    body: [
+      'Allow lists grow over the years and are rarely cleaned. The review flags two kinds of entry, ticked for you:',
+      'Not used: no lookups of the site (its main domain) from any device in the last 90 days. Someone asked for it once; ' +
+      'nobody needs it now.',
+      'In a security category now: the site, or a domain it is under, is on the malware, phishing, crypto-mining or threat ' +
+      'list today. Always allow beats those lists, so the entry lets the danger through.',
+      'Nothing is removed until you press Take the ticked off. The change is in the admin log and can be added back.',
+    ],
+  },
   manager_report: {
     title: 'Monthly summary for managers',
     short: 'One plain-words email a month about the month before',

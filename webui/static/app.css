@@ -691,6 +691,7 @@ a.btn.ghost:hover { color: var(--link); }
 .why-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;
   background: var(--card); border-top: 4px solid var(--blue); box-shadow: -4px 0 18px rgba(0, 0, 0, .3); --accent: var(--blue); }
 .why-panel .card-head h2 { flex: 1; }
+.why-panel.wide { width: min(760px, 100%); }
 .why-btn { color: var(--muted); }
 .allow-btn { color: var(--ok-ink); margin-left: 2px; }
 .why-allow { margin-top: 14px; align-items: center; }

@@ -391,6 +391,10 @@ today or for 1 week. A timed allow comes off the Always allow list by itself whe
 card on the Policy page lists them under **For a while**, with **Keep for good** and **End now**. A site already
 allowed for good stays allowed for good.
 
+**Review this list.** Under a group's Always allow list, **Review this list…** shows each entry with its lookups in the last
+90 days. Entries nobody used in that time, and entries for sites that are now on a malware, phishing, crypto-mining or threat
+list (Always allow beats those lists), come ticked. **Take the ticked off** removes them in one go; nothing is removed by itself.
+
 ## 7a. Searches
 
 With HTTPS inspection on, the filter reads what people search for on Google, Bing, YouTube, DuckDuckGo, Yahoo,

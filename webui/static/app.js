@@ -2782,7 +2782,8 @@ async function policyPage(main) {
       '<textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories. ' +
       'A page address like example.com/maths allows only that part (seen with HTTPS inspection, or on plain HTTP).</p>' +
-      tempList(g) + '</div>';
+      ((g.allow || []).length ? '<button type="button" class="btn ghost small-btn" id="allow-review">' + icon('search') +
+        'Review this list…</button>' : '') + tempList(g) + '</div>';
     const deny = '<div class="card-body"><textarea data-list="deny" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. ' +
       'A page address like youtube.com/shorts blocks only that part (seen with HTTPS inspection, or on plain HTTP).</p></div>';
@@ -3078,6 +3079,8 @@ async function policyPage(main) {
       t.addEventListener('input', function () { g[t.dataset.list] = unlines(t.value); changed(); });
     });
     main.querySelectorAll('[data-temp]').forEach(function (b) { b.addEventListener('click', function () { tempAct(b); }); });
+    const rv = document.getElementById('allow-review');
+    if (rv) rv.addEventListener('click', function () { reviewPanel(g); });
     main.querySelector('[data-f="name"]').addEventListener('input', function (ev) {
       g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
     });
@@ -3181,6 +3184,60 @@ async function policyPage(main) {
       sel = groups.length - 1; dirty = true; draw();
       const f = t[0] === 'copy' ? main.querySelector('[data-f="name"]') : main.querySelector('[data-f="subnets"]');
       if (f) { f.focus(); if (t[0] === 'copy') f.select(); }
+    });
+  }
+  // Review the Always allow list: unused for 90 days, or now in a security category
+  async function reviewPanel(g) {
+    if (dirty) { alert('Save or undo your other changes first.'); return; }
+    let r;
+    try { r = await api('/api/allow-review?group=' + encodeURIComponent(g.name)); } catch (e) { alert(e.message); return; }
+    const admin = ME.role === 'admin';
+    r.entries.forEach(function (x) { if (x.until) x.unused = false; });  // ends by itself anyway
+    const flagged = r.entries.filter(function (x) { return x.danger || x.unused; });
+    const rows = r.entries.slice().sort(function (a, b) { return (b.danger ? 2 : b.unused ? 1 : 0) - (a.danger ? 2 : a.unused ? 1 : 0) || a.lookups - b.lookups; })
+      .map(function (x) {
+        const flag = x.danger ? '<span class="badge b-bad">' + esc(catName(x.danger)) + ' now</span>'
+          : x.unused ? '<span class="badge b-warn">Not used</span>' : '';
+        return '<tr><td>' + (admin ? '<input type="checkbox" data-rv="' + esc(x.entry) + '"' + (x.danger || x.unused ? ' checked' : '') + '>' : '') +
+          '</td><td class="mono">' + esc(x.entry) + (x.until ? '<div class="muted small">' + esc(untilText(x.until)) + '</div>' : '') +
+          '</td><td>' + flag + '</td><td class="num">' + esc(num(x.lookups)) + '</td><td>' + (x.last ? esc(ago(x.last)) : '<span class="muted">never</span>') +
+          '</td></tr>';
+      }).join('');
+    const bg = document.createElement('div');
+    bg.id = 'allowpv';
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel wide" role="dialog" aria-label="Review the Always allow list"><div class="card-head">' +
+      '<span class="i">' + icon('search') + '</span><h2>Review: ' + esc(g.name) + '</h2><button type="button" class="icon-btn why-x" title="Close">' +
+      icon('x') + '</button></div><div class="card-body"><p>' + (flagged.length ? '<b>' + num(flagged.length) + ' of ' + num(r.entries.length) +
+      '</b> entries look worth taking off' : 'All ' + num(r.entries.length) + ' entries look fine') + helpTip('allow_review') + '</p>' +
+      '<p class="muted small">Not used: no lookups of the site in the last ' + r.days + ' days' + (r.history_days < r.days ? (r.history_days < 1 ? ' (the history only started today)' :
+        ' (the history only goes back ' + num(r.history_days) + ' days so far)') : '') + '. In a security category now: the site, or its domain, is on a malware, phishing, ' +
+      'crypto-mining or threat list today.</p><div class="table-wrap"><table><thead><tr><th></th><th>Entry</th><th></th>' +
+      '<th class="num">Lookups (' + r.days + ' days)</th><th>Last</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="form-error" id="rv-err" hidden></p><p class="save-msg" id="rv-msg"></p>' +
+      (admin ? '<div class="btn-row"><button type="button" class="btn btn-danger" id="rv-go">' + icon('x') + 'Take the ticked off</button>' +
+        '<button type="button" class="btn ghost" id="rv-cancel">Close</button></div>' : '') + '</div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    bg.querySelector('.why-x').addEventListener('click', close);
+    if (!admin) return;
+    bg.querySelector('#rv-cancel').addEventListener('click', close);
+    bg.querySelector('#rv-go').addEventListener('click', async function (ev) {
+      const pick = Array.prototype.filter.call(bg.querySelectorAll('[data-rv]'), function (c) { return c.checked; })
+        .map(function (c) { return c.dataset.rv; });
+      const er = bg.querySelector('#rv-err');
+      if (!pick.length) { er.textContent = 'Tick at least one entry.'; er.hidden = false; return; }
+      if (!confirm('Take ' + pick.length + ' entr' + (pick.length === 1 ? 'y' : 'ies') + ' off ' + g.name + '’s Always allow list?')) return;
+      ev.currentTarget.disabled = true;
+      try {
+        const x = await api('/api/allow-review/remove', { method: 'POST', body: { group: g.name, entries: pick } });
+        const fresh = await api('/api/policy');
+        groups = fresh.groups; version = fresh.version;
+        try { TEMP = (await api('/api/allow-temp')).items; } catch (e2) { /* keep */ }
+        close(); draw();
+        const m = document.getElementById('save-msg');
+        if (m) { m.textContent = 'Took ' + x.removed + ' off the Always allow list.'; m.className = 'save-msg ok'; }
+      } catch (e) { er.textContent = e.message; er.hidden = false; ev.currentTarget.disabled = false; }
     });
   }
   // sites on this group's Always allow list for a while only
