@@ -386,7 +386,7 @@ function actUser(e) {
       'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
   }
   const dc = function (x) { return x ? ' <span class="badge b-plain mono small" title="Reported by this domain controller">' + esc(x) + '</span>' : ''; };
-  if (e.server) {  // on the Servers list: who signed in through it around then, nobody in particular
+  if (e.at_server) {  // on the Servers list (not e.server: that is the address the device talked to): who signed in through it around then, nobody in particular
     const who = (e.also || []).map(function (a) {
       return '<button class="link-btn plain-link" data-filter-who="' + esc(a.user) + '" title="Show only ' + esc(a.user) + '">' + esc(a.user) + '</button>';
     }).join(', ');

@@ -200,7 +200,8 @@ def who_at(ip: str, t: int, binds: dict, service: dict, dcs: dict | None = None)
     svc = service.get(ip, [])
     if svc and svc[0].get("server"):  # a server: whoever signed in through it lately, nobody in particular
         near = [{"user": x["user"], "dc": x.get("dc")} for x in svc if -60 <= t - x["t"] <= SERVICE_NEAR]
-        return {"server": True, **({"also": near} if near else {})}
+        # (named at_server: Activity's events have their own "server", the address the device talked to)
+        return {"at_server": True, **({"also": near} if near else {})}
     out: dict = {}
     b = binds.get(ip)
     for c in (b, (b or {}).get("before")):

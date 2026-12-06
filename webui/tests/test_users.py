@@ -247,7 +247,7 @@ check("who: not long after", "also" not in who_at("192.0.2.9", 990 + 3600, binds
 check("who: nobody", who_at("192.0.2.10", 1200, binds, svc) == {})
 srv = {"192.0.2.30": [{"user": "mailuser2", "t": 1150, "dc": "DC1", "server": True}]}
 check("who: a server is nobody in particular, with who signed in through it",
-      who_at("192.0.2.30", 1200, binds, srv) == {"server": True, "also": [{"user": "mailuser2", "dc": "DC1"}]})
+      who_at("192.0.2.30", 1200, binds, srv) == {"at_server": True, "also": [{"user": "mailuser2", "dc": "DC1"}]})
 check("who: a domain controller's own address is never a person",
       who_at("192.0.2.9", 1200, binds, svc, {"192.0.2.9": "DC3"}) == {"dc_self": "DC3"})
 
