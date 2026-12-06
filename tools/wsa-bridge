@@ -239,7 +239,7 @@ cmd_apply() {
   [ -n "$wan" ] && [ -n "$lan" ] || die "which ports? usage: wsa-bridge apply WAN LAN"
   [ "$wan" != "$lan" ] || die "WAN and LAN must be different ports"
   [ ! -d "$WSA_SYSFS/br0/bridge" ] || die "the bridge is already set up - run 'wsa-bridge remove' first"
-  local mgmt m="" other="" set file mode addr gw mac=""
+  local mgmt m="" other="" set file mode addr gw mac="" oldaddr=""
   mgmt=$(wsa_mgmt_iface)
   if [ -n "$mgmt" ] && { [ "$wan" = "$mgmt" ] || [ "$lan" = "$mgmt" ]; }; then
     # two-port box: the management address moves onto the bridge
@@ -258,6 +258,7 @@ cmd_apply() {
   if [ -n "$m" ]; then
     rm -rf "$MGMT_SAVED"; install -d -m 700 "$MGMT_SAVED"
     cp -p "$file" "$MGMT_SAVED/file"; printf '%s\n' "$file" > "$MGMT_SAVED/path"
+    oldaddr=$(ip -4 -o addr show dev "$m" scope global 2>/dev/null | awk '{print $4; exit}')
     # down while Debian's settings for it are still in place, so a DHCP client it started is stopped too
     ifdown --force "$m" >/dev/null 2>&1 || true
     ip addr flush dev "$m" 2>/dev/null || true
@@ -271,6 +272,7 @@ cmd_apply() {
   networkctl reload 2>/dev/null || true
   printf 'wan=%s\nlan=%s\nconfirmed=no\napplied=%s\n' "$wan" "$lan" "$(date +%s)" > "$STATE"
   [ -z "$m" ] || printf 'mgmt=%s\n' "$m" >> "$STATE"
+  [ "$mode" != dhcp ] || [ -z "$oldaddr" ] || keep_old_address "${oldaddr%/*}"
   # the filter checks connections started from the LAN port
   systemctl reload wsa-dns.service 2>/dev/null || true
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
@@ -278,8 +280,32 @@ cmd_apply() {
     /usr/local/sbin/wsa-bridge remove --reverted
   echo "Bridge br0 = $wan (WAN) + $lan (LAN)."
   [ -z "$m" ] || echo "The management address ($( [ "$mode" = dhcp ] && echo DHCP || echo "$addr")) is on the bridge now (it was on $m)."
+  if grep -q '^old=' "$STATE"; then
+    echo "The router gave the bridge a new address: $(sed -n 's/^new=//p' "$STATE" | grep . || echo "(none yet)")."
+    echo "The old one ($(sed -n 's/^old=//p' "$STATE")) keeps working until the bridge is kept, and for a minute after."
+  fi
   echo "Check that the network still works, then run:  wsa-bridge confirm"
   echo "Without confirmation it is removed again in $REVERT_SECS seconds."
+}
+
+# The bridge's own address from DHCP (not the old one kept for the trial), or nothing
+bridge_address() {
+  ip -4 -o addr show dev br0 scope global 2>/dev/null | awk -v o="$1/32" '$4 != o {sub(/\/.*/, "", $4); print $4; exit}'
+}
+
+# keep_old_address ADDR: a two-port box on DHCP whose router hands the bridge a different address would drop the
+# browser that is open at the old one. The old address stays on the bridge too (it is still leased to the box)
+# while the bridge is on trial, so the page keeps working and can show the new address.
+keep_old_address() {
+  local old=$1 new=""
+  for _ in $(seq 1 20); do
+    new=$(bridge_address "$old")
+    [ -z "$new" ] || break
+    sleep 1
+  done
+  [ "$new" != "$old" ] || return 0
+  ip addr add "$old/32" dev br0 2>/dev/null || true
+  printf 'old=%s\nnew=%s\n' "$old" "$new" >> "$STATE"
 }
 
 cmd_confirm() {
@@ -287,6 +313,22 @@ cmd_confirm() {
   [ -e "$STATE" ] || die "no bridge to confirm - run 'wsa-bridge apply' first"
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
   sed -i 's/^confirmed=.*/confirmed=yes/' "$STATE"
+  local old new
+  old=$(sed -n 's/^old=//p' "$STATE")
+  if [ -n "$old" ]; then
+    new=$(bridge_address "$old")
+    if [ -n "$new" ]; then
+      # the old address goes a minute later: time for the browser to move to the new one
+      systemctl stop wsa-bridge-oldaddr.timer 2>/dev/null || true
+      systemd-run -q --collect --unit=wsa-bridge-oldaddr --on-active=60 ip addr del "$old/32" dev br0 2>/dev/null \
+        || { sleep 1; ip addr del "$old/32" dev br0 2>/dev/null || true; }
+      sed -i '/^old=/d; /^new=/d' "$STATE"
+      echo "Bridge kept. The box's address is now $new (the old one, $old, stops working in a minute)."
+      return 0
+    fi
+    echo "Bridge kept. No address from the router yet: the box keeps $old for now."
+    return 0
+  fi
   echo "Bridge kept."
 }
 

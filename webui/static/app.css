@@ -769,6 +769,8 @@ a.btn.ghost:hover { color: var(--link); }
 .way-relays .path-relay { color: var(--warn-ink); border-color: var(--amber); background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); }
 .path-why { margin: 0 0 14px; }
 .path-why .confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.path-why .addr-move { display: flex; gap: 6px; align-items: flex-start; flex-basis: 100%; }
+.path-why .addr-move svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .bridge-setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 0 0 16px; }
 .bridge-setup label { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
 .bridge-msg { margin: -4px 0 16px; }

@@ -2852,6 +2852,9 @@ async function portsCard(root) {
         : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
   };
   const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
+  // a two-port box whose router gave the bridge a new address: keeping the bridge moves this page there
+  const atOld = !!pa.old_address && location.hostname === pa.old_address;
+  const moveTo = atOld && pa.new_address ? location.protocol + '//' + pa.new_address + (location.port ? ':' + location.port : '') + '/#/status' : '';
   const diagram0 = '<div class="path way-' + esc(way) + '">' + end(by.wan, 'WAN') +
     '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
     (pa.hardware_bypass || way === 'relays' ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
@@ -2862,7 +2865,13 @@ async function portsCard(root) {
       (pa.revert_in != null ? 'Not kept yet: it is removed again in ' + esc(Math.floor(pa.revert_in / 60) + ':' +
         String(pa.revert_in % 60).padStart(2, '0')) + ' unless you keep it.'
         : 'Set up with wsa-bridge apply but not confirmed: it is removed again 2 minutes after it was set up.') + '</span>' +
-      (ME.role === 'admin' ? ' <button type="button" class="btn small-btn" id="bridge-keep">' + icon('check') + 'Keep the bridge</button>' : '') +
+      (ME.role === 'admin' ? ' <button type="button" class="btn small-btn" id="bridge-keep">' + icon('check') +
+        (moveTo ? 'Keep the bridge and go to ' + esc(pa.new_address) : 'Keep the bridge') + '</button>' : '') +
+      (pa.old_address ? '<span class="small addr-move">' + icon('info') + '<span>' + (pa.new_address
+        ? 'Your router gave the box a new address: <b>' + esc(pa.new_address) + '</b>. ' + (atOld
+          ? 'This page keeps working at ' + esc(pa.old_address) + ' until you keep the bridge; then it moves you there (sign in again).'
+          : 'The old address, ' + esc(pa.old_address) + ', stops working a minute after you keep the bridge.')
+        : 'Waiting for an address from your router\u2026 The box keeps ' + esc(pa.old_address) + ' meanwhile.') + '</span></span>' : '') +
       '</span>' : '') +
     (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up' +
       (ME.role === 'admin' ? ' (below, or <code>sudo wsa-bridge apply</code> on the box).' : ': an administrator sets it up here.') + '</span>' : '') + '</p>';
@@ -2937,7 +2946,13 @@ async function portsCard(root) {
   const kb = document.getElementById('bridge-keep');
   if (kb) kb.addEventListener('click', async function () {
     kb.disabled = true;
-    try { await api('/api/health/confirm', { method: 'POST' }); } catch (e) { alert(e.message); }
+    try { await api('/api/health/confirm', { method: 'POST' }); } catch (e) { alert(e.message); portsCard(root); return; }
+    if (moveTo) {
+      clearTimeout(root._t); root._hold = true;
+      kb.textContent = 'Kept. Moving you to ' + pa.new_address + '\u2026';
+      setTimeout(function () { location.href = moveTo; }, 1500);
+      return;
+    }
     portsCard(root);
   });
   const sb = document.getElementById('port-swap');

@@ -117,6 +117,20 @@ def ports(now: float | None = None) -> list[dict]:
     return out
 
 
+def _bridge_address(old: str) -> str:
+    """The bridge's own IPv4 address from DHCP (not the old address kept on it for the trial)."""
+    try:
+        out = subprocess.run(["ip", "-j", "-4", "addr", "show", "dev", "br0", "scope", "global"],
+                             capture_output=True, text=True, timeout=5).stdout
+        for link in json.loads(out or "[]"):
+            for a in link.get("addr_info", []):
+                if a.get("local") and a.get("local") != old:
+                    return a["local"]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return ""
+
+
 def path() -> dict:
     """Which way WAN-LAN traffic goes now."""
     from .status import GUARD_STATE, _kv, bridge
@@ -151,6 +165,9 @@ def path() -> dict:
             "unconfirmed": pending, "revert_in": revert_in,
             "suggested": {"wan": sugg.get("wan") or None, "lan": sugg.get("lan") or None},
             "mgmt_on_bridge": bool(state.get("mgmt")),
+            # a two-port box whose router gave the bridge a new address: the old one works until the bridge is kept
+            "old_address": state.get("old") or None,
+            "new_address": (_bridge_address(state["old"]) or None) if state.get("old") and br.get("up") else None,
             "testing": bypass._test.get("phase") if testing else None}
 
 
