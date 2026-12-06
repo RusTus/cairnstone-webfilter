@@ -50,6 +50,34 @@ pub enum Relay {
         #[serde(default = "d_stall_ms")]
         stall_ms: u64,
     },
+    /// A Silicom bypass network card (see silicom.rs): `pci` is the first port of the pair (function 0 or 2),
+    /// `family` "i82576" or "i350" (from its PCI subsystem id, filled in by the web UI's Detect).
+    Silicom {
+        pci: String,
+        family: SilicomFamily,
+        /// The card's own watchdog: no pulse for this long and it goes to bypass by itself (rounded up to
+        /// 100 ms x a power of two).
+        #[serde(default = "d_card_wdt_ms")]
+        watchdog_ms: u32,
+        #[serde(default = "d_card_feed_ms")]
+        feed_ms: u64,
+        #[serde(default = "d_stall_ms")]
+        stall_ms: u64,
+    },
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SilicomFamily {
+    I82576,
+    I350,
+}
+
+fn d_card_wdt_ms() -> u32 {
+    3200
+}
+fn d_card_feed_ms() -> u64 {
+    500
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -152,6 +180,30 @@ impl Config {
                 return Err("relay feed_ms must be between 50 and 1000".into());
             }
             if feed_mask != 0 && stall_ms < 2 * c.interval_ms {
+                return Err("relay stall_ms must be at least 2 x interval_ms".into());
+            }
+        }
+        if let Relay::Silicom {
+            ref pci,
+            watchdog_ms,
+            feed_ms,
+            stall_ms,
+            ..
+        } = c.relay
+        {
+            if !crate::silicom::valid_bdf(pci) {
+                return Err(
+                    "relay pci must be the bypass card's first port of a pair, like 0000:03:00.0"
+                        .into(),
+                );
+            }
+            if !(1600..=60_000).contains(&watchdog_ms) {
+                return Err("relay watchdog_ms must be between 1600 and 60000".into());
+            }
+            if !(100..=1000).contains(&feed_ms) || feed_ms * 3 > watchdog_ms as u64 {
+                return Err("relay feed_ms must be between 100 and 1000, and a third of watchdog_ms at most".into());
+            }
+            if stall_ms < 2 * c.interval_ms {
                 return Err("relay stall_ms must be at least 2 x interval_ms".into());
             }
         }
@@ -273,5 +325,26 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn silicom_card() {
+        let ok = "[[check]]\nkind = \"interface_up\"\nname = \"br0\"\n[relay]\nkind = \"silicom\"\npci = \"0000:03:00.0\"\nfamily = \"i82576\"\n";
+        let c = Config::parse(ok).unwrap();
+        assert!(matches!(
+            c.relay,
+            Relay::Silicom {
+                watchdog_ms: 3200,
+                feed_ms: 500,
+                family: SilicomFamily::I82576,
+                ..
+            }
+        ));
+        assert!(
+            Config::parse(&ok.replace("03:00.0", "03:00.1")).is_err(),
+            "second port of a pair"
+        );
+        assert!(Config::parse(&format!("{ok}watchdog_ms = 1000\n")).is_err());
+        assert!(Config::parse(&ok.replace("i82576", "fiber")).is_err());
     }
 }

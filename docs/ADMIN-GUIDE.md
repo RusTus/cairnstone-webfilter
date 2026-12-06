@@ -429,6 +429,17 @@ you ask:
 The relay board itself cannot be detected (it has no ID), so the card goes by the motherboard and network chips,
 and the test confirms the board is there and works. The parallel port must be on in the BIOS.
 
+### Bypass network cards (Silicom)
+
+Silicom bypass cards with Intel 82576 or i350 chips (copper and fiber, e.g. PEG2BPI6) have the relays and the
+watchdog on the card itself. On a machine without a relay board, Status shows **Look for a bypass card**. Pressing
+it only asks each Silicom card its version: nothing is switched. A card that answers is offered as the hardware
+bypass, and from there it works like the relay board: test, then turn on. Each pair of ports on the card has its own
+relays, and the bridge's WAN and LAN must be the two ports of the same pair.
+
+The guard talks to the card through its PCI registers, next to the normal network driver. With Secure Boot on, the
+kernel's lockdown can block that; turn Secure Boot off if the card is found but does not answer.
+
 ## Ports and hardware health (Status page)
 
 **Ports** shows the way WAN-LAN traffic takes right now (through the filter, around it on the bypass relays, or

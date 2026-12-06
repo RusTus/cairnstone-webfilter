@@ -18,8 +18,9 @@ mod config;
 mod controller;
 mod hardware;
 mod health;
+mod silicom;
 
-use config::{Config, Relay, WatchdogCfg};
+use config::{Config, Relay, SilicomFamily, WatchdogCfg};
 use controller::{Controller, Mode, Thresholds};
 use hardware::{Bypass, LinuxWatchdog, NoRelay, NoWatchdog, ParallelRelay, Watchdog};
 use std::path::{Path, PathBuf};
@@ -35,13 +36,28 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: wsa-guard [--config FILE]            run the guard\n\
          \x20      wsa-guard [--config FILE] check      validate the config and run the health checks once\n\
-         \x20      wsa-guard [--config FILE] set inline|bypass   switch the relays once (hardware test)"
+         \x20      wsa-guard [--config FILE] set inline|bypass   switch the relays once (hardware test)\n\
+         \x20      wsa-guard silicom list | silicom detect PCI i82576|i350   Silicom bypass cards (reads only)"
     );
     ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let [a, b, bdf, fam] = args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+        && *a == "silicom"
+        && *b == "detect"
+    {
+        return silicom_detect(bdf, fam);
+    }
+    if args == ["silicom", "list"] {
+        println!("{}", silicom::list(Path::new("/sys/bus/pci/devices")));
+        return ExitCode::SUCCESS;
+    }
     let mut path = PathBuf::from(DEFAULT_CONFIG);
     if args.first().map(String::as_str) == Some("--config") {
         if args.len() < 2 {
@@ -89,7 +105,43 @@ fn open_relay(cfg: &Config) -> std::io::Result<Box<dyn Bypass>> {
             *bypass_byte,
             *feed_mask,
         )?),
+        Relay::Silicom {
+            pci,
+            family,
+            watchdog_ms,
+            ..
+        } => Box::new(silicom::SilicomRelay::open(
+            pci,
+            card_family(*family),
+            *watchdog_ms,
+        )?),
     })
+}
+
+fn card_family(f: SilicomFamily) -> silicom::Family {
+    match f {
+        SilicomFamily::I82576 => silicom::Family::I82576,
+        SilicomFamily::I350 => silicom::Family::I350,
+    }
+}
+
+/// `silicom detect BDF FAMILY`: what a Silicom card says (JSON on one line). Reads only, changes nothing.
+fn silicom_detect(bdf: &str, family: &str) -> ExitCode {
+    let f = match family {
+        "i82576" => silicom::Family::I82576,
+        "i350" => silicom::Family::I350,
+        _ => return usage(),
+    };
+    match silicom::detect(bdf, f) {
+        Ok(j) => {
+            println!("{j}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("wsa-guard: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn open_watchdog(cfg: &Config) -> std::io::Result<Box<dyn Watchdog>> {
@@ -120,6 +172,12 @@ fn check(cfg: &Config) -> ExitCode {
 fn feed_timing(cfg: &Config) -> (Duration, Duration) {
     match cfg.relay {
         Relay::Parallel {
+            feed_ms, stall_ms, ..
+        } => (
+            Duration::from_millis(feed_ms),
+            Duration::from_millis(stall_ms),
+        ),
+        Relay::Silicom {
             feed_ms, stall_ms, ..
         } => (
             Duration::from_millis(feed_ms),

@@ -18,6 +18,13 @@ def note(x):
         f.write(x + "\n")
 
 
+if a[:2] == ["silicom", "list"]:
+    print('[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG2BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}]')
+    sys.exit(0)
+if a[:2] == ["silicom", "detect"]:
+    note("silicom detect " + " ".join(a[2:]))
+    print('{"version": 161, "status": 16, "bypass": false, "watchdog": false, "watchdog_ms": 0}')
+    sys.exit(0)
 try:
     c = tomllib.load(open(cfg, "rb"))
 except (OSError, tomllib.TOMLDecodeError) as e:

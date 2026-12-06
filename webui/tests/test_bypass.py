@@ -116,6 +116,24 @@ check("ppdev no longer loaded at boot", not os.path.exists(os.path.join(tmp, "mo
 st, log = call("GET", "/api/adminlog")
 check("in the admin log", any(x.get("action") == "hardware-bypass" for x in log.get("rows", [])))
 
+# a Silicom bypass card: looked for only when asked, its controller asked its version (read only)
+card = {"kind": "silicom", "pci": "0000:03:00.0", "family": "i82576"}
+check("card relay section", tomllib.loads(_relay_toml(card))["relay"] == {"kind": "silicom", "pci": "0000:03:00.0",
+                                                                          "family": "i82576"})
+for bad in ({**card, "pci": "0000:03:00.1"}, {**card, "pci": "x\"\nkind=1"}, {**card, "family": "fiber"}):
+    try:
+        _relay_toml(bad)
+        check(f"card refuses {bad}", False)
+    except ValueError:
+        check(f"card refuses {bad}", True)
+st, v = call("POST", "/api/bypass/detect")
+check("card found and answered", st == 200 and v["detected"]["model"] == "PEG2BPI6" and v["detected"]["answered"]
+      and v["card"]["ports"] == ["enp3s0f0", "enp3s0f1"], (st, v))
+check("the card was only asked, nothing switched", "silicom detect 0000:03:00.0 i82576" in open(LOG).read()
+      and "inline" not in open(LOG).read().split("silicom detect")[-1])
+check("the appliance's own relay board still comes first", call("GET", "/api/bypass")[1]["relay"]["kind"] == "parallel")
+os.unlink(os.path.join(tmp, "state", "bypass-card.json"))
+
 # a test that did not work: cannot turn on
 os.unlink(CONF + ".new") if os.path.exists(CONF + ".new") else None
 st, v = call("POST", "/api/bypass/test")

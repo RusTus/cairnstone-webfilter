@@ -3171,21 +3171,46 @@ async function healthCard(root) {
 }
 
 // Hardware bypass: offered only on hardware with a known relay board (opt-in: test first, then turn on).
-async function bypassCard(root) {
-  let v, again = null;
-  try { v = await api('/api/bypass'); } catch (e) { return; }
+async function bypassCard(root, given) {
+  let v = given, again = null;
+  if (!v) { try { v = await api('/api/bypass'); } catch (e) { return; } }
   if (!root || !document.body.contains(root)) return;
-  if (!v.available && !v.enabled) { root.innerHTML = ''; return; }
+  const isCard = v.relay && v.relay.kind === 'silicom';
+  const what = isCard ? 'bypass card' : 'relay board';
+  const lookBtn = '<div class="btn-row"><button type="button" class="btn ghost" id="bp-look">' + icon('search') +
+    'Look for a bypass card</button></div>';
+  if (!v.available && !v.enabled) {
+    // nothing known: offer to look for a Silicom card (only when asked: it talks to the card)
+    const c = v.card;
+    root.innerHTML = card('green', 'shield', 'Hardware bypass', '<div class="card-body"><p>No bypass relays are known on this box. ' +
+      'A <b>Silicom bypass network card</b> (Intel 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
+      'the card joins its two ports and the network keeps running.</p>' +
+      (c && !c.answered ? '<p><span class="badge b-warn">Found ' + esc(c.model || 'a card') + ', but it did not answer</span> ' +
+        '<span class="mono small">' + esc(c.error || '') + '</span></p><p class="hint">Secure Boot can block access to the card: ' +
+        'see the Administrator guide, Hardware bypass.</p>' : '') +
+      (v.searched && !c ? '<p><span class="badge b-plain">No supported card found</span></p>' : '') +
+      lookBtn + '<p class="hint">Looking reads the PCI device list and asks the card\u2019s bypass controller its version. ' +
+      'Nothing is switched.</p></div>', '<span class="badge b-plain">None</span>', 'bypass');
+    const lb = document.getElementById('bp-look');
+    if (lb) lb.addEventListener('click', async function () {
+      lb.disabled = true; lb.classList.add('spinning'); lb.innerHTML = icon('refresh') + 'Looking\u2026';
+      try { bypassCard(root, await api('/api/bypass/detect', { method: 'POST', busy: 'Looking for a bypass card\u2026' })); }
+      catch (e) { alert(e.message); bypassCard(root); }
+    });
+    return;
+  }
   const t = v.test || {};
   let body, badge;
   if (v.enabled) {
     badge = '<span class="badge b-ok">On</span>';
-    body = '<p>The relay board puts the network ports through the filter while it is healthy. If the filter stops, ' +
+    body = '<p>The ' + what + ' puts the network ports through the filter while it is healthy. If the filter stops, ' +
       'the box hangs or the power goes, the relays join WAN and LAN directly and the network keeps running, unfiltered.</p>' +
       '<div class="btn-row"><button type="button" class="btn ghost" id="bp-off">Turn off hardware bypass</button></div>';
   } else {
     badge = '<span class="badge b-plain">Off</span>';
-    const intro = '<p>This box looks like <b>' + esc(v.hardware) + '</b>, which has a bypass relay board. With hardware ' +
+    const intro = (isCard ? '<p>This box has a <b>' + esc(v.hardware) + '</b> bypass card, ports ' +
+      (v.relay.ports || []).map(function (x) { return '<span class="mono">' + esc(x) + '</span>'; }).join(' and ') + '. With hardware ' : '<p>This box looks like <b>' + esc(v.hardware) +
+      '</b>, which has a bypass relay board. With hardware ') +
       'bypass on, the network keeps running if this box fails or loses power.</p>' +
       '<p class="muted">Test it first: the relays put the network through this box for ' + esc(v.test_secs) +
       ' seconds, then let go. The network may drop for a few seconds each time they switch.</p>';
@@ -3213,9 +3238,9 @@ async function bypassCard(root) {
     } else {
       step = (t.worked === false ? '<p><span class="badge b-warn">The network stopped during the test</span> Leave hardware ' +
         'bypass off and send us the diagnostic report.</p>' : '') +
-        (v.parport ? '' : '<p><span class="badge b-warn">No parallel port found</span> The relay board is wired to it: switch it on in the BIOS.</p>') +
+        (v.parport || isCard ? '' : '<p><span class="badge b-warn">No parallel port found</span> The relay board is wired to it: switch it on in the BIOS.</p>') +
         (v.bridge_up ? '' : '<p><span class="badge b-warn">Set up the bridge first</span> During the test the network runs through this box.</p>') +
-        '<div class="btn-row"><button type="button" class="btn" id="bp-test"' + (v.bridge_up && v.parport ? '' : ' disabled') + '>' +
+        '<div class="btn-row"><button type="button" class="btn" id="bp-test"' + (v.bridge_up && (v.parport || isCard) ? '' : ' disabled') + '>' +
         icon('play') + 'Test (' + esc(v.test_secs) + ' s)</button></div>';
     }
     body = intro + step;

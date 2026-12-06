@@ -44,8 +44,18 @@ _test: dict = {"phase": "idle"}     # idle | inline | releasing | done | failed
 _proc: subprocess.Popen | None = None
 
 
+CARD_FILE = os.path.join(STATE_DIR, "bypass-card.json")   # what Detect found (Settings, Hardware bypass card)
+
+
 def _relay_toml(relay: dict) -> str:
-    """The [relay] section for a platform's board. Only known keys, with checked values."""
+    """The [relay] section for a platform's board or a detected card. Only known keys, with checked values."""
+    if relay.get("kind") == "silicom":
+        pci, fam = relay.get("pci"), relay.get("family")
+        if not isinstance(pci, str) or not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[02]", pci):
+            raise ValueError("bad card address")
+        if fam not in ("i82576", "i350"):
+            raise ValueError("bad card family")
+        return f'[relay]\nkind = "silicom"\npci = "{pci}"\nfamily = "{fam}"\n'
     lines = ["[relay]", 'kind = "parallel"']
     dev = relay.get("device", "/dev/parport0")
     if not isinstance(dev, str) or not re.fullmatch(r"/dev/parport\d", dev):
@@ -59,18 +69,36 @@ def _relay_toml(relay: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _card() -> dict | None:
+    """The bypass card Detect found and its controller answered (saved), if any."""
+    try:
+        with open(CARD_FILE) as f:
+            c = json.load(f)
+        if isinstance(c, dict) and c.get("kind") == "silicom" and c.get("answered"):
+            _relay_toml(c)
+            return c
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def suggested() -> tuple[dict | None, str]:
-    """The relay board this hardware has (from the platform list), and the hardware's short name."""
+    """The relay board this hardware has (from the platform list, or a bypass card Detect found), and the
+    hardware's short name."""
     from .status import hardware
     hw = hardware()
+    name = hw.get("short") or hw.get("kind") or ""
     r = hw.get("relay")
     if isinstance(r, dict) and r.get("kind") == "parallel":
         try:
             _relay_toml(r)
-            return r, hw.get("short") or hw.get("kind") or ""
+            return r, name
         except ValueError:
             pass
-    return None, hw.get("short") or hw.get("kind") or ""
+    c = _card()
+    if c:
+        return c, f"Silicom {c.get('model', '')}".strip()
+    return None, name
 
 
 def _read_conf() -> str:
@@ -202,7 +230,13 @@ def _state() -> dict:
                     _test.update(phase="failed", error="The test did not finish.")
             t = dict(_test)
     worked = t.get("worked") is True and now - t.get("answered", 0) < OK_FOR
-    return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none",
+    card = None
+    try:
+        with open(CARD_FILE) as f:
+            card = json.load(f)
+    except (OSError, ValueError):
+        pass
+    return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none", "card": card,
             "configured": configured(), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
             "tested_ok": worked}
 
@@ -219,17 +253,19 @@ def start_test(user: str = Depends(admin_user)):
         raise HTTPException(409, "No known bypass relay board on this hardware.")
     if configured() != "none":
         raise HTTPException(409, "Hardware bypass is already on.")
-    if not parport():
+    if relay.get("kind") == "parallel" and not parport():
         raise HTTPException(409, "No parallel port found: switch it on in the BIOS (the relay board is wired to it).")
     if not _bridge_up():
         raise HTTPException(409, "Set up the bridge first: during the test the network runs through this box.")
+    _card_ports_in_bridge(relay)
     with _lock:
         if _test.get("phase") in ("inline", "releasing"):
             raise HTTPException(409, "A test is already running.")
         _test.clear()
         _test.update(phase="inline", started=int(time.time()), by=user)
     try:
-        _modprobe()
+        if relay.get("kind") == "parallel":
+            _modprobe()
         os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
         cfg = os.path.join(STATE_DIR, "guard-test.toml")
         with open(cfg, "w") as f:
@@ -243,6 +279,66 @@ def start_test(user: str = Depends(admin_user)):
         return _state()
     _audit(user, {"test": "started"})
     return _state()
+
+
+def _card_ports_in_bridge(relay: dict) -> None:
+    """A bypass card only helps when the bridge runs over its two ports: its relays join exactly those."""
+    if relay.get("kind") != "silicom":
+        return
+    from .status import bridge
+    br = bridge()
+    ports = set(relay.get("ports") or [])
+    if {br.get("wan"), br.get("lan")} != ports:
+        raise HTTPException(409, "The bridge must use the card's two ports (" + " and ".join(sorted(p for p in ports if p)) +
+                            "): its relays join exactly those two. Set the bridge up on them first (Status page).")
+
+
+def _guard(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
+    return subprocess.run([*GUARD_BIN, *args], capture_output=True, text=True, timeout=timeout)
+
+
+@router.post("/detect")
+def detect(user: str = Depends(admin_user)):
+    """Look for a Silicom bypass card (only when asked: it talks to the card's controller, reading only)."""
+    if configured() != "none":
+        raise HTTPException(409, "Hardware bypass is on: turn it off before looking for another card.")
+    try:
+        cards = json.loads(_guard("silicom", "list").stdout or "[]")
+    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
+        raise HTTPException(500, f"Could not look for cards: {e}")
+    found = None
+    for c in cards if isinstance(cards, list) else []:
+        if not isinstance(c, dict):
+            continue
+        c = {"kind": "silicom", **{k: c.get(k) for k in ("pci", "family", "model", "ports")}}
+        try:
+            _relay_toml(c)
+            r = _guard("silicom", "detect", c["pci"], c["family"])
+        except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+            c.update(answered=False, error=str(e)[-200:])
+        else:
+            if r.returncode == 0:
+                try:
+                    c.update(answered=True, card=json.loads(r.stdout))
+                except ValueError:
+                    c.update(answered=False, error="unexpected answer from wsa-guard")
+            else:
+                c.update(answered=False, error=(r.stderr or r.stdout).strip()[-200:] or "no answer")
+        if found is None or (c.get("answered") and not found.get("answered")):
+            found = c
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    if found:
+        found["t"] = int(time.time())
+        with open(CARD_FILE, "w") as f:
+            json.dump(found, f)
+    else:
+        try:
+            os.unlink(CARD_FILE)
+        except OSError:
+            pass
+    _audit(user, {"detect": found.get("model") if found else "none",
+                  **({"answered": found.get("answered")} if found else {})})
+    return {**_state(), "detected": found, "searched": True}
 
 
 class Answer(BaseModel):
@@ -271,6 +367,7 @@ def put_bypass(body: Settings, user: str = Depends(admin_user)):
             raise HTTPException(409, "No known bypass relay board on this hardware.")
         if not _state()["tested_ok"]:
             raise HTTPException(409, "Run the test first, and confirm the network kept working.")
+        _card_ports_in_bridge(relay)
         section = _relay_toml(relay)
     else:
         section = '[relay]\nkind = "none"\n'
@@ -283,14 +380,15 @@ def put_bypass(body: Settings, user: str = Depends(admin_user)):
     if bad:
         os.unlink(tmp)
         raise HTTPException(422, f"wsa-guard refused the new config: {bad[-300:]}")
-    if body.enabled:
+    parallel = body.enabled and relay.get("kind") == "parallel"
+    if parallel:
         _modprobe()
         try:
             with open(MODULES_LOAD, "w") as f:
                 f.write("# hardware bypass: the relay board on the parallel port (turned on in the web interface)\nppdev\n")
         except OSError:
             pass
-    else:
+    elif os.path.exists(MODULES_LOAD):
         try:
             os.unlink(MODULES_LOAD)
         except OSError:
