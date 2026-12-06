@@ -666,6 +666,10 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
             if e.action in BLOCKED:
                 v["blocked"] += 1
                 v["category"] = e.category or v["category"]
+                # what it really was: stopped, warned, or only logged (Audit only: the page still opened)
+                rank = {"audit": 0, "warn": 1, "block": 2}
+                if rank.get(e.action, 0) >= rank.get(v.get("stop") or "audit", 0):
+                    v["stop"] = e.action
     visits.sort(key=lambda v: v["start"], reverse=True)
     out = []
     for v in visits[:limit]:

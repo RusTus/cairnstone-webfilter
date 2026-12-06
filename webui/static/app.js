@@ -2402,10 +2402,12 @@ function timelineHtml(all, shown) {
     if (len >= 60) bits.push(duration(len));
     if (v.bytes) bits.push(bytes(v.bytes));
     if (v.lookups) bits.push(num(v.lookups) + (v.lookups === 1 ? ' lookup' : ' lookups'));
-    out += '<li class="tl-item' + (v.blocked ? ' blocked' : '') + '"><span class="tl-time">' + esc(span) + '</span>' +
+    out += '<li class="tl-item' + (v.blocked ? ' blocked' + (v.stop === 'block' ? '' : ' would') : '') + '"><span class="tl-time">' + esc(span) + '</span>' +
       '<span class="tl-dot"></span><div class="tl-body"><div class="tl-site"><a href="#/activity?site=' +
       encodeURIComponent(v.site) + '">' + esc(v.site) + '</a>' +
-      (v.blocked ? ' <span class="badge b-bad">Blocked' + (v.category ? ' · ' + esc(catName(v.category)) : '') + '</span>' : '') +
+      (v.blocked ? (v.stop === 'audit' ? ' <span class="badge b-warn" title="Audit only: logged, not stopped">Would block'
+        : v.stop === 'warn' ? ' <span class="badge b-warn">Warned' : ' <span class="badge b-bad">Blocked') +
+        (v.category ? ' · ' + esc(catName(v.category)) : '') + '</span>' : '') +
       (v.actions.indexOf('safesearch') >= 0 ? ' <span class="badge b-info">SafeSearch</span>' : '') +
       '</div>' + (others.length ? '<div class="tl-hosts">' + esc(others.join(', ')) + '</div>' : '') +
       ((v.searches || []).length ? '<div class="tl-searches">' + v.searches.map(searchChip).join('') + '</div>' : '') +

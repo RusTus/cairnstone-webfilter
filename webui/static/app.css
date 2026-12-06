@@ -216,6 +216,7 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue)
   box-shadow: 0 0 0 3px var(--card); position: relative; z-index: 1; }
 .tl-item::before { content: ""; position: absolute; left: 168px; top: 0; bottom: 0; width: 2px; background: var(--line); }
 .tl-item.blocked .tl-dot { background: var(--red); }
+.tl-item.blocked.would .tl-dot { background: var(--amber); }
 .tl-body { min-width: 0; padding-bottom: 4px; }
 .tl-site { font-weight: 600; overflow-wrap: anywhere; }
 .tl-searches { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }

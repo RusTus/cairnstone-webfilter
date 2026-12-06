@@ -50,6 +50,11 @@ tl2 = timeline([ev(1000, "en.wikipedia.org"), ev(1700, "en.wikipedia.org"),
                 ev(2800, "en.wikipedia.org", "end", "end", down=10, secs=1800)])
 check("a long connection joins the visits it spans", len(tl2) == 1 and tl2[0]["start"] == 1000, tl2)
 check("timeline marks blocked visits", tl[1]["blocked"] == 1 and tl[1]["category"] == "gambling")
+check("...as really stopped", tl[1]["stop"] == "block", tl[1])
+tl3 = timeline([ev(1000, "poker.example", action="audit", cat="gambling")])
+check("Audit only: marked as only logged (Would block), not stopped", tl3[0]["stop"] == "audit", tl3)
+tl4 = timeline([ev(1000, "poker.example", action="audit", cat="gambling"), ev(1005, "poker.example", action="block", cat="gambling")])
+check("...a real block in the same visit wins", tl4[0]["stop"] == "block", tl4)
 
 # what the device detector learned (its state file; the server reads it on each request when it changes)
 sense_path = os.environ["WSA_SENSE_STATE"]
