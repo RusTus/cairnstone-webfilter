@@ -1,11 +1,14 @@
 """Threat detection: signs of trouble in the traffic the filter already logs, for the wall screen and alerts.
 
-Five checks, each an alert the admin can turn up, down or off (Alerts page), none of them blocking anything:
+Seven checks, each an alert the admin can turn up, down or off (Alerts page), none of them blocking anything:
 - dns_tunnel: a device makes many long, random-looking lookups under one domain (data hidden in DNS);
 - beacon: a device contacts a rarely used server at a regular interval for hours (malware checking in);
 - lookalike: a site name imitating one of your own domains or the brands you list (or mixing alphabets);
 - big_upload: a device sends a lot of data to one site in a day;
-- first_vpn: a device uses a VPN, proxy, Tor or tunnel for the first time in 30 days.
+- first_vpn: a device uses a VPN, proxy, Tor or tunnel for the first time in 30 days;
+- server_browse / iot_browse: a server or an IoT device (What it is, on Devices) looks up personal sites (social
+  networks, games, dating, gambling, adult, illegal downloads, file hosting): someone is using it as a PC, or it is
+  not doing what it should.
 
 Settings: CONF (JSON) {"domains": [...], "ignore": [...], "upload_gb": 1}. The checks run over the last day of
 events at most every few minutes (cached). Handled alerts stay quiet for a day.
@@ -29,7 +32,9 @@ CONF = os.environ.get("WSA_DETECT_CONF", "/etc/wsa/detect.json")
 WINDOW = 24 * 3600
 EVERY = 300
 DEFAULT_LEVELS = {"dns_tunnel": "serious", "beacon": "warning", "lookalike": "serious", "big_upload": "warning",
-                  "first_vpn": "warning"}
+                  "first_vpn": "warning", "server_browse": "warning", "iot_browse": "info"}
+# sites nobody should need from a server or a TV: a person is browsing on it, or it is not doing what it should
+PERSONAL = {"social_networks", "games", "dating", "gambling", "adult", "warez", "filehosting"}
 
 # lookups that are long and random on purpose: reputation and block-list services, reverse lookups
 QUIET_DOMAINS = {"in-addr.arpa", "ip6.arpa", "local", "sophosxl.net", "spamhaus.org", "spamcop.net", "surbl.org",
@@ -167,9 +172,11 @@ def lookalike(name: str, own: list[str]) -> str | None:
 
 
 # ---- the checks ----
-def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, settings: dict) -> list[dict]:
+def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, settings: dict,
+               role_of=lambda ip: None) -> list[dict]:
     """Alerts (wall.alerts groups) from the last day of events. `protected_names(name)` -> True for protected apps'
-    site names; `vpn_apps` {id: name}; `first_seen(client, app)` -> first hour seen before today, or None."""
+    site names; `vpn_apps` {id: name}; `first_seen(client, app)` -> first hour seen before today, or None;
+    `role_of(ip)` -> "server", "iot" or None (What it is)."""
     since = now - WINDOW
     ignore = set(settings["ignore"])
     own = [d.lower() for d in settings["domains"]]
@@ -185,9 +192,21 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
     upload: Counter = Counter()
     upload_night: Counter = Counter()
     vpn: dict = {}
+    browse: dict = {}
+    roles: dict = {}
     for e in events:
         if e.t < since or not e.site:
             continue
+        if e.kind == "dns" and e.category in PERSONAL:
+            if e.client not in roles:
+                roles[e.client] = role_of(e.client)
+            if roles[e.client]:
+                b = browse.setdefault(e.client, {"role": roles[e.client], "sites": Counter(), "cats": Counter(),
+                                                 "first": e.t, "last": e.t, "blocked": 0})
+                b["sites"][base_of(e.site)] += 1
+                b["cats"][e.category] += 1
+                b["first"], b["last"] = min(b["first"], e.t), max(b["last"], e.t)
+                b["blocked"] += e.action in ("block", "warn", "audit")
         if e.kind == "dns":
             base = base_of(e.site)
             sub = e.site.lower().rstrip(".")[:-len(base)].rstrip(".")
@@ -248,7 +267,25 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             out.append({"id": f"first_vpn|{client}|{app}", "kind": "first_vpn", "device": client, "app": app,
                         "app_name": vpn_apps[app], "site": vpn_apps[app], "count": n, "first": first, "last": last,
                         "blocked": action in ("block", "warn"), "audit": action == "audit"})
+    for client, b in browse.items():
+        kind = "server_browse" if b["role"] == "server" else "iot_browse"
+        out.append({"id": f"{kind}|{client}", "kind": kind, "device": client, "role": b["role"],
+                    "site": b["sites"].most_common(1)[0][0], "sites": [x for x, _ in b["sites"].most_common(5)],
+                    "category": b["cats"].most_common(1)[0][0], "count": sum(b["sites"].values()),
+                    "blocked": b["blocked"], "first": b["first"], "last": b["last"]})
     return out
+
+
+def _roles():
+    """role_of(ip) -> "server" (on the Users page's Servers list), "iot" (marked as IoT) or None."""
+    from . import devices, users
+    ident = devices.Ident()
+    iot = devices.iot_ips(ident)
+    srv = users.server_matcher()
+
+    def f(ip: str):
+        return "iot" if ip in iot else "server" if srv(ip) else None
+    return f
 
 
 def _first_seen_db():
@@ -279,7 +316,7 @@ def wall_groups(events, now: int, levels: dict, handled: dict) -> list[dict]:
             vpn_apps = {x["id"]: x["name"] for x in a if x["kind"] == "vpn_proxy"}
             try:
                 _cache["out"] = detections(events, now, lambda n: _under(n, prot), vpn_apps,
-                                           _first_seen_db(), load())
+                                           _first_seen_db(), load(), _roles())
             except Exception as e:  # a detection must never take the wall screen down
                 print(f"wsa-web: detection failed: {e!r}", flush=True)
                 _cache["out"] = []

@@ -143,6 +143,10 @@ def describe(a: dict) -> str:
     if k == "big_upload":
         gb = (a.get("bytes") or 0) / 1e9
         return f"Big upload: {who} sent {gb:.1f} GB to {a.get('site')}" + (" mostly at night" if a.get("night") else "")
+    if k in ("server_browse", "iot_browse"):
+        what = "A server" if k == "server_browse" else "An IoT device"
+        sites = ", ".join(a.get("sites") or [a.get("site") or ""])
+        return f"{what} is browsing personal sites: {who} → {sites} ({a.get('count')} lookups)"
     if k == "first_vpn":
         return f"First use of {a.get('app_name')} on this device: {who}"
     if k == "ids":

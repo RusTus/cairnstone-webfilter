@@ -85,6 +85,10 @@ function describe1(a) {
       why: (a.bytes / 1e9).toFixed(1) + ' GB sent in a day' + (a.night ? ', mostly at night' : '') + '.', what: true };
     case 'first_vpn': return { icon: 'lock', title: 'First use of ' + a.app_name,
       why: 'Not seen on this device in the last 30 days. Someone may be trying to get around the filter.', what: true };
+    case 'server_browse': case 'iot_browse': return { icon: a.kind === 'server_browse' ? 'server' : 'plug',
+      title: (a.kind === 'server_browse' ? 'A server' : 'An IoT device') + ' is browsing',
+      why: (a.sites || [a.site]).slice(0, 3).join(', ') + ' (' + a.count + ' lookups). ' + (a.kind === 'server_browse'
+        ? 'Someone may be using the server as a PC.' : 'It may not be what it seems, or someone is using it.'), what: true };
     case 'new_device': return { icon: 'plus', title: 'New device on the network',
       why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
     case 'service': return { icon: 'server', title: a.service + ' is not running',

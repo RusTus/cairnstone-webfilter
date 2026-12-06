@@ -107,6 +107,27 @@ check("first VPN use found", len(f) == 1 and f[0]["app_name"] == "Tor" and f[0][
 check("not when used before", not kinds(run(v, first=lambda c, a, b: NOW - 5 * 86400), "first_vpn"))
 check("only VPN-type apps", not kinds(run([dns(NOW - 300, "192.0.2.22", "steampowered.com", app="steam")]), "first_vpn"))
 
+# a server or an IoT device browsing personal sites
+def cat(t, client, name, category, action="pass"):
+    return Event(t, "dns", client, name, action, category, "Everyone", None, "A")
+
+
+roles = {"192.0.2.30": "server", "192.0.2.31": "iot"}.get
+b = [cat(NOW - 900, "192.0.2.30", "www.social.example", "social_networks"),
+     cat(NOW - 800, "192.0.2.30", "cdn.social.example", "social_networks"),
+     cat(NOW - 700, "192.0.2.30", "games.example", "games", "block"),
+     cat(NOW - 600, "192.0.2.31", "casino.example", "gambling"),
+     cat(NOW - 500, "192.0.2.32", "www.social.example", "social_networks"),     # a PC: nothing
+     cat(NOW - 400, "192.0.2.30", "news.example", None)]                         # not a personal site
+out = detect.detections(b, NOW, lambda n: False, {}, lambda c, a, x: None, SET, roles)
+srv, iot = kinds(out, "server_browse"), kinds(out, "iot_browse")
+check("a server browsing is found", len(srv) == 1 and srv[0]["device"] == "192.0.2.30" and srv[0]["count"] == 3
+      and srv[0]["sites"][0] == "social.example" and srv[0]["blocked"] == 1, srv)
+check("...an IoT device too, separately", len(iot) == 1 and iot[0]["device"] == "192.0.2.31", iot)
+check("...not ordinary PCs", not [x for x in out if x["device"] == "192.0.2.32"], out)
+check("...described for email", describe({**srv[0], "name": "FILES01"}).startswith("A server is browsing personal sites: FILES01"),
+      describe(srv[0]))
+
 # wall groups: levels and handled
 detect._cache.update({"at": NOW, "key": os.stat(detect.CONF).st_mtime_ns if os.path.exists(detect.CONF) else 0,
                       "out": t + o})

@@ -4648,6 +4648,8 @@ const ALERT_TITLES = {
   lookalike: function (a) { return 'Look-alike site (' + a.why + ')'; },
   big_upload: function (a) { return 'Big upload: ' + bytes(a.bytes) + (a.night ? ', mostly at night' : ''); },
   first_vpn: function (a) { return 'First use of ' + a.app_name + ' on this device'; },
+  server_browse: function (a) { return 'A server is browsing: ' + (a.sites || [a.site]).slice(0, 3).join(', '); },
+  iot_browse: function (a) { return 'An IoT device is browsing: ' + (a.sites || [a.site]).slice(0, 3).join(', '); },
   download: function (a) { return catName(a.category) + ' blocked' + (a.files && a.files.length ? ': ' + a.files[0] : ''); },
   virus: function (a) { return 'Virus ' + (a.audit ? 'found' : 'blocked') + (a.viruses && a.viruses.length ? ': ' + a.viruses[0] : '') +
     (a.files && a.files.length ? ' in ' + a.files[0] : ''); },
@@ -4759,9 +4761,11 @@ async function wallPage(main) {
       beacon: 'Regular check-ins to a rarely used server (malware calling home)',
       lookalike: 'Look-alike site (imitates your domains, or mixes alphabets)',
       big_upload: 'Big upload to one site', first_vpn: 'First use of a VPN, proxy, Tor or tunnel on a device',
+      server_browse: 'A server browses personal sites (social networks, games, gambling...: someone is using it as a PC)',
+      iot_browse: 'An IoT device browses personal sites (it may not be what it seems)',
       download: 'A download stopped by the download rules (Policy, Downloads)',
       virus: 'A file with a virus (virus scanning, Intrusions page)' };
-    const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn'];
+    const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn', 'server_browse', 'iot_browse'];
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
         '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +

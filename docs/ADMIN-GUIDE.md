@@ -399,7 +399,7 @@ reason to look, not proof.
 
 ## 7b. Threat detection
 
-**Wall screen** page, "Threat detection" card, and the "Threat detection" levels under What raises an alert. Five
+**Wall screen** page, "Threat detection" card, and the "Threat detection" levels under What raises an alert. Seven
 checks over the last day of traffic; none of them blocks anything:
 
 - **Data hidden in DNS**: a device makes 150+ long, random-looking lookups under one domain in a day (malware and
@@ -413,6 +413,9 @@ checks over the last day of traffic; none of them blocks anything:
 - **Big upload**: one device sends more than the limit (1 GB by default) to one site in a day; protected apps
   (OneDrive, Google Drive...) are left out.
 - **First VPN use**: a device uses a VPN, proxy, Tor or tunnel app for the first time in 30 days.
+- **A server is browsing** / **An IoT device is browsing**: a device whose What it is is Server or IoT looks up
+  personal sites (social networks, games, dating, gambling, adult, illegal downloads, file hosting). Someone is using
+  the server as a PC, or the device is not what it seems. Server: Warning by default; IoT: Info.
 
 A handled detection stays quiet for a day. The checks run every few minutes.
 

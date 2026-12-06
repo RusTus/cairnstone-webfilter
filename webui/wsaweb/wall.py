@@ -35,6 +35,7 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "search_extremism": "serious", "search_drugs": "warning", "search_own": "warning",
                   "remote_tool": "serious", "dns_tunnel": "serious", "beacon": "warning", "lookalike": "serious",
                   "big_upload": "warning", "first_vpn": "warning", "download": "warning",
+                  "server_browse": "warning", "iot_browse": "info",
                   "virus": "critical"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
