@@ -9,6 +9,9 @@
 #
 # The bridge has no IP address: it is invisible on the network. It is built with systemd-networkd, which only
 # manages the two bridge ports; the management port stays as Debian set it up.
+# Two-port boxes: when one of the two ports is the management port, its address moves onto the bridge (same
+# address, same MAC, so DHCP gives the same lease) and Debian's settings for the port are set aside until the
+# bridge is removed. Not confirmed in time, the bridge goes and the port gets its settings back.
 set -euo pipefail
 
 # shellcheck source=tools/wsa-common.sh
@@ -16,6 +19,8 @@ set -euo pipefail
 
 NETDIR="${WSA_NETDIR:-/etc/systemd/network}"
 STATE=/etc/wsa/bridge
+MGMT_SAVED=/etc/wsa/bridge-mgmt   # two-port boxes: copies of the management port's Debian settings files
+IFACES=${WSA_IFACES:-/etc/network/interfaces}
 REVERT_SECS=120
 die() { echo "Error: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root (wsa-bridge $*)"; }
@@ -29,6 +34,12 @@ check_port() {
   mgmt=$(wsa_mgmt_iface)
   [ -e "$WSA_SYSFS/$p" ] || die "no network port named $p"
   [ "$p" != "$mgmt" ] || die "$p is the management port (it carries the default route) - pick another"
+  plain_port "$p"
+}
+
+# A port that is free for the bridge: no address, not in Debian's network settings.
+plain_port() {
+  local p=$1
   if ip -o addr show dev "$p" scope global 2>/dev/null | grep -q inet; then
     die "$p has an IP address - is it in use? Remove its address (or its entry in /etc/network/interfaces) first"
   fi
@@ -36,6 +47,63 @@ check_port() {
       /etc/network/interfaces /etc/network/interfaces.d; then
     die "$p is configured in /etc/network/interfaces - remove that entry first"
   fi
+}
+
+# The management port's settings in Debian's ifupdown: prints FILE MODE ADDRESS/SIZE GATEWAY (- for none).
+mgmt_settings() {
+  python3 -I - "$1" "$IFACES" <<'PY'
+import ipaddress, os, re, sys
+port, main = sys.argv[1], sys.argv[2]
+files = [main] + sorted(os.path.join(main + ".d", n) for n in (os.listdir(main + ".d") if os.path.isdir(main + ".d") else [])
+                        if re.match(r"^[A-Za-z0-9_-]+$", n))
+kw = re.compile(r"^(auto|allow-\S+|iface|mapping|source|source-directory|rename)\b")
+for f in files:
+    try:
+        lines = open(f).read().splitlines()
+    except OSError:
+        continue
+    for i, line in enumerate(lines):
+        m = re.match(rf"^\s*iface\s+{re.escape(port)}\s+inet\s+(static|dhcp)\b", line)
+        if not m:
+            continue
+        opts, j = {}, i + 1
+        while j < len(lines) and not kw.match(lines[j].strip()):
+            x = lines[j].split()
+            if len(x) >= 2 and not x[0].startswith("#"):
+                opts[x[0]] = x[1]
+            j += 1
+        addr = "-"
+        if m.group(1) == "static":
+            a = opts.get("address", "")
+            if a and "/" not in a and opts.get("netmask"):
+                a = f"{a}/{opts['netmask']}"
+            try:
+                addr = str(ipaddress.ip_interface(a))
+            except ValueError:
+                sys.exit(f"the static address of {port} ({a or 'none'}) is not in the address/size form")
+        print(f, m.group(1), addr, opts.get("gateway", "-"))
+        sys.exit(0)
+sys.exit(f"{port} is not set up in {main} (managed by something else): the box cannot move its address to the bridge")
+PY
+}
+
+# Set aside (comment out) the port's lines in FILE, or put a saved copy back.
+set_aside() {
+  python3 -I - "$1" "$2" <<'PY'
+import re, sys
+port, f = sys.argv[1], sys.argv[2]
+kw = re.compile(r"^(auto|allow-\S+|iface|mapping|source|source-directory|rename)\b")
+lines, out, inside = open(f).read().splitlines(), [], False
+for line in lines:
+    t = line.strip()
+    if kw.match(t):
+        inside = bool(re.match(rf"^iface\s+{re.escape(port)}\s", t))
+        if inside or re.match(rf"^(auto|allow-\S+)\s+{re.escape(port)}\s*$", t):
+            out.append("# wsa-bridge (address on the bridge): " + line)
+            continue
+    out.append(("# wsa-bridge (address on the bridge): " + line) if inside and t else line)
+open(f, "w").write("\n".join(out) + "\n")
+PY
 }
 
 # Bridging two ports that already reach each other floods the network (a loop). Test first.
@@ -53,20 +121,19 @@ loop_check() {
   esac
 }
 
+# write_units WAN LAN [MAC MODE ADDRESS GATEWAY]: the last four give the bridge the management address
 write_units() {
-  local wan=$1 lan=$2
+  local wan=$1 lan=$2 mac=${3:-} mode=${4:-} addr=${5:-} gw=${6:-}
   umask 022  # networkd warns about (and should not trust) files others can write
   install -d -m 755 "$NETDIR"
-  cat > "$NETDIR/50-wsa-br0.netdev" <<EOF
-# managed by wsa-bridge
-[NetDev]
-Name=br0
-Kind=bridge
-
-[Bridge]
-STP=no
-EOF
-  cat > "$NETDIR/50-wsa-br0.network" <<EOF
+  {
+    echo "# managed by wsa-bridge"
+    echo "[NetDev]"; echo "Name=br0"; echo "Kind=bridge"
+    [ -z "$mac" ] || echo "MACAddress=$mac"
+    echo; echo "[Bridge]"; echo "STP=no"
+  } > "$NETDIR/50-wsa-br0.netdev"
+  if [ -z "$mode" ]; then
+    cat > "$NETDIR/50-wsa-br0.network" <<EOF
 # managed by wsa-bridge - the bridge itself has no address (transparent)
 [Match]
 Name=br0
@@ -79,6 +146,24 @@ LinkLocalAddressing=no
 IPv6AcceptRA=no
 ConfigureWithoutCarrier=yes
 EOF
+  else
+    {
+      echo "# managed by wsa-bridge - the box's management address (two-port box)"
+      echo "[Match]"; echo "Name=br0"
+      echo; echo "[Link]"; echo "RequiredForOnline=no"
+      echo; echo "[Network]"
+      echo "LinkLocalAddressing=ipv6"  # the IPv6 link-local fallback address keeps working
+      echo "IPv6AcceptRA=no"
+      echo "ConfigureWithoutCarrier=yes"
+      if [ "$mode" = dhcp ]; then
+        echo "DHCP=ipv4"
+        echo; echo "[DHCPv4]"; echo "ClientIdentifier=mac"; echo "UseDNS=no"; echo "UseHostname=no"
+      else
+        echo "Address=$addr"
+        [ "$gw" = - ] || echo "Gateway=$gw"
+      fi
+    } > "$NETDIR/50-wsa-br0.network"
+  fi
   cat > "$NETDIR/50-wsa-ports.network" <<EOF
 # managed by wsa-bridge - WAN=$wan LAN=$lan
 [Match]
@@ -111,6 +196,7 @@ cmd_status() {
     echo "Confirmed (kept after a restart)."
   fi
   [ -s "$STATE" ] && echo "WAN (to the router): $(sed -n 's/^wan=//p' "$STATE"), LAN (to the network): $(sed -n 's/^lan=//p' "$STATE")"
+  grep -q '^mgmt=' "$STATE" 2>/dev/null && echo "Management address on the bridge (two-port box; it was on $(sed -n 's/^mgmt=//p' "$STATE"))."
   [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
   return 0
 }
@@ -120,20 +206,46 @@ cmd_apply() {
   local wan=${1:-$(suggested wan)} lan=${2:-$(suggested lan)}
   [ -n "$wan" ] && [ -n "$lan" ] || die "which ports? usage: wsa-bridge apply WAN LAN"
   [ "$wan" != "$lan" ] || die "WAN and LAN must be different ports"
-  check_port "$wan"
-  check_port "$lan"
+  [ ! -d "$WSA_SYSFS/br0/bridge" ] || die "the bridge is already set up - run 'wsa-bridge remove' first"
+  local mgmt m="" other="" set file mode addr gw mac=""
+  mgmt=$(wsa_mgmt_iface)
+  if [ -n "$mgmt" ] && { [ "$wan" = "$mgmt" ] || [ "$lan" = "$mgmt" ]; }; then
+    # two-port box: the management address moves onto the bridge
+    m=$mgmt; [ "$wan" = "$m" ] && other=$lan || other=$wan
+    [ -e "$WSA_SYSFS/$m" ] || die "no network port named $m"
+    [ -e "$WSA_SYSFS/$other" ] || die "no network port named $other"
+    plain_port "$other"
+    set=$(mgmt_settings "$m" 2>&1) || die "$(printf "%s" "$set" | tail -n 1)"
+    read -r file mode addr gw <<<"$set"
+    mac=$(cat "$WSA_SYSFS/$m/address")
+  else
+    check_port "$wan"
+    check_port "$lan"
+  fi
   loop_check "$wan" "$lan"
-  write_units "$wan" "$lan"
+  if [ -n "$m" ]; then
+    rm -rf "$MGMT_SAVED"; install -d -m 700 "$MGMT_SAVED"
+    cp -p "$file" "$MGMT_SAVED/file"; printf '%s\n' "$file" > "$MGMT_SAVED/path"
+    # down while Debian's settings for it are still in place, so a DHCP client it started is stopped too
+    ifdown --force "$m" >/dev/null 2>&1 || true
+    ip addr flush dev "$m" 2>/dev/null || true
+    set_aside "$m" "$file"
+    write_units "$wan" "$lan" "$mac" "$mode" "$addr" "$gw"
+  else
+    write_units "$wan" "$lan"
+  fi
   systemctl enable -q systemd-networkd
   systemctl restart systemd-networkd
   networkctl reload 2>/dev/null || true
   printf 'wan=%s\nlan=%s\nconfirmed=no\napplied=%s\n' "$wan" "$lan" "$(date +%s)" > "$STATE"
+  [ -z "$m" ] || printf 'mgmt=%s\n' "$m" >> "$STATE"
   # the filter checks connections started from the LAN port
   systemctl reload wsa-dns.service 2>/dev/null || true
   systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
   systemd-run -q --unit=wsa-bridge-revert --on-active="$REVERT_SECS" \
     /usr/local/sbin/wsa-bridge remove --reverted
   echo "Bridge br0 = $wan (WAN) + $lan (LAN)."
+  [ -z "$m" ] || echo "The management address ($( [ "$mode" = dhcp ] && echo DHCP || echo "$addr")) is on the bridge now (it was on $m)."
   echo "Check that the network still works, then run:  wsa-bridge confirm"
   echo "Without confirmation it is removed again in $REVERT_SECS seconds."
 }
@@ -158,6 +270,7 @@ cmd_swap() {
   [ -n "$wan" ] && [ -n "$lan" ] || die "$STATE does not name both ports"
   printf 'wan=%s\nlan=%s\nconfirmed=%s\n' "$lan" "$wan" "${confirmed:-no}" > "$STATE.new"
   [ -z "$applied" ] || printf 'applied=%s\n' "$applied" >> "$STATE.new"
+  grep '^mgmt=' "$STATE" >> "$STATE.new" || true
   mv "$STATE.new" "$STATE"
   [ -e "$NETDIR/50-wsa-ports.network" ] && sed -i "1s/.*/# managed by wsa-bridge - WAN=$lan LAN=$wan/" "$NETDIR/50-wsa-ports.network"
   local u
@@ -168,9 +281,19 @@ cmd_swap() {
 
 cmd_remove() {
   need_root remove
+  local m
+  m=$(sed -n 's/^mgmt=//p' "$STATE" 2>/dev/null || true)
   rm -f "$NETDIR"/50-wsa-br0.netdev "$NETDIR"/50-wsa-br0.network "$NETDIR"/50-wsa-ports.network
   networkctl reload 2>/dev/null || true
   ip link del br0 2>/dev/null || true
+  if [ -n "$m" ] && [ -s "$MGMT_SAVED/path" ]; then
+    # two-port box: the management port gets its own settings (and address) back
+    cp -p "$MGMT_SAVED/file" "$(cat "$MGMT_SAVED/path")"
+    ip addr flush dev "$m" 2>/dev/null || true
+    ifup "$m" >/dev/null 2>&1 || ifup --force "$m" >/dev/null 2>&1 || true
+    rm -rf "$MGMT_SAVED"
+    echo "The management address is back on $m."
+  fi
   rm -f "$STATE"
   if [ "${1:-}" = --reverted ]; then
     echo "wsa-bridge: not confirmed in time - bridge removed" | systemd-cat -t wsa-bridge -p warning 2>/dev/null || true

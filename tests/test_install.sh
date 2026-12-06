@@ -27,7 +27,7 @@ echo "==> Debian 13 image with systemd (plus test tools: a DNS server for the si
 docker build -q -t "$IMG" - >/dev/null <<'EOF'
 FROM debian:trixie
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-      systemd systemd-sysv udev dbus kmod iproute2 dnsmasq-base bind9-dnsutils curl ca-certificates sudo \
+      systemd systemd-sysv udev dbus kmod iproute2 dnsmasq-base bind9-dnsutils curl ca-certificates sudo ifupdown iputils-ping \
     && apt-get clean
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -94,3 +94,6 @@ docker exec "$C" bash -c 'for _ in $(seq 60); do
   for _ in $(seq 30); do python3 -c "import socket; socket.create_connection((\"127.0.0.1\", 8443), 2)" 2>/dev/null && break; sleep 1; done'
 docker exec "$C" bash /src/tests/install_checks.sh again
 docker exec "$C" bash -c 'wsa-backup list' | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d["versions"]) >= 2, d; print("ok   previous versions kept:", len(d["versions"]))'
+
+echo "==> A two-port box: the management port joins the bridge and its address moves onto it"
+docker exec "$C" bash /src/tests/install_twoport.sh

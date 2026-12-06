@@ -136,6 +136,8 @@ def get_network(user: str = Depends(any_user)):
         iface = s.mgmt_iface()
     except s.Refused:
         return {**out, "iface": None, "managed": False, "error": "No default route: the management port is not known."}
+    if iface == "br0" and "mgmt=" in _read("/etc/wsa/bridge"):
+        out["on_bridge"] = True
     cur = s.current(iface)
     try:
         _, text, i, j = s.find_stanza(iface)

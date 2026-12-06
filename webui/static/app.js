@@ -526,7 +526,10 @@ async function settingsPage(main) {
     const lock = !admin || !n.managed || n.pending ? ' disabled' : '';
     const st = n.mode === 'static';
     body.innerHTML = '<form id="st-net">' +
-      (n.managed ? '' : '<p class="notice">' + icon('alert') + (n.error ? esc(n.error) : 'The management port (' + esc(n.iface) +
+      (n.managed ? '' : n.on_bridge ? '<p class="notice">' + icon('alert') + ' This box has two ports, so its address is on the ' +
+        'filtering bridge. To change the address: remove the bridge (<code>sudo wsa-bridge remove</code>), change it here, then set ' +
+        'the bridge up again on the Status page. The host name can be changed here.</p>' :
+        '<p class="notice">' + icon('alert') + (n.error ? esc(n.error) : 'The management port (' + esc(n.iface) +
         ') is set up by something other than Debian’s network settings, so its address cannot be changed here. The host name can.') + '</p>') +
       '<div class="grid two">' +
       card('green', 'network', 'Management port' + (n.iface ? ': ' + n.iface : ''), '<div class="card-body form-grid">' +
@@ -2863,20 +2866,26 @@ async function portsCard(root) {
       '</span>' : '') +
     (way === 'none' ? ' <span class="muted small">The ports stay disabled until the bridge is set up' +
       (ME.role === 'admin' ? ' (below, or <code>sudo wsa-bridge apply</code> on the box).' : ': an administrator sets it up here.') + '</span>' : '') + '</p>';
-  const free = v.ports.filter(function (p) { return p.role !== 'mgmt'; });
+  let free = v.ports.filter(function (p) { return p.role !== 'mgmt'; });
+  const mg = v.ports.filter(function (p) { return p.role === 'mgmt'; })[0];
+  const twoPort = free.length < 2 && !!mg && free.length + 1 >= 2;  // the management port joins the bridge
+  if (twoPort) free = v.ports.filter(function (p) { return p.role !== 'mgmt'; }).concat([mg]);
   const sug = pa.suggested || {};
   const pick = root._pick || { wan: sug.wan || (free[0] && free[0].name), lan: sug.lan || (free[1] && free[1].name) };
   root._pick = pick;
   const portOpts = function (sel) {
     return free.map(function (p) {
-      return '<option value="' + esc(p.name) + '"' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+      return '<option value="' + esc(p.name) + '"' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) +
+        (p.role === 'mgmt' ? ' (management)' : '') + '</option>';
     }).join('');
   };
   const setup = way === 'none' && ME.role === 'admin' && free.length >= 2 ? '<div class="bridge-setup">' +
     '<label><span>WAN <span class="muted small">(to the router)</span></span><select id="br-wan">' + portOpts(pick.wan) + '</select></label>' +
     '<label><span>LAN <span class="muted small">(to your network)</span></span><select id="br-lan">' + portOpts(pick.lan) + '</select></label>' +
     '<button type="button" class="btn" id="br-go">' + icon('shield') + 'Set up the bridge</button>' +
-    '<span class="muted small">Not sure which is which? Set it up, then use Swap WAN and LAN if the box says they look the wrong way round.</span></div>' : '';
+    '<span class="muted small">' + (twoPort ? 'This box has two ports, so the management port joins the bridge: the box ' +
+      'keeps its address, now on the bridge, reachable through either cable. ' : '') +
+    'Not sure which is which? Set it up, then use Swap WAN and LAN if the box says they look the wrong way round.</span></div>' : '';
   const diagram = diagram0 + setup;
   const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
   const o = v.orientation, wrong = !!(o && o.suspect);
@@ -2898,8 +2907,10 @@ async function portsCard(root) {
     const wan = document.getElementById('br-wan').value, lan = document.getElementById('br-lan').value;
     if (wan === lan) { alert('Pick two different ports for WAN and LAN.'); return; }
     if (!confirm('Set up the filtering bridge?\n\n' + wan + ' is WAN (the cable to your router) and ' + lan + ' is LAN (the cable to ' +
-      'your network). Traffic then goes through the box.\n\nIt is removed again after 2 minutes unless you click Keep the bridge, ' +
-      'so if this page stops answering, it undoes itself.')) return;
+      'your network). Traffic then goes through the box.\n\n' + (twoPort ? 'The box\u2019s address moves from ' + mg.name +
+      ' onto the bridge and stays the same; this page may pause for a few seconds.\n\n' : '') +
+      'It is removed again after 2 minutes unless you click Keep the bridge, ' +
+      'so if this page stops answering, it undoes itself' + (twoPort ? ' and the address goes back to ' + mg.name : '') + '.')) return;
     bg.disabled = true;
     bg.textContent = 'Setting up (checking for a loop)…';
     try { await api('/api/health/bridge', { method: 'POST', body: { wan: wan, lan: lan } }); } catch (e) { alert(e.message); }

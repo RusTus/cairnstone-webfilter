@@ -290,6 +290,8 @@ else
   ui_kv "Next" "set up the filtering bridge, then keep it within 2 minutes:"
   ui_cmd "wsa-bridge apply"
   ui_cmd "wsa-bridge confirm"
+  grep -qx 'two_port=yes' /etc/wsa/ports.suggested 2>/dev/null && \
+    ui_note "                       two ports: the box keeps its address, which moves onto the bridge"
 fi
 ui_kv "Status" "wsa-bridge status"
 ui_kv "Go back a version" "wsa-backup rollback"

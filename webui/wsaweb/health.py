@@ -150,6 +150,7 @@ def path() -> dict:
     return {"way": way, "mode": mode, "reason": g.get("reason"), "hardware_bypass": hw, "bridge": bool(br.get("up")),
             "unconfirmed": pending, "revert_in": revert_in,
             "suggested": {"wan": sugg.get("wan") or None, "lan": sugg.get("lan") or None},
+            "mgmt_on_bridge": bool(state.get("mgmt")),
             "testing": bypass._test.get("phase") if testing else None}
 
 
@@ -378,7 +379,10 @@ def setup_bridge(b: BridgeSetup, user: str = Depends(admin_user)):
     (POST /confirm), so a bridge that cuts this page off undoes itself."""
     if os.path.isdir(os.path.join(SYS_NET, "br0", "bridge")):
         raise HTTPException(409, "The bridge is already set up.")
-    free = {p["name"] for p in ports() if p["role"] != "mgmt"}
+    ps = ports()
+    free = {p["name"] for p in ps if p["role"] != "mgmt"}
+    if len(free) < 2:  # a two-port box: the management port joins the bridge and its address moves onto it
+        free |= {p["name"] for p in ps if p["role"] == "mgmt"}
     for n in (b.wan, b.lan):
         if not PORT_NAME.fullmatch(n) or n not in free:
             raise HTTPException(422, f"{n} is not a free network port on this box.")
@@ -391,7 +395,7 @@ def setup_bridge(b: BridgeSetup, user: str = Depends(admin_user)):
     if r.returncode:
         msg = [x for x in (r.stderr or r.stdout).strip().splitlines() if x.strip()]
         raise HTTPException(409, " ".join(x.strip() for x in msg[-2:]).removeprefix("Error: ") or "Setting up the bridge failed.")
-    audit(user, "bridge-apply", wan=b.wan, lan=b.lan)
+    audit(user, "bridge-apply", wan=b.wan, lan=b.lan, two_port=bool({b.wan, b.lan} & {p["name"] for p in ps if p["role"] == "mgmt"}))
     return {"ok": True}
 
 

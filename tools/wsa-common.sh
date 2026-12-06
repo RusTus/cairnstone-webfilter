@@ -89,6 +89,9 @@ _wsa_suggest_ports() {
   mapfile -t rest < <(wsa_ether_ports | grep -vxF "${mgmt:-}")
   if [ "${#rest[@]}" -ge 2 ]; then
     printf 'mgmt=%s\nwan=%s\nlan=%s\n' "$mgmt" "${rest[0]}" "${rest[1]}"
+  elif [ "${#rest[@]}" = 1 ] && [ -n "$mgmt" ]; then
+    # a two-port box: the management port (already on the network) is LAN and its address moves onto the bridge
+    printf 'mgmt=%s\nwan=%s\nlan=%s\ntwo_port=yes\n' "$mgmt" "${rest[0]}" "$mgmt"
   else
     printf 'mgmt=%s\nwan=\nlan=\n' "$mgmt"
   fi
@@ -114,6 +117,7 @@ wsa_print_ports() {
     else
       grep -qx "wan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested WAN"
       grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="suggested LAN"
+      [ "$n" = "$mgmt" ] && grep -qx "lan=$n" /etc/wsa/ports.suggested 2>/dev/null && role="management, suggested LAN (two ports)"
     fi
     printf "  %-${w}s  %-17s  %-8s  %s\n" "$n" "$mac" "$link" "$role"
   done < <(wsa_ether_ports)
