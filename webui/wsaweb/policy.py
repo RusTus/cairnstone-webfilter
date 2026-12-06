@@ -40,6 +40,9 @@ HEADER = ("# Filter settings. Managed by the web interface: comments here are no
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
 
 
+_MODE_LINE = re.compile(rb"(?m)^(audit|warn)\s*=\s*(true|false)[ \t]*\r?\n")
+
+
 def _read() -> tuple[dict, str]:
     try:
         with open(FILTER, "rb") as f:
@@ -47,7 +50,9 @@ def _read() -> tuple[dict, str]:
     except FileNotFoundError:
         raise HTTPException(503, "The filter settings file is missing.")
     try:
-        return tomllib.loads(raw.decode()), hashlib.sha256(raw).hexdigest()[:16]
+        # the mode switch (audit / warn lines) is left out of the version: a save made on a page loaded before the
+        # mode changed keeps the new mode (save_policy keeps it), so it is not "changed somewhere else"
+        return tomllib.loads(raw.decode()), hashlib.sha256(_MODE_LINE.sub(b"", raw)).hexdigest()[:16]
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise HTTPException(500, f"The filter settings file is not valid: {e}")
 
@@ -324,8 +329,10 @@ def audit_mode() -> bool:
     return mode() == "audit"
 
 
-def _write(cfg: dict):
-    """Check with the filter, keep a .bak, replace, reload. Returns the reload result."""
+def _write(cfg: dict, check: bool = True):
+    """Check with the filter, keep a .bak, replace, reload. Returns the reload result. check=False only for a change
+    that cannot make valid settings invalid (the mode switch): the check loads every category list and can take
+    half a minute on a box with big lists."""
     text = dumps(cfg)
     d = os.path.dirname(os.path.abspath(FILTER))
     try:
@@ -337,7 +344,8 @@ def _write(cfg: dict):
             f.write(text)
         os.chmod(tmp, 0o644)
         try:
-            r = subprocess.run([DNS_BIN, "--config", tmp, "check"], capture_output=True, text=True, timeout=120)
+            r = subprocess.run([DNS_BIN, "--config", tmp, "check"], capture_output=True, text=True, timeout=120) \
+                if check else subprocess.CompletedProcess([], 0, "", "")
         except (OSError, subprocess.TimeoutExpired) as e:
             raise HTTPException(500, f"Could not check the settings: {e}")
         if r.returncode != 0:
@@ -371,7 +379,7 @@ def set_mode(body: Mode, user: str = Depends(current_user)):
         cfg.pop("warn", None)
         if body.mode != "block":
             cfg = {body.mode: True, **cfg}
-        reload = _write(cfg)
+        reload = _write(cfg, check=False)
         try:
             with open(ADMIN_LOG, "a") as f:
                 f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode}) + "\n")

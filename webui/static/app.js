@@ -31,8 +31,43 @@ let lastInput = Date.now();
 ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
   document.addEventListener(ev, function () { lastInput = Date.now(); }, { capture: true, passive: true });
 });
+// Changes that take a moment (the box checks and applies them): a "Saving..." pill in the top bar after half a
+// second, then "Saved" for a moment, so a click never looks like it did nothing. Whatever page is open.
+const BUSY = { n: 0, t: null, shown: false, done: null };
+function busyStart(label) {
+  BUSY.n++;
+  if (BUSY.n === 1) {
+    clearTimeout(BUSY.done);
+    BUSY.t = setTimeout(function () {
+      const el = document.getElementById('busy-pill');
+      if (!el) return;
+      el.classList.remove('done'); el.lastElementChild.textContent = label || 'Saving\u2026';
+      el.firstElementChild.innerHTML = icon('refresh');
+      el.hidden = false; BUSY.shown = true;
+    }, 500);
+  }
+}
+function busyEnd(ok, doneText) {
+  BUSY.n = Math.max(0, BUSY.n - 1);
+  if (BUSY.n) return;
+  clearTimeout(BUSY.t);
+  const el = document.getElementById('busy-pill');
+  if (!el || !BUSY.shown) return;
+  BUSY.shown = false;
+  if (!ok) { el.hidden = true; return; }
+  el.classList.add('done'); el.firstElementChild.innerHTML = icon('check'); el.lastElementChild.textContent = doneText || 'Saved';
+  BUSY.done = setTimeout(function () { el.hidden = true; el.classList.remove('done'); }, 1800);
+}
 async function api(path, opts) {
   opts = opts || {};
+  const change = opts.method && opts.method !== 'GET' && !opts.quiet;
+  if (!change) return api0(path, opts);
+  const save = opts.method === 'PUT';
+  busyStart(opts.busy || (save ? 'Saving\u2026' : 'Working\u2026'));
+  let ok = false;
+  try { const d = await api0(path, opts); ok = true; return d; } finally { busyEnd(ok, save ? 'Saved' : 'Done'); }
+}
+async function api0(path, opts) {
   let r;
   try {
     r = await fetch(path, {
@@ -86,7 +121,7 @@ async function start() {
     err.hidden = true;
     const codeRow = document.getElementById('login-code-row');
     try {
-      const r = await api('/api/auth/login', { method: 'POST', noRedirect: true,
+      const r = await api('/api/auth/login', { method: 'POST', noRedirect: true, quiet: true,
         body: { username: f.username.value, password: f.password.value, code: codeRow.hidden ? '' : f.code.value } });
       if (r.need_code) {  // two-step sign-in: the password was right, now the code
         codeRow.hidden = false;
@@ -99,7 +134,7 @@ async function start() {
     } catch (e) { err.textContent = e.message; err.hidden = false; if (!codeRow.hidden) f.code.select(); }
   });
   document.getElementById('logout').addEventListener('click', async function () {
-    try { await api('/api/auth/logout', { method: 'POST', noRedirect: true }); } catch (e) { /* ignore */ }
+    try { await api('/api/auth/logout', { method: 'POST', noRedirect: true, quiet: true }); } catch (e) { /* ignore */ }
     showLogin();
   });
   window.addEventListener('hashchange', route);
@@ -2479,12 +2514,21 @@ async function policyPage(main) {
         if (m === p.mode) return;
         const info = MODES.find(function (x) { return x[0] === m; });
         if (!confirm(info[1] + '?\n\n' + info[2])) return;
+        // show the switch happening on the button itself, and lock the others until it is done
+        const seg = main.querySelector('#mode-seg');
+        seg.querySelectorAll('button').forEach(function (x) { x.disabled = true; x.classList.remove('on'); });
+        b.classList.add('on', 'busy');
+        const sm = document.getElementById('save-msg');
+        if (sm) { sm.className = 'save-msg'; sm.textContent = 'Switching to ' + info[1] + '\u2026'; }
+        let ok = false;
         try {
-          const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: m } });
-          p.mode = r.mode; p.version = r.version;
+          const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: m }, busy: 'Switching to ' + info[1] + '\u2026' });
+          p.mode = r.mode; p.version = r.version; version = r.version; ok = true;
         } catch (e) { alert(e.message); }
         refreshMode();
         draw();
+        const sm2 = document.getElementById('save-msg');
+        if (ok && sm2 && !dirty) { sm2.className = 'save-msg ok'; sm2.textContent = 'Now ' + info[1] + '. The filter applies it within a few seconds.'; }
       });
     });
   }
@@ -5513,8 +5557,11 @@ async function setupPage(main) {
     });
     document.querySelectorAll('.su-mode').forEach(function (b) {
       b.addEventListener('click', async function () {
-        try { await api('/api/policy/mode', { method: 'PUT', body: { mode: b.dataset.mode } }); refreshMode(); draw(); }
+        document.querySelectorAll('.su-mode').forEach(function (x) { x.disabled = true; x.classList.remove('on'); });
+        b.classList.add('on', 'busy');
+        try { await api('/api/policy/mode', { method: 'PUT', body: { mode: b.dataset.mode }, busy: 'Switching mode\u2026' }); }
         catch (e) { alert(e.message); }
+        refreshMode(); draw();
       });
     });
     document.getElementById('su-done').addEventListener('click', async function () {

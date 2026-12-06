@@ -473,6 +473,15 @@ tr.dim td { color: var(--muted); }
   color: var(--warn-ink); text-decoration: none; }
 .mode-pill svg { width: 14px; height: 14px; }
 .mode-pill[hidden] { display: none; }
+.busy-pill { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--info-ink); }
+.busy-pill svg { animation: spin .8s linear infinite; }
+.busy-pill.done { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--ok-ink, var(--green)); }
+.busy-pill.done svg { animation: none; }
+.mode-seg button.busy, .su-mode.busy b { position: relative; opacity: .85; white-space: nowrap; }
+.mode-seg button.busy { display: flex; align-items: center; }
+.mode-seg button.busy::after, .su-mode.busy b::after { content: ""; display: inline-block; width: 10px; height: 10px; margin-left: 6px; vertical-align: -1px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .busy-pill svg, .mode-seg button.busy::after, .su-mode.busy b::after { animation: none; } }
 .upd-pill { background: color-mix(in srgb, var(--blue) 18%, transparent); color: var(--info-ink); }
 .upd-log { max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 .upd-notes { margin: 6px 0 0; padding-left: 20px; } .upd-notes li { margin: 2px 0; }

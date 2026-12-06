@@ -80,7 +80,8 @@ st, r = call("GET", "/api/policy/mode")
 check("block by default", st == 200 and r["mode"] == "block", r)
 _, before = call("GET", "/api/policy")
 st, r = call("PUT", "/api/policy/mode", {"mode": "audit"})
-check("audit only", st == 200 and r["mode"] == "audit" and r["version"] != before["version"], r)
+check("audit only; the version leaves the mode out (a page loaded before can still save)", st == 200
+      and r["mode"] == "audit" and r["version"] == before["version"], r)
 with open(sys.argv[2], "rb") as f:
     cfg = tomllib.load(f)
 check("audit = true in the filter settings, groups kept", cfg.get("audit") is True and "warn" not in cfg
@@ -90,6 +91,9 @@ check("policy shows the mode", p3["mode"] == "audit" and p3["version"] == r["ver
 st, _ = call("PUT", "/api/policy", {"version": p3["version"], "groups": p3["groups"]})
 _, p4 = call("GET", "/api/policy")
 check("a policy save keeps the mode", st == 200 and p4["mode"] == "audit")
+st, _ = call("PUT", "/api/policy", {"version": before["version"], "groups": before["groups"]})
+check("a save from a page loaded before the mode switch works and keeps the mode", st == 200
+      and call("GET", "/api/policy")[1]["mode"] == "audit", st)
 st, r = call("PUT", "/api/policy/mode", {"mode": "warn"})
 with open(sys.argv[2], "rb") as f:
     cfg = tomllib.load(f)
