@@ -89,8 +89,9 @@ function describe1(a) {
       title: (a.kind === 'server_browse' ? 'A server' : 'An IoT device') + ' is browsing',
       why: (a.sites || [a.site]).slice(0, 3).join(', ') + ' (' + a.count + ' lookups). ' + (a.kind === 'server_browse'
         ? 'Someone may be using the server as a PC.' : 'It may not be what it seems, or someone is using it.'), what: true };
-    case 'new_device': return { icon: 'plus', title: 'New device on the network',
-      why: [a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.' };
+    case 'new_device': return { icon: 'plus', title: 'New device on the network' + (a.waiting ? ' (waiting)' : ''),
+      why: ([a.what, a.maker].filter(Boolean).join(' · ') || 'Not identified yet.') +
+        (a.waiting ? ' Waiting to be let in: let it in on its page.' : '') };
     case 'service': return { icon: 'server', title: a.service + ' is not running',
       why: 'It normally restarts by itself within seconds. If this stays, check the Status page.' };
     case 'unfiltered': return { icon: 'plug', title: 'Filtering is OFF',

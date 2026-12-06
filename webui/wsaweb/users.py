@@ -282,6 +282,15 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     # devices marked as IoT (Devices page, by MAC) go to the IoT group, whoever is signed in and whatever they are called
     iot = _iot_assign()
     out.update(iot)
+    # new devices waiting to be let in (Devices page, New devices wait) go to the waiting group
+    try:
+        from . import quarantine
+        waiting = {ip: g for ip, g in quarantine.assign().items() if ip not in iot}
+    except Exception as e:   # never let it stop the other assignments
+        print(f"assign: waiting: {e}", flush=True)
+        waiting = {}
+    out.update(waiting)
+    iot = {**iot, **waiting}
     if not pg:
         return out
     if names is None and any(g["dev"] for g in pg):
@@ -322,8 +331,13 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
         groups.append({"group": g["name"], "ad_groups": sorted(g["ad"]), "device_names": g["dev"], "ad_match": ad,
                        "name_match": name, "within": within, "limited": bool(g["nets"]), "chosen": hit})
     iot = _iot_assign().get(ip)
+    try:
+        from . import quarantine
+        waiting = None if iot else quarantine.assign().get(ip)
+    except Exception:   # noqa: BLE001 - the trail still shows the rest
+        waiting = None
     return {"user": user_at(current, now), "user_groups": sorted((current or {}).get("groups") or []),
-            "names": mynames, "groups": groups, "chosen": iot or chosen, "iot": iot}
+            "names": mynames, "groups": groups, "chosen": iot or waiting or chosen, "iot": iot, "waiting": waiting}
 
 
 def write_assign() -> None:

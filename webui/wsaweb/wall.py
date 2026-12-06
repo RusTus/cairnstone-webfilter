@@ -182,6 +182,11 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
                 a["audit"] = True
     # new devices: first heard by the device detector in the last day
     new_level = levels.get("new_device", "info")
+    try:
+        from . import quarantine
+        waiting = set(quarantine.held(ident).values()) if new_level != "off" and hasattr(ident, "mac_of") else set()
+    except Exception:   # noqa: BLE001 - the alert still shows
+        waiting = set()
     for mac, rec in ident.sense.items() if new_level != "off" else ():
         first = int(rec.get("first") or 0)
         if first < since:
@@ -191,7 +196,7 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         aid = f"new|{mac}"
         groups[aid] = {"id": aid, "kind": "new_device", "level": new_level, "device": ip, "mac": mac,
                        "maker": rec.get("maker"), "what": " · ".join(x for x in (rec.get("kind"), rec.get("os")) if x),
-                       "count": 1, "first": first, "last": first}
+                       "count": 1, "first": first, "last": first, "waiting": mac in waiting}
     for a in extra or ():   # already grouped elsewhere (intrusion detection)
         groups[a["id"]] = a
     out = []

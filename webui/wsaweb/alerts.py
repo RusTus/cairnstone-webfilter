@@ -156,7 +156,8 @@ def describe(a: dict) -> str:
                 + (f": \u201c{a['why']}\u201d" if a.get("why") else "") + " (answer it on the Requests page)")
     if k == "new_device":
         extra = " · ".join(x for x in (a.get("maker"), a.get("what")) if x)
-        return f"New device: {who}" + (f" ({extra})" if extra else "")
+        return (f"New device: {who}" + (f" ({extra})" if extra else "")
+                + (" - waiting to be let in (Devices page)" if a.get("waiting") else ""))
     if k == "service":
         return f"{a.get('service')} is not running ({a.get('state')})"
     if k == "unfiltered":

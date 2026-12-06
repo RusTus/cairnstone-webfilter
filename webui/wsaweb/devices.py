@@ -498,6 +498,16 @@ class Role(BaseModel):
     role: str   # "normal", "iot" or "server"
 
 
+def _held(ident) -> dict:
+    from . import quarantine
+    return quarantine.held(ident)
+
+
+def _wait_group() -> str:
+    from . import quarantine
+    return quarantine.load()["group"]
+
+
 def role_of(ip: str, mac: str | None, iot: dict, srv) -> str:
     return "iot" if mac and mac in iot else "server" if srv(ip) else "normal"
 
@@ -511,6 +521,9 @@ def set_role(addr: str, body: Role, user: str = Depends(admin_user)):
         raise HTTPException(422, "What it is: normal, iot or server.")
     ip = _ip(addr)
     mac = Ident().mac_of.get(ip)
+    if mac:   # saying what it is lets a waiting new device in
+        from . import quarantine
+        quarantine.approve(mac, user)
     if body.role == "iot" or (mac and mac in load_iot()):
         set_iot(addr, Iot(on=body.role == "iot"), user)
     srv = users.server_matcher()
@@ -554,8 +567,11 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
     out = []
     gw, mine, identify, roles, iot = gateways(), own_macs(), identify_enabled(), port_roles(), load_iot()
     srv = users.server_matcher()
+    from . import quarantine
+    waiting = quarantine.held(ident)
     for d in devs.values():
         d["sites"] = len(d["sites"])
+        d["waiting"] = d["ip"] in waiting
         d["name"] = ident.admin_name(d["ip"])
         d["auto_name"] = ident.auto_name(d["ip"])
         d["pc_name"] = (ident.computers().get(d["ip"]) or [None])[0]  # (the name policy groups may match on)
@@ -691,13 +707,13 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             down += e.bytes_down
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
-        "ip": ip, "iot": bool(ident.mac_of.get(ip) in load_iot()),
+        "ip": ip, "iot": bool(ident.mac_of.get(ip) in load_iot()), "waiting": _held(ident).get(ip) and _wait_group(),
         "role": role_of(ip, ident.mac_of.get(ip), load_iot(), users.server_matcher()),
         "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
         "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
-        "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,
+        "first": mine[0].t if mine else None, "last": max(mine[-1].t if mine else 0, int((ident.record(ip) or {}).get("last") or 0)) or None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
         "blocked_categories": blocked_cat.most_common(8), "timeline": timeline(mine),

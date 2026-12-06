@@ -1665,6 +1665,9 @@ function whyHtml(d, then) {
     g = whyStep('pass', 'Policy group: ' + d.group, 'This device is <b>marked as IoT</b> on the Devices page (by its network card, ' +
       'so it stays marked when its address changes). IoT devices get no content filtering and are never asked to sign in; ' +
       'the security categories stay blocked and everything is logged.');
+  } else if (w.waiting && w.waiting === d.group) {
+    g = whyStep('pass', 'Policy group: ' + d.group, 'This is a <b>new device waiting to be let in</b> (Devices page, New devices ' +
+      'wait), so it is in ' + esc(d.group) + ' whoever signs in at it. Let it in, or say what it is, on its page.');
   } else if (d.how === 'assigned') {
     const c = (w.groups || []).filter(function (x) { return x.group === d.group; })[0];
     const because = c && c.ad_match.length ? 'the signed-in user is in AD group <b>' + esc(c.ad_match[0]) + '</b>'
@@ -2001,11 +2004,13 @@ async function devicesPage(main) {
         'categories still blocked, everything logged">' + icon('plug') + 'IoT</span>' : d.iot_hint && ME.role === 'admin' ?
         '<div class="sub iot-hint">' + esc(d.iot_hint) + ' · <button type="button" class="link-btn" data-iot="' + esc(d.ip) +
         '">Mark as IoT</button></div>' : '';
+      const wait = d.waiting ? ' <span class="badge b-warn" title="New device, waiting to be let in (New devices wait)">' + icon('clock') +
+        'Waiting</span>' : '';
       const srvb = d.role === 'server' ? ' <span class="badge b-info" title="Server: many people sign in through it; none of them ' +
         'becomes the person at it">' + icon('server') + 'Server</span>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + self + iot + srvb + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
+      return '<tr><td>' + name + self + iot + srvb + wait + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -2024,7 +2029,7 @@ async function devicesPage(main) {
       '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
       'id="identify-on"' + (idset.enabled ? ' checked' : '') + '></label>' +
       '<span class="muted">' + esc(num(list.length)) + (list.length === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
-      '<div id="dnsvia"></div><section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
+      '<div id="qbar"></div><div id="dnsvia"></div><section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
       '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
       '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
       : '<p class="empty">No devices match.</p>') + '</section>' +
@@ -2052,6 +2057,40 @@ async function devicesPage(main) {
       b.addEventListener('click', function () { markIot(b.dataset.iot, true, draw); });
     });
     drawDnsVia();
+    drawWait();
+  }
+  // New devices wait: a new device goes to a chosen group until an admin lets it in
+  async function drawWait() {
+    let q, groups = [];
+    try { q = await api('/api/quarantine'); groups = (await api('/api/policy')).groups.filter(function (g) { return g.kind !== 'iot'; }); }
+    catch (e) { return; }
+    const el = document.getElementById('qbar');
+    if (!el) return;
+    const admin = ME.role === 'admin';
+    const opts = groups.map(function (g) { return '<option' + (g.name === q.group ? ' selected' : '') + '>' + esc(g.name) + '</option>'; }).join('');
+    el.innerHTML = '<section class="card qbar"><div class="qbar-row"><label class="id-switch"><span><b>New devices wait</b>' + helpTip('new_wait') +
+      '</span><input type="checkbox" class="switch" id="q-on"' + (q.enabled ? ' checked' : '') + (admin ? '' : ' disabled') + '></label>' +
+      '<label class="view-pick"><span class="muted">in</span><select id="q-group"' + (admin ? '' : ' disabled') + '>' +
+      (q.group ? '' : '<option value="">Choose a group…</option>') + opts + '</select></label>' +
+      '<span class="muted">' + (q.enabled ? (q.waiting.length ? esc(num(q.waiting.length)) + ' waiting' : 'Nobody waiting') +
+        ' · new since ' + esc(when(q.since)) : 'Off: new devices are filtered like any other') + '</span>' +
+      (q.enabled && q.waiting.length && admin ? '<button type="button" class="btn ghost small-btn" id="q-all">' + icon('check') +
+        'Let all in</button>' : '') + '<span class="form-error" id="q-err" hidden></span></div></section>';
+    const err = function (m) { const e = document.getElementById('q-err'); e.textContent = m; e.hidden = !m; };
+    const save = async function () {
+      const on = document.getElementById('q-on').checked, g = document.getElementById('q-group').value;
+      if (on && !g) { err('Choose the group new devices wait in.'); document.getElementById('q-on').checked = false; return; }
+      try { await api('/api/quarantine', { method: 'PUT', body: { enabled: on, group: g } }); draw(); }
+      catch (e) { err(e.message); document.getElementById('q-on').checked = q.enabled; }
+    };
+    if (!admin) return;
+    document.getElementById('q-on').addEventListener('change', save);
+    document.getElementById('q-group').addEventListener('change', function () { if (document.getElementById('q-on').checked) save(); });
+    const all = document.getElementById('q-all');
+    if (all) all.addEventListener('click', async function () {
+      if (!confirm('Let all ' + q.waiting.length + ' waiting devices in?')) return;
+      try { await api('/api/quarantine/let-in', { method: 'POST', body: { all: true } }); draw(); } catch (e) { err(e.message); }
+    });
   }
   let dvAll = false;
   async function drawDnsVia() {
@@ -2249,6 +2288,10 @@ async function devicePage(main) {
       roleSelect(ip, d.role, !!(d.about || {}).mac) +
       '<span class="muted">' + (d.name || d.auto_name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
       (d.user ? 'Signed in: ' + esc(d.user) + ' · ' : '') + 'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
+      (d.waiting ? '<p class="notice wait-note">' + icon('clock') + '<span><b>New device, waiting to be let in.</b> It is in ' +
+        esc(typeof d.waiting === 'string' ? d.waiting : d.group || 'the waiting group') + ' until you let it in or say what it is.' + helpTip('new_wait') + '</span>' +
+        (ME.role === 'admin' ? '<button type="button" class="btn small-btn" id="let-in">' + icon('check') + 'Let it in</button>' : '') +
+        '</p>' : '') +
       '<div class="grid stats">' +
       statCard('blue', 'globe', num(d.lookups), 'Lookups', 'lookups') +
       statCard('teal', 'list', num(d.sites), 'Sites') +
@@ -2286,6 +2329,11 @@ async function devicePage(main) {
     const more = document.getElementById('more');
     if (more) more.addEventListener('click', function () { shown += 100; draw(); });
     document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
+    const li = document.getElementById('let-in');
+    if (li) li.addEventListener('click', async function () {
+      li.disabled = true;
+      try { await api('/api/quarantine/let-in', { method: 'POST', body: { ip: ip } }); draw(); } catch (e) { alert(e.message); li.disabled = false; }
+    });
     wireRoles(main, draw);
     const idb = document.getElementById('identify-again');
     if (idb) idb.addEventListener('click', async function () {
@@ -4637,7 +4685,7 @@ const ALERT_TITLES = {
   adult: function () { return 'Adult site blocked'; },
   bypass: function (a) { return a.category === 'doh' ? 'Encrypted DNS blocked' : 'VPN or proxy blocked'; },
   blocked: function (a) { return (a.category === 'deny-list' ? 'Always-blocked site' : catName(a.category) + ' site') + ' blocked'; },
-  new_device: function () { return 'New device on the network'; },
+  new_device: function (a) { return 'New device on the network' + (a.waiting ? ' (waiting to be let in)' : ''); },
   request: function (a) { return 'Asks for ' + a.site + (a.who ? ' (' + a.who + ')' : ''); },
   ids: function (a) { return 'Intrusion alert: ' + a.signature; },
   search: function (a) { return 'Worrying search (' + (a.topic_label || a.topic) + ')' +

@@ -186,6 +186,12 @@ card (MAC address), so it stays IoT when its address changes; it must be on the 
 other groups, whoever is signed in. Its own Always allow and Always block lists still work. Because IoT devices have
 their own group, blocking something for people never breaks a Chromecast. "Why?" for an IoT device says so.
 
+**New devices wait** (top of the Devices page): turn it on and choose a policy group (Guests or Lockdown, say). A
+device first heard after that goes to that group, whoever signs in at it, until you **Let it in** (on its page, or
+**Let all in**) or choose its What it is. Devices known before are not affected. By MAC address, so only devices the
+device detector hears (inside the box, same network); phones with a private Wi-Fi address can look new again after
+forgetting the network. The New device alert says when one is waiting.
+
 **What it is** (one setting per device: **Normal**, **IoT** or **Server (shared sign-ins)**): the same drop-down is on
 the device's page and on each computer line in **Logged-on users**, and both change the same thing. IoT puts the
 device in the IoT group (needs its MAC address). Server adds the device (by MAC, else address) to the Servers list on

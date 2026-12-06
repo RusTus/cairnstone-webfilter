@@ -41,6 +41,20 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  new_wait: {
+    title: 'New devices wait',
+    short: 'A device first seen after you turn this on goes to a group you choose until you let it in',
+    body: [
+      'Turn it on and choose a policy group (Guests or Lockdown, say). From then on, a device the box has never heard ' +
+      'before goes to that group, whoever signs in at it, until an administrator lets it in.',
+      'Let it in from its page, or with Let all in on the Devices page. Choosing What it is (Normal, IoT or Server) lets it ' +
+      'in too. Devices known before you turned it on are not affected.',
+      'Devices are recognised by their network card (MAC address), so this needs the device detector to hear them: devices ' +
+      'on the inside of the box, on the same network. The New device alert (Wall screen) tells you when one arrives.',
+      'Phones and laptops that change their MAC address per network (private Wi-Fi address) look new each time they come back ' +
+      'after forgetting the network.',
+    ],
+  },
   allow_only: {
     title: 'Allow list only',
     short: 'Lockdown: every site not on the group’s Always allow list is blocked',
