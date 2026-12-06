@@ -3828,10 +3828,14 @@ async function certCard(wrap, tab) {
   const days = cur.not_after ? Math.floor((cur.not_after * 1000 - Date.now()) / 86400000) : null;
   const exp = days === null ? '-' : esc(new Date(cur.not_after * 1000).toLocaleDateString(...LOC())) + ' <span class="badge ' +
     (days < 14 ? 'b-bad' : days < 30 ? 'b-warn' : 'b-plain') + '">' + esc(days < 0 ? 'expired' : days === 0 ? 'today' : 'in ' + days + (days === 1 ? ' day' : ' days')) + '</span>';
-  const issuer = (cur.issuer || '').match(/CN=([^,]+)/);
+  const issuer = (cur.issuer || '').match(/CN=([^,]+)/), issuerOrg = (cur.issuer || '').match(/(?:^|,)O=([^,]+)/);
+  // "Let's Encrypt (YE2)": the organisation as well as the bare intermediate name, when it adds something
+  const stg = /\(STAGING\)/.test(cur.issuer || ''), unstg = function (x) { return x.replace(/\(STAGING\)\s*/g, '').replace(/\\/g, ''); };
+  const issuerText = issuer && issuerOrg && issuer[1].indexOf(issuerOrg[1]) < 0
+    ? unstg(issuerOrg[1]) + (stg ? ' test service' : '') + ' (' + unstg(issuer[1]) + ')' : issuer ? issuer[1] : cur.issuer || '-';
   const now = '<dl class="kv"><dt>In use</dt><dd><span class="badge ' + kind[1] + '">' + esc(kind[0]) + '</span></dd>' +
     '<dt>Names</dt><dd>' + esc((cur.names || []).join(', ') || '-') + '</dd><dt>Issued by</dt><dd>' +
-    esc(cur.self_signed ? 'This box' : issuer ? issuer[1] : cur.issuer || '-') + '</dd><dt>Expires</dt><dd>' + exp + '</dd>' +
+    esc(cur.self_signed ? 'This box' : issuerText) + '</dd><dt>Expires</dt><dd>' + exp + '</dd>' +
     (cur.kind === 'letsencrypt' ? '<dt>Renewal</dt><dd>Automatic, about 30 days before it expires</dd>' : '') + '</dl>';
   let status = '';
   if (job.running) status = '<div class="cert-job"><span class="badge b-info">Asking Let\'s Encrypt…</span> <span class="muted">' +
