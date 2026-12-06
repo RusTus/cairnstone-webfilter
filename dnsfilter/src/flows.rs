@@ -570,7 +570,13 @@ fn app_decision(
     if protected || excepted || !group.block.contains(&rule) {
         return (Decision::Accept, note("allow", None));
     }
-    if policy.audit {
+    // the rule's own action: Monitor lets it through, logged; Warn acts like Block (no page to show)
+    // (the port rule follows the app's own choice)
+    let key = format!("app:{app}");
+    if policy.act_for(group, &key) == crate::policy::Act::Monitor {
+        return (Decision::Accept, note("monitor", Some(rule)));
+    }
+    if policy.audits(group, &key) {
         return (Decision::Accept, note("audit", Some(rule)));
     }
     // warn mode too: a program's own protocol cannot show a warning page

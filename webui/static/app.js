@@ -2121,6 +2121,8 @@ async function devicePage(main) {
 
 // ---- policy ----
 const SECURITY_CATS = ['malware', 'phishing', 'cryptojacking', 'threats', 'newly_registered'];
+// always blocked by the filter (policy::HARD): no action of their own
+const LOCKED_CATS = ['malware', 'phishing', 'cryptojacking', 'threats'];
 const CAT_HELP = {
   malware: 'Sites that spread malicious software', phishing: 'Fake log-in and scam pages',
   cryptojacking: 'Hidden crypto mining in web pages', threats: 'Wider threat-intelligence list',
@@ -2224,16 +2226,24 @@ async function policyPage(main) {
     if (a) g.category_actions.push(c + '=' + a);
   }
   const MODE_WORD = { block: 'Block', warn: 'Warn', audit: 'Audit only' };
+  // the "what happens" select on a tile: key is a category, app:<id> or dl:<type>; withOff adds "Not blocked"
+  function actPick(g, key, name, on, withOff) {
+    const cur = !on ? 'off' : actOf(g, key) || 'mode';
+    const opts = [['mode', 'Follow the mode (' + (MODE_WORD[p.mode] || 'Block') + ')'], ['block', 'Always block'], ['warn', 'Warn'],
+      ['monitor', 'Monitor (allow, watch)']];
+    if (withOff) opts.unshift(['off', 'Not blocked']);
+    return '<span class="cat-act"><select data-act="' + esc(key) + '" aria-label="What happens to ' + esc(name) + '">' +
+      opts.map(function (o) {
+        return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+      }).join('') + '</select>' + helpTip('cat_actions') + '</span>';
+  }
   function catTile(c, g) {
     const on = g.block_categories.indexOf(c.category) >= 0;
     const off = !c.downloaded && !on;
-    const sec = SECURITY_CATS.indexOf(c.category) >= 0;
-    const act = on && !sec ? actOf(g, c.category) : '';
-    const pick = on && !sec ? '<span class="cat-act"><select data-act="' + esc(c.category) + '" aria-label="What happens to ' +
-      esc(catName(c.category)) + '"><option value=""' + (act ? '' : ' selected') + '>Follow the mode (' + esc(MODE_WORD[p.mode] || 'Block') +
-      ')</option>' + [['block', 'Always block'], ['warn', 'Warn'], ['monitor', 'Monitor (allow, watch)']].map(function (o) {
-        return '<option value="' + o[0] + '"' + (act === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-      }).join('') + '</select>' + helpTip('cat_actions') + '</span>' : '';
+    // every category can have its own action except the security ones the filter always blocks
+    const locked = LOCKED_CATS.indexOf(c.category) >= 0;
+    const act = on && !locked ? actOf(g, c.category) : '';
+    const pick = !locked && !off ? actPick(g, c.category, catName(c.category), on, true) : '';
     return '<label class="tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + (off ? ' disabled' : '') + '"><input type="checkbox" data-cat="' +
       esc(c.category) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(catName(c.category)) + '</b><small>' +
@@ -2259,7 +2269,8 @@ async function policyPage(main) {
     if (a.names.length) how.push('Site names');
     if (a.detect.length) how.push('Protocol greeting');
     if (a.ports.length) how.push(pon ? 'Port (rough)' : '<s>Port</s>');
-    return '<div class="app-tile tile' + (on ? ' on' : '') + (a.protected ? ' prot' : '') + '"><label class="app-main">' +
+    const act = on ? actOf(g, 'app:' + a.id) : '';
+    return '<div class="app-tile tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + (a.protected ? ' prot' : '') + '"><label class="app-main">' +
       '<input type="checkbox" data-app="' + esc(a.id) + '"' + (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(a.name) + (a.protected ? ' <span class="badge b-info prot-badge" title="Protected: ' +
       'checked first, never stopped by another app\'s rule">' + icon('shield') + 'Protected</span>' : '') +
@@ -2271,7 +2282,7 @@ async function policyPage(main) {
       (exceptOf(g, a.id).length ? '<small class="app-except">' + icon('check') + 'Except ' +
         esc(exceptOf(g, a.id).slice(0, 2).join(', ') + (exceptOf(g, a.id).length > 2 ? '…' : '')) + '</small>' : '') +
       '</span></label>' +
-      '<div class="app-extra">' + (a.ports.length ? '<label class="check-row' + (on ? '' : ' muted') + '"><input type="checkbox" data-app-ports="' +
+      '<div class="app-extra">' + (on ? actPick(g, 'app:' + a.id, a.name, on, false) : '') + (a.ports.length ? '<label class="check-row' + (on ? '' : ' muted') + '"><input type="checkbox" data-app-ports="' +
         esc(a.id) + '"' + (pon ? ' checked' : '') + (on ? '' : ' disabled') + '> Also by port (rough)</label>' : '') +
       '<button type="button" class="link-btn" data-app-why="' + esc(a.id) + '">What would this break?</button></div></div>';
   }
@@ -2405,10 +2416,10 @@ async function policyPage(main) {
     return '<div class="card-body"><p class="hint app-intro">Stops files that can run or hide malware, by what the file is ' +
       '(its name, its type and its first bytes), not just by how its address ends. ' + where + ' ' + mode + '</p>' +
       '<div class="tiles dl-tiles">' + Object.keys(DL.kinds).map(function (k) {
-        const on = g.block_categories.indexOf(k) >= 0;
-        return '<label class="tile' + (on ? ' on' : '') + '"><input type="checkbox" data-cat="' + esc(k) + '"' + (on ? ' checked' : '') +
-          '><span class="tile-box">' + icon('check') + '</span><span class="tile-text"><b>' + esc(DL.kinds[k].name) + '</b><small>' +
-          esc(DL.kinds[k].help) + '</small></span></label>';
+        const on = g.block_categories.indexOf(k) >= 0, act = on ? actOf(g, k) : '';
+        return '<label class="tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + '"><input type="checkbox" data-cat="' + esc(k) + '"' +
+          (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') + '</span><span class="tile-text"><b>' + esc(DL.kinds[k].name) +
+          '</b><small>' + esc(DL.kinds[k].help) + '</small>' + actPick(g, k, DL.kinds[k].name, on, true) + '</span></label>';
       }).join('') + '</div>' +
       '<div class="dl-trusted">' + icon('shield') + '<span><b>Trusted download sites: ' + esc(num(trusted.length)) + '</b>' +
       '<small class="muted">Never checked, however big the file: ' + esc(vendors.slice(0, 8).join(', ')) +
@@ -2684,7 +2695,7 @@ async function policyPage(main) {
         if (cb.checked && a.protected && !confirm(a.name + ' is a protected app: other app rules never stop it. Block it for "' +
             g.name + '" anyway?\n\nBreaks: ' + (a.breaks || 'nothing else we know of.'))) { cb.checked = false; return; }
         setRule('app:' + a.id, cb.checked);
-        if (!cb.checked) setRule('app:' + a.id + ':ports', false);
+        if (!cb.checked) { setRule('app:' + a.id + ':ports', false); setAct(g, 'app:' + a.id, ''); }
         changed(); draw();
         if (cb.checked) appPreview(a, false, function () { setRule('app:' + a.id, false); draw(); });
       });
@@ -2699,7 +2710,13 @@ async function policyPage(main) {
     });
     main.querySelectorAll('[data-act]').forEach(function (sel) {
       sel.addEventListener('click', function (ev) { ev.stopPropagation(); });
-      sel.addEventListener('change', function () { setAct(g, sel.dataset.act, sel.value); changed(); draw(); });
+      sel.addEventListener('change', function () {
+        const c = sel.dataset.act, v = sel.value;
+        g.block_categories = g.block_categories.filter(function (x) { return x !== c; });
+        if (v !== 'off') g.block_categories.push(c);
+        setAct(g, c, v === 'off' || v === 'mode' ? '' : v);
+        changed(); draw();
+      });
     });
     const dt = document.getElementById('dl-trusted');
     if (dt) dt.addEventListener('click', trustedPanel);

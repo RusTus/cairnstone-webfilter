@@ -865,11 +865,14 @@ const HELP = {
     ],
   },
   cat_actions: {
-    title: 'A category\'s own action',
-    short: 'Block, warn or just watch this one category, whatever the mode',
+    title: 'What happens: its own action',
+    short: 'Block, warn or just watch this one category, app or download type, whatever the mode',
     body: [
-      'Every ticked category starts on "Follow the mode": it does what the mode at the top of the Policy page says ' +
-      '(Block, Warn or Audit only). Pick something else here to make this one category behave differently, in this ' +
+      'This choice is on every category (Newly registered, VPN, File hosting and Piracy included), every app and ' +
+      'every download type. Only the four security categories do not have it.',
+      'Not blocked: the same as leaving the tile unticked. Picking any other choice ticks it.',
+      'Every ticked item starts on "Follow the mode": it does what the mode at the top of the Policy page says ' +
+      '(Block, Warn or Audit only). Pick something else here to make this one item behave differently, in this ' +
       'group only. Other groups are not affected.',
       'Always block: blocked with the block page, also when the mode is Warn. For things that must never get a ' +
       'Continue button (adult content in a school, for example).',
@@ -880,6 +883,11 @@ const HELP = {
       'about without stopping them yet.',
       'Audit only (the mode) means nothing is stopped: Always block and Warn are then only logged as "Would block", ' +
       'unless you tick "Audit keeps my Block/Warn categories" next to the mode. Monitor always stays Monitor.',
+      'Apps: the choice covers the app\'s websites and its own connections (and its port match, if on). Warn shows ' +
+      'the warning page on its websites; a program\'s own connection (BitTorrent, a game, a VPN client) has no page ' +
+      'to show, so Warn blocks that part. Monitor lets all of it through and logs it.',
+      'Download types: a download has no page to continue from, so Warn blocks it like Always block (the block page ' +
+      'says whom to ask). Monitor lets the file through and logs it with its name.',
       'Security categories (malware, phishing, crypto mining, threats) cannot be changed: they are always blocked, ' +
       'in every mode. If one blocks something it should not, put that one site on Always allow.',
       'What wins, in order: Always allow, Always block, encrypted DNS, apps, then the category with its action. ' +
@@ -893,7 +901,8 @@ const HELP = {
     body: [
       'Audit only normally stops nothing at all: everything is logged, what would be blocked shows as "Would block". ' +
       'That is the safe way to put the box on a live network.',
-      'Tick this to keep the categories you set by hand to Always block or Warn (the box under a category\'s name) ' +
+      'Tick this to keep the categories, apps and download types you set by hand to Always block or Warn (the box ' +
+      'under the name) ' +
       'working while in Audit only. Everything else is still only logged. Example: you are trying the box out, but ' +
       'adult content and gambling must stay blocked from day one: set those two to Always block and tick this.',
       'The number says how many categories it keeps, across all groups. Untick it any time to make Audit only stop ' +
@@ -928,6 +937,8 @@ const HELP = {
       'Also by port (rough): for apps that hide their greeting, you can add a match by port. It catches the app when ' +
       'nothing else does, but also any other program using those ports. Turn it on only after checking ' +
       '"What would this break?".',
+      'Each blocked app has a "What happens" choice under it: Follow the mode, Always block, Warn or Monitor (allow ' +
+      'and log). See the help next to that choice.',
       'Protected apps (Teams, Zoom, Microsoft 365, Google Workspace, updates...) are checked first: no other app rule, ' +
       'port match or category stops them. You can protect more apps from "What would this break?".',
       'Modes: in Audit, app connections show as "Would block". In Warn, the app\'s websites show the warning page; a ' +
@@ -989,6 +1000,9 @@ const HELP = {
       'proxy. Without inspection a download is hidden inside the encrypted connection.',
       'Trusted download sites (the vendors\' own download servers: Microsoft, Ubuntu, Debian, Apple, Google and others) ' +
       'are never checked, however big the file. Add your own suppliers there; never sites where anyone can upload files.',
+      'Each type has a "What happens" choice: Monitor lets those files through and logs each one with its name (to ' +
+      'see what people download before you block it); Warn and Always block both block, since a download has no ' +
+      'page to continue from.',
       'To let one site\'s downloads through for a group, put the site on its Always allow list. A blocked download ' +
       'shows the block page with the file name, also in Warn mode. In Audit mode it shows as "Would block" in Activity.',
     ],

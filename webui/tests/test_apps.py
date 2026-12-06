@@ -117,6 +117,13 @@ check("exceptions cleaned up", g.get("app_except") == ["screenconnect=ourmsp.scr
 for bad in (["nope=example.com"], ["vnc=not a site"]):
     st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": [dict(g, app_except=bad)] + pol["groups"][1:]})
     check(f"bad exception refused: {bad[0]}", st == 422, (st, r))
+st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": [dict(g, category_actions=["app:bittorrent=monitor",
+                                                                                     "dl:programs=warn"])] + pol["groups"][1:]})
+check("an app and a download type can have their own action", st == 200, r)
+st, pol = call("GET", "/api/policy")
+g = pol["groups"][0]
+check("...and read back", g.get("category_actions") == ["app:bittorrent=monitor", "dl:programs=warn"], g.get("category_actions"))
+g["category_actions"] = []
 g["app_except"] = []
 g["block_categories"] = [c for c in g["block_categories"] if not c.startswith("app:")]
 st, r = call("PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"]})

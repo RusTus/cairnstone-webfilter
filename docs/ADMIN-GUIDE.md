@@ -163,11 +163,14 @@ the proxy. A blocked download shows the block page with the file name (also in W
 "Would block" in Activity, with the file name. The wall shows them as "download" alerts (warning; change the level
 under Wall screen settings).
 
-**A category's own action** (the box under each ticked content category): every category starts on **Follow the
+**A category's own action** (the "What happens" box on every content category, app and download type; only the four
+security categories do not have it). **Not blocked** is the same as unticking. Every ticked item starts on **Follow the
 mode** (Block, Warn or Audit only, at the top of the page). Pick **Always block** (blocked, also in Warn mode),
 **Warn** (warning page with Continue, also in Block mode) or **Monitor** (allowed, logged as "Monitored", in reports
 and wall alerts) to make one category behave differently in that group. Example: Staff blocks most things, warns on
-social networks and only watches games. Security categories cannot be changed: always blocked; if one is wrong, put
+social networks and only watches games. On an app it covers its websites and its own connections; a program's own
+connection and a download have no page to continue from, so Warn blocks those (Monitor lets them through, logged).
+Security categories cannot be changed: always blocked; if one is wrong, put
 that site on Always allow.
 
 **Audit keeps my Block/Warn categories** (next to the mode, once a category has its own action): Audit only normally

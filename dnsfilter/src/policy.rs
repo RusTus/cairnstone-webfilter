@@ -847,8 +847,9 @@ impl Policy {
     }
 
     /// A download of `kind` from `site`: None when the group has no rule for it, the site is trusted or on the
-    /// group's allow list; else Block. Also in warn mode: a download has no page to continue from (the block
-    /// page says whom to ask; allowing the site lets its downloads through).
+    /// group's allow list; Monitor when the type is set to Monitor (let through, logged); else Block. Also in
+    /// warn mode or set to Warn: a download has no page to continue from (the block page says whom to ask;
+    /// allowing the site lets its downloads through).
     pub fn decide_download(
         &self,
         group: &Group,
@@ -864,6 +865,9 @@ impl Policy {
             return None;
         }
         let _ = client;
+        if self.act_for(group, &category) == Act::Monitor {
+            return Some(Verdict::Monitor { category });
+        }
         Some(Verdict::Block { category })
     }
 
@@ -1382,7 +1386,23 @@ mod tests {
                 .is_none()
         );
         // no download rule: nothing is looked at
-        assert!(!Policy::checks_downloads(&policy().groups[0]));
+        assert!(!Policy::checks_downloads(&policy().groups[0])); // a download type set to Monitor goes through and is logged; set to Warn it is still blocked
+        let c = Config::parse(
+            "[[group]]\nname = \"Staff\"\nsubnets = [\"0.0.0.0/0\"]\n\
+             block_categories = [\"dl:programs\", \"dl:scripts\"]\n\
+             category_actions = [\"dl:programs=monitor\", \"dl:scripts=warn\"]",
+        )
+        .unwrap();
+        let p = c.build(&mut |_| {});
+        let g = &p.groups[0];
+        assert!(matches!(
+            p.decide_download(g, ip, "files.example.net", Kind::Programs),
+            Some(Verdict::Monitor { .. })
+        ));
+        assert!(matches!(
+            p.decide_download(g, ip, "files.example.net", Kind::Scripts),
+            Some(Verdict::Block { .. })
+        ));
     }
 }
 
