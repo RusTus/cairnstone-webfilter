@@ -6143,7 +6143,7 @@ async function adminLogPage(main) {
 
 // ---- getting started: the checklist after installing ----
 async function setupPage(main) {
-  const OPTIONAL = ['adult', 'gambling', 'warez', 'vpn', 'doh', 'filehosting', 'games', 'social_networks', 'dating'];
+  const NOT_BLOCKING = ['banking'];  // lists used for something else (never decrypted), not for blocking
   main.innerHTML = '<div class="page-head"><h1>Getting started' + helpTip('setup') + '</h1></div><div id="su-root"><p class="muted">Loading…</p></div>';
   function step(n, ok, title, body, accent) {
     return '<section class="card su-step accent-' + (ok ? 'green' : accent || 'blue') + '"><div class="card-head"><span class="su-num' +
@@ -6152,16 +6152,25 @@ async function setupPage(main) {
       '<div class="pad">' + body + '</div></section>';
   }
   async function draw() {
-    let s, cats;
-    try { s = await api('/api/setup'); cats = (await api('/api/lists')).categories.map(function (c) { return c.category; }); }
+    let s, L;
+    try { s = await api('/api/setup'); L = (await api('/api/lists')).categories; }
     catch (e) { return; }
     const root = document.getElementById('su-root');
     if (!root) return;
     const blocked = new Set(s.blocked), sec = s.recommended;
     const secOk = sec.every(function (c) { return blocked.has(c) && s.lists.enabled.indexOf(c) >= 0; });
-    const opt = OPTIONAL.filter(function (c) { return cats.indexOf(c) >= 0; });
+    // the same categories, in the same order, as the Category lists card (Status page)
+    const cats = L.map(function (c) { return c.category; }).filter(function (c) { return NOT_BLOCKING.indexOf(c) < 0; });
+    const secAll = cats.filter(function (c) { return SECURITY_CATS.indexOf(c) >= 0; });
+    sec.forEach(function (c) { if (secAll.indexOf(c) < 0) secAll.unshift(c); });
+    const opt = cats.filter(function (c) { return SECURITY_CATS.indexOf(c) < 0; });
+    const big = {};
+    L.forEach(function (c) { if (c.big && !c.enabled) big[c.category] = c.big; });
     const box = function (c, on) {
-      return '<label class="su-cat"><input type="checkbox" value="' + esc(c) + '"' + (on ? ' checked' : '') + '><span>' + esc(catName(c)) + '</span></label>';
+      const b = big[c];
+      return '<label class="su-cat"' + (b ? ' title="Large: about ' + esc(num(b.domains)) + ' sites, needs about ' + esc(b.memory_mb) +
+        ' MB more memory"' : '') + '><input type="checkbox" value="' + esc(c) + '"' + (on ? ' checked' : '') + '><span>' + esc(catName(c)) +
+        (b ? ' <span class="muted small">(large)</span>' : '') + '</span></label>';
     };
     const MODES = [['audit', 'Audit only', 'Nothing is blocked yet: see what would be, for a few days.'],
       ['warn', 'Warn', 'People see a warning page and can carry on (on HTTPS sites only with HTTPS inspection; otherwise warn ' +
@@ -6190,7 +6199,7 @@ async function setupPage(main) {
         '<div class="btn-row"><a class="btn ghost" href="#/settings?tab=network">' + icon('network') + 'Settings, Network</a></div>') +
       step(2, secOk, 'Block threats', '<p>Choose what to block for <b>' + esc(s.group || 'everyone') + '</b>. The lists are downloaded ' +
         'from their public sources and kept up to date. Security threats are recommended for every network.</p>' +
-        '<div class="su-cats"><span class="muted small">Security</span>' + sec.map(function (c) { return box(c, true); }).join('') + '</div>' +
+        '<div class="su-cats"><span class="muted small">Security</span>' + secAll.map(function (c) { return box(c, sec.indexOf(c) >= 0 || blocked.has(c)); }).join('') + '</div>' +
         '<div class="su-cats"><span class="muted small">Content (as your rules require)</span>' + opt.map(function (c) { return box(c, blocked.has(c)); }).join('') + '</div>' +
         '<div class="btn-row"><button type="button" class="btn" id="su-block">' + icon('shield') + (secOk ? 'Update' : 'Download and block') + '</button>' +
         '<span class="muted small" id="su-block-msg"></span></div><p class="form-error" id="su-err" hidden></p>' +
