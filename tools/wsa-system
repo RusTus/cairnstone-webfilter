@@ -10,6 +10,8 @@ it also works by hand.
   wsa-system web-port 9443 [--check]  move the web interface to another port (on trial, like net-apply)
   wsa-system web-keep | web-revert
   wsa-system domain --name example.com --search "corp.local example.com"   the box's domain and search domains
+  wsa-system net-check       compare the management port with its saved settings; set it up again if wrong twice
+  wsa-system net-check-set on|off
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -383,6 +385,116 @@ def net_revert() -> None:
     os.unlink(p(PENDING))
 
 
+# ---- management port self-check ----
+NETCHECK_OFF = "/etc/wsa/netcheck.off"
+NETCHECK_STATE = "/run/wsa-netcheck.json"
+NETCHECK_LOG = "/var/log/wsa/admin.jsonl"
+NETCHECK_GAP = 600  # at most one repair every 10 minutes
+
+
+def static_ports() -> list[tuple[str, str, str | None]]:
+    """(port, address/size, gateway) of every `inet static` port in ifupdown's settings (not lo, not bridges)."""
+    files = ["/etc/network/interfaces"]
+    d = p("/etc/network/interfaces.d")
+    if os.path.isdir(d):
+        files += ["/etc/network/interfaces.d/" + n for n in sorted(os.listdir(d)) if re.match(r"^[A-Za-z0-9_-]+$", n)]
+    out = []
+    for f in files:
+        lines = (read(f) or "").splitlines()
+        for i, line in enumerate(lines):
+            m = re.match(r"^\s*iface\s+(\S+)\s+inet\s+static\b", line)
+            if not m or m.group(1) == "lo" or m.group(1).startswith("br"):
+                continue
+            opts, j = {}, i + 1
+            while j < len(lines) and not KEYWORDS.match(lines[j].strip()):
+                x = lines[j].split()
+                if len(x) >= 2 and not x[0].startswith("#"):
+                    opts[x[0]] = x[1]
+                j += 1
+            addr = opts.get("address", "")
+            if addr and "/" not in addr and opts.get("netmask"):
+                addr = f"{addr}/{opts['netmask']}"
+            try:
+                addr = str(ipaddress.ip_interface(addr))
+            except ValueError:
+                continue
+            out.append((m.group(1), addr, opts.get("gateway")))
+    return out
+
+
+def port_problems(iface: str, addr: str, gateway: str | None) -> list[str]:
+    """What is wrong with a fixed-address port compared with its saved settings (empty: nothing)."""
+    want = ipaddress.ip_interface(addr)
+    have = [f"{a['local']}/{a['prefixlen']}" for i in ip_json("-4", "addr", "show", "dev", iface)
+            for a in i.get("addr_info", []) if a.get("family") == "inet"]
+    problems = []
+    if str(want) not in have:
+        problems.append(f"{want} is missing")
+    extra = [a for a in have if a != str(want)]
+    if extra:
+        problems.append("extra address " + ", ".join(extra))
+    routes = ip_json("-4", "route", "show", "dev", iface)
+    if not any(r.get("dst") == str(want.network) for r in routes):
+        problems.append(f"no route to {want.network}")
+    if gateway and not any(r.get("gateway") == gateway and r.get("dev", iface) == iface
+                           for r in ip_json("-4", "route", "show", "default")):
+        problems.append(f"no default route through {gateway}")
+    return problems
+
+
+def net_check() -> dict:
+    """Run every minute (wsa-netcheck.timer). A fixed-address port that differs from its saved settings two checks
+    in a row is set up again from them. Only the box itself is looked at (nothing outside is pinged), there is
+    no reboot, and at most one repair every 10 minutes, so a network problem elsewhere cannot make it loop."""
+    if os.path.exists(p(NETCHECK_OFF)):
+        return {"state": "off"}
+    if read(PENDING):
+        return {"state": "trial"}  # a change on trial has its own undo
+    try:
+        st = json.loads(read(NETCHECK_STATE) or "{}")
+    except ValueError:
+        st = {}
+    now, found = int(time.time()), {}
+    for iface, addr, gw in static_ports():
+        if (read(f"/sys/class/net/{iface}/carrier") or "").strip() != "1":
+            continue  # no cable or no link: nothing the box can fix
+        probs = port_problems(iface, addr, gw)
+        if probs:
+            found[iface] = probs
+    result = {"state": "ok" if not found else "wrong", "problems": found}
+    bad = {k: st.get("bad", {}).get(k, 0) + 1 for k in found}
+    for iface, n in bad.items():
+        if n >= 2 and now - st.get("repaired", 0) >= NETCHECK_GAP:
+            port_down(iface)
+            port_up(iface)
+            st["repaired"], bad[iface] = now, 0
+            result["state"], result["repaired"] = "repaired", iface
+            try:
+                os.makedirs(os.path.dirname(p(NETCHECK_LOG)), exist_ok=True)
+                with open(os.open(p(NETCHECK_LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a") as f:
+                    f.write(json.dumps({"t": now, "user": "box", "action": "settings", "what": "management port repaired",
+                                        "iface": iface, "problems": found[iface]}) + "\n")
+            except OSError:
+                pass
+    st["bad"] = bad
+    try:
+        os.makedirs(os.path.dirname(p(NETCHECK_STATE)), exist_ok=True)
+        write(NETCHECK_STATE, json.dumps(st), 0o644)
+    except OSError:
+        pass
+    return result
+
+
+def net_check_set(on: bool) -> None:
+    if on:
+        try:
+            os.unlink(p(NETCHECK_OFF))
+        except FileNotFoundError:
+            pass
+    else:
+        write(NETCHECK_OFF, "the management port self-check is off (Settings, Network)\n")
+
+
 # ---- the web interface's port ----
 def web_port_now() -> int:
     for line in (read(WEB_ENV) or "").splitlines():
@@ -462,6 +574,9 @@ def main() -> int:
     w.add_argument("--check", action="store_true")
     sub.add_parser("web-keep")
     sub.add_parser("web-revert")
+    sub.add_parser("net-check")
+    nc = sub.add_parser("net-check-set")
+    nc.add_argument("on", choices=["on", "off"])
     sub.add_parser("net-keep")
     sub.add_parser("net-revert")
     a = ap.parse_args()
@@ -484,6 +599,10 @@ def main() -> int:
             web_keep()
         elif a.cmd == "web-revert":
             web_revert()
+        elif a.cmd == "net-check":
+            print(json.dumps(net_check()))
+        elif a.cmd == "net-check-set":
+            net_check_set(a.on == "on")
         elif a.cmd == "net-keep":
             net_keep()
         elif a.cmd == "net-revert":

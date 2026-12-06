@@ -544,7 +544,11 @@ async function settingsPage(main) {
         '<label>Gateway<input name="gateway" class="mono" placeholder="192.168.1.1" value="' + esc(n.gateway || '') + '"' + lock + '></label>' +
         '<label>DNS servers, one per line (up to 3)<textarea name="dns" rows="3" class="mono"' + lock + (n.dns_managed_elsewhere ? ' disabled' : '') + '>' +
           esc((n.dns || []).join('\n')) + '</textarea><span class="hint">What the box itself uses (list downloads, updates, time servers). ' +
-          'Devices on the network keep using their own DNS.</span></label></div>', null, 'mgmt_port') +
+          'Devices on the network keep using their own DNS.</span></label>' +
+        '<label class="check-row"><input type="checkbox" name="selfcheck"' + (n.selfcheck !== false ? ' checked' : '') + (admin ? '' : ' disabled') +
+          '> Repair the port by itself</label><span class="hint">Every minute the box compares this port with the settings above. ' +
+          'If the address or its routes are missing, or an extra address appears, two minutes in a row, it sets the port up again ' +
+          '(no reboot, at most every 10 minutes, noted in the admin log). Fixed addresses only.</span></div>', null, 'mgmt_port') +
       card('purple', 'server', 'Name and domain', '<div class="card-body form-grid"><label>Host name<input name="hostname" maxlength="63" value="' +
         esc(n.hostname) + '"' + (admin ? '' : ' disabled') + '><span class="hint">Letters, digits and hyphens. Shown in emails, reports ' +
         'and the diagnostic report.</span></label>' +
@@ -581,7 +585,7 @@ async function settingsPage(main) {
       const msg = document.getElementById('st-net-save-msg');
       const bodyIn = { hostname: f.hostname.value.trim(), mode: mode, address: f.address.value.trim(), gateway: f.gateway.value.trim(),
         dns: f.dns.value.split(/[\s,]+/).filter(Boolean), domain: f.domain.value.trim(),
-        search: f.search.value.split(/[\s,]+/).filter(Boolean) };
+        search: f.search.value.split(/[\s,]+/).filter(Boolean), selfcheck: f.selfcheck.checked };
       const netChange = mode !== n.mode || (mode === 'static' && (bodyIn.address !== (n.address || '') || bodyIn.gateway !== (n.gateway || '') ||
         bodyIn.dns.join(' ') !== (n.dns || []).join(' ') || (n.v4 || []).length > 1));
       if (netChange && !confirm(mode === 'static'

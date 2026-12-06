@@ -159,7 +159,8 @@ def get_network(user: str = Depends(any_user)):
     srch = s.search_line(rtext)
     return {**out, "iface": iface, "managed": managed, "mode": mode, "address": cur["address"], "gateway": cur["gateway"],
             "dns": dns, "dns_managed_elsewhere": os.path.islink(resolv),
-            "domain": s.own_domain(), "search": srch.split()[1:] if srch else [], **s.all_addresses(iface)}
+            "domain": s.own_domain(), "search": srch.split()[1:] if srch else [], **s.all_addresses(iface),
+            "selfcheck": not os.path.exists(ROOT + s.NETCHECK_OFF)}
 
 
 class NetIn(BaseModel):
@@ -170,6 +171,7 @@ class NetIn(BaseModel):
     dns: list[str] = Field(default_factory=list, max_length=3)
     domain: str | None = Field(None, max_length=253)
     search: list[str] | None = Field(None, max_length=6)
+    selfcheck: bool | None = None
 
 
 @router.put("/network")
@@ -186,6 +188,9 @@ def put_network(body: NetIn, user: str = Depends(admin_user)):
         if dom != cur.get("domain", "") or srch != cur.get("search", []):
             helper("domain", "--name", dom, "--search", " ".join(srch))
             changed.append("domain")
+    if body.selfcheck is not None and body.selfcheck != cur.get("selfcheck", True):
+        helper("net-check-set", "on" if body.selfcheck else "off")
+        changed.append("self-check " + ("on" if body.selfcheck else "off"))
     dns = [d.strip() for d in body.dns if d.strip()]
     net_changed = body.mode != cur.get("mode") or (body.mode == "static" and (
         body.address != (cur.get("address") or "") or body.gateway != (cur.get("gateway") or "") or dns != cur.get("dns")

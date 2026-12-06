@@ -30,7 +30,7 @@ jobs:
       - name: Diagnostic report and hardware classification
         run: python3 -m py_compile tools/wsa-report && python3 tests/test_report.py
       - name: Settings helper (time, network) in a fake root
-        run: python3 -m py_compile tools/wsa-system && python3 tests/test_system.py
+        run: python3 -m py_compile tools/wsa-system && python3 tests/test_system.py && python3 tests/test_netcheck.py
       - name: Let's Encrypt through GoDaddy's DNS API (stand-in API over verified HTTPS)
         run: python3 -m py_compile tools/wsa-acme-godaddy && python3 tests/test_godaddy.py
   webui:

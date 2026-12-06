@@ -149,6 +149,8 @@ install -m 644 "$SRC/dnsfilter/apps.json" /usr/local/lib/wsa/apps.json
 install -m 644 "$SRC/dnsfilter/downloads.json" /usr/local/lib/wsa/downloads.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
+install -m 644 "$SRC/systemd/wsa-netcheck.service" /etc/systemd/system/wsa-netcheck.service
+install -m 644 "$SRC/systemd/wsa-netcheck.timer" /etc/systemd/system/wsa-netcheck.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
 ui_step "Accounts and hardware guard settings"
 # who can sign in to the web interface: root, sudo and wsa-admin (administrators); wsa-viewer (help desk, read only)
@@ -220,7 +222,7 @@ fi
 
 ui_step "Starting services"
 systemctl daemon-reload
-systemctl enable --now wsa-lists.timer wsa-backup.timer >/dev/null 2>&1
+systemctl enable --now wsa-lists.timer wsa-backup.timer wsa-netcheck.timer >/dev/null 2>&1
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
 failed=""
 for u in $SERVICES; do

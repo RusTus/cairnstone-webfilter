@@ -1,0 +1,6 @@
+[Unit]
+Description=Check the management port against its saved settings (set it up again if it is wrong)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wsa-system net-check
