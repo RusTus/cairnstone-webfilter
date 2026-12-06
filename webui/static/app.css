@@ -1146,8 +1146,6 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .tile.on.act-warn .tile-box { background: var(--amber); border-color: var(--amber); }
 .tile.on.act-monitor { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, var(--card)); }
 .tile.on.act-monitor .tile-box { background: var(--blue); border-color: var(--blue); }
-.keep-ov { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-left: 12px; white-space: nowrap; }
-.keep-ov.idle { opacity: .7; }
 .tile:has(.cat-act) .tile-text { flex: 1 1 auto; }
 .app-extra .cat-act { flex: 1 0 100%; margin-top: 0; }
 .iot-rules { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }

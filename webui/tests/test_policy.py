@@ -150,18 +150,11 @@ for bad, what in ((["malware=warn"], "a security category"), (["gambling=maybe"]
     st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=bad)]})
     check(f"category action: {what} refused", st == 422, (st, r))
 v = p["version"]
-st, r = call("PUT", "/api/policy/mode", {"mode": "audit", "keep_overrides": True})
-with open(filter_path, "rb") as f:
-    cfg = tomllib.load(f)
-check("Audit keeping the overrides", st == 200 and r["audit_overrides"] is True and cfg.get("audit") is True
-      and cfg.get("audit_overrides") is True and r["version"] == v, (st, r))
-st, r = call("PUT", "/api/policy/mode", {"mode": "block"})
 st, r = call("PUT", "/api/policy/mode", {"mode": "audit"})
-check("...remembered across mode switches", r.get("audit_overrides") is True and call("GET", "/api/policy")[1]["audit_overrides"] is True, r)
-st, r = call("PUT", "/api/policy/mode", {"mode": "audit", "keep_overrides": False})
 with open(filter_path, "rb") as f:
     cfg = tomllib.load(f)
-check("...and untick it", r["audit_overrides"] is False and "audit_overrides" not in cfg, (r, cfg))
+check("Audit only: no separate switch for the categories set by hand (they always override)",
+      st == 200 and cfg.get("audit") is True and "audit_overrides" not in cfg and r["version"] == v, (st, r))
 call("PUT", "/api/policy/mode", {"mode": "block"})
 st, p = call("GET", "/api/policy")
 st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=[])]})

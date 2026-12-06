@@ -2969,7 +2969,7 @@ async function policyPage(main) {
       MODES.map(function (m) {
         return '<button type="button" data-mode="' + m[0] + '" class="m-' + m[0] + (p.mode === m[0] ? ' on' : '') + '" title="' +
           esc(m[2]) + '">' + esc(m[1]) + '</button>';
-      }).join('') + '</div>' + keepBox() + '</div><span class="save-msg" id="save-msg"></span>' +
+      }).join('') + '</div></div><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
         'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
@@ -2992,16 +2992,6 @@ async function policyPage(main) {
     wire();
     if (g.kind === 'iot') iotView(g);
     modeNote('policy');
-    const kb = document.getElementById('keep-ov');
-    if (kb) kb.addEventListener('change', async function () {
-      kb.disabled = true;
-      try {
-        const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: p.mode, keep_overrides: kb.checked },
-          busy: kb.checked ? 'Keeping overrides in Audit\u2026' : 'Audit blocks nothing\u2026' });
-        p.audit_overrides = r.audit_overrides; p.version = r.version; version = r.version;
-      } catch (e) { alert(e.message); kb.checked = !kb.checked; }
-      kb.disabled = false;
-    });
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
         const m = b.dataset.mode;
@@ -3053,19 +3043,6 @@ async function policyPage(main) {
             esc(d.ip) + '</span></li>';
         }).join('') + '</ul>' : '<p class="muted">None marked yet.</p>');
     }).catch(function () { /* the list is optional */ });
-  }
-  // the Audit tick: categories set to Block or Warn by hand (in any group, as saved) keep acting in Audit only
-  function overrides() {
-    return groups.reduce(function (n, x) {
-      return n + (x.category_actions || []).filter(function (a) { return /=(block|warn)$/.test(a); }).length;
-    }, 0);
-  }
-  function keepBox() {
-    const n = overrides();
-    if (!n && !p.audit_overrides) return '';
-    return '<label class="keep-ov' + (p.mode === 'audit' ? '' : ' idle') + '" title="Only matters in Audit only">' +
-      '<input type="checkbox" class="switch" id="keep-ov"' + (p.audit_overrides ? ' checked' : '') + '>' +
-      '<span>Audit keeps my ' + n + ' Block/Warn ' + (n === 1 ? 'category' : 'categories') + '</span>' + helpTip('audit_keep') + '</label>';
   }
   function changed() {
     dirty = true;

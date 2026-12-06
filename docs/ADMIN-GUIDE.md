@@ -173,10 +173,9 @@ connection and a download have no page to continue from, so Warn blocks those (M
 Security categories cannot be changed: always blocked; if one is wrong, put
 that site on Always allow.
 
-**Audit keeps my Block/Warn categories** (next to the mode, once a category has its own action): Audit only normally
-stops nothing. With this ticked, categories set by hand to Always block or Warn keep doing that while everything else
-is only logged; the number says how many. Useful for trying the box out while, say, adult content must stay blocked
-from day one. "Why?" in Activity shows which action was used and whether Audit kept it.
+**A category's own action wins over the mode**, Audit only included: in Audit only, what follows the mode is only
+logged, but a category set by hand to Always block or Warn still does that. Useful for trying the box out while, say,
+adult content must stay blocked from day one: set Adult to Always block. "Why?" in Activity shows which action was used.
 
 **IoT devices** (Devices page, **Mark as IoT**; the box suggests likely ones: TVs, Chromecasts, printers, camera makers'
 cards): things nobody signs in on go to the **IoT** policy group, made the first time you mark one. It has no content

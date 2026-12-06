@@ -379,7 +379,7 @@ def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
     time.tzset()  # a time zone changed in Settings shows without a restart
     t = time.localtime()
-    return {"version": version, "mode": _mode_of(cfg), "audit_overrides": bool(cfg.get("audit_overrides")),
+    return {"version": version, "mode": _mode_of(cfg),
             "groups": [_group_out(g) for g in cfg.get("group", [])],
             # the box's local time, as minute of the week (0 = Monday 00:00): which schedules are on now
             "week_minute": t.tm_wday * 1440 + t.tm_hour * 60 + t.tm_min,
@@ -447,7 +447,6 @@ def _write(cfg: dict, check: bool = True):
 
 class Mode(BaseModel):
     mode: str
-    keep_overrides: bool | None = None   # Audit only keeps the categories set to Block / Warn by hand
 
 
 @router.get("/mode")
@@ -462,25 +461,21 @@ def set_mode(body: Mode, user: str = Depends(current_user)):
         raise HTTPException(422, "Unknown mode.")
     with _LOCK:
         cfg, _ = _read()
-        was = bool(cfg.pop("audit_overrides", False))
-        keep = was if body.keep_overrides is None else body.keep_overrides
+        cfg.pop("audit_overrides", None)  # (the old switch: a category set by hand now always overrides the mode)
         cfg.pop("audit", None)
         cfg.pop("warn", None)
-        if keep:
-            cfg = {"audit_overrides": True, **cfg}
         if body.mode != "block":
             cfg = {body.mode: True, **cfg}
         reload = _write(cfg, check=False)
         try:
             with open(ADMIN_LOG, "a") as f:
-                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode,
-                                    "keep_overrides": keep}) + "\n")
+                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode}) + "\n")
         except OSError:
             pass
         _, version = _read()
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
-    return {"mode": body.mode, "version": version, "audit_overrides": keep}
+    return {"mode": body.mode, "version": version}
 
 
 @router.put("")

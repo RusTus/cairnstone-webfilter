@@ -1029,8 +1029,9 @@ const HELP = {
       'Monitor (allow, watch): not blocked at all, but every visit is logged as "Monitored" in Activity, counted in ' +
       'reports, and raises a wall alert at the level set under What raises an alert. For things you want to know ' +
       'about without stopping them yet.',
-      'Audit only (the mode) means nothing is stopped: Always block and Warn are then only logged as "Would block", ' +
-      'unless you tick "Audit keeps my Block/Warn categories" next to the mode. Monitor always stays Monitor.',
+      'A category\'s own action always wins over the mode at the top, Audit only included: in Audit only, what follows ' +
+      'the mode is only logged as "Would block", but Always block and Warn set here still do that. Example: trying the ' +
+      'box out in Audit only while gambling must stay blocked from day one: set Gambling to Always block.',
       'Apps: the choice covers the app\'s websites and its own connections (and its port match, if on). Warn shows ' +
       'the warning page on its websites; a program\'s own connection (BitTorrent, a game, a VPN client) has no page ' +
       'to show, so Warn blocks that part. Monitor lets all of it through and logs it.',
@@ -1041,21 +1042,6 @@ const HELP = {
       'What wins, in order: Always allow, Always block, encrypted DNS, apps, then the category with its action. ' +
       'Schedules decide whether a category is ticked at this time of day; its action then applies. "Why?" next to ' +
       'any line in Activity shows the action that was used.',
-    ],
-  },
-  audit_keep: {
-    title: 'Audit keeps my Block/Warn categories',
-    short: 'Try the box out without lifting the blocks that must stay',
-    body: [
-      'Audit only normally stops nothing at all: everything is logged, what would be blocked shows as "Would block". ' +
-      'That is the safe way to put the box on a live network.',
-      'Tick this to keep the categories, apps and download types you set by hand to Always block or Warn (the box ' +
-      'under the name) ' +
-      'working while in Audit only. Everything else is still only logged. Example: you are trying the box out, but ' +
-      'adult content and gambling must stay blocked from day one: set those two to Always block and tick this.',
-      'The number says how many categories it keeps, across all groups. Untick it any time to make Audit only stop ' +
-      'nothing again. It only matters while the mode is Audit only; it is remembered when you switch modes.',
-      'Security categories are blocked in every mode anyway, ticked or not.',
     ],
   },
   detect: {
@@ -1184,8 +1170,7 @@ const HELP = {
       'certificate or connection error and there is no Continue button, so warn works like block on those sites.',
       'Audit only: nothing is blocked and SafeSearch is not forced, but everything is logged. What would be blocked ' +
       'shows as "Would block" in Activity and on the devices, and raises the same wall alerts. Use it to try the box ' +
-      'on a live network first. With "Audit keeps my Block/Warn categories" ticked, categories set by hand to Always ' +
-      'block or Warn keep doing that.',
+      'on a live network first. Categories set by hand to Always block or Warn (under their name) still do that.',
       'The mode is the default for every ticked category. A category can have its own action instead (Always block, ' +
       'Warn or Monitor, under its name on the Policy page), so one group can block most things but only warn on a few.',
       'Still on in every mode, because they only keep sites visible: removing the ECH key, asking browsers to use ' +

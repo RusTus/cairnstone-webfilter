@@ -32,9 +32,10 @@ pub struct Config {
     pub warn: bool,
     #[serde(default = "d_warn_minutes")]
     pub warn_minutes: u32,
-    /// Audit only, but categories a group sets to Block or Warn by hand (`category_actions`) still do that.
-    #[serde(default)]
-    pub audit_overrides: bool,
+    /// No longer used: a category set to Block or Warn by hand always acts, Audit only or not. Still read so
+    /// that older settings files load.
+    #[serde(default, rename = "audit_overrides")]
+    pub _audit_overrides: bool,
     #[serde(default = "d_queue")]
     pub queue: u16,
     #[serde(default = "d_log")]
@@ -349,8 +350,6 @@ pub struct Policy {
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     pub block_ttl: u32,
     pub audit: bool,
-    /// Audit only keeps the Block / Warn categories set by hand.
-    pub audit_overrides: bool,
     pub warn: bool,
     pub warn_secs: u64,
     /// Sites people chose to continue to from the warning page; kept across reloads.
@@ -635,7 +634,6 @@ impl Config {
             block_ipv6: self.block_ipv6,
             block_ttl: self.block_ttl,
             audit: self.audit,
-            audit_overrides: self.audit && self.audit_overrides,
             warn: self.warn && !self.audit,
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
@@ -951,15 +949,15 @@ impl Policy {
     }
 
     /// The action for a blocked `category` in `group`: its own (set by hand) or the mode's. Security
-    /// categories always block. In Audit only this says Block (the caller logs it as audit, see `audits`),
-    /// unless the category is set to Monitor, or to Warn with `audit_overrides`.
+    /// categories always block. A category set by hand overrides the mode, Audit only included; the rest
+    /// say Block in Audit only (the caller logs it as audit, see `audits`).
     pub fn act_for(&self, group: &Group, category: &str) -> Act {
         if HARD.contains(&category) || category == "allow-only" {
             return Act::Block;
         }
         match (group.actions.get(category).copied(), self.audit) {
             (Some(Act::Monitor), _) => Act::Monitor,
-            (Some(Act::Warn), true) if self.audit_overrides => Act::Warn,
+            (Some(Act::Warn), true) => Act::Warn,
             (_, true) => Act::Block,
             (Some(a), false) => a,
             (None, false) if self.warn => Act::Warn,
@@ -968,9 +966,9 @@ impl Policy {
     }
 
     /// Whether a block of `category` in `group` is only logged ("would block"): Audit only, unless the
-    /// category is set to Block by hand and Audit keeps the overrides.
+    /// category is set to Block by hand (that overrides the mode).
     pub fn audits(&self, group: &Group, category: &str) -> bool {
-        self.audit && !(self.audit_overrides && group.actions.get(category) == Some(&Act::Block))
+        self.audit && group.actions.get(category) != Some(&Act::Block)
     }
 
     /// `decide`, then the category's action for this client: Block, Warn (or Passed when they chose to
@@ -1173,16 +1171,16 @@ mod tests {
             .build(&mut |_| {});
         p2.lists.add_domain("gambling", "casino.example");
         assert_eq!(kind(&p2, "casino.example"), "block");
-        // audit only: everything only logged, Monitor stays Monitor
+        // audit only: what follows the mode is only logged; what is set by hand overrides it
         let p = build("audit = true");
-        assert_eq!(kind(&p, "casino.example"), "audit");
+        assert_eq!(kind(&p, "casino.example"), "warn");
         assert_eq!(kind(&p, "adult.example"), "audit");
         assert_eq!(kind(&p, "game.example"), "monitor");
-        // audit only, keeping the overrides: Warn and Block set by hand still act
+        // (an older settings file with the old switch still loads, and works the same)
         let p = build("audit = true\naudit_overrides = true");
         assert_eq!(kind(&p, "casino.example"), "warn");
         assert_eq!(kind(&p, "adult.example"), "audit");
-        let mut p3 = Config::parse(&format!("audit = true\naudit_overrides = true\n{c}"))
+        let mut p3 = Config::parse(&format!("audit = true\n{c}"))
             .unwrap()
             .build(&mut |_| {});
         p3.lists.add_domain("gambling", "casino.example");
