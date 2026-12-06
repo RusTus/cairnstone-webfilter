@@ -35,7 +35,8 @@ class H(BaseHTTPRequestHandler):
         if "authorizedSites" in q:
             return self._send(200, {"data": {"authorizedSites": {"sites": [{"id": "site-1", "name": "Main office"}]}}})
         if '"assetBasicInfo.ipLocation"' in q:
-            return self._send(200, {"errors": [{"message": "Unknown field path: assetBasicInfo.ipLocation"}], "data": None})
+            # like the real API: a query it cannot run is HTTP 400 with the reasons in the body
+            return self._send(400, {"errors": [{"message": "Unknown field path: assetBasicInfo.ipLocation"}]})
         conds = re.findall(r'operator: (\w+), path: "([^"]+)", value: "([^"]*)"', q)
         items = [a for a in ASSETS if not conds or any(
             str(a["assetBasicInfo"].get(PATHS.get(p, ""), "")) == v for _, p, v in conds)]

@@ -79,6 +79,13 @@ def _gql(token: str, query: str) -> dict:
                           "in Lansweeper Cloud: Account settings, Developer tools, API clients.")
         if e.code == 429:
             raise Problem("Lansweeper says too many requests: wait a minute.")
+        # a GraphQL server answers a query it cannot run (an unknown field, say) with 400 and its reasons in the body
+        try:
+            d = json.loads(e.read(1 << 20) or b"{}")
+        except (OSError, ValueError):
+            d = None
+        if isinstance(d, dict) and d.get("errors"):
+            return d
         raise Problem(f"Lansweeper answered HTTP {e.code}.")
     except (OSError, ValueError) as e:
         raise Problem(f"Cannot reach Lansweeper Cloud ({API.split('/')[2]}): {getattr(e, 'reason', e)}. "
