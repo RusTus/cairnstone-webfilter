@@ -37,7 +37,7 @@ KEEP_AUTO = 14
 KEEP_SNAP = 3
 MAX_SIZE = 50 << 20
 SETTINGS = ["/etc/wsa/filter.toml", "/etc/wsa/lists.conf", "/etc/wsa/ids.conf", "/etc/wsa/identify.conf",
-            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/proxy.json", "/etc/wsa/proxy.pac", "/etc/wsa/mode.json", "/etc/wsa/dnsserver.json", "/etc/wsa/inspect.json", "/etc/wsa/inspect-ca.pem", "/etc/wsa/web.pem", "/etc/wsa/acme",
+            "/etc/wsa/assistant.json", "/etc/wsa/alerts.json", "/etc/wsa/summary.json", "/etc/wsa/siem.json", "/etc/wsa/requests.json", "/etc/wsa/branding.json", "/etc/wsa/branding-logo", "/etc/wsa/web.json", "/etc/wsa/directory.json", "/etc/wsa/language.json", "/etc/wsa/proxy.json", "/etc/wsa/proxy.pac", "/etc/wsa/mode.json", "/etc/wsa/dnsserver.json", "/etc/wsa/watch.json", "/etc/wsa/capture.env", "/etc/wsa/inspect.json", "/etc/wsa/inspect-ca.pem", "/etc/wsa/web.pem", "/etc/wsa/acme",
             "/var/lib/wsa/web/devices.json", "/var/lib/wsa/web/users.json", "/var/lib/wsa/web/assign.json",
             "/var/lib/wsa/web/wall.json", "/var/lib/wsa/web/requests.json", "/var/lib/wsa/web/extension.json"]
 # private keys only in backups with a passphrase (never in a plain file): the HTTPS inspection CA's, and the browser

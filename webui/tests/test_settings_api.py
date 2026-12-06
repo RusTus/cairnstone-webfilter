@@ -122,14 +122,12 @@ check("port undone", st == 200 and "WSA_WEB_PORT=8443" in rd("/etc/wsa/web.env")
 call(ad, "PUT", "/api/settings/web", {**wb, "allow": []})
 _, log = call(ad, "GET", "/api/adminlog?action=settings")
 check("web changes in the admin log", {x.get("what") for x in log.get("rows", [])} >= {"web interface", "web port undone"}, log)
-# How this box is connected (in line / DNS server; gateway and watch only not available yet)
+# How this box is connected (in line / DNS server / gateway / watch only)
 st, cn = call(hd, "GET", "/api/settings/connection")
 check("connection: in line unless set", st == 200 and cn["mode"] == "inline" and "dns" in cn["available"]
       and cn["dns"]["suggested"] == ["192.168.137.2"], cn)
 st, e = call(hd, "PUT", "/api/settings/connection", {"mode": "dns"})
 check("connection: helpdesk cannot change it", st == 403, (st, e))
-st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "watch"})
-check("connection: watch only not available yet", st == 422, (st, e))
 st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "dns", "upstream": ["127.0.0.1"]})
 check("connection: loopback refused as upstream", st == 422, (st, e))
 st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "dns", "upstream": ["not-an-ip"]})
@@ -161,6 +159,28 @@ else:
     check("connection: gateway off again when back in line, DNS servers kept", st == 200 and not cn["gateway_on"]
           and "nft delete table inet wsa_gw" in cmds() and cn["dns"]["upstream"] == ["192.0.2.53"]
           and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False, (st, cn))
+# watch only: a free port for the mirror copies (not the management port)
+net = os.path.join(os.path.dirname(root), "sysnet")
+for n in ("enp3s0", "enp9s0"):
+    os.makedirs(os.path.join(net, n, "device"), exist_ok=True)
+    with open(os.path.join(net, n, "type"), "w") as f:
+        f.write("1\n")
+st, cn = call(ad, "GET", "/api/settings/connection")
+check("connection: free ports for watch only (not the management port)", "watch" in cn["available"]
+      and [p["name"] for p in cn["watch"]["ports"]] == ["enp9s0"], cn.get("watch"))
+st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "watch", "port": "enp3s0"})
+check("connection: watch only refuses the management port", st == 422, (st, e))
+st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "watch", "port": "enp9s0"})
+check("connection: watch only on, DNS server off, intrusion detection told the port", st == 200 and cn["mode"] == "watch"
+      and json.loads(rd("/etc/wsa/watch.json")) == {"enabled": True, "port": "enp9s0"}
+      and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False and rd("/etc/wsa/capture.env") == "lan=enp9s0\n"
+      and cn["watch"]["port"] == "enp9s0", (st, cn))
+st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "inline"})
+check("connection: watch only off again, port remembered", st == 200 and cn["watch"]["port"] == "enp9s0"
+      and json.loads(rd("/etc/wsa/watch.json"))["enabled"] is False and not os.path.exists(root + "/etc/wsa/capture.env"),
+      (st, cn))
+for n in ("enp3s0", "enp9s0"):
+    shutil.rmtree(os.path.join(net, n))
 _, log = call(ad, "GET", "/api/adminlog")
 check("connection changes in the admin log", any(x.get("action") == "connection-mode" for x in log.get("rows", [])), log)
 print("all ok" if not fails else f"{fails} FAILED")

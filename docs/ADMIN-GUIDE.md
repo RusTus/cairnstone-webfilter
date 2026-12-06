@@ -218,8 +218,11 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   the DNS server. The box forwards for the devices, sends their traffic on to the router with its own address (so
   the answers come back through it), never sends ICMP redirects, and checks the traffic like on the bridge
   (names, site names in HTTPS, apps, intrusion detection; IPv4 only). If the box stops, the devices' internet
-  stops. Not with a bridge set up. Change the DHCP server back before leaving this mode. **Watch only** follows in a
-  later release.
+  stops. Not with a bridge set up. Change the DHCP server back before leaving this mode. **Watch only**: a managed
+  switch mirrors (SPAN) the router's port, both directions, to a free port on the box (not the management port,
+  not in a bridge). The box takes no address there and sends nothing on it; it checks the copies like traffic on
+  the bridge and blocks nothing: what a policy would block or warn about is logged as Would block. Intrusion
+  detection watches that port too (also in gateway mode, on the one port).
 - **Web interface**: its port (8443 standard; a new port is tried for 2 minutes like a new address, Keep in the
   banner), who may open it (any address, or only listed networks; a list without your own address is refused, and the
   block page is never affected), when people are signed out (idle time and longest sign-in), and the box's

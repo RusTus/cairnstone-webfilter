@@ -25,6 +25,7 @@ mod quic;
 mod scan;
 mod schedule;
 mod tls;
+mod watch;
 
 use dnsrw::{Action, SafeTargets};
 use policy::{Config, Policy, Verdict};
@@ -362,9 +363,68 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                 if l.1 != g {
                     *l = (open_log(&path), g); // reload or log rotation: reopen
                 }
-                check_answer(answer, client, server, &policy, &safe, l.0.as_mut())
+                check_answer(answer, client, server, &policy, &safe, l.0.as_mut(), false)
             });
         dnsserver::spawn(cfg.dns_server_file.clone(), dnsserver::STATUS.into(), check);
+    }
+    // Watch only (off until Settings, Network turns it on): copies from a mirror port, checked and logged only
+    {
+        let (policy, safe, generation) = (
+            Arc::clone(&policy),
+            Arc::clone(&safe),
+            Arc::clone(&log_generation),
+        );
+        let (dns_path, flow_path) = (cfg.log_file.clone(), cfg.flow_log_file.clone());
+        let mut seen = generation.load(Ordering::Relaxed);
+        let (mut dns_log, mut flow_log) = (open_log(&dns_path), open_log(&flow_path));
+        let mut wflows = flows::Flows::default();
+        watch::spawn(cfg.watch_file.clone(), move |ip, kind| {
+            let g = generation.load(Ordering::Relaxed);
+            if g != seen {
+                seen = g;
+                (dns_log, flow_log) = (open_log(&dns_path), open_log(&flow_path));
+            }
+            match kind {
+                watch::Kind::DnsAnswer => {
+                    if let Some(u) = packet::parse(ip) {
+                        check_answer(
+                            u.payload,
+                            u.dst,
+                            u.src,
+                            &policy,
+                            &safe,
+                            dns_log.as_mut(),
+                            true,
+                        );
+                    }
+                }
+                watch::Kind::Outbound => {
+                    let Ok(p) = policy.read() else { return };
+                    let now = Instant::now();
+                    let event = if let Some(seg) = packet::parse_tcp(ip) {
+                        wflows.tcp(&seg, &p, now).1
+                    } else if let Some(udp) = packet::parse(ip) {
+                        if udp.dst_port == 443 {
+                            wflows.quic(&udp, &p, now).1
+                        } else {
+                            wflows.udp(&udp, &p, now).1
+                        }
+                    } else {
+                        None
+                    };
+                    if let (Some(log), Some(e)) = (flow_log.as_mut(), event) {
+                        let line = serde_json::json!({
+                            "t": now_secs(), "client": e.client.to_string(), "server": e.server.to_string(),
+                            "port": e.port, "proto": e.proto, "sni": e.sni, "alpn": e.alpn, "ech": e.ech,
+                            "group": e.group, "action": watched(e.action), "category": e.category, "app": e.app,
+                            "how": e.how, "watch": true,
+                        });
+                        let _ = writeln!(log, "{line}");
+                    }
+                }
+                watch::Kind::Other => {}
+            }
+        });
     }
     // HTTPS inspection on the bridge (off until Settings turns it on)
     divert::teardown();
@@ -490,7 +550,16 @@ fn handle(
     if udp.src_port != 53 {
         return None;
     }
-    check_answer(udp.payload, udp.dst, udp.src, policy, safe, log).map(|b| udp.with_payload(&b))
+    check_answer(udp.payload, udp.dst, udp.src, policy, safe, log, false)
+        .map(|b| udp.with_payload(&b))
+}
+
+/// Watch only blocks nothing: what would be blocked or warned is logged as "audit" (Would block).
+fn watched(action: &'static str) -> &'static str {
+    match action {
+        "block" | "warn" => "audit",
+        a => a,
+    }
 }
 
 /// Check one DNS answer for the device it is going to (crossing the bridge, or from DNS server mode); Some(new
@@ -502,6 +571,7 @@ fn check_answer(
     policy: &RwLock<Policy>,
     safe: &RwLock<SafeTargets>,
     log: Option<&mut LineWriter<fs::File>>,
+    watch: bool,
 ) -> Option<Vec<u8>> {
     let p = policy.read().ok()?;
     let s = safe.read().ok()?;
@@ -533,6 +603,7 @@ fn check_answer(
             Action::Canary => ("canary", None),
             Action::Through => ("through", None),
         };
+        let action = if watch { watched(action) } else { action };
         let line = serde_json::json!({
             "t": now_secs(), "client": client.to_string(), "server": server.to_string(),
             "group": out.group, "name": out.qname, "type": out.qtype,

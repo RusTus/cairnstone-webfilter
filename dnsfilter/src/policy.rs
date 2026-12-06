@@ -57,6 +57,9 @@ pub struct Config {
     /// DNS server mode settings (JSON, written by the web interface; see dnsserver.rs).
     #[serde(default = "d_dns_server")]
     pub dns_server_file: PathBuf,
+    /// Watch only settings (JSON, written by the web interface; see watch.rs).
+    #[serde(default = "d_watch")]
+    pub watch_file: PathBuf,
     /// HTTPS inspection settings (JSON, written by the web interface; see inspect.rs).
     #[serde(default = "d_inspect")]
     pub inspect_file: PathBuf,
@@ -217,6 +220,10 @@ fn d_flow_log() -> PathBuf {
 fn d_proxy() -> PathBuf {
     crate::proxy::CONF.into()
 }
+fn d_watch() -> PathBuf {
+    PathBuf::from(crate::watch::CONF)
+}
+
 fn d_dns_server() -> PathBuf {
     crate::dnsserver::CONF.into()
 }

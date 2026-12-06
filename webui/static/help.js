@@ -591,7 +591,10 @@ const HELP = {
       'server), the box forwards their traffic to your router under its own address and checks it like on the bridge. If ' +
       'the box stops, their internet stops, and the one port carries everything twice. HTTPS inspection works through the ' +
       'proxy in this mode. Try it on one device first by setting its gateway and DNS by hand.',
-      'Watch only follows in a later release.',
+      'Watch only: on a managed switch, mirror (SPAN) the port your router or firewall is plugged into, both directions, to a ' +
+      'free port on the box, and choose that port here. The box reads the copies and checks them like traffic on the bridge, ' +
+      'but blocks nothing: what a policy would block or warn about is logged as Would block. Intrusion detection watches that ' +
+      'port too. Good for a trial, or to see what is happening before going in line.',
     ],
   },
   mgmt_port: {

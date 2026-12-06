@@ -581,7 +581,23 @@ async function settingsPage(main) {
         '<span>' + (c.gateway_on ? 'Forwarding for devices that use this box as their gateway.' : 'Not forwarding: save again, or see the admin log.') +
         '</span></p>' : '') +
       dnsState + '</div>' : '';
-    wrap.innerHTML = card('blue', 'network', 'How this box is connected', '<div class="card-body"><div class="conn-modes">' + tiles + '</div>' + dnsBox +
+    const wp = (c.watch && c.watch.ports) || [];
+    const wcur = (c.watch && c.watch.port) || (wp[0] && wp[0].name) || '';
+    const wnow = wp.filter(function (p) { return p.name === wcur; })[0];
+    const watchBox = pick !== 'watch' ? '' : '<div class="conn-dns form-grid">' + (!wp.length ?
+      '<p class="form-error">' + icon('alert') + ' There is no free port for the copies: the box needs a second network port that ' +
+        'is not the management port' + (c.bridge ? ' and not in the filtering bridge' : '') + '.</p>' :
+      '<label>Port the switch\u2019s mirror port is plugged into<select name="watchport"' + lock + '>' + wp.map(function (p) {
+        return '<option value="' + esc(p.name) + '"' + (p.name === wcur ? ' selected' : '') + '>' + esc(p.name) + ' \u2014 ' +
+          (p.link ? 'link up' + (p.speed ? ', ' + esc(p.speed >= 1000 ? p.speed / 1000 + ' Gb/s' : p.speed + ' Mb/s') : '') : 'no link') + '</option>';
+      }).join('') + '</select><span class="hint">On the switch, mirror the port your router (or firewall) is plugged into, ' +
+        'both directions, to this port. The box sends nothing on it and takes no address there.</span></label>' +
+      '<p class="hint">Sites and apps a policy would block or warn about are logged as <b>Would block</b>; intrusion detection ' +
+        'watches this port too. A mirror port can drop copies when the network is busy, so a few connections may be missing.</p>' +
+      (c.mode === 'watch' && wnow ? '<p class="' + (wnow.link ? 'conn-ok' : 'form-error') + '">' + icon(wnow.link ? 'check' : 'alert') +
+        '<span>' + (wnow.link ? 'Reading copies on ' + esc(wnow.name) + '.' : esc(wnow.name) + ' has no link: check the cable to the ' +
+        'switch\u2019s mirror port.') + '</span></p>' : '')) + '</div>';
+    wrap.innerHTML = card('blue', 'network', 'How this box is connected', '<div class="card-body"><div class="conn-modes">' + tiles + '</div>' + dnsBox + watchBox +
       (admin ? '<div class="btn-row"><button type="button" class="btn" id="conn-save">Save</button><span class="save-msg" id="conn-msg"></span></div>' : '') +
       '</div>', null, 'connection');
     wrap.querySelectorAll('input[name=conn]').forEach(function (r) {
@@ -592,6 +608,7 @@ async function settingsPage(main) {
       const msg = wrap.querySelector('#conn-msg');
       const ta = wrap.querySelector('textarea[name=upstream]');
       const up = ta ? ta.value.split(/\s+/).filter(Boolean) : c.dns.upstream;
+      const wsel = wrap.querySelector('select[name=watchport]');
       if (c.mode === 'gateway' && pick !== 'gateway' && !confirm('Stop being the gateway?\n\nDevices that use this box as their gateway ' +
         'lose the internet until your DHCP server hands out the router again (and they renew their address). Change the DHCP ' +
         'server first.')) return;
@@ -599,7 +616,7 @@ async function settingsPage(main) {
         'your DHCP server hands out this box as their gateway. From then on, if this box stops, their internet stops.')) return;
       sv.disabled = true;
       try {
-        await api('/api/settings/connection', { method: 'PUT', body: { mode: pick, upstream: up } });
+        await api('/api/settings/connection', { method: 'PUT', body: { mode: pick, upstream: up, port: wsel ? wsel.value : null } });
         wrap._pick = null; await connCard(wrap);
         const m2 = wrap.querySelector('#conn-msg'); if (m2) { m2.className = 'save-msg ok'; m2.textContent = 'Saved.'; }
       } catch (e) { msg.className = 'save-msg err'; msg.textContent = e.message; sv.disabled = false; }

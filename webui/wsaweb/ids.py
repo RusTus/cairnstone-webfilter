@@ -24,6 +24,7 @@ EVE = os.environ.get("WSA_IDS_EVE", "/var/log/wsa/ids/eve.json")
 RULES = os.environ.get("WSA_IDS_RULES", "/var/lib/suricata/rules/suricata.rules")
 SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl").split()
 BRIDGE = os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")
+CAPTURE = os.environ.get("WSA_CAPTURE_CONF", os.environ.get("WSA_ROOT", "") + "/etc/wsa/capture.env")
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 SERVICE, UPDATE, TIMER = "wsa-ids.service", "wsa-ids-update.service", "wsa-ids-update.timer"
 DEFAULT_HOME = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
@@ -98,12 +99,16 @@ def _write_conf(home: list[str]) -> None:
 
 
 def _lan() -> str | None:
-    try:
-        with open(BRIDGE) as f:
-            m = re.search(r"^lan=(\S+)", f.read(), re.M)
-            return m[1] if m else None
-    except OSError:
-        return None
+    """The port to watch: from Settings, Network (watch only / gateway), else the bridge's LAN port."""
+    for path in (CAPTURE, BRIDGE):
+        try:
+            with open(path) as f:
+                m = re.search(r"^lan=(\S+)", f.read(), re.M)
+                if m:
+                    return m[1]
+        except OSError:
+            pass
+    return None
 
 
 _rules_cache: tuple = (None, 0)
@@ -300,7 +305,8 @@ def put_ids(body: Settings, user: str = Depends(current_user)):
     _write_conf(list(dict.fromkeys(home)))
     if body.enabled:
         if not was["interface"]:
-            raise HTTPException(409, "The bridge is not set up yet, so there is no LAN port to watch.")
+            raise HTTPException(409, "There is no port to watch yet: set up the bridge, or choose Watch only "
+                                     "or Gateway in Settings, Network.")
         _ctl("enable", "--now", TIMER)
         _ctl("enable", SERVICE)
         if not _rules()["count"]:
