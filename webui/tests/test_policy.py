@@ -131,4 +131,36 @@ for bad, what in ((dict(lunch, to="25:00"), "bad time"),
 st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], schedule=[])]})
 with open(filter_path, "rb") as f:
     check("schedules removed", st == 200 and "schedule" not in tomllib.load(f)["group"][0], r)
+
+# a category's own action, and Audit keeping the categories set by hand
+st, p = call("GET", "/api/policy")
+g0 = p["groups"][0]
+acts = ["gambling=warn", "games=monitor", "gambling=block"]
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(g0, category_actions=acts)]})
+with open(filter_path, "rb") as f:
+    got = tomllib.load(f)["group"][0].get("category_actions")
+check("category actions saved (the last one for a category wins)", st == 200 and got == ["gambling=block", "games=monitor"], (st, r, got))
+st, p = call("GET", "/api/policy")
+check("...and read back", p["groups"][0]["category_actions"] == ["gambling=block", "games=monitor"], p["groups"][0])
+for bad, what in ((["malware=warn"], "a security category"), (["gambling=maybe"], "an unknown action"),
+                  (["nonsense=warn"], "an unknown category")):
+    st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=bad)]})
+    check(f"category action: {what} refused", st == 422, (st, r))
+v = p["version"]
+st, r = call("PUT", "/api/policy/mode", {"mode": "audit", "keep_overrides": True})
+with open(filter_path, "rb") as f:
+    cfg = tomllib.load(f)
+check("Audit keeping the overrides", st == 200 and r["audit_overrides"] is True and cfg.get("audit") is True
+      and cfg.get("audit_overrides") is True and r["version"] == v, (st, r))
+st, r = call("PUT", "/api/policy/mode", {"mode": "block"})
+st, r = call("PUT", "/api/policy/mode", {"mode": "audit"})
+check("...remembered across mode switches", r.get("audit_overrides") is True and call("GET", "/api/policy")[1]["audit_overrides"] is True, r)
+st, r = call("PUT", "/api/policy/mode", {"mode": "audit", "keep_overrides": False})
+with open(filter_path, "rb") as f:
+    cfg = tomllib.load(f)
+check("...and untick it", r["audit_overrides"] is False and "audit_overrides" not in cfg, (r, cfg))
+call("PUT", "/api/policy/mode", {"mode": "block"})
+st, p = call("GET", "/api/policy")
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=[])]})
+check("(actions removed)", st == 200, r)
 sys.exit(1 if fails else 0)

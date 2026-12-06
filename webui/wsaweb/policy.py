@@ -32,7 +32,8 @@ _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
               "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule",
-              "limit")
+              "limit", "category_actions")
+ACTIONS = ("block", "warn", "monitor")   # a category's own action (the filter's policy::Act)
 # Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
 HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -41,7 +42,7 @@ HEADER = ("# Filter settings. Managed by the web interface: comments here are no
           "# Hand edits are fine; after editing: systemctl reload wsa-dns\n")
 
 
-_MODE_LINE = re.compile(rb"(?m)^(audit|warn)\s*=\s*(true|false)[ \t]*\r?\n")
+_MODE_LINE = re.compile(rb"(?m)^(audit|warn|audit_overrides)\s*=\s*(true|false)[ \t]*\r?\n")
 
 
 def _read() -> tuple[dict, str]:
@@ -131,6 +132,7 @@ class Group(BaseModel):
     app_except: list[str] = Field(default=[], max_length=500)
     schedule: list[Schedule] = Field(default=[], max_length=20)
     limit: list[Limit] = Field(default=[], max_length=20)
+    category_actions: list[str] = Field(default=[], max_length=200)   # "category=block|warn|monitor"
 
 
 class Save(BaseModel):
@@ -251,7 +253,23 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
             "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc),
-            "schedule": _schedules(name, g.schedule, categories), "limit": _limits(name, g.limit, categories)}
+            "schedule": _schedules(name, g.schedule, categories), "limit": _limits(name, g.limit, categories),
+            "category_actions": _actions(name, g.category_actions, categories)}
+
+
+def _actions(group: str, xs: list[str], categories: set[str]) -> list[str]:
+    out: dict[str, str] = {}
+    for x in xs:
+        c, _, a = x.partition("=")
+        c, a = c.strip(), a.strip()
+        if a not in ACTIONS:
+            raise HTTPException(422, f'Group "{group}": a category\'s action is block, warn or monitor.')
+        if c in HARD:
+            raise HTTPException(422, f'Group "{group}": security categories ({c}) are always blocked.')
+        if c not in categories:
+            raise HTTPException(422, f'Group "{group}": unknown category in its actions: {c[:40]}.')
+        out[c] = a
+    return [f"{c}={a}" for c, a in out.items()]
 
 
 def _limits(group: str, ls: list[Limit], categories: set[str]) -> list[dict]:
@@ -331,7 +349,7 @@ def get_policy(user: str = Depends(current_user)):
     cfg, version = _read()
     time.tzset()  # a time zone changed in Settings shows without a restart
     t = time.localtime()
-    return {"version": version, "mode": _mode_of(cfg),
+    return {"version": version, "mode": _mode_of(cfg), "audit_overrides": bool(cfg.get("audit_overrides")),
             "groups": [_group_out(g) for g in cfg.get("group", [])],
             # the box's local time, as minute of the week (0 = Monday 00:00): which schedules are on now
             "week_minute": t.tm_wday * 1440 + t.tm_hour * 60 + t.tm_min,
@@ -399,6 +417,7 @@ def _write(cfg: dict, check: bool = True):
 
 class Mode(BaseModel):
     mode: str
+    keep_overrides: bool | None = None   # Audit only keeps the categories set to Block / Warn by hand
 
 
 @router.get("/mode")
@@ -413,20 +432,25 @@ def set_mode(body: Mode, user: str = Depends(current_user)):
         raise HTTPException(422, "Unknown mode.")
     with _LOCK:
         cfg, _ = _read()
+        was = bool(cfg.pop("audit_overrides", False))
+        keep = was if body.keep_overrides is None else body.keep_overrides
         cfg.pop("audit", None)
         cfg.pop("warn", None)
+        if keep:
+            cfg = {"audit_overrides": True, **cfg}
         if body.mode != "block":
             cfg = {body.mode: True, **cfg}
         reload = _write(cfg, check=False)
         try:
             with open(ADMIN_LOG, "a") as f:
-                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode}) + "\n")
+                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "mode", "mode": body.mode,
+                                    "keep_overrides": keep}) + "\n")
         except OSError:
             pass
         _, version = _read()
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
-    return {"mode": body.mode, "version": version}
+    return {"mode": body.mode, "version": version, "audit_overrides": keep}
 
 
 @router.put("")

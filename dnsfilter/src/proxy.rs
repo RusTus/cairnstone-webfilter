@@ -472,10 +472,17 @@ pub fn checks_downloads(policy: &Policy, client: IpAddr) -> bool {
 }
 
 fn outcome(policy: &Policy, v: Verdict, group: Option<String>) -> Outcome {
+    let audits = |c: &str| {
+        group
+            .as_deref()
+            .and_then(|n| policy.groups.iter().find(|g| g.name == n))
+            .map_or(policy.audit, |g| policy.audits(g, c))
+    };
     match v {
         Verdict::Allow | Verdict::AllowListed => (true, "allow", None, group),
         Verdict::Passed { category } => (true, "allow", Some(category), group),
-        Verdict::Block { category } if policy.audit => (true, "audit", Some(category), group),
+        Verdict::Monitor { category } => (true, "monitor", Some(category), group),
+        Verdict::Block { category } if audits(&category) => (true, "audit", Some(category), group),
         Verdict::Block { category } => (false, "block", Some(category), group),
         Verdict::Warn { category } => (false, "warn", Some(category), group),
     }

@@ -84,7 +84,7 @@ def _audit(user: str, what: str, **extra) -> None:
 # ---- alerts ----
 def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     """(kind, level) for events an admin should see right away, else None."""
-    if e.action not in BLOCKED and e.action != "continue":  # continue: past a warning page
+    if e.action not in BLOCKED and e.action not in ("continue", "monitor"):  # continue: past a warning page
         return None
     dl = (e.category or "").startswith("dl:")
     level = levels.get("download" if dl else e.category or "", "off")
@@ -121,6 +121,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["audit"] = True  # would have been blocked (enforcement off)
         elif e.action == "warn":
             a["warned"] = True  # warning page shown
+        elif e.action == "monitor":
+            a["monitored"] = True  # a category set to Monitor: let through, watched
         elif e.action == "continue":
             a["continued"] = True  # and the person chose to continue
         a["last"] = max(a["last"], e.t)

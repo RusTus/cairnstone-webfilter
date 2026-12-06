@@ -1131,3 +1131,14 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .lim-use { margin-top: 12px; }
 .lim-devs { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 6px; }
 .lim-dev { white-space: nowrap; }
+
+/* policy: a category's own action, and the Audit tick */
+.cat-act { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
+.cat-act select { font-size: 12px; padding: 3px 6px; flex: 1 1 0; width: 0; min-width: 0; }
+.tile.on.act-warn { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--card)); }
+.tile.on.act-warn .tile-box { background: var(--amber); border-color: var(--amber); }
+.tile.on.act-monitor { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, var(--card)); }
+.tile.on.act-monitor .tile-box { background: var(--blue); border-color: var(--blue); }
+.keep-ov { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-left: 12px; white-space: nowrap; }
+.keep-ov.idle { opacity: .7; }
+.tile:has(.cat-act) .tile-text { flex: 1 1 auto; }

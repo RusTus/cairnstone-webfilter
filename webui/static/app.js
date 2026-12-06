@@ -5,7 +5,7 @@
 const ACTIONS = {
   block: ['Blocked', 'b-bad'], pass: ['Allowed', 'b-ok'], allow: ['Allowed', 'b-ok'], end: ['Finished', 'b-plain'],
   audit: ['Would block', 'b-warn'], warn: ['Warned', 'b-warn'], continue: ['Continued', 'b-serious'], safesearch: ['SafeSearch', 'b-info'], 'ech-stripped': ['Allowed', 'b-ok'], canary: ['Bypass stopped', 'b-warn'],
-  through: ['Passing through', 'b-plain'],
+  through: ['Passing through', 'b-plain'], monitor: ['Monitored', 'b-info'],
 };
 function actionBadge(a) {
   const x = ACTIONS[a] || [a, 'b-plain'];
@@ -404,7 +404,7 @@ async function activity(main) {
     '<input type="search" name="who" placeholder="User" value="' + esc(q.get('who') || '') + '">' +
     '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
     '<select name="action"><option value="">Any result</option><option value="block">Blocked</option>' +
-    '<option value="audit">Would block (Audit only)</option><option value="warn">Warning shown</option>' +
+    '<option value="audit">Would block (Audit only)</option><option value="warn">Warning shown</option><option value="monitor">Monitored</option>' +
     '<option value="pass">Allowed (lookups)</option><option value="allow">Allowed (connections)</option>' +
     '<option value="end">Finished (with data)</option><option value="through">Passing through only</option></select>' +
     '<select name="kind"><option value="">Lookups and connections</option><option value="dns">Lookups</option>' +
@@ -1715,6 +1715,17 @@ function whyHtml(d, then) {
           ? whyStep('ok', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + ', a protected app: category lists do not block it.')
           : whyStep('stop', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + '. ' + grp + ' blocks this app: blocked.'))
         : whyStep('pass', 'Apps', site + ' belongs to <b>' + nm + '</b>' + at + '; ' + grp + ' does not block it.'));
+    } else if (st.step === 'action') {
+      const cn = esc(catName(d.category || ''));
+      out.push(st.action === 'monitor'
+        ? whyStep('ok', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Monitor</b>: allowed, logged as \u201cMonitored\u201d ' +
+          'and shown in reports and alerts.')
+        : st.action === 'warn'
+          ? whyStep('info', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Warn</b>, whatever the mode' +
+            (d.audit ? ' (Audit only keeps it: the tick next to the mode is on).' : '.'))
+          : whyStep('stop', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Always block</b>' +
+            (d.audit ? (st.enforced ? ': blocked even in Audit only (the tick next to the mode is on).'
+              : ', but Audit only is on without the tick, so it is only logged.') : ', also in Warn mode.')));
     } else if (st.step === 'warn') {
       out.push(whyStep(st.hard ? 'stop' : 'info', 'Warn mode', st.hard ? 'Security categories are always blocked, also in warn mode.'
         : st.continued ? 'They chose Continue on the warning page, so it is let through for a while.'
@@ -1722,10 +1733,10 @@ function whyHtml(d, then) {
     }
   });
   const V = { block: ['Blocked', 'b-bad'], warn: ['Warning page', 'b-warn'], passed: ['Allowed (continued)', 'b-serious'],
-    allow: ['Allowed', 'b-ok'], allowlisted: ['Allowed (Always allow)', 'b-ok'] }[d.verdict] || [d.verdict, 'b-plain'];
+    allow: ['Allowed', 'b-ok'], allowlisted: ['Allowed (Always allow)', 'b-ok'], monitor: ['Allowed (monitored)', 'b-info'] }[d.verdict] || [d.verdict, 'b-plain'];
   let res = '<span class="badge ' + V[1] + '">' + esc(V[0]) + '</span>' + (d.category ? ' ' + esc(catName(d.category === 'deny-list'
     ? 'Always block' : d.category)) : '');
-  if (d.audit && (d.verdict === 'block' || d.verdict === 'warn')) res += '<div class="t-body">Audit only is on: nothing is blocked; it is logged as “Would block”.</div>';
+  if (d.audited) res += '<div class="t-body">Audit only is on: nothing is blocked; it is logged as “Would block”.</div>';
   out.push('<li class="t-result"><span class="t-dot">' + icon('shield') + '</span><div><b>Result</b><div class="t-body">' + res + '</div></div></li>');
   let note = '';
   if (then) {
@@ -2203,15 +2214,32 @@ async function policyPage(main) {
 
   function lines(a) { return a.join('\n'); }
   function unlines(t) { return t.split(/[\s,]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  // a category's own action in a group ("games=warn"): '' = follows the mode
+  function actOf(g, c) {
+    const x = (g.category_actions || []).find(function (a) { return a.split('=')[0] === c; });
+    return x ? x.split('=')[1] : '';
+  }
+  function setAct(g, c, a) {
+    g.category_actions = (g.category_actions || []).filter(function (x) { return x.split('=')[0] !== c; });
+    if (a) g.category_actions.push(c + '=' + a);
+  }
+  const MODE_WORD = { block: 'Block', warn: 'Warn', audit: 'Audit only' };
   function catTile(c, g) {
     const on = g.block_categories.indexOf(c.category) >= 0;
     const off = !c.downloaded && !on;
-    return '<label class="tile' + (on ? ' on' : '') + (off ? ' disabled' : '') + '"><input type="checkbox" data-cat="' +
+    const sec = SECURITY_CATS.indexOf(c.category) >= 0;
+    const act = on && !sec ? actOf(g, c.category) : '';
+    const pick = on && !sec ? '<span class="cat-act"><select data-act="' + esc(c.category) + '" aria-label="What happens to ' +
+      esc(catName(c.category)) + '"><option value=""' + (act ? '' : ' selected') + '>Follow the mode (' + esc(MODE_WORD[p.mode] || 'Block') +
+      ')</option>' + [['block', 'Always block'], ['warn', 'Warn'], ['monitor', 'Monitor (allow, watch)']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (act === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select>' + helpTip('cat_actions') + '</span>' : '';
+    return '<label class="tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + (off ? ' disabled' : '') + '"><input type="checkbox" data-cat="' +
       esc(c.category) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(catName(c.category)) + '</b><small>' +
       esc(CAT_HELP[c.category] || '') + '</small><small class="muted">' +
       (c.downloaded ? esc(num(c.domains)) + ' sites' : 'Not downloaded - turn it on under Status, Category lists') +
-      '</small></span></label>';
+      '</small>' + pick + '</span></label>';
   }
   function exceptOf(g, id) {
     return (g.app_except || []).filter(function (x) { return x.split('=')[0] === id; })
@@ -2536,7 +2564,7 @@ async function policyPage(main) {
       MODES.map(function (m) {
         return '<button type="button" data-mode="' + m[0] + '" class="m-' + m[0] + (p.mode === m[0] ? ' on' : '') + '" title="' +
           esc(m[2]) + '">' + esc(m[1]) + '</button>';
-      }).join('') + '</div></div><span class="save-msg" id="save-msg"></span>' +
+      }).join('') + '</div>' + keepBox() + '</div><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
       '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
         'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
@@ -2557,6 +2585,16 @@ async function policyPage(main) {
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
     modeNote('policy');
+    const kb = document.getElementById('keep-ov');
+    if (kb) kb.addEventListener('change', async function () {
+      kb.disabled = true;
+      try {
+        const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: p.mode, keep_overrides: kb.checked },
+          busy: kb.checked ? 'Keeping overrides in Audit\u2026' : 'Audit blocks nothing\u2026' });
+        p.audit_overrides = r.audit_overrides; p.version = r.version; version = r.version;
+      } catch (e) { alert(e.message); kb.checked = !kb.checked; }
+      kb.disabled = false;
+    });
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
         const m = b.dataset.mode;
@@ -2580,6 +2618,19 @@ async function policyPage(main) {
         if (ok && sm2 && !dirty) { sm2.className = 'save-msg ok'; sm2.textContent = 'Now ' + info[1] + '. The filter applies it within a few seconds.'; }
       });
     });
+  }
+  // the Audit tick: categories set to Block or Warn by hand (in any group, as saved) keep acting in Audit only
+  function overrides() {
+    return groups.reduce(function (n, x) {
+      return n + (x.category_actions || []).filter(function (a) { return /=(block|warn)$/.test(a); }).length;
+    }, 0);
+  }
+  function keepBox() {
+    const n = overrides();
+    if (!n && !p.audit_overrides) return '';
+    return '<label class="keep-ov' + (p.mode === 'audit' ? '' : ' idle') + '" title="Only matters in Audit only">' +
+      '<input type="checkbox" class="switch" id="keep-ov"' + (p.audit_overrides ? ' checked' : '') + '>' +
+      '<span>Audit keeps my ' + n + ' Block/Warn ' + (n === 1 ? 'category' : 'categories') + '</span>' + helpTip('audit_keep') + '</label>';
   }
   function changed() {
     dirty = true;
@@ -2619,9 +2670,8 @@ async function policyPage(main) {
       cb.addEventListener('change', function () {
         const c = cb.dataset.cat;
         g.block_categories = g.block_categories.filter(function (x) { return x !== c; });
-        if (cb.checked) g.block_categories.push(c);
-        cb.closest('.tile').classList.toggle('on', cb.checked);
-        changed();
+        if (cb.checked) g.block_categories.push(c); else setAct(g, c, '');
+        changed(); draw();
       });
     });
     function setRule(key, on) {
@@ -2646,6 +2696,10 @@ async function policyPage(main) {
         changed(); draw();
         if (cb.checked) appPreview(a, true, function () { setRule('app:' + a.id + ':ports', false); draw(); });
       });
+    });
+    main.querySelectorAll('[data-act]').forEach(function (sel) {
+      sel.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      sel.addEventListener('change', function () { setAct(g, sel.dataset.act, sel.value); changed(); draw(); });
     });
     const dt = document.getElementById('dl-trusted');
     if (dt) dt.addEventListener('click', trustedPanel);

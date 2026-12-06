@@ -302,9 +302,10 @@ impl Flows {
                 };
                 // audit only: log what would be blocked, let it through (and count its data like any other)
                 let (verdict, note) = match verdict {
-                    Verdict::Block { category } if policy.audit => {
+                    Verdict::Block { category } if policy.audits(group, &category) => {
                         (Verdict::Allow, Some(("audit", category)))
                     }
+                    Verdict::Monitor { category } => (Verdict::Allow, Some(("monitor", category))),
                     // continued past the warning page
                     Verdict::Passed { category } => (Verdict::Allow, Some(("allow", category))),
                     v => (v, None),
@@ -454,8 +455,11 @@ impl Flows {
             None => Verdict::Allow,
         };
         match verdict {
-            Verdict::Block { category } if policy.audit => {
+            Verdict::Block { category } if policy.audits(group, &category) => {
                 (Decision::Accept, Some(ev("audit", Some(category))))
+            }
+            Verdict::Monitor { category } => {
+                (Decision::Accept, Some(ev("monitor", Some(category))))
             }
             // the browser falls back to HTTPS over TCP, where the warning or block page follows
             Verdict::Block { category } => (

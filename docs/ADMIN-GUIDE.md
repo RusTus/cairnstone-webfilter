@@ -163,6 +163,18 @@ the proxy. A blocked download shows the block page with the file name (also in W
 "Would block" in Activity, with the file name. The wall shows them as "download" alerts (warning; change the level
 under Wall screen settings).
 
+**A category's own action** (the box under each ticked content category): every category starts on **Follow the
+mode** (Block, Warn or Audit only, at the top of the page). Pick **Always block** (blocked, also in Warn mode),
+**Warn** (warning page with Continue, also in Block mode) or **Monitor** (allowed, logged as "Monitored", in reports
+and wall alerts) to make one category behave differently in that group. Example: Staff blocks most things, warns on
+social networks and only watches games. Security categories cannot be changed: always blocked; if one is wrong, put
+that site on Always allow.
+
+**Audit keeps my Block/Warn categories** (next to the mode, once a category has its own action): Audit only normally
+stops nothing. With this ticked, categories set by hand to Always block or Warn keep doing that while everything else
+is only logged; the number says how many. Useful for trying the box out while, say, adult content must stay blocked
+from day one. "Why?" in Activity shows which action was used and whether Audit kept it.
+
 **Schedules** (the Schedules card, per group): change what a group blocks at times of day. A schedule has days, a
 start and an end time, and either **Also block** (more categories while it is on: social networks during lessons) or
 **Allow** (categories the group normally blocks: games at lunch). Outside its times the group's own categories apply.

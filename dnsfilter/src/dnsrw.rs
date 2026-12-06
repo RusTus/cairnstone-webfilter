@@ -33,6 +33,10 @@ pub enum Action {
     Passed {
         category: String,
     },
+    /// A category set to Monitor: passed unchanged, logged as monitored.
+    Monitor {
+        category: String,
+    },
     SafeSearch,
     EchStripped,
     /// A vendor "is DNS filtered here?" check answered "yes" (NXDOMAIN), so the device keeps using this DNS.
@@ -207,6 +211,10 @@ pub fn process(
         Verdict::Passed { category } => Some(category),
         _ => None,
     });
+    let monitored = pick(|v| match v {
+        Verdict::Monitor { category } => Some(category),
+        _ => None,
+    });
     let is_warn = hard.is_none() && warned.is_some();
     let blocked = hard.or(warned);
     // an allow-listed name asked for directly is never blocked through its CNAMEs
@@ -214,10 +222,13 @@ pub fn process(
         Verdict::AllowListed => None,
         _ => blocked,
     };
-    if policy.audit
-        && let Some(category) = blocked
+    if let Some(category) = &blocked
+        && !is_warn
+        && policy.audits(group, category)
     {
-        out.action = Action::Audit { category };
+        out.action = Action::Audit {
+            category: category.clone(),
+        };
         return Some(out);
     }
     if let Some(category) = blocked {
@@ -252,6 +263,8 @@ pub fn process(
     }
     if let Some(category) = passed {
         out.action = Action::Passed { category };
+    } else if let Some(category) = monitored {
+        out.action = Action::Monitor { category };
     }
 
     // 2. SafeSearch

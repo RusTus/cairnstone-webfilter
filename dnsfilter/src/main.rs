@@ -609,6 +609,7 @@ fn check_answer(
             Action::Audit { category } => ("audit", Some(category.as_str())),
             Action::Warn { category } => ("warn", Some(category.as_str())),
             Action::Passed { category } => ("pass", Some(category.as_str())),
+            Action::Monitor { category } => ("monitor", Some(category.as_str())),
             Action::SafeSearch => ("safesearch", None),
             Action::EchStripped => ("ech-stripped", None),
             Action::Canary => ("canary", None),

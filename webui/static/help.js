@@ -859,6 +859,46 @@ const HELP = {
       'public, well-maintained sources. Tick a category to block every site on its list for this group.',
       'The Security ones (malware, phishing, crypto mining) protect against attacks and should stay on for everyone.',
       'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
+      'A ticked content category follows the mode at the top of the page (Block, Warn or Audit only) unless you give it ' +
+      'its own action in the box under its name: Always block, Warn, or Monitor. That way one group can block most ' +
+      'things and only warn on, or just watch, a few. See the help next to that box.',
+    ],
+  },
+  cat_actions: {
+    title: 'A category\'s own action',
+    short: 'Block, warn or just watch this one category, whatever the mode',
+    body: [
+      'Every ticked category starts on "Follow the mode": it does what the mode at the top of the Policy page says ' +
+      '(Block, Warn or Audit only). Pick something else here to make this one category behave differently, in this ' +
+      'group only. Other groups are not affected.',
+      'Always block: blocked with the block page, also when the mode is Warn. For things that must never get a ' +
+      'Continue button (adult content in a school, for example).',
+      'Warn: the warning page with Continue, also when the mode is Block. Continuing is logged and opens that site ' +
+      'on that device for a while. For things people sometimes need for work (social networks, file sharing).',
+      'Monitor (allow, watch): not blocked at all, but every visit is logged as "Monitored" in Activity, counted in ' +
+      'reports, and raises a wall alert at the level set under What raises an alert. For things you want to know ' +
+      'about without stopping them yet.',
+      'Audit only (the mode) means nothing is stopped: Always block and Warn are then only logged as "Would block", ' +
+      'unless you tick "Audit keeps my Block/Warn categories" next to the mode. Monitor always stays Monitor.',
+      'Security categories (malware, phishing, crypto mining, threats) cannot be changed: they are always blocked, ' +
+      'in every mode. If one blocks something it should not, put that one site on Always allow.',
+      'What wins, in order: Always allow, Always block, encrypted DNS, apps, then the category with its action. ' +
+      'Schedules decide whether a category is ticked at this time of day; its action then applies. "Why?" next to ' +
+      'any line in Activity shows the action that was used.',
+    ],
+  },
+  audit_keep: {
+    title: 'Audit keeps my Block/Warn categories',
+    short: 'Try the box out without lifting the blocks that must stay',
+    body: [
+      'Audit only normally stops nothing at all: everything is logged, what would be blocked shows as "Would block". ' +
+      'That is the safe way to put the box on a live network.',
+      'Tick this to keep the categories you set by hand to Always block or Warn (the box under a category\'s name) ' +
+      'working while in Audit only. Everything else is still only logged. Example: you are trying the box out, but ' +
+      'adult content and gambling must stay blocked from day one: set those two to Always block and tick this.',
+      'The number says how many categories it keeps, across all groups. Untick it any time to make Audit only stop ' +
+      'nothing again. It only matters while the mode is Audit only; it is remembered when you switch modes.',
+      'Security categories are blocked in every mode anyway, ticked or not.',
     ],
   },
   detect: {
@@ -982,7 +1022,10 @@ const HELP = {
       'certificate or connection error and there is no Continue button, so warn works like block on those sites.',
       'Audit only: nothing is blocked and SafeSearch is not forced, but everything is logged. What would be blocked ' +
       'shows as "Would block" in Activity and on the devices, and raises the same wall alerts. Use it to try the box ' +
-      'on a live network first.',
+      'on a live network first. With "Audit keeps my Block/Warn categories" ticked, categories set by hand to Always ' +
+      'block or Warn keep doing that.',
+      'The mode is the default for every ticked category. A category can have its own action instead (Always block, ' +
+      'Warn or Monitor, under its name on the Policy page), so one group can block most things but only warn on a few.',
       'Still on in every mode, because they only keep sites visible: removing the ECH key, asking browsers to use ' +
       'HTTPS instead of QUIC, and the "this network filters DNS" answers.',
     ],

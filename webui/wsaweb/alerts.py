@@ -112,7 +112,7 @@ def describe(a: dict) -> str:
         what = app_label(a.get("category") or "") or LABELS.get(
             a.get("category") or "", (a.get("category") or "Site").replace("_", " ").capitalize())
         verb = ("would have been blocked (audit mode)" if a.get("audit") else
-                "warned, and they continued" if a.get("continued") else "warned" if a.get("warned") else "blocked")
+                "visited (monitored)" if a.get("monitored") else "warned, and they continued" if a.get("continued") else "warned" if a.get("warned") else "blocked")
         return f"{what} {verb}: {who} → {a.get('site')}{n}"
     if k == "download":
         from .downloads import KINDS
