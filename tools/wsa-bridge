@@ -322,7 +322,16 @@ cmd_remove() {
     # two-port box: the management port gets its own settings (and address) back
     cp -p "$MGMT_SAVED/file" "$(cat "$MGMT_SAVED/path")"
     ip addr flush dev "$m" 2>/dev/null || true
-    ifup "$m" >/dev/null 2>&1 || ifup --force "$m" >/dev/null 2>&1 || true
+    # in a lasting unit of its own: this runs as a short-lived systemd job (the 2-minute undo, or the web interface),
+    # and systemd stops what a job leaves running when it ends, the DHCP client included
+    if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null; then
+      systemctl stop "wsa-ifup-$m.service" 2>/dev/null || true
+      systemctl reset-failed "wsa-ifup-$m.service" 2>/dev/null || true
+      systemd-run -q --unit="wsa-ifup-$m.service" -p Type=oneshot -p RemainAfterExit=yes ifup "$m" >/dev/null 2>&1 \
+        || systemd-run -q --unit="wsa-ifup-$m-force.service" -p Type=oneshot -p RemainAfterExit=yes ifup --force "$m" >/dev/null 2>&1 || true
+    else
+      ifup "$m" >/dev/null 2>&1 || ifup --force "$m" >/dev/null 2>&1 || true
+    fi
     rm -rf "$MGMT_SAVED"
     echo "The management address is back on $m."
   fi

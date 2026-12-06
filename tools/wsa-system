@@ -301,8 +301,17 @@ def port_down(iface: str) -> None:
 
 
 def port_up(iface: str) -> None:
+    """ifup in a lasting unit of its own: this tool runs as a short-lived systemd job, and when a job ends systemd
+    stops what it left running, so a DHCP client started by a plain ifup here would be stopped with it (and the
+    box would lose its address)."""
     run(["ip", "addr", "flush", "dev", iface], check=False)
-    run(["ifup", iface])
+    unit = f"wsa-ifup-{iface}.service"
+    if FAKE or (os.path.isdir("/run/systemd/system") and shutil.which("systemd-run")):
+        run(["systemctl", "stop", unit], check=False)  # an earlier one (its DHCP client was stopped by ifdown)
+        run(["systemctl", "reset-failed", unit], check=False)
+        run(["systemd-run", "--quiet", f"--unit={unit}", "-p", "Type=oneshot", "-p", "RemainAfterExit=yes", "ifup", iface])
+    else:
+        run(["ifup", iface])
 
 
 def new_address(iface: str, wait: float = 20) -> str | None:
