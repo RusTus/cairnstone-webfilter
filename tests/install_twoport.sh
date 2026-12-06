@@ -38,7 +38,8 @@ check "the address is on br0, not on mg1" "wait_for \"ip -4 -o addr show dev br0
 check "br0 has the management port's MAC (same DHCP lease, same ARP)" "[ \"\$(cat /sys/class/net/br0/address)\" = '$mac' ]"
 check "Debian's settings for mg1 set aside" "! grep -Eq '^[[:space:]]*iface mg1' /etc/network/interfaces.d/mg1"
 check "the box answers through the bridge" "wait_for ping_box"
-check "status: management address on the bridge" "wsa-bridge status | grep -q 'Management address on the bridge'"
+st=$(wsa-bridge status)
+check "status: management address on the bridge" "[[ \"\$st\" == *'Management address on the bridge'* ]]"
 wsa-bridge swap >/dev/null
 check "swap keeps the two-port note" "grep -qx mgmt=mg1 /etc/wsa/bridge && grep -qx wan=mg1 /etc/wsa/bridge"
 wsa-bridge swap >/dev/null

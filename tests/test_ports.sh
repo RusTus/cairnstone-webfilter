@@ -31,7 +31,7 @@ check "ethernet ports in bus order" "$(wsa_ether_ports | xargs)" "ens33 ens36 en
 check "suggestion" "$(wsa_suggest_ports | xargs)" "mgmt=ens33 wan=ens36 lan=ens37"
 
 rm -rf "$t/net/ens37"
-check "only one spare port: no WAN/LAN guess" "$(wsa_suggest_ports | xargs)" "mgmt=ens33 wan= lan="
+check "only one spare port (a two-port box): the management port is LAN" "$(wsa_suggest_ports | xargs)" "mgmt=ens33 wan=ens36 lan=ens33 two_port=yes"
 
 # an appliance: onboard Realtek on the highest bus number, two identical add-in cards (the 410 version 2 layout)
 rm -rf "${t:?}/net" "${t:?}/dev"
