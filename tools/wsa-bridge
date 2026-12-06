@@ -21,6 +21,8 @@ NETDIR="${WSA_NETDIR:-/etc/systemd/network}"
 STATE=/etc/wsa/bridge
 MGMT_SAVED=/etc/wsa/bridge-mgmt   # two-port boxes: copies of the management port's Debian settings files
 IFACES=${WSA_IFACES:-/etc/network/interfaces}
+DHCPCD_DUID=${WSA_DHCPCD_DUID:-/var/lib/dhcpcd/duid}
+DHCPCD_CONF=${WSA_DHCPCD_CONF:-/etc/dhcpcd.conf}
 REVERT_SECS=120
 die() { echo "Error: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run as root (wsa-bridge $*)"; }
@@ -84,6 +86,36 @@ for f in files:
         print(f, m.group(1), addr, opts.get("gateway", "-"))
         sys.exit(0)
 sys.exit(f"{port} is not set up in {main} (managed by something else): the box cannot move its address to the bridge")
+PY
+}
+
+# dhcp_ident MAC: the [DHCPv4] lines that make the bridge ask the DHCP server exactly as dhcpcd asked for the port
+# (same client ID: dhcpcd's DUID and IAID), so the router hands back the same address. With no DUID to copy (or
+# dhcpcd set to send the MAC address), the MAC address is the ID.
+dhcp_ident() {
+  python3 -I - "$1" "$DHCPCD_DUID" "$DHCPCD_CONF" <<'PY'
+import re, sys
+mac, duid_file, conf = sys.argv[1:4]
+def opts():
+    try:
+        return [l.split()[0] for l in open(conf) if l.strip() and not l.lstrip().startswith("#")]
+    except OSError:
+        return []
+o = opts()
+try:
+    duid = open(duid_file).read().strip().lower()
+except OSError:
+    duid = ""
+types = {1: "link-layer-time", 2: "vendor", 3: "link-layer", 4: "uuid"}
+b = duid.split(":")
+ok = len(b) >= 4 and all(re.fullmatch(r"[0-9a-f]{2}", x) for x in b) and int(b[0] + b[1], 16) in types
+if ("clientid" in o and "duid" not in o) or not ok:
+    print("ClientIdentifier=mac")
+else:
+    print("ClientIdentifier=duid")
+    print("IAID=%d" % int("".join(mac.lower().split(":")[-4:]), 16))  # dhcpcd's default: the MAC's last 4 bytes
+    print("DUIDType=" + types[int(b[0] + b[1], 16)])
+    print("DUIDRawData=" + ":".join(b[2:]))
 PY
 }
 
@@ -157,7 +189,7 @@ EOF
       echo "ConfigureWithoutCarrier=yes"
       if [ "$mode" = dhcp ]; then
         echo "DHCP=ipv4"
-        echo; echo "[DHCPv4]"; echo "ClientIdentifier=mac"; echo "UseDNS=no"; echo "UseHostname=no"
+        echo; echo "[DHCPv4]"; dhcp_ident "$mac"; echo "UseDNS=no"; echo "UseHostname=no"
       else
         echo "Address=$addr"
         [ "$gw" = - ] || echo "Gateway=$gw"

@@ -48,6 +48,13 @@ const SET_TIMEOUT: &str = "8h";
 /// A device's first connections are dropped (to be retried and diverted) only this long after it was added.
 const SETTLE: Duration = Duration::from_secs(3);
 
+/// Does the bridge carry the box's management address (a two-port box, `mgmt=` in the bridge state file)?
+fn mgmt_on_bridge() -> bool {
+    std::fs::read_to_string("/etc/wsa/bridge")
+        .map(|t| t.lines().any(|l| l.starts_with("mgmt=")))
+        .unwrap_or(false)
+}
+
 /// The bridge's own MAC address (frames to it are delivered to this box).
 fn bridge_mac() -> Option<String> {
     std::fs::read_to_string("/sys/class/net/br0/address")
@@ -131,8 +138,10 @@ fn setup(lan: &str, mac: &str) -> Result<(), String> {
 fn setup_net() -> Result<(), String> {
     let table = MARK.to_string();
     let mark = format!("{MARK:#x}");
-    // the bridge stays silent: no ARP answers, no address announcements
-    std::fs::write("/proc/sys/net/ipv4/conf/br0/arp_ignore", "8")
+    // the bridge stays silent: no ARP answers, no address announcements. A two-port box has its management
+    // address on the bridge, which must still answer ARP for it (1: only for addresses on the bridge itself).
+    let ignore = if mgmt_on_bridge() { "1" } else { "8" };
+    std::fs::write("/proc/sys/net/ipv4/conf/br0/arp_ignore", ignore)
         .map_err(|e| format!("br0 arp_ignore: {e}"))?;
     let _ = std::fs::write("/proc/sys/net/ipv4/conf/br0/arp_announce", "2");
     run(

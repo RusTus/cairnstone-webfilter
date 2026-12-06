@@ -59,4 +59,15 @@ check "other boards: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=
 rm "$t/dmi/board_name"
 check "no board name: bus order" "$(wsa_suggest_ports | xargs)" "mgmt=enp3s0 wan=enp1s0 lan=enp2s0"
 
+# The bridge asks the DHCP server with dhcpcd's own client ID (same lease, same address); test values only
+eval "$(sed -n '/^dhcp_ident() {/,/^}/p' "$here/../tools/wsa-bridge")"
+echo "00:01:00:01:2a:00:00:01:02:00:00:00:00:01" > "$t/duid"; : > "$t/dhcpcd.conf"
+DHCPCD_DUID="$t/duid" DHCPCD_CONF="$t/dhcpcd.conf"
+check "DHCP ID: dhcpcd's DUID and IAID" "$(dhcp_ident 02:00:00:00:00:01 | xargs)" \
+  "ClientIdentifier=duid IAID=1 DUIDType=link-layer-time DUIDRawData=00:01:2a:00:00:01:02:00:00:00:00:01"
+echo clientid > "$t/dhcpcd.conf"
+check "DHCP ID: dhcpcd set to send the MAC" "$(dhcp_ident 02:00:00:00:00:01)" "ClientIdentifier=mac"
+: > "$t/dhcpcd.conf"; rm "$t/duid"
+check "DHCP ID: no DUID yet" "$(dhcp_ident 02:00:00:00:00:01)" "ClientIdentifier=mac"
+
 exit $fail
