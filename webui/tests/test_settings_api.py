@@ -58,6 +58,7 @@ st, e = call(ad, "PUT", "/api/settings/time", {"zone": "Nowhere/City", "ntp": []
 check("unknown zone: the helper's message", st == 422 and "zone" in e.get("detail", "").lower(), (st, e))
 
 st, n = call(hd, "GET", "/api/settings/network")
+check("network: every IPv4 address listed", n.get("v4") == ["192.168.137.133/24"] and "link_local" in n, n)
 check("network: port, DHCP, address, DNS", st == 200 and n["iface"] == "ens33" and n["managed"] and n["mode"] == "dhcp"
       and n["address"] == "192.168.137.133/24" and n["dns"] == ["192.168.137.2"] and n["pending"] is None, n)
 body = {"hostname": n["hostname"], "mode": "static", "address": "192.168.137.50/24", "gateway": "10.1.1.1", "dns": []}

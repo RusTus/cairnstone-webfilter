@@ -532,6 +532,12 @@ async function settingsPage(main) {
       card('green', 'network', 'Management port' + (n.iface ? ': ' + n.iface : ''), '<div class="card-body form-grid">' +
         '<p class="muted st-cur">Now: <span class="mono">' + esc(n.address || 'no address') + '</span>' + (n.gateway ? ', gateway <span class="mono">' +
           esc(n.gateway) + '</span>' : '') + ' · ' + (n.mode === 'dhcp' ? 'from DHCP' : n.mode === 'static' ? 'fixed' : 'set elsewhere') + '</p>' +
+        ((n.v4 || []).length > 1 ? '<p class="form-error">' + icon('alert') + ' This port has more than one address: <span class="mono">' +
+          esc(n.v4.join(', ')) + '</span>. The box may send from the wrong one. Usually a DHCP client left running: press Save to set the ' +
+          'port up again.</p>' : '') +
+        (n.link_local ? '<p class="hint">From a computer on the same local network the box also answers at <span class="mono">' +
+          esc(n.link_local) + '</span> (IPv6), even if the address above is wrong. In PuTTY or ssh add your own network adapter’s ' +
+          'number, like <span class="mono">' + esc(n.link_local) + '%5</span>.</p>' : '') +
         '<div class="seg text" id="st-mode"><button type="button" data-m="dhcp"' + (st ? '' : ' class="on"') + lock + '>DHCP (automatic)</button>' +
         '<button type="button" data-m="static"' + (st ? ' class="on"' : '') + lock + '>Fixed address</button></div>' +
         '<label>Address and network size<input name="address" class="mono" placeholder="192.168.1.5/24" value="' + esc(n.address || '') + '"' + lock + '></label>' +
@@ -577,7 +583,7 @@ async function settingsPage(main) {
         dns: f.dns.value.split(/[\s,]+/).filter(Boolean), domain: f.domain.value.trim(),
         search: f.search.value.split(/[\s,]+/).filter(Boolean) };
       const netChange = mode !== n.mode || (mode === 'static' && (bodyIn.address !== (n.address || '') || bodyIn.gateway !== (n.gateway || '') ||
-        bodyIn.dns.join(' ') !== (n.dns || []).join(' ')));
+        bodyIn.dns.join(' ') !== (n.dns || []).join(' ') || (n.v4 || []).length > 1));
       if (netChange && !confirm(mode === 'static'
         ? 'Change the management address to ' + bodyIn.address.split('/')[0] + '?\n\nThis page will lose its connection. Open https://' +
           bodyIn.address.split('/')[0] + ':' + n.port + '/ and press Keep within 2 minutes, or the box goes back to its old settings.'

@@ -159,7 +159,7 @@ def get_network(user: str = Depends(any_user)):
     srch = s.search_line(rtext)
     return {**out, "iface": iface, "managed": managed, "mode": mode, "address": cur["address"], "gateway": cur["gateway"],
             "dns": dns, "dns_managed_elsewhere": os.path.islink(resolv),
-            "domain": s.own_domain(), "search": srch.split()[1:] if srch else []}
+            "domain": s.own_domain(), "search": srch.split()[1:] if srch else [], **s.all_addresses(iface)}
 
 
 class NetIn(BaseModel):
@@ -188,7 +188,8 @@ def put_network(body: NetIn, user: str = Depends(admin_user)):
             changed.append("domain")
     dns = [d.strip() for d in body.dns if d.strip()]
     net_changed = body.mode != cur.get("mode") or (body.mode == "static" and (
-        body.address != (cur.get("address") or "") or body.gateway != (cur.get("gateway") or "") or dns != cur.get("dns")))
+        body.address != (cur.get("address") or "") or body.gateway != (cur.get("gateway") or "") or dns != cur.get("dns")
+        or len(cur.get("v4") or []) > 1))  # a stray second address (a DHCP client left running): set the port up again
     result = {"changed": changed, "network": False}
     if net_changed:
         if not cur.get("managed"):

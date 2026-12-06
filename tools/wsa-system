@@ -215,6 +215,16 @@ def current(iface: str) -> dict:
     return {"address": addr, "gateway": gw}
 
 
+def all_addresses(iface: str) -> dict:
+    """Every IPv4 address on the port, and its IPv6 link-local address (reachable from the same local network
+    even when the IPv4 settings are broken)."""
+    v4 = [f"{a['local']}/{a['prefixlen']}" for i in ip_json("-4", "addr", "show", "dev", iface)
+          for a in i.get("addr_info", []) if a.get("family") == "inet"]
+    ll = next((a["local"] for i in ip_json("-6", "addr", "show", "dev", iface, "scope", "link")
+               for a in i.get("addr_info", []) if a.get("family") == "inet6" and a.get("local", "").startswith("fe80:")), None)
+    return {"v4": v4, "link_local": ll}
+
+
 def find_stanza(iface: str) -> tuple[str, str, int, int]:
     """(file, its text, first line, end line) of `iface IFACE inet ...` in ifupdown's config."""
     files = ["/etc/network/interfaces"]
