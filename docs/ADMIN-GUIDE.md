@@ -293,6 +293,14 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   - **Look up groups** of signed-in people when the domain controller script did not send them (older copies).
   - The Policy page's AD groups field gets **Find a group in the directory**.
   - **Check a person** shows someone's groups and what directory sign-in would give them.
+- **Lansweeper**: look devices and people up in your Lansweeper Cloud inventory (Pro or Enterprise plan). Make a
+  personal access token in Lansweeper Cloud (profile picture, Account settings, Developer tools, API clients, Create API
+  client, Personal Access Token; tick the site), paste it, **Find my sites**, choose the site, **Save**, **Test
+  connection**. Each device page then has an **In Lansweeper** card (found by network card, then address): make and
+  model, serial number, OS, last user, location, warranty, and **Open in Lansweeper**. On the Users page, a person's
+  details list the computers Lansweeper saw them last logged on to. Read only; answers are kept 5 minutes. The token
+  stays on the box (never shown again) and the box needs HTTPS to api.lansweeper.com. A field Lansweeper does not know
+  is left out and named on the tab.
 - **Language**: what people on the network see (the block page, the warning page and the access request form) in
   English, Español, Français, Deutsch, Nederlands, Português or Italiano, or in each visitor's own browser language
   (with a fallback). Texts you wrote on the Branding page are shown as written. **Dates and times**: each browser's

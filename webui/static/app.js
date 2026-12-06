@@ -506,10 +506,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'web', 'directory', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
+    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
       .concat(admin ? [['extension', 'Browser extension'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
@@ -1116,6 +1116,79 @@ async function settingsPage(main) {
     });
   }
 
+  async function drawLansweeper(body) {
+    let c;
+    try { c = await api('/api/lansweeper'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const siteOpt = c.site_id ? '<option value="' + esc(c.site_id) + '" selected>' + esc(c.site_name || c.site_id) + '</option>' : '';
+    body.innerHTML = '<div class="grid two">' +
+      card('blue', 'link', 'Lansweeper Cloud', '<form class="card-body form-grid" id="ls-form">' +
+        '<p class="muted">Look devices and people up in your Lansweeper inventory: the device page shows what Lansweeper knows ' +
+        'about it (model, serial, OS, last user, warranty…) with a link to open it in Lansweeper, and the Users page shows the ' +
+        'computers each person last logged on to.</p>' +
+        '<label>Personal access token<input type="password" name="token" autocomplete="off" placeholder="' +
+        (c.has_token ? 'Saved (paste a new one to change)' : 'Paste the token from Lansweeper Cloud') + '"' + lock + '></label>' +
+        '<div class="btn-row"><button type="button" class="btn ghost" id="ls-sites"' + lock + '>' + icon('search') + 'Find my sites</button></div>' +
+        '<label>Site<select name="site"' + lock + '>' + (siteOpt || '<option value="">Find your sites first</option>') + '</select></label>' +
+        '<label class="check-row"><input type="checkbox" name="enabled"' + (c.enabled ? ' checked' : '') + lock + '> Look devices and people up in Lansweeper</label>' +
+        '<p class="form-error" id="ls-err" hidden></p><p class="save-msg" id="ls-msg"></p>' +
+        (admin ? '<div class="btn-row"><button class="btn" type="submit">' + icon('check') + 'Save</button>' +
+          '<button type="button" class="btn ghost" id="ls-test"' + (c.has_token && c.site_id ? '' : ' disabled') + '>' + icon('refresh') +
+          'Test connection</button></div>' : '') +
+        '<div id="ls-result"></div>' +
+        (c.left_out.length ? '<p class="hint">Lansweeper did not know these fields, so they are left out: ' + esc(c.left_out.join(', ')) + '.</p>' : '') +
+        '</form>', c.enabled ? '<span class="badge b-ok">On</span>' : '<span class="badge b-plain">Off</span>', 'lansweeper') +
+      card('teal', 'info', 'Making the token', '<div class="card-body"><ol class="steps-list">' +
+        '<li>In Lansweeper Cloud, select your profile picture, then <b>Account settings</b>.</li>' +
+        '<li><b>Developer tools</b>, <b>API clients</b>, <b>Create API client</b>, <b>Personal Access Token (PAT)</b>.</li>' +
+        '<li>Give it a name (for example "Web filter"), an expiry date, and tick the site with your devices. <b>Create</b>.</li>' +
+        '<li>Copy the token (Lansweeper shows it only once), paste it here, then <b>Find my sites</b>.</li></ol>' +
+        '<p class="hint">Needs a Lansweeper Pro or Enterprise plan. Read only: the filter never changes anything in Lansweeper. ' +
+        'The token is kept on this box and never shown again. The box reaches ' + esc(c.api_host) + ' over HTTPS.</p></div>') + '</div>';
+    if (!admin) return;
+    const f = body.querySelector('#ls-form'), err = body.querySelector('#ls-err'), msg = body.querySelector('#ls-msg');
+    const fail = function (e) { err.textContent = e.message; err.hidden = false; msg.textContent = ''; };
+    body.querySelector('#ls-sites').addEventListener('click', async function (ev) {
+      const b = ev.currentTarget; b.disabled = true; err.hidden = true;
+      try {
+        const r = await api('/api/lansweeper/sites', { method: 'POST', body: { token: f.token.value.trim() } });
+        if (!r.sites.length) throw new Error('The token gives access to no site: tick one when making it.');
+        f.site.innerHTML = r.sites.map(function (x) {
+          return '<option value="' + esc(x.id) + '"' + (x.id === c.site_id || r.sites.length === 1 ? ' selected' : '') + '>' + esc(x.name) + '</option>';
+        }).join('');
+        msg.textContent = r.sites.length === 1 ? 'Found your site.' : 'Found ' + r.sites.length + ' sites: choose one.';
+        msg.className = 'save-msg ok';
+        f.enabled.checked = true;
+      } catch (e) { fail(e); }
+      b.disabled = false;
+    });
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault(); err.hidden = true;
+      const o = f.site.selectedOptions[0];
+      try {
+        await api('/api/lansweeper', { method: 'PUT', body: { enabled: f.enabled.checked, token: f.token.value.trim(),
+          site_id: f.site.value, site_name: o ? o.textContent : '' } });
+        await drawLansweeper(body);
+        const m = body.querySelector('#ls-msg'); m.textContent = 'Saved.'; m.className = 'save-msg ok';
+      } catch (e) { fail(e); }
+    });
+    const t = body.querySelector('#ls-test');
+    if (t) t.addEventListener('click', async function () {
+      t.disabled = true; err.hidden = true;
+      const out = body.querySelector('#ls-result');
+      out.innerHTML = '<p class="muted">Asking Lansweeper…</p>';
+      try {
+        const r = await api('/api/lansweeper/test', { method: 'POST' });
+        const a = r.sample[0];
+        out.innerHTML = '<p class="notice">' + icon('check') + '<span>Connected to <b>' + esc(r.site) + '</b>: ' + esc(num(r.assets)) +
+          ' assets.' + (a ? ' For example <b>' + esc(a.name || a.key) + '</b>' + (a.ip ? ' (' + esc(a.ip) + ')' : '') + '.' : '') +
+          (a && !a.url ? ' Lansweeper gave no link for it, so Open in Lansweeper will not show.' : '') + '</span></p>' +
+          (r.left_out.length ? '<p class="hint">Left out (Lansweeper does not know them): ' + esc(r.left_out.join(', ')) + '.</p>' : '');
+      } catch (e) { out.innerHTML = ''; fail(e); }
+      t.disabled = false;
+    });
+  }
+
   async function drawLang(body) {
     let L;
     try { L = await api('/api/settings/language'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
@@ -1563,6 +1636,7 @@ async function settingsPage(main) {
     else if (tab === 'terminal') await drawTerminal(body);
     else if (tab === 'extension') await drawExtension(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
+    else if (tab === 'lansweeper') await drawLansweeper(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);
   }
@@ -1772,6 +1846,30 @@ function whyHtml(d, then) {
       esc(d.group) + '’s Always allow list, after you confirm.</span></div>' : '';
   return '<p class="muted">' + site + ' for ' + esc(d.device || d.client) + ', with today’s settings:</p>' + note +
     '<ol class="trail">' + out.join('') + '</ol>' + allowBtn;
+}
+// ---- Lansweeper: what the inventory knows about a device ----
+function lsAssetHtml(a) {
+  const row = function (k, v) { return v ? '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>' : ''; };
+  const day = function (v) { const t = Date.parse(v); return isNaN(t) ? v : new Date(t).toLocaleDateString(...LOC()); };
+  const ago2 = function (v) { const t = Date.parse(v); return isNaN(t) ? v : ago(t / 1000); };
+  const user = a.user ? (a.user_domain ? a.user_domain + '\\' : '') + a.user : '';
+  return '<div class="ls-asset"><div class="ls-head"><b>' + esc(a.name || a.key || '?') + '</b>' + (a.type ? ' <span class="badge b-plain">' +
+    esc(a.type) + '</span>' : '') + (a.url && /^https:\/\//.test(a.url) ? '<a class="btn ghost small-btn" target="_blank" rel="noopener noreferrer" href="' +
+    esc(a.url) + '">' + icon('link') + 'Open in Lansweeper</a>' : '') + '</div><dl class="kv">' +
+    row('Make and model', [a.manufacturer, a.model].filter(Boolean).join(' ')) + row('Serial number', a.serial) +
+    row('Operating system', [a.os, a.os_version].filter(Boolean).join(' ')) + row('Last user', user) +
+    row('Address', [a.ip, a.mac].filter(Boolean).join(' · ')) + row('Domain', a.domain) + row('Description', a.description) +
+    row('Location', [a.location, a.department].filter(Boolean).join(' · ')) + row('IP location', a.ip_location) +
+    row('Last seen', a.last_seen ? ago2(a.last_seen) : '') + row('Warranty until', a.warranty ? day(a.warranty) : '') + '</dl></div>';
+}
+async function lsDeviceCard(slot, ip, mac) {
+  let r;
+  try { r = await api('/api/lansweeper/device?ip=' + encodeURIComponent(ip) + '&mac=' + encodeURIComponent(mac || '')); } catch (e) { return; }
+  if (!r.enabled || !slot.isConnected) return;
+  const body = r.error ? '<p class="form-error">' + esc(r.error) + '</p>' : !r.assets.length
+    ? '<p class="muted">Lansweeper has no asset with this ' + (mac ? 'network card or ' : '') + 'address.</p>'
+    : r.assets.slice(0, 2).map(lsAssetHtml).join('');
+  slot.innerHTML = card('purple', 'link', 'In Lansweeper', '<div class="card-body">' + body + '</div>', null, 'lansweeper');
 }
 // ---- Check a site for every policy group (Policy page) ----
 function siteCheckReason(g, name) {
@@ -2340,6 +2438,7 @@ async function devicePage(main) {
         icon('refresh') + 'Identify</button>' : null, 'about_device') +
       '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
       card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
+      '<div id="ls-slot"></div>' +
       card('blue', 'search', 'Why? Check a site for this device', '<form class="card-body why-form" id="why-form">' +
         '<input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
         '<button class="btn" type="submit">Check</button><p class="hint">Shows every step the filter takes for this ' +
@@ -2354,6 +2453,7 @@ async function devicePage(main) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
         '&site=' + encodeURIComponent(b.dataset.site); });
     });
+    lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '');
     document.getElementById('why-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       const v = ev.target.site.value.trim().replace(/^https?:\/\//, '').split('/')[0];
@@ -5146,6 +5246,18 @@ function personStats(p) {
     esc(num(bl)) + '</b><span>' + (s.would && !s.blocked ? 'would block' : 'blocked') + '</span></div><div><b>' + esc(num(s.sites)) +
     '</b><span>sites</span></div><div><b>' + esc(bytes(s.bytes)) + '</b><span>data</span></div></div>';
 }
+function lsPersonHtml(r) {
+  if (!r || !r.enabled) return '';
+  const list = r.error ? '<p class="form-error small">' + esc(r.error) + '</p>' : !r.assets.length
+    ? '<p class="muted small">No computer in Lansweeper has them as the last user.</p>'
+    : '<div class="u-ls small">' + r.assets.map(function (a) {
+      const what = [a.manufacturer, a.model].filter(Boolean).join(' ');
+      return '<div>' + (a.url && /^https:\/\//.test(a.url) ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(a.url) + '">' +
+        esc(a.name || a.key) + '</a>' : '<b>' + esc(a.name || a.key) + '</b>') + (what ? ' <span class="muted">' + esc(what) + '</span>' : '') +
+        (a.ip ? ' <span class="mono muted">' + esc(a.ip) + '</span>' : '') + '</div>';
+    }).join('') + '</div>';
+  return '<div class="u-sec">Their computers in Lansweeper</div>' + list;
+}
 function personDetail(p) {
   const s = p.today || {}, pcs = p.places.filter(function (x) { return x.kind === 'computer'; });
   const pc = pcs.filter(function (x) { return x.current; })[0] || pcs[0];
@@ -5173,6 +5285,7 @@ function personDetail(p) {
       'their sign-in at ' + esc(pc.device || pc.ip) + ' (their AD groups or the device\'s name). Servers keep their own.'
       : pc ? 'The default policy: none of their groups is in a policy group.' :
         'None: they are not at a computer here, only signed in through a server.') + '</p>' +
+    lsPersonHtml(p.ls) +
     (groups.length ? '<div class="u-sec">AD groups</div><div class="u-chips">' + gshow.map(function (g) {
       return '<span>' + esc(g) + '</span>'; }).join('') + (groups.length > 12 ? '<span class="muted">+' + (groups.length - 12) + ' more</span>' : '') +
       '</div>' : '') + '</div>' +
@@ -5181,7 +5294,7 @@ function personDetail(p) {
     (pc ? ' · <a href="#/device?ip=' + encodeURIComponent(pc.ip) + '">Why was it blocked?</a>' : '') + '</div></div></div>';
 }
 async function usersPage(main) {
-  let showOld = false, showSites = false, find = '';
+  let showOld = false, showSites = false, find = '', LS_ON = false;
   const open = {}, details = {};
   let d = null;
   function shown() {
@@ -5236,10 +5349,15 @@ async function usersPage(main) {
   async function loadDetail(k) {
     try { details[k] = await api('/api/users/people/' + encodeURIComponent(k)); } catch (e) { delete open[k]; }
     drawRows();
+    if (details[k] && LS_ON) {
+      try { details[k].ls = await api('/api/lansweeper/person?name=' + encodeURIComponent(details[k].names[0])); } catch (e) { return; }
+      drawRows();
+    }
   }
   async function draw() {
     let setup;
     try { d = await api('/api/users/people'); setup = await api('/api/users/setup'); } catch (e) { return; }
+    try { LS_ON = (await api('/api/lansweeper')).enabled; } catch (e) { LS_ON = false; }
     Object.keys(open).forEach(function (k) { if (open[k]) loadDetail(k); });
     const here = d.people.filter(function (p) { return !p.site; });
     const nSites = d.people.length - here.length;

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); port=${PORT:-18443}
-cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${sockpid:-}" ] && kill "$sockpid" 2>/dev/null; [ -n "${ghpid:-}" ] && kill "$ghpid" 2>/dev/null; rm -rf "$tmp"; }
+cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${sockpid:-}" ] && kill "$sockpid" 2>/dev/null; [ -n "${ghpid:-}" ] && kill "$ghpid" 2>/dev/null; [ -n "${lspid:-}" ] && kill "$lspid" 2>/dev/null; rm -rf "$tmp"; }
 trap cleanup EXIT
 python3 webui/tests/sample_logs.py "$tmp/logs" 2 >/dev/null
 mkdir -p "$tmp/lists"
@@ -50,6 +50,9 @@ python3 webui/tests/fake_dns_socket.py "$tmp/dns.sock" "$tmp/filter.toml" & sock
 # Settings, Updates: a stand-in GitHub, and an "installer" that only records the version it was asked for
 ghport=$((port + 1)); echo '{}' > "$tmp/gh.json"
 FAKE_GH_STATE="$tmp/gh.json" python3 webui/tests/fake_github.py "$ghport" & ghpid=$!
+# Settings, Lansweeper: a stand-in for the Lansweeper Data API
+lsport=$((port + 2)); python3 webui/tests/fake_lansweeper.py "$lsport" & lspid=$!
+export WSA_LANSWEEPER_API="http://127.0.0.1:$lsport/api/v2/graphql" WSA_LANSWEEPER_CONF="$tmp/lansweeper.json"
 printf '#!/bin/sh\necho "==> Installing"\nprintf "branch=%%s\\ninstalled=2026-12-05T20:00:00Z\\ncommit=%%s\\n" "$WSA_BRANCH" "$WSA_COMMIT" > "%s/root/etc/wsa/build"\necho Installed.\n' "$tmp" > "$tmp/fake-update"
 chmod +x "$tmp/fake-update"
 export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 WSA_UPDATE_NIGHT=0-24 \
@@ -163,6 +166,8 @@ echo "--- undo a policy change"
 python3 webui/tests/test_undo.py "$u" || fail=1
 echo "--- my status (block page)"
 python3 webui/tests/test_staffstatus.py "$u" "$tmp" || fail=1
+echo "--- Lansweeper"
+python3 webui/tests/test_lansweeper.py "$u" "$tmp" || fail=1
 echo "--- help desk, two-step sign-in, admin log"
 python3 webui/tests/test_hardening.py "$u" || fail=1
 echo "--- getting started"

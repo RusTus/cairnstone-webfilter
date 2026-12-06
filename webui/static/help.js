@@ -41,6 +41,17 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  lansweeper: {
+    title: 'Lansweeper',
+    short: 'What your Lansweeper inventory knows about a device or a person',
+    body: [
+      'With a Lansweeper Cloud token (Settings, Lansweeper), each device page shows the matching Lansweeper asset: found by its ' +
+      'network card first, then its address. You see the make and model, serial number, operating system, last user, location ' +
+      'and warranty, and Open in Lansweeper takes you straight to it.',
+      'On the Users page, a person\u2019s details list the computers Lansweeper saw them last logged on to.',
+      'Read only: nothing is changed in Lansweeper. Answers are kept for 5 minutes, so a change in Lansweeper can take that long to show.',
+    ],
+  },
   site_check: {
     title: 'Check a site',
     short: 'What every policy group does with a site, and why',

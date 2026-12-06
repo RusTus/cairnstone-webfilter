@@ -1176,3 +1176,10 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .site-check { margin-bottom: 16px; }
 .site-check .pc-label { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .site-check .pc-label svg.i { width: 18px; height: 18px; color: var(--blue); }
+.ls-asset + .ls-asset { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ls-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ls-head .btn { margin-left: auto; }
+.ls-asset .kv { grid-template-columns: 130px 1fr; } .ls-asset .kv dd { overflow-wrap: anywhere; }
+.steps-list { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.u-ls { display: grid; gap: 4px; }
+.u-ls a { color: var(--blue); }
