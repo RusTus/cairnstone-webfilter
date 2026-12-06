@@ -771,6 +771,9 @@ a.btn.ghost:hover { color: var(--link); }
 .path-why .confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .bridge-setup { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 0 0 16px; }
 .bridge-setup label { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
+.bridge-msg { margin: -4px 0 16px; }
+.bridge-msg.bridge-ask { padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent, var(--blue)); border-radius: 8px; background: var(--stripe); }
+.bridge-msg.bridge-ask p { margin: 0 0 6px; }
 .port-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .port-tile { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--stripe); }
 .port-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

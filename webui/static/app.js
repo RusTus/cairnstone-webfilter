@@ -2903,19 +2903,36 @@ async function portsCard(root) {
     if (s) s.addEventListener('change', function () { pick[k] = s.value; });
   });
   const bg = document.getElementById('br-go');
-  if (bg) bg.addEventListener('click', async function () {
+  // The question and any error are shown in the card, not in browser pop-ups (a browser can silently block those)
+  const brMsg = function (html, cls) {
+    let m = root.querySelector('.bridge-msg');
+    if (!m) { m = document.createElement('div'); root.querySelector('.bridge-setup').after(m); }
+    m.className = 'bridge-msg ' + (cls || ''); m.innerHTML = html; return m;
+  };
+  if (root._brErr && bg) brMsg(icon('alert') + '<span>' + esc(root._brErr) + '</span>', 'warn-text');
+  if (bg) bg.addEventListener('click', function () {
     const wan = document.getElementById('br-wan').value, lan = document.getElementById('br-lan').value;
-    if (wan === lan) { alert('Pick two different ports for WAN and LAN.'); return; }
-    if (!confirm('Set up the filtering bridge?\n\n' + wan + ' is WAN (the cable to your router) and ' + lan + ' is LAN (the cable to ' +
-      'your network). Traffic then goes through the box.\n\n' + (twoPort ? 'The box\u2019s address moves from ' + mg.name +
-      ' onto the bridge and stays the same; this page may pause for a few seconds.\n\n' : '') +
-      'It is removed again after 2 minutes unless you click Keep the bridge, ' +
-      'so if this page stops answering, it undoes itself' + (twoPort ? ' and the address goes back to ' + mg.name : '') + '.')) return;
-    bg.disabled = true;
-    bg.textContent = 'Setting up (checking for a loop)…';
-    try { await api('/api/health/bridge', { method: 'POST', body: { wan: wan, lan: lan } }); } catch (e) { alert(e.message); }
-    root._pick = null;
-    portsCard(root);
+    root._brErr = null;
+    if (wan === lan) { brMsg(icon('alert') + '<span>Pick two different ports for WAN and LAN.</span>', 'warn-text'); return; }
+    clearTimeout(root._t); root._hold = true;  // no redraw while the question is open
+    const m = brMsg('<p><b>Set up the filtering bridge?</b> ' + esc(wan) + ' is WAN (the cable to your router) and ' + esc(lan) +
+      ' is LAN (the cable to your network). Traffic then goes through the box.</p>' +
+      (twoPort ? '<p>The box\u2019s address moves from ' + esc(mg.name) + ' onto the bridge and stays the same; this page may pause ' +
+        'for a few seconds.</p>' : '') +
+      '<p class="muted small">It is removed again after 2 minutes unless you click Keep the bridge, so if this page stops answering, ' +
+      'it undoes itself' + (twoPort ? ' and the address goes back to ' + esc(mg.name) : '') + '.</p>' +
+      '<div class="btn-row"><button type="button" class="btn" id="br-yes">' + icon('shield') + 'Set it up</button> ' +
+      '<button type="button" class="btn ghost" id="br-no">Cancel</button></div>', 'bridge-ask');
+    m.querySelector('#br-no').addEventListener('click', function () { root._hold = false; portsCard(root); });
+    m.querySelector('#br-yes').addEventListener('click', async function () {
+      m.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+      bg.disabled = true;
+      bg.textContent = 'Setting up (checking for a loop)\u2026';
+      try { await api('/api/health/bridge', { method: 'POST', body: { wan: wan, lan: lan } }); }
+      catch (e) { root._brErr = 'The bridge was not set up: ' + e.message; }
+      root._hold = false; root._pick = null;
+      portsCard(root);
+    });
   });
   const kb = document.getElementById('bridge-keep');
   if (kb) kb.addEventListener('click', async function () {
@@ -2933,7 +2950,7 @@ async function portsCard(root) {
     portsCard(root);
   });
   clearTimeout(root._t);
-  root._t = setTimeout(function () { portsCard(root); }, 3000);
+  root._t = setTimeout(function () { if (!root._hold) portsCard(root); }, 3000);
 }
 
 // Hardware health: temperatures, fans, disks. Redraws every 30 s while the page is open.
