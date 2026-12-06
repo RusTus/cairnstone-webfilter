@@ -263,9 +263,21 @@ fi
 ui_done
 ports=$(wsa_print_ports)
 ui_summary_bar "Installed"
-ui_kv "Web interface" "${C_BOLD}https://${mgmt_ip:-this-box}:${web_port}/${C_RESET}"
-ui_note "                       sign in as root or a member of the sudo group"
-ui_note "                       self-signed certificate for now: the browser warns once"
+# a certificate of its own (Let's Encrypt or uploaded) in place of the built-in one: show its name, no warning
+cert_name=""
+if [ -e /etc/wsa/web.pem ] && ! cmp -s /etc/wsa/web.pem /etc/wsa/web-builtin.pem; then
+  cert_name=$(openssl x509 -in /etc/wsa/web.pem -noout -ext subjectAltName 2>/dev/null \
+    | grep -o 'DNS:[^,[:space:]]*' | head -n 1 | cut -d: -f2 || true)
+fi
+if [ -n "$cert_name" ]; then
+  ui_kv "Web interface" "${C_BOLD}https://${cert_name}:${web_port}/${C_RESET}"
+  ui_note "                       sign in as root or a member of the sudo group"
+  ui_note "                       certificate for ${cert_name}; also at https://${mgmt_ip:-this-box}:${web_port}/ (the browser warns there)"
+else
+  ui_kv "Web interface" "${C_BOLD}https://${mgmt_ip:-this-box}:${web_port}/${C_RESET}"
+  ui_note "                       sign in as root or a member of the sudo group"
+  ui_note "                       self-signed certificate for now: the browser warns once"
+fi
 ui_kv "Block page" "http://${mgmt_ip:-this-box}/"
 ui_kv "Version" "${WSA_BRANCH:-local}${commit:+ (${commit:0:12})}"
 echo | ui_out
