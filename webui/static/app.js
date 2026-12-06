@@ -536,7 +536,7 @@ async function settingsPage(main) {
           'HTTPS inspection.', warn: 'If the box stops, hardware bypass (where the box has it) or the software fail-open keeps the network up.',
         tag: 'Recommended' },
       { id: 'gateway', title: 'Gateway on a stick', what: 'Devices use the box as their gateway, on one port; it passes everything on to ' +
-          'your router.', works: 'Almost everything, like in line.', warn: 'No fail-open: if this box stops, the internet stops. Every ' +
+          'your router.', works: 'Names, site names in HTTPS, apps, intrusion detection (HTTPS inspection: through the proxy).', warn: 'No fail-open: if this box stops, the internet stops. Every ' +
           'packet crosses the one port twice, so about half its speed.' },
       { id: 'dns', title: 'DNS server', what: 'Devices use the box as their DNS server (your DHCP server hands it out). It asks your own ' +
           'DNS servers and checks every name a device looks up.', works: 'Categories, block page, safe search, logs and reports per device.',
@@ -548,7 +548,7 @@ async function settingsPage(main) {
     let pick = wrap._pick || c.mode;
     const lock = admin ? '' : ' disabled';
     const st = c.dns.status;
-    const dnsState = c.mode !== 'dns' ? '' : !st ? '<p class="hint">Starting\u2026</p>' :
+    const dnsState = c.mode !== 'dns' && c.mode !== 'gateway' ? '' : !st ? '<p class="hint">Starting\u2026</p>' :
       st.error ? '<p class="form-error">' + icon('alert') + ' ' + esc(st.error) + '</p>' :
       st.listening ? '<p class="conn-ok">' + icon('check') + '<span>Answering: ' + esc(num(st.answered || 0)) + ' questions answered' +
         (st.failed ? ', ' + esc(num(st.failed)) + ' not answered by your DNS servers' : '') +
@@ -563,13 +563,23 @@ async function settingsPage(main) {
         '<p class="small warn-text">' + icon('alert') + '<span>' + esc(m.warn) + '</span></p></div></label>';
     }).join('');
     const addr = c.address || 'this box\u2019s address';
-    const dnsBox = pick === 'dns' ? '<div class="conn-dns form-grid">' +
+    const gw = pick === 'gateway';
+    const dnsBox = pick === 'dns' || gw ? '<div class="conn-dns form-grid">' +
+      (gw && c.bridge ? '<p class="form-error">' + icon('alert') + ' This box has a filtering bridge. Remove it first (Status page, or ' +
+        '<code>sudo wsa-bridge remove</code>): gateway on a stick uses one port.</p>' : '') +
+      (gw ? '<p class="hint">The box forwards for the devices on this one port and sends their traffic on to your router with ' +
+        'its own address (so the answers come back through it). It is also their DNS server, so it sees the names they look up. ' +
+        'IPv4 only.</p>' : '') +
       '<label>Pass questions on to these DNS servers, one per line<textarea name="upstream" rows="3" class="mono" placeholder="' +
         esc((c.dns.suggested || []).join('\n') || '192.168.1.1') + '"' + lock + '>' + esc((c.dns.upstream.length ? c.dns.upstream : c.dns.suggested || []).join('\n')) +
         '</textarea><span class="hint">Your domain controllers on a Windows network (so names like <span class="mono">server1</span> ' +
         'and your own domain keep working), otherwise your router.</span></label>' +
       '<p class="hint"><b>Then</b> set your DHCP server (the router, or Windows DHCP) to hand out <span class="mono">' + esc(addr) +
-        '</span> as the DNS server. Give a second DNS server only if devices may get around the filter when this box is off.</p>' +
+        '</span> as ' + (gw ? 'the gateway (router) <b>and</b> the DNS server. Try it on one device first (give it these by hand).' :
+        'the DNS server. Give a second DNS server only if devices may get around the filter when this box is off.') + '</p>' +
+      (gw && c.mode === 'gateway' ? '<p class="' + (c.gateway_on ? 'conn-ok' : 'form-error') + '">' + icon(c.gateway_on ? 'check' : 'alert') +
+        '<span>' + (c.gateway_on ? 'Forwarding for devices that use this box as their gateway.' : 'Not forwarding: save again, or see the admin log.') +
+        '</span></p>' : '') +
       dnsState + '</div>' : '';
     wrap.innerHTML = card('blue', 'network', 'How this box is connected', '<div class="card-body"><div class="conn-modes">' + tiles + '</div>' + dnsBox +
       (admin ? '<div class="btn-row"><button type="button" class="btn" id="conn-save">Save</button><span class="save-msg" id="conn-msg"></span></div>' : '') +
@@ -582,6 +592,11 @@ async function settingsPage(main) {
       const msg = wrap.querySelector('#conn-msg');
       const ta = wrap.querySelector('textarea[name=upstream]');
       const up = ta ? ta.value.split(/\s+/).filter(Boolean) : c.dns.upstream;
+      if (c.mode === 'gateway' && pick !== 'gateway' && !confirm('Stop being the gateway?\n\nDevices that use this box as their gateway ' +
+        'lose the internet until your DHCP server hands out the router again (and they renew their address). Change the DHCP ' +
+        'server first.')) return;
+      if (pick === 'gateway' && c.mode !== 'gateway' && !confirm('Become the gateway on a stick?\n\nNothing changes for devices until ' +
+        'your DHCP server hands out this box as their gateway. From then on, if this box stops, their internet stops.')) return;
       sv.disabled = true;
       try {
         await api('/api/settings/connection', { method: 'PUT', body: { mode: pick, upstream: up } });
@@ -2058,8 +2073,10 @@ const MODES = [
     'shows as "Would block" in Activity and on the wall screen.'],
   ['warn', 'Warn', 'Blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens ' +
     'that site on that device for an hour. Malware, phishing, crypto-mining, threats, encrypted DNS and the Always block ' +
-    'list stay blocked.'],
-  ['block', 'Block', 'The policy is enforced: blocked sites show the block page.'],
+    'list stay blocked. On HTTPS sites (nearly all of them) the page can only show for devices with HTTPS inspection on: ' +
+    'elsewhere the browser shows a connection or certificate error instead, so warn works like block there.'],
+  ['block', 'Block', 'The policy is enforced: blocked sites show the block page (on HTTPS sites only with HTTPS inspection; ' +
+    'otherwise the browser shows its own error).'],
 ];
 async function policyPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="muted">Loading…</p>';
@@ -5364,7 +5381,8 @@ async function setupPage(main) {
       return '<label class="su-cat"><input type="checkbox" value="' + esc(c) + '"' + (on ? ' checked' : '') + '><span>' + esc(catName(c)) + '</span></label>';
     };
     const MODES = [['audit', 'Audit only', 'Nothing is blocked yet: see what would be, for a few days.'],
-      ['warn', 'Warn', 'People see a warning page and can carry on.'], ['block', 'Block', 'The policy is enforced.']];
+      ['warn', 'Warn', 'People see a warning page and can carry on (on HTTPS sites only with HTTPS inspection; otherwise warn ' +
+        'works like block).'], ['block', 'Block', 'The policy is enforced.']];
     const all = [s.bridge.ok, secOk, true, s.alerts, s.twostep, s.backup];
     const left = all.filter(function (x) { return !x; }).length;
     root.innerHTML = '<div id="gl-root"></div><p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +

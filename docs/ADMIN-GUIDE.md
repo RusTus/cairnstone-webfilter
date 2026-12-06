@@ -214,7 +214,12 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   the router) and checks the answer for the device that asked, so categories, the block page, safe search and
   per-device logs work. It sees names only (no apps, intrusion detection or site names inside HTTPS), and a device
   set to another DNS server gets around it unless the firewall blocks DNS to the internet. Only devices on private
-  networks may ask it. **Gateway on a stick** and **Watch only** follow in a later release.
+  networks may ask it. **Gateway on a stick**: one port too; the DHCP server hands out the box as the gateway and
+  the DNS server. The box forwards for the devices, sends their traffic on to the router with its own address (so
+  the answers come back through it), never sends ICMP redirects, and checks the traffic like on the bridge
+  (names, site names in HTTPS, apps, intrusion detection; IPv4 only). If the box stops, the devices' internet
+  stops. Not with a bridge set up. Change the DHCP server back before leaving this mode. **Watch only** follows in a
+  later release.
 - **Web interface**: its port (8443 standard; a new port is tried for 2 minutes like a new address, Keep in the
   banner), who may open it (any address, or only listed networks; a list without your own address is refused, and the
   block page is never affected), when people are signed out (idle time and longest sign-in), and the box's

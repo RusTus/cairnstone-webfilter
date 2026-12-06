@@ -124,5 +124,29 @@ with tempfile.TemporaryDirectory() as root:
     check("watchdog: off again", rc == 0 and not out["on"] and not os.path.exists(root + "/etc/systemd/system.conf.d/wsa-watchdog.conf")
           and "daemon-reexec" in cmds, (out, cmds))
 
+    # gateway on a stick: the bridge's filter rules for the one port, the address rewrite, forwarding on
+    os.environ["WSA_SYSFS"] = root + "/sys/class/net"
+    with open(os.path.join(HERE, "..", "systemd", "wsa-dns.nft")) as f:
+        w("/usr/local/lib/wsa/wsa-dns.nft", f.read())
+    rc, out, cmds = run(GOOD, "gateway", "on")
+    rules, sysctl = r("/etc/wsa/gateway.nft"), r("/etc/sysctl.d/91-wsa-gateway.conf")
+    check("gateway: on", rc == 0 and out["on"] and "table inet wsa_gw" in rules and "wsa_dns" not in rules
+          and 'iifname "eno1" udp sport 53 queue num 0 bypass' in rules and '"br0"' not in rules
+          and 'iifname "eno1" oifname "eno1" masquerade' in rules and rules.rstrip().endswith("}")
+          and "net.ipv4.ip_forward = 1" in sysctl and "net.ipv4.conf.eno1.send_redirects = 0" in sysctl
+          and "nft -f " + root + "/etc/wsa/gateway.nft" in cmds and "enable -q wsa-gateway.service" in cmds, (rc, out, cmds, rules))
+    # (only where the bridge's own rules parse here: they need the kernel's packet queue)
+    can = os.geteuid() == 0 and subprocess.run(["which", "nft"], capture_output=True).returncode == 0 and subprocess.run(
+        ["nft", "-c", "-f", root + "/usr/local/lib/wsa/wsa-dns.nft"], capture_output=True).returncode == 0
+    nft = subprocess.run(["nft", "-c", "-f", root + "/etc/wsa/gateway.nft"], capture_output=True, text=True) if can else None
+    check("gateway: rules parse (nft -c, where nft is here)", nft is None or nft.returncode == 0, nft and nft.stderr)
+    rc, out, cmds = run(GOOD, "gateway", "off")
+    check("gateway: off", rc == 0 and not out["on"] and not os.path.exists(root + "/etc/wsa/gateway.nft")
+          and "nft delete table inet wsa_gw" in cmds and "net.ipv4.ip_forward=0" in cmds
+          and "disable -q wsa-gateway.service" in cmds, (out, cmds))
+    os.makedirs(root + "/sys/class/net/br0/bridge")
+    rc, out, cmds = run(GOOD, "gateway", "on")
+    check("gateway: refused while there is a bridge", rc == 2 and not os.path.exists(root + "/etc/wsa/gateway.nft"), (rc, out))
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

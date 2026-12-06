@@ -4,7 +4,9 @@ MODE (JSON): {"mode": ...}; missing means in line, the way every box worked befo
 DNS_CONF (JSON, read by the filter every few seconds; see dnsfilter/src/dnsserver.rs): enabled, upstream, allow.
 DNS_STATUS (JSON, written by the filter): whether the DNS server is listening, and how many questions it answered.
 
-In this release DNS server mode works; gateway on a stick and watch only are listed but not available yet.
+Gateway on a stick: the root helper (wsa-system gateway on|off) turns forwarding, the address rewrite and the filter
+rules for the one port on and off; the DNS server is on too (devices would otherwise ask the router or the domain
+controllers directly and the box would never see the names). Watch only is listed but not available yet.
 """
 import ipaddress
 import json
@@ -22,7 +24,7 @@ DNS_CONF = os.environ.get("WSA_DNS_SERVER_CONF", ROOT + "/etc/wsa/dnsserver.json
 DNS_STATUS = os.environ.get("WSA_DNS_SERVER_STATUS", "/run/wsa/dnsserver.json")
 RESOLV = ROOT + "/etc/resolv.conf"
 MODES = ("inline", "gateway", "dns", "watch")
-AVAILABLE = ("inline", "dns")
+AVAILABLE = ("inline", "gateway", "dns")
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8",
            "fc00::/7", "fe80::/10", "::1/128"]
 
@@ -84,12 +86,17 @@ def _address() -> str | None:
         return None
 
 
+def _gateway_on() -> bool:
+    return os.path.exists(ROOT + "/etc/wsa/gateway.nft")
+
+
 @router.get("")
 def get_connection(user: str = Depends(any_user)):
     conf = _json(DNS_CONF)
     up = [a for a in conf.get("upstream", []) if isinstance(a, str)]
     st = _json(DNS_STATUS)
-    return {"mode": mode(), "available": list(AVAILABLE), "address": _address(),
+    return {"mode": mode(), "available": list(AVAILABLE), "address": _address(), "gateway_on": _gateway_on(),
+            "bridge": os.path.isdir(os.path.join(os.environ.get("WSA_SYSFS", "/sys/class/net"), "br0", "bridge")),
             "dns": {"upstream": up, "suggested": _resolvers(),
                     "status": {k: st.get(k) for k in ("listening", "error", "answered", "failed", "refused", "since")}
                     if st else None}}
@@ -119,12 +126,19 @@ def put_connection(body: ConnIn, user: str = Depends(admin_user)):
             raise HTTPException(422, f"{a} is this box: questions would go round in a loop.")
         if str(ip) not in up:
             up.append(str(ip))
-    if body.mode == "dns" and not up:
+    if body.mode == "inline" and not up:  # (kept for next time)
+        up = [a for a in _json(DNS_CONF).get("upstream", []) if isinstance(a, str)]
+    if body.mode in ("dns", "gateway") and not up:
         up = [a for a in _resolvers() if a != _address()]
         if not up:
             raise HTTPException(422, "Enter the DNS servers to pass questions on to (your domain controllers or router).")
     before = mode()
-    _write(DNS_CONF, {"enabled": body.mode == "dns", "upstream": up, "allow": PRIVATE})
+    from . import settings
+    if body.mode == "gateway" and before != "gateway":
+        settings.helper("gateway", "on")  # refused (422) with the reason, e.g. a bridge is set up
+    elif body.mode != "gateway" and (before == "gateway" or _gateway_on()):
+        settings.helper("gateway", "off")
+    _write(DNS_CONF, {"enabled": body.mode in ("dns", "gateway"), "upstream": up, "allow": PRIVATE})
     _write(MODE, {"mode": body.mode})
     audit(user, "connection-mode", mode=body.mode, before=before, upstream=up)
     return get_connection(user)

@@ -556,6 +556,64 @@ def watchdog_set(on: bool) -> dict:
     return watchdog_status()
 
 
+# ---- gateway on a stick (Settings, Network, How this box is connected) ----
+# Devices use the box as their gateway on its one port. The box forwards to the real router with the source rewritten
+# to its own address (so the answers come back through it too), never tells devices about the shorter way (ICMP
+# redirects off), and the filter checks the traffic it forwards with the same rules as on the bridge.
+FILTER_NFT = "/usr/local/lib/wsa/wsa-dns.nft"
+GATEWAY_NFT = "/etc/wsa/gateway.nft"
+GATEWAY_SYSCTL = "/etc/sysctl.d/91-wsa-gateway.conf"
+GATEWAY_UNIT = "wsa-gateway.service"
+SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
+PORT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+
+
+def gateway_rules(iface: str) -> str:
+    """The bridge's filter rules, for the management port instead of the bridge, plus the address rewrite."""
+    if not PORT_NAME.fullmatch(iface):
+        raise Refused(f"not a port name: {iface}")
+    base = read(FILTER_NFT)
+    if not base or "table inet wsa_dns" not in base:
+        raise Refused(f"{FILTER_NFT} is missing: is the filter installed?")
+    text = base.replace("table inet wsa_dns", "table inet wsa_gw").replace('"br0"', f'"{iface}"')
+    end = text.rstrip().rfind("}")
+    nat = (f"\tchain nat {{\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n"
+           f"\t\t# forwarded for devices: sent on with this box's address, so the answers come back through it\n"
+           f"\t\tiifname \"{iface}\" oifname \"{iface}\" masquerade\n\t}}\n")
+    return ("# Gateway on a stick (Settings, Network): written by wsa-system, loaded by wsa-gateway.service\n"
+            + text[:end] + nat + text[end:].rstrip() + "\n")
+
+
+def gateway_status() -> dict:
+    on = os.path.exists(p(GATEWAY_NFT))
+    fwd = (read("/proc/sys/net/ipv4/ip_forward") or "0").strip() == "1"
+    return {"on": on, "forwarding": fwd}
+
+
+def gateway_set(on: bool) -> dict:
+    if on:
+        if os.path.isdir(os.path.join(SYS_NET, "br0", "bridge")):
+            raise Refused("this box has a filtering bridge: remove it first (wsa-bridge remove), gateway on a stick uses one port")
+        iface = mgmt_iface()
+        write(GATEWAY_NFT, gateway_rules(iface))
+        write(GATEWAY_SYSCTL, "# Gateway on a stick (Settings, Network): forward for the devices, and never tell them\n"
+              "# about the shorter way to the router\nnet.ipv4.ip_forward = 1\nnet.ipv4.conf.all.send_redirects = 0\n"
+              f"net.ipv4.conf.default.send_redirects = 0\nnet.ipv4.conf.{iface}.send_redirects = 0\n")
+        run(["sysctl", "-q", "-p", p(GATEWAY_SYSCTL)])
+        run(["nft", "-f", p(GATEWAY_NFT)])
+        run(["systemctl", "enable", "-q", GATEWAY_UNIT], check=False)
+    else:
+        run(["systemctl", "disable", "-q", GATEWAY_UNIT], check=False)
+        run(["nft", "delete", "table", "inet", "wsa_gw"], check=False)
+        run(["sysctl", "-q", "-w", "net.ipv4.ip_forward=0"], check=False)
+        for f in (GATEWAY_NFT, GATEWAY_SYSCTL):
+            try:
+                os.unlink(p(f))
+            except FileNotFoundError:
+                pass
+    return gateway_status()
+
+
 # ---- the web interface's port ----
 def web_port_now() -> int:
     for line in (read(WEB_ENV) or "").splitlines():
@@ -642,6 +700,8 @@ def main() -> int:
     wd.add_argument("what", choices=["status", "on", "off"])
     sub.add_parser("net-keep")
     sub.add_parser("net-revert")
+    gw = sub.add_parser("gateway")
+    gw.add_argument("what", choices=["status", "on", "off"])
     a = ap.parse_args()
     if not ROOT and os.geteuid() != 0:
         print("Error: run as root", file=sys.stderr)
@@ -672,6 +732,8 @@ def main() -> int:
             net_keep()
         elif a.cmd == "net-revert":
             net_revert()
+        elif a.cmd == "gateway":
+            print(json.dumps(gateway_status() if a.what == "status" else gateway_set(a.what == "on")))
     except Refused as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2

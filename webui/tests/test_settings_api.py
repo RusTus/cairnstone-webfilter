@@ -128,8 +128,8 @@ check("connection: in line unless set", st == 200 and cn["mode"] == "inline" and
       and cn["dns"]["suggested"] == ["192.168.137.2"], cn)
 st, e = call(hd, "PUT", "/api/settings/connection", {"mode": "dns"})
 check("connection: helpdesk cannot change it", st == 403, (st, e))
-st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "gateway"})
-check("connection: gateway on a stick not available yet", st == 422, (st, e))
+st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "watch"})
+check("connection: watch only not available yet", st == 422, (st, e))
 st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "dns", "upstream": ["127.0.0.1"]})
 check("connection: loopback refused as upstream", st == 422, (st, e))
 st, e = call(ad, "PUT", "/api/settings/connection", {"mode": "dns", "upstream": ["not-an-ip"]})
@@ -145,6 +145,22 @@ check("connection: own upstream servers, no duplicates", st == 200
 st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "inline", "upstream": ["192.0.2.53"]})
 check("connection: back in line, DNS server off", st == 200 and cn["mode"] == "inline"
       and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False, (st, cn))
+import os  # noqa: E402
+import shutil  # noqa: E402
+os.makedirs(root + "/usr/local/lib/wsa", exist_ok=True)
+shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "systemd", "wsa-dns.nft"),
+            root + "/usr/local/lib/wsa/wsa-dns.nft")
+st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "gateway", "upstream": ["192.0.2.53"]})
+if st == 422 and "default route" in cn.get("detail", "").lower():
+    print("ok   connection: gateway on a stick (skipped: no default route here)")
+else:
+    check("connection: gateway on a stick on, with the DNS server", st == 200 and cn["mode"] == "gateway" and cn["gateway_on"]
+          and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is True and "masquerade" in rd("/etc/wsa/gateway.nft")
+          and "enable -q wsa-gateway.service" in cmds(), (st, cn))
+    st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "inline"})
+    check("connection: gateway off again when back in line, DNS servers kept", st == 200 and not cn["gateway_on"]
+          and "nft delete table inet wsa_gw" in cmds() and cn["dns"]["upstream"] == ["192.0.2.53"]
+          and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False, (st, cn))
 _, log = call(ad, "GET", "/api/adminlog")
 check("connection changes in the admin log", any(x.get("action") == "connection-mode" for x in log.get("rows", [])), log)
 print("all ok" if not fails else f"{fails} FAILED")

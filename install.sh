@@ -150,6 +150,7 @@ install -m 644 "$SRC/dnsfilter/downloads.json" /usr/local/lib/wsa/downloads.json
 install -m 644 "$SRC/systemd/wsa-backup.service" /etc/systemd/system/wsa-backup.service
 install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.timer
 install -m 644 "$SRC/systemd/wsa-netcheck.service" /etc/systemd/system/wsa-netcheck.service
+install -m 644 "$SRC/systemd/wsa-gateway.service" /etc/systemd/system/wsa-gateway.service
 install -m 644 "$SRC/systemd/wsa-netcheck.timer" /etc/systemd/system/wsa-netcheck.timer
 install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
 ui_step "Accounts and hardware guard settings"
@@ -223,6 +224,10 @@ fi
 ui_step "Starting services"
 systemctl daemon-reload
 systemctl enable --now wsa-lists.timer wsa-backup.timer wsa-netcheck.timer >/dev/null 2>&1
+# gateway on a stick (only where an administrator turned it on): its rules follow the filter's, which may be new
+if [ -e /etc/wsa/gateway.nft ]; then
+  /usr/local/sbin/wsa-system gateway on >/dev/null 2>&1 || echo "Warning: could not reload the gateway rules." >&2
+fi
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
 failed=""
 for u in $SERVICES; do

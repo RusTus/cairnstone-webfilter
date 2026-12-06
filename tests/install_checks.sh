@@ -19,6 +19,7 @@ check "boot does not wait for the bridge to be online" \
   "systemctl cat systemd-networkd-wait-online.service | grep -q '^ExecStart=/bin/true'"
 check "wsa-lists.timer is on" "systemctl is-enabled -q wsa-lists.timer"
 check "wsa-netcheck.timer is on" "systemctl is-enabled -q wsa-netcheck.timer"
+check "gateway on a stick installed but off (no rules, not enabled)" "[ -f /etc/systemd/system/wsa-gateway.service ] && [ ! -e /etc/wsa/gateway.nft ] && ! systemctl is-enabled -q wsa-gateway.service"
 check "intrusion detection installed but off (Debian's own suricata.service masked)" \
   "[ \"\$(systemctl is-enabled suricata.service 2>&1)\" = masked ] && ! systemctl is-active -q wsa-ids"
 check "virus scanning installed but off (ClamAV not running)" \

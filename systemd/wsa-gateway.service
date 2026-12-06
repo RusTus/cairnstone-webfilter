@@ -1,0 +1,13 @@
+[Unit]
+Description=Gateway on a stick: forward and check traffic for devices that use this box as their gateway
+After=network.target wsa-dns.service
+ConditionPathExists=/etc/wsa/gateway.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sysctl -q -p /etc/sysctl.d/91-wsa-gateway.conf
+ExecStart=/usr/sbin/nft -f /etc/wsa/gateway.nft
+
+[Install]
+WantedBy=multi-user.target

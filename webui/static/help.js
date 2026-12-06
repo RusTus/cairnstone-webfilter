@@ -587,7 +587,11 @@ const HELP = {
       'DNS server needs only one port and nothing rewired: your DHCP server tells devices to use the box for DNS, the box ' +
       'asks your own DNS servers and checks each answer for the device that asked. It sees names only, so apps, intrusion ' +
       'detection and site names inside HTTPS need in line. Only devices on private networks may ask it.',
-      'Gateway on a stick and watch only follow in a later release.',
+      'Gateway on a stick also needs only one port: your DHCP server hands out the box as the devices\' gateway (and DNS ' +
+      'server), the box forwards their traffic to your router under its own address and checks it like on the bridge. If ' +
+      'the box stops, their internet stops, and the one port carries everything twice. HTTPS inspection works through the ' +
+      'proxy in this mode. Try it on one device first by setting its gateway and DNS by hand.',
+      'Watch only follows in a later release.',
     ],
   },
   mgmt_port: {
@@ -953,8 +957,10 @@ const HELP = {
       'Block: the policy works as set (blocked categories, Always block, SafeSearch, encrypted DNS).',
       'Warn: blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens that ' +
       'site on that device for an hour; the wall screen shows who continued. Malware, phishing, crypto-mining, ' +
-      'threats, encrypted DNS and the Always block list stay blocked. For HTTPS sites the browser first shows a ' +
-      'certificate warning, as with the block page.',
+      'threats, encrypted DNS and the Always block list stay blocked.',
+      'HTTPS sites (nearly all of them): the warning page and the block page can only show for devices in groups with ' +
+      'HTTPS inspection on (their devices trust the box\'s certificate). Everywhere else the browser shows its own ' +
+      'certificate or connection error and there is no Continue button, so warn works like block on those sites.',
       'Audit only: nothing is blocked and SafeSearch is not forced, but everything is logged. What would be blocked ' +
       'shows as "Would block" in Activity and on the devices, and raises the same wall alerts. Use it to try the box ' +
       'on a live network first.',
