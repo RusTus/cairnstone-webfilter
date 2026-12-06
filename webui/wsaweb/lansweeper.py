@@ -249,6 +249,21 @@ def put_conf(body: Conf, user: str = Depends(admin_user)):
     return get_conf(user)
 
 
+@router.delete("")
+def forget(user: str = Depends(admin_user)):
+    """Disconnect: the token and site are wiped from this box (the token itself stays valid in Lansweeper until it
+    is deleted there)."""
+    try:
+        os.remove(CONF)
+    except FileNotFoundError:
+        pass
+    with _lock:
+        _cache.clear()
+        _unknown.clear()
+    audit(user, "lansweeper", enabled=False, disconnected=True)
+    return get_conf(user)
+
+
 class Token(BaseModel):
     token: str = Field("", max_length=4096)
 

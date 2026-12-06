@@ -1137,7 +1137,8 @@ async function settingsPage(main) {
         '<p class="form-error" id="ls-err" hidden></p><p class="save-msg" id="ls-msg"></p>' +
         (admin ? '<div class="btn-row"><button class="btn" type="submit">' + icon('check') + 'Save</button>' +
           '<button type="button" class="btn ghost" id="ls-test"' + (c.has_token && c.site_id ? '' : ' disabled') + '>' + icon('refresh') +
-          'Test connection</button></div>' : '') +
+          'Test connection</button>' + (c.has_token ? '<button type="button" class="btn ghost" id="ls-forget">' + icon('x') +
+          'Disconnect</button>' : '') + '</div>' : '') +
         '<div id="ls-result"></div>' +
         (c.left_out.length ? '<p class="hint">Lansweeper did not know these fields, so they are left out: ' + esc(c.left_out.join(', ')) + '.</p>' : '') +
         '</form>', c.enabled ? '<span class="badge b-ok">On</span>' : '<span class="badge b-plain">Off</span>', 'lansweeper') +
@@ -1173,6 +1174,16 @@ async function settingsPage(main) {
           site_id: f.site.value, site_name: o ? o.textContent : '' } });
         await drawLansweeper(body);
         const m = body.querySelector('#ls-msg'); m.textContent = 'Saved.'; m.className = 'save-msg ok';
+      } catch (e) { fail(e); }
+    });
+    const fg = body.querySelector('#ls-forget');
+    if (fg) fg.addEventListener('click', async function () {
+      if (!confirm('Disconnect Lansweeper? The token and site are wiped from this box. The token still works in ' +
+        'Lansweeper until you delete its API client there (Account settings, Developer tools, API clients).')) return;
+      try {
+        await api('/api/lansweeper', { method: 'DELETE' });
+        await drawLansweeper(body);
+        const m = body.querySelector('#ls-msg'); m.textContent = 'Disconnected: the token is wiped from this box.'; m.className = 'save-msg ok';
       } catch (e) { fail(e); }
     });
     const t = body.querySelector('#ls-test');
