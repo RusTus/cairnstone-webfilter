@@ -3072,17 +3072,27 @@ async function policyPage(main) {
     document.getElementById('save-msg').textContent = 'Unsaved changes';
     document.getElementById('save-msg').className = 'save-msg';
   }
-  function wire() {
-    const g = groups[sel];
-    const oft = document.getElementById('of-toggle');
+  // the order chart follows the edits as they are typed (name, who, addresses), not only after saving
+  function wireFlow(root) {
+    const oft = root.querySelector('#of-toggle');
     if (oft) oft.addEventListener('click', function () {
       flowOpen = !flowOpen;
       try { localStorage.setItem('wsa-order-flow', flowOpen ? '1' : '0'); } catch (e) { /* not kept */ }
       draw();
     });
-    main.querySelectorAll('[data-of]').forEach(function (b) {
+    root.querySelectorAll('[data-of]').forEach(function (b) {
       b.addEventListener('click', function () { sel = +b.dataset.of; draw(); });
     });
+  }
+  function refreshFlow() {
+    const old = main.querySelector('.order-flow');
+    if (!old) return;
+    const t = document.createElement('div'); t.innerHTML = orderFlow();
+    const neu = t.firstElementChild; old.replaceWith(neu); wireFlow(neu);
+  }
+  function wire() {
+    const g = groups[sel];
+    wireFlow(main.querySelector('.order-flow') || main);
     main.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
@@ -3233,10 +3243,10 @@ async function policyPage(main) {
     const rv = document.getElementById('allow-review');
     if (rv) rv.addEventListener('click', function () { reviewPanel(g); });
     main.querySelector('[data-f="name"]').addEventListener('input', function (ev) {
-      g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
+      g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed(); refreshFlow();
     });
     main.querySelector('[data-f="subnets"]').addEventListener('input', function (ev) {
-      g.subnets = unlines(ev.target.value); changed();
+      g.subnets = unlines(ev.target.value); changed(); refreshFlow();
       document.getElementById('addr-hint').innerHTML = addrHint(g);
       document.getElementById('who-count').innerHTML = coverText(sel);
     });
@@ -3247,6 +3257,7 @@ async function policyPage(main) {
       main.querySelector('[data-f="subnets"]').placeholder = by ? 'Everywhere' : '172.16.1.0/24';
       document.getElementById('addr-hint').innerHTML = addrHint(g);
       document.getElementById('who-count').innerHTML = coverText(sel);
+      refreshFlow();
     }
     main.querySelector('[data-f="ad_groups"]').addEventListener('input', function (ev) { g.ad_groups = unlines(ev.target.value); changed(); whoChanged(); });
     dirFinder(main.querySelector('[data-f="ad_groups"]'));
