@@ -205,9 +205,9 @@ async function refreshMode() {
   try { r = await api('/api/policy/mode', { noRedirect: true }); } catch (e) { return; }
   const pill = document.getElementById('mode-pill');
   if (!pill) return;
-  pill.hidden = r.mode === 'block';
-  pill.className = 'mode-pill m-' + r.mode;
-  pill.lastChild.textContent = r.mode === 'warn' ? 'Warn mode' : 'Audit only';
+  pill.hidden = r.mode !== 'audit';
+  pill.className = 'mode-pill m-audit';
+  pill.lastChild.textContent = 'Audit only';
 }
 function route() {
   stopTimer();
@@ -1213,7 +1213,7 @@ async function settingsPage(main) {
     const auto = L.people === 'auto';
     body.innerHTML = '<form id="st-lang"><div class="grid two">' +
       card('red', 'shieldx', 'What people on the network see', '<div class="card-body form-grid">' +
-        '<p class="muted">The block page, the warning page (Warn mode) and the access request form.</p>' +
+        '<p class="muted">The block page, the warning page (a category set to Warn) and the access request form.</p>' +
         '<label class="radio-row"><input type="radio" name="mode" value="one"' + (auto ? '' : ' checked') + lock + '> One language for everyone</label>' +
         '<label class="st-indent">Language<select name="people"' + lock + '>' + opts(L.languages, auto ? 'en' : L.people) + '</select></label>' +
         '<label class="radio-row"><input type="radio" name="mode" value="auto"' + (auto ? ' checked' : '') + lock + '> Each visitor\u2019s own (their browser\u2019s language)</label>' +
@@ -1321,7 +1321,7 @@ async function settingsPage(main) {
         step('Same policy:', 'groups, categories, allow and block lists, SafeSearch, Warn and Audit work as on the bridge, by the device’s address.') +
         step('HTTPS:', 'checked by site name, in the request and in the encrypted connection’s own handshake. Nothing is decrypted. ' +
           'A blocked HTTPS site shows the browser’s own “proxy refused” page (a browser shows no other page for it).') +
-        step('Plain HTTP:', 'a blocked site shows the block page, with Continue in Warn mode.') +
+        step('Plain HTTP:', 'a blocked site shows the block page, with Continue for a category set to Warn.') +
         step('Activity:', 'proxy connections appear on the timeline like any other, marked PROXY or HTTP.') +
         '</ul></div>', null, null) + '</div>';
     const f = document.getElementById('st-proxy');
@@ -1825,14 +1825,10 @@ function whyHtml(d, then) {
         ? whyStep('ok', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Monitor</b>: allowed, logged as \u201cMonitored\u201d ' +
           'and shown in reports and alerts.')
         : st.action === 'warn'
-          ? whyStep('info', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Warn</b>, whatever the mode' +
-            (d.audit ? ' (Audit only keeps it: the tick next to the mode is on).' : '.'))
-          : whyStep('stop', 'This category\u2019s own action', grp + ' sets ' + cn + ' to <b>Always block</b>' +
-            (d.audit ? (st.enforced ? ': blocked even in Audit only (the tick next to the mode is on).'
-              : ', but Audit only is on without the tick, so it is only logged.') : ', also in Warn mode.')));
+          ? whyStep('info', 'This category\u2019s setting', grp + ' sets ' + cn + ' to <b>Warn</b>.')
+          : whyStep('stop', 'This category\u2019s setting', grp + ' sets ' + cn + ' to <b>Block</b>.'));
     } else if (st.step === 'warn') {
-      out.push(whyStep(st.hard ? 'stop' : 'info', 'Warn mode', st.hard ? 'Security categories are always blocked, also in warn mode.'
-        : st.continued ? 'They chose Continue on the warning page, so it is let through for a while.'
+      out.push(whyStep('info', 'Warning page', st.continued ? 'They chose Continue on the warning page, so it is let through for a while.'
           : 'Shows the warning page; they can choose Continue.'));
     }
   });
@@ -2523,16 +2519,8 @@ const SWITCHES = [
   ['bypass_canaries', 'Turn off browser bypass', 'Tells Firefox and iCloud Private Relay not to go around the filter.'],
 ];
 
-const MODES = [
-  ['audit', 'Audit only', 'Nothing is blocked and SafeSearch is not forced. Everything is logged; what would be blocked ' +
-    'shows as "Would block" in Activity and on the wall screen.'],
-  ['warn', 'Warn', 'Blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens ' +
-    'that site on that device for an hour. Malware, phishing, crypto-mining, threats, encrypted DNS and the Always block ' +
-    'list stay blocked. On HTTPS sites (nearly all of them) the page can only show for devices with HTTPS inspection on: ' +
-    'elsewhere the browser shows a connection or certificate error instead, so warn works like block there.'],
-  ['block', 'Block', 'The policy is enforced: blocked sites show the block page (on HTTPS sites only with HTTPS inspection; ' +
-    'otherwise the browser shows its own error).'],
-];
+const AUDIT_TEXT = 'Nothing is blocked, warned about or forced (SafeSearch): everything is only logged, and what would be ' +
+  'blocked shows as "Would block" in Activity and on the wall screen. Monitor still logs as Monitor.';
 async function policyPage(main) {
   main.innerHTML = '<div class="page-head"><h1>Policy</h1></div><p class="muted">Loading…</p>';
   let p;
@@ -2610,13 +2598,13 @@ async function policyPage(main) {
     g.category_actions = (g.category_actions || []).filter(function (x) { return x.split('=')[0] !== c; });
     if (a) g.category_actions.push(c + '=' + a);
   }
-  const MODE_WORD = { block: 'Block', warn: 'Warn', audit: 'Audit only' };
-  // the "what happens" select on a tile: key is a category, app:<id> or dl:<type>; withOff adds "Not blocked"
+  // Audit only for this group: the whole box, or this group's own switch
+  function audOn(g) { return p.mode === 'audit' || !!(g && g.audit); }
+  // the "what happens" select on a tile: key is a category, app:<id> or dl:<type>; withOff adds "Off"
   function actPick(g, key, name, on, withOff) {
-    const cur = !on ? 'off' : actOf(g, key) || 'mode';
-    const opts = [['mode', 'Follow the mode (' + (MODE_WORD[p.mode] || 'Block') + ')'], ['block', 'Always block'], ['warn', 'Warn'],
-      ['monitor', 'Monitor (allow, watch)']];
-    if (withOff) opts.unshift(['off', 'Not blocked']);
+    const cur = !on ? 'off' : actOf(g, key) || 'block';
+    const opts = [['block', 'Block'], ['warn', 'Warn'], ['monitor', 'Monitor (allow, log)']];
+    if (withOff) opts.push(['off', 'Off']);
     return '<span class="cat-act"><select data-act="' + esc(key) + '" aria-label="What happens to ' + esc(name) + '">' +
       opts.map(function (o) {
         return '<option value="' + o[0] + '"' + (cur === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
@@ -2674,13 +2662,12 @@ async function policyPage(main) {
   function appsBody(g) {
     if (!A || !A.apps.length) return '<div class="card-body"><p class="muted">The app list is not installed.</p></div>';
     const kinds = Object.keys(A.kinds);
-    const mode = p.mode === 'audit' ? '<b>Audit mode:</b> nothing is stopped; app connections show as "Would block" in Activity.' :
-      p.mode === 'warn' ? '<b>Warn mode:</b> an app\'s websites show the warning page. A program\'s own connections (BitTorrent, ' +
-        'a game, a VPN) have no page to show, so they are blocked.' : '<b>Block mode:</b> the app\'s websites show the block page ' +
-        'and its own connections are cut.';
+    const mode = audOn(g) ? '<b>Audit only:</b> nothing is stopped; app connections show as "Would block" in Activity.' :
+      'Set to Block, the app\'s websites show the block page and its own connections are cut. Set to Warn, its websites show the ' +
+        'warning page; a program\'s own connections (BitTorrent, a game, a VPN) have no page to show, so they are blocked.';
     return '<div class="card-body"><p class="hint app-intro">Blocking an app stops its websites and the connections the program makes itself, ' +
       'recognised by how it starts talking (its protocol greeting), not by port. ' + mode + ' Protected apps are checked first: ' +
-      'blocking another app never stops them. Try a new block in Audit mode first, and use "What would this break?" before saving.</p>' +
+      'blocking another app never stops them. Try a new block with Audit only first, and use "What would this break?" before saving.</p>' +
       (function () {
         const risky = A.apps.filter(function (a) { return a.abused && !a.protected; });
         const on = risky.filter(function (a) { return g.block_categories.indexOf('app:' + a.id) >= 0; }).length;
@@ -2746,7 +2733,7 @@ async function policyPage(main) {
     }).join('');
     return '<div class="card-body"><p class="hint app-intro">Change what this group blocks at times of day: block more during ' +
       'lessons or work hours, or allow something at lunch. Times are the box\'s clock. Security categories always stay blocked.' +
-      (p.mode === 'audit' ? ' Audit mode: nothing is stopped yet; scheduled blocks show as "Would block" in Activity.' : '') + '</p>' +
+      (audOn(g) ? ' Audit only: nothing is stopped yet; scheduled blocks show as "Would block" in Activity.' : '') + '</p>' +
       rows + '<div class="btn-row"><button type="button" class="btn ghost" id="sched-add">' + icon('plus') + 'Add a schedule</button></div></div>';
   }
   function limitUse(g, l) {
@@ -2784,7 +2771,7 @@ async function policyPage(main) {
     return '<div class="card-body"><p class="hint app-intro">A daily allowance per device: minutes of use, megabytes, or both. When a ' +
       'device has used it up, those sites are blocked for it until midnight (box clock). A minute counts when the device used one of the ' +
       'sites in it. The Always allow list still wins.' +
-      (p.mode === 'audit' ? ' Audit mode: nothing is stopped yet; used-up limits show as "Would block" in Activity.' : '') + '</p>' +
+      (audOn(g) ? ' Audit only: nothing is stopped yet; used-up limits show as "Would block" in Activity.' : '') + '</p>' +
       rows + '<div class="btn-row"><button type="button" class="btn ghost" id="lim-add">' + icon('plus') + 'Add a limit</button></div></div>';
   }
   function dlBody(g) {
@@ -2793,8 +2780,8 @@ async function policyPage(main) {
     const where = inspected ? 'This group\'s HTTPS is inspected, so its downloads are checked.' :
       '<b>This group\'s HTTPS is not inspected:</b> only downloads over plain HTTP through the proxy are checked. ' +
       'Turn on HTTPS inspection for it (Settings) to check the rest.';
-    const mode = p.mode === 'audit' ? 'Audit mode: nothing is stopped; downloads show as "Would block" in Activity.' :
-      'A blocked download shows the block page with the file name (also in Warn mode: a download has no page to continue from).';
+    const mode = audOn(g) ? 'Audit only: nothing is stopped; downloads show as "Would block" in Activity.' :
+      'A blocked download shows the block page with the file name (also when set to Warn: a download has no page to continue from).';
     const trusted = DL.sites.filter(function (s) { return s.on; });
     const vendors = [];
     trusted.forEach(function (s) { if (s.vendor && vendors.indexOf(s.vendor) < 0) vendors.push(s.vendor); });
@@ -2913,7 +2900,7 @@ async function policyPage(main) {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
       return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + (x.kind === 'iot' ? icon('plug') : '') +
-        esc(x.name) + '</button>';
+        esc(x.name) + (x.audit && p.mode !== 'audit' ? ' <span class="badge b-warn tab-audit">Audit</span>' : '') + '</button>';
     }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>' +
       (sy && sy.joined ? '<p class="sites-note">' + icon('globe') + '<span>Shared with ' + esc(sy.members.length - 1) +
         (sy.members.length === 2 ? ' other site' : ' other sites') + ': changes here go to all of them. Which devices a group ' +
@@ -2923,7 +2910,11 @@ async function policyPage(main) {
     const catsBody = '<div class="card-body"><h3 class="sub-head">Security</h3><div class="tiles">' +
       sec.map(function (c) { return catTile(c, g); }).join('') + '</div><h3 class="sub-head">Content</h3><div class="tiles">' +
       con.map(function (c) { return catTile(c, g); }).join('') + '</div></div>';
-    const sw = '<div class="card-body switches">' + SWITCHES.map(function (s) {
+    const sw = '<div class="card-body switches"><label class="switch-row audit-row"><span><b>Audit only for this group' + helpTip('enforce') +
+      '</b><small class="muted">' + (p.mode === 'audit' ? 'The whole box is in Audit only now (switch at the top).'
+        : 'Only log what this group would block or be warned about; nothing is stopped. Monitor still logs as Monitor.') +
+      '</small></span><input type="checkbox" class="switch" data-sw="audit"' + (g.audit || p.mode === 'audit' ? ' checked' : '') +
+      (p.mode === 'audit' ? ' disabled' : '') + '></label>' + SWITCHES.map(function (s) {
       const on = s[0] === 'quic' ? g.quic === 'block' : !!g[s[0]];
       return '<label class="switch-row"><span><b>' + esc(s[1]) + helpTip(s[0]) + '</b><small class="muted">' + esc(s[2]) +
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
@@ -2965,14 +2956,14 @@ async function policyPage(main) {
       (groups.length > 1 && (sel > 0 || g.subnets.indexOf('0.0.0.0/0') < 0) ?
         '<button type="button" class="btn btn-danger" id="del-group">Remove this group</button>' : '') + '</div></div>';
     main.innerHTML = '<div class="page-head"><h1>Policy</h1><div class="head-actions">' +
-      '<div class="mode-pick"><span class="muted">Mode' + helpTip('enforce') + '</span><div class="seg text mode-seg" id="mode-seg">' +
-      MODES.map(function (m) {
-        return '<button type="button" data-mode="' + m[0] + '" class="m-' + m[0] + (p.mode === m[0] ? ' on' : '') + '" title="' +
-          esc(m[2]) + '">' + esc(m[1]) + '</button>';
-      }).join('') + '</div></div><span class="save-msg" id="save-msg"></span>' +
+      '<label class="mode-pick" title="' + esc(AUDIT_TEXT) + '">' + (p.mode === 'audit'
+        ? '<span class="badge b-warn live-badge">' + icon('activity') + 'Audit only</span>'
+        : '<span class="badge b-ok live-badge">' + icon('check') + 'Live</span>') +
+      '<span class="muted">Audit only, whole box' + helpTip('enforce') + '</span><input type="checkbox" class="switch" id="audit-all"' +
+      (p.mode === 'audit' ? ' checked' : '') + '></label><span class="save-msg" id="save-msg"></span>' +
       '<button class="btn" id="save"' + (dirty && !saving ? '' : ' disabled') + '>' + (saving ? 'Saving…' : 'Save and apply') +
-      '</button></div></div>' + (p.mode !== 'block' ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
-        'switching to Block:</b> review what ' + (p.mode === 'audit' ? 'would be' : 'is') + ' blocked, and allow the mistakes first.' +
+      '</button></div></div>' + (audOn(g) ? '<a class="review-banner" href="#/review">' + icon('list') + '<span><b>Before ' +
+        'going live:</b> review what would be blocked, and allow the mistakes first.' +
         '</span><span class="right">Review blocks ›</span></a>' : '') + '<div id="pc-slot"></div>' + tabs + orderFlow() +
       '<div class="grid policy">' +
       card('purple', 'tag', 'Blocked categories', catsBody,
@@ -2992,28 +2983,24 @@ async function policyPage(main) {
     wire();
     if (g.kind === 'iot') iotView(g);
     modeNote('policy');
-    main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
-      b.addEventListener('click', async function () {
-        const m = b.dataset.mode;
-        if (m === p.mode) return;
-        const info = MODES.find(function (x) { return x[0] === m; });
-        if (!confirm(info[1] + '?\n\n' + info[2])) return;
-        // show the switch happening on the button itself, and lock the others until it is done
-        const seg = main.querySelector('#mode-seg');
-        seg.querySelectorAll('button').forEach(function (x) { x.disabled = true; x.classList.remove('on'); });
-        b.classList.add('on', 'busy');
-        const sm = document.getElementById('save-msg');
-        if (sm) { sm.className = 'save-msg'; sm.textContent = 'Switching to ' + info[1] + '\u2026'; }
-        let ok = false;
-        try {
-          const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: m }, busy: 'Switching to ' + info[1] + '\u2026' });
-          p.mode = r.mode; p.version = r.version; version = r.version; ok = true;
-        } catch (e) { alert(e.message); }
-        refreshMode();
-        draw();
-        const sm2 = document.getElementById('save-msg');
-        if (ok && sm2 && !dirty) { sm2.className = 'save-msg ok'; sm2.textContent = 'Now ' + info[1] + '. The filter applies it within a few seconds.'; }
-      });
+    const aa = document.getElementById('audit-all');
+    aa.addEventListener('change', async function () {
+      const m = aa.checked ? 'audit' : 'block';
+      if (!confirm(aa.checked ? 'Audit only for the whole box?\n\n' + AUDIT_TEXT
+        : 'Go live?\n\nEvery group blocks, warns and monitors as set (groups with their own Audit only switch on stay in Audit only).')) {
+        aa.checked = !aa.checked; return;
+      }
+      aa.disabled = true;
+      const word = aa.checked ? 'Audit only' : 'Live';
+      let ok = false;
+      try {
+        const r = await api('/api/policy/mode', { method: 'PUT', body: { mode: m }, busy: 'Switching to ' + word + '\u2026' });
+        p.mode = r.mode; p.version = r.version; version = r.version; ok = true;
+      } catch (e) { alert(e.message); }
+      refreshMode();
+      draw();
+      const sm2 = document.getElementById('save-msg');
+      if (ok && sm2 && !dirty) { sm2.className = 'save-msg ok'; sm2.textContent = 'Now ' + word + '. The filter applies it within a few seconds.'; }
     });
   }
   // The IoT group: its settings follow from what it is; only its Always allow and Always block lists are edited here
@@ -3118,7 +3105,7 @@ async function policyPage(main) {
         const c = sel.dataset.act, v = sel.value;
         g.block_categories = g.block_categories.filter(function (x) { return x !== c; });
         if (v !== 'off') g.block_categories.push(c);
-        setAct(g, c, v === 'off' || v === 'mode' ? '' : v);
+        setAct(g, c, v === 'off' || v === 'block' ? '' : v);
         changed(); draw();
       });
     });
@@ -3213,6 +3200,7 @@ async function policyPage(main) {
       cb.addEventListener('change', function () {
         if (cb.dataset.sw === 'quic') g.quic = cb.checked ? 'block' : 'allow'; else g[cb.dataset.sw] = cb.checked;
         changed();
+        if (cb.dataset.sw === 'audit') draw();
       });
     });
     main.querySelectorAll('[data-list]').forEach(function (t) {
@@ -3445,7 +3433,7 @@ async function policyPage(main) {
           '</b>' + (on ? ' <span class="muted">(blocked already)</span>' : '') + (seen ? '<small class="app-seen">' + esc(seen) + '</small>' : '') +
           '</span></label></li>';
       }).join('') + '</ul>' +
-      (p.mode === 'audit' ? '<p class="hint">Audit mode: nothing is stopped yet; they show as "Would block" in Activity.</p>' : '') +
+      (audOn(g) ? '<p class="hint">Audit only: nothing is stopped yet; they show as "Would block" in Activity.</p>' : '') +
       '<div class="btn-row"><button type="button" class="btn" id="rk-ok">' + icon('check') + 'Block the ticked ones</button>' +
       '<button type="button" class="btn ghost" id="rk-cancel">Cancel</button></div></div></aside>';
     document.body.appendChild(bg);
@@ -3500,8 +3488,7 @@ async function policyPage(main) {
       (r.protected_also.length ? '<p class="hint">These devices also use ' + r.protected_also.map(function (x) {
         return esc(x.name) + ' (' + esc(num(x.devices)) + ')';
       }).join(', ') + '. Those keep working: protected apps are checked first.</p>' : '') +
-      (p.mode === 'warn' ? '<p class="hint">Warn mode: its websites show the warning page; the program\'s own connections are blocked.</p>' :
-        p.mode === 'audit' ? '<p class="hint">Audit mode: nothing is stopped yet; it shows as "Would block" in Activity.</p>' : '')) +
+      (audOn(g) ? '<p class="hint">Audit only: nothing is stopped yet; it shows as "Would block" in Activity.</p>' : '')) +
     '<label class="pv-except">Except for "' + esc(g.name) + '"<textarea id="pv-except" rows="3" spellcheck="false" placeholder="' +
       'ourcompany.screenconnect.com&#10;203.0.113.5">' + esc(exceptOf(g, a.id).join('\n')) + '</textarea><span class="hint">Your own IT ' +
       'company\'s server: one site name or address per line. Connections there are never stopped by this app\'s rules (save to apply).</span></label>' +
@@ -4099,11 +4086,11 @@ async function brandingPage(main) {
       '<pre class="sm-preview" id="bd-email-text" hidden></pre></div>') +
     '</div><div class="grid one">' +
     card('red', 'shieldx', 'Block and warning pages', '<div class="card-body bd-pages"><div class="form-grid">' +
-      '<p>What people see when a site is blocked, or in Warn mode. Leave a box empty for the standard text. ' +
+      '<p>What people see when a site is blocked or set to Warn. Leave a box empty for the standard text. ' +
       'Plain text: a blank line starts a new paragraph.</p>' +
       '<h3 class="bd-h">Block page</h3>' + field('block_title', 'Title', { max: 120 }) +
       field('block_text', 'Message', { area: true, max: 1500, hint: 'Shown under the details (category, policy, device, time), before the access request form.' }) +
-      '<h3 class="bd-h">Warning page (Warn mode)</h3>' + field('warn_title', 'Title', { max: 120 }) +
+      '<h3 class="bd-h">Warning page (categories set to Warn)</h3>' + field('warn_title', 'Title', { max: 120 }) +
       field('warn_text', 'Message', { area: true, max: 1500, hint: 'Shown before the Continue button.' }) + chips +
       '</div><div class="bd-preview"><div class="seg text" id="bd-kind"><button type="button" data-k="block" class="on">Block page</button>' +
       '<button type="button" data-k="warn">Warning page</button></div>' +
@@ -4475,7 +4462,7 @@ const MODE_NOTES = {
       'connections from the internet see nothing. They need in line, gateway on a stick or watch only.',
     policy: 'This box is a DNS server only: categories, site lists, safe search and the block page work by name; app rules by ' +
       'greeting, port rules, download rules and HTTPS inspection need the traffic to pass through the box.' },
-  watch: { policy: 'Watch only: nothing is blocked, whatever the mode below. What a policy would block or warn about is logged ' +
+  watch: { policy: 'Watch only: nothing is blocked, Live or not. What a policy would block or warn about is logged ' +
       'as Would block.' },
   gateway: {}
 };
@@ -6358,8 +6345,7 @@ async function setupPage(main) {
         (b ? ' <span class="muted small">(large)</span>' : '') + '</span></label>';
     };
     const MODES = [['audit', 'Audit only', 'Nothing is blocked yet: see what would be, for a few days.'],
-      ['warn', 'Warn', 'People see a warning page and can carry on (on HTTPS sites only with HTTPS inspection; otherwise warn ' +
-        'works like block).'], ['block', 'Block', 'The policy is enforced.']];
+      ['block', 'Live', 'The policy is enforced: each category blocks, warns or monitors as set.']];
     const conMode = s.connection || 'inline';
     const conOk = conMode !== 'inline' || s.bridge.ok;
     const CONN_TEXT = { dns: 'DNS server: devices that use this box as their DNS server are filtered by name. The go-live check ' +
@@ -6392,7 +6378,7 @@ async function setupPage(main) {
       step(3, true, 'How strict to start', '<div class="su-modes">' + MODES.map(function (m) {
         return '<button type="button" class="su-mode' + (s.mode === m[0] ? ' on' : '') + '" data-mode="' + m[0] + '"><b>' + m[1] +
           '</b><span>' + m[2] + '</span></button>';
-      }).join('') + '</div><p class="hint">A common start: Audit only for a week, check Reports, then Block.</p>') +
+      }).join('') + '</div><p class="hint">A common start: Audit only for a week, check Reports, then Live.</p>') +
       step(4, s.alerts, 'Alerts', '<p>Get an email or a chat message when a device looks infected, a threat is blocked, or the box has a problem.</p>' +
         '<div class="btn-row"><a class="btn ghost" href="#/alerts">' + icon('alert') + (s.alerts ? 'Change alerts' : 'Set up alerts') + '</a></div>', 'amber') +
       step(5, s.twostep, 'Two-step sign-in', '<p>Protect this administrator account with a code from your phone as well as the password.</p>' +

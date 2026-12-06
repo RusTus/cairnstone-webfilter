@@ -167,7 +167,7 @@ fn why(policy: &Policy, ip: IpAddr, name: &str) -> String {
         }
     }
     serde_json::json!({"blocked": blocked, "warn": warn, "category": category, "group": g.name,
-        "name": name, "audit": policy.audit, "minutes": policy.warn_secs / 60, "entry": entry, "step": step})
+        "name": name, "audit": policy.audit_for(g), "minutes": policy.warn_secs / 60, "entry": entry, "step": step})
     .to_string()
 }
 

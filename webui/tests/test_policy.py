@@ -78,7 +78,7 @@ check("changes in admin log", len(entries) == 2 and entries[0]["user"] == "admin
       and any(c.get("setting") == "deny" for c in entries[0]["changes"])
       and [{k: c[k] for k in ("group", "change")} for c in entries[1]["changes"]] == [{"group": "Guests", "change": "removed"}]
       and entries[1]["changes"][0]["was"]["subnets"] == ["10.0.50.0/24"], entries)
-# the main switch: audit, warn, block
+# the main switch: Audit only or Live ("block")
 st, r = call("GET", "/api/policy/mode")
 check("block by default", st == 200 and r["mode"] == "block", r)
 _, before = call("GET", "/api/policy")
@@ -97,10 +97,7 @@ check("a policy save keeps the mode", st == 200 and p4["mode"] == "audit")
 st, _ = call("PUT", "/api/policy", {"version": before["version"], "groups": before["groups"]})
 check("a save from a page loaded before the mode switch works and keeps the mode", st == 200
       and call("GET", "/api/policy")[1]["mode"] == "audit", st)
-st, r = call("PUT", "/api/policy/mode", {"mode": "warn"})
-with open(sys.argv[2], "rb") as f:
-    cfg = tomllib.load(f)
-check("warn", st == 200 and cfg.get("warn") is True and "audit" not in cfg, cfg)
+check("no box-wide warn mode any more", call("PUT", "/api/policy/mode", {"mode": "warn"})[0] == 422)
 check("unknown mode refused", call("PUT", "/api/policy/mode", {"mode": "maybe"})[0] == 422)
 st, r = call("PUT", "/api/policy/mode", {"mode": "block"})
 with open(sys.argv[2], "rb") as f:
@@ -108,7 +105,7 @@ with open(sys.argv[2], "rb") as f:
 check("block again", st == 200 and r["mode"] == "block" and "audit" not in cfg and "warn" not in cfg)
 with open(os.path.join(os.environ["WSA_LOG_DIR"], "admin.jsonl")) as f:
     ent = [json.loads(x) for x in f if '"what": "mode"' in x]
-check("switch in admin log", [e["mode"] for e in ent] == ["audit", "warn", "block"], ent)
+check("switch in admin log", [e["mode"] for e in ent] == ["audit", "block"], ent)
 # schedules: rules by time of day, written as [[group.schedule]] and checked by the filter
 st, p = call("GET", "/api/policy")
 g = p["groups"][0]
@@ -156,6 +153,18 @@ with open(filter_path, "rb") as f:
 check("Audit only: no separate switch for the categories set by hand (they always override)",
       st == 200 and cfg.get("audit") is True and "audit_overrides" not in cfg and r["version"] == v, (st, r))
 call("PUT", "/api/policy/mode", {"mode": "block"})
+# Audit only for one group
+st, p = call("GET", "/api/policy")
+check("a group is not Audit only by default", p["groups"][0]["audit"] is False, p["groups"][0])
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], audit=True)]})
+with open(filter_path, "rb") as f:
+    cfg = tomllib.load(f)
+check("a group's own Audit only is saved", st == 200 and cfg["group"][0].get("audit") is True and "audit" not in cfg, (st, r))
+st, p = call("GET", "/api/policy")
+check("...read back", p["groups"][0]["audit"] is True and p["mode"] == "block", p["groups"][0])
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], audit=False)]})
+with open(filter_path, "rb") as f:
+    check("...and off again (not written)", st == 200 and "audit" not in tomllib.load(f)["group"][0], r)
 st, p = call("GET", "/api/policy")
 st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=[])]})
 check("(actions removed)", st == 200, r)

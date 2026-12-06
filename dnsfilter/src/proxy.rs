@@ -492,7 +492,7 @@ fn outcome(policy: &Policy, v: Verdict, group: Option<String>) -> Outcome {
 /// addresses (as the bridge does through DNS). The site's own name is still what the browser sees.
 fn connect_name(policy: &Policy, client: IpAddr, host: &str) -> String {
     match policy.group_for(client) {
-        Some(g) if g.safe_search && !policy.audit => {
+        Some(g) if g.safe_search && !policy.audit_for(g) => {
             safe_search_target(host).unwrap_or(host).to_string()
         }
         _ => host.to_string(),
@@ -747,11 +747,13 @@ pub(crate) fn virus_check(
         }
         crate::scan::Found::Virus(name) => {
             let p = sh.policy.read().ok();
-            let group = p
+            let g = p
                 .as_ref()
-                .and_then(|p| p.group_for(ip))
-                .map(|g| g.name.clone());
-            let audit = p.as_ref().is_none_or(|p| p.audit);
+                .and_then(|p| p.group_for(ip).map(|g| (p.audit_for(g), g.name.clone())));
+            let audit = g
+                .as_ref()
+                .map_or(p.as_ref().is_none_or(|p| p.audit), |g| g.0);
+            let group = g.map(|g| g.1);
             let o: Outcome = if audit {
                 (true, "audit", Some("virus".into()), group)
             } else {
@@ -1585,7 +1587,10 @@ mod tests {
         let v = verdict(&p, st, "casino.example");
         assert_eq!((v.0, v.1), (true, "audit"));
         p.audit = false;
-        p.warn = true;
+        for g in &mut p.groups {
+            g.actions
+                .insert("gambling".into(), crate::policy::Act::Warn);
+        }
         assert_eq!(verdict(&p, st, "casino.example").1, "warn");
         p.passes.grant(st, "casino.example", 60);
         let v = verdict(&p, st, "casino.example");

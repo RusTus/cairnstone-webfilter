@@ -25,7 +25,7 @@ def answer(line: str) -> str:
         if real:
             r = subprocess.run([real, "--config", filt, "explain-all", parts[1]], capture_output=True, text=True, timeout=30)
             return r.stdout.strip() or json.dumps({"error": r.stderr.strip()})
-        return json.dumps({"name": parts[1], "audit": False, "warn_mode": False, "groups": [
+        return json.dumps({"name": parts[1], "audit": False, "groups": [
             {"group": "Everyone", "kind": "", "verdict": "block", "category": "malware", "audited": False,
              "steps": [{"step": "categories", "entry": "malware-1.example", "category": "malware", "result": "stop"}]}]})
     if len(parts) != 3 or parts[0] != "explain":
@@ -36,7 +36,7 @@ def answer(line: str) -> str:
         return r.stdout.strip() or json.dumps({"error": r.stderr.strip()})
     return json.dumps({"name": name, "group": "Everyone", "how": "subnet", "by_who": [],
                        "subnets": [{"group": "Everyone", "subnet": "0.0.0.0/0"}], "verdict": "block",
-                       "category": "malware", "audit": False, "warn_mode": False, "steps": [
+                       "category": "malware", "audit": False, "steps": [
                            {"step": "allow", "entry": None, "result": "pass"},
                            {"step": "deny", "entry": None, "result": "pass"},
                            {"step": "doh", "on": True, "entry": None, "source": None, "result": "pass"},

@@ -130,15 +130,18 @@ STATE_DIR/assign.json (first matching group in file order wins); the filter re-r
 subnets (`assign_file` in filter.toml). Behaviour change: a group with AD groups and subnets no longer catches
 devices that are not signed in by address. Tests: webui/tests/test_assign.py.
 
-## Mode: audit, warn or block
+## Audit only (box and per group), and Warn per category
 
-The main switch (Policy page; `PUT /api/policy/mode`) writes `audit = true` or `warn = true` at the top of
-filter.toml (neither = block). Audit: the filter logs `audit` and lets everything through, SafeSearch is not
-forced. Warn: blocked names get the block page address with a 5 s TTL and the page shows a warning with
-Continue (signed per page with a per-process HMAC key); Continue asks the filter over its socket
-(`continue CLIENT NAME`), which logs `continue` and opens that base domain for that client for
-`warn_minutes` (default 60). Security categories, the Always block list and encrypted DNS are never only
-warned (`policy::HARD`). Visibility features (ECH removal, QUIC block, canaries) stay on in every mode.
+The main switch (Policy page; `PUT /api/policy/mode`, "audit" or "block" = Live) writes `audit = true` at the top
+of filter.toml or removes it. Each group has its own `audit = true` (GroupCfg::audit); `Policy::audit_for(group)`
+is either. In Audit only the filter logs `audit` and lets everything through (blocks and warnings alike), SafeSearch
+is not forced; Monitor stays Monitor. Each ticked category, app (`app:ID`) and download type (`dl:TYPE`) is Block
+unless `category_actions` sets it to `warn` or `monitor` (`policy::act_for`); there is no box-wide Warn mode any
+more (the old `warn` and `audit_overrides` keys are still read and ignored). Warn: blocked names get the block page
+address with a 5 s TTL and the page shows a warning with Continue (signed per page with a per-process HMAC key);
+Continue asks the filter over its socket (`continue CLIENT NAME`), which logs `continue` and opens that base domain
+for that client for `warn_minutes` (default 60). Security categories are never only warned (`policy::HARD`).
+Visibility features (ECH removal, QUIC block, canaries) stay on in Audit only.
 
 ## QUIC
 

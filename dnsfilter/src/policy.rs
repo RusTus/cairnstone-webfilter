@@ -26,10 +26,11 @@ pub struct Config {
     /// not forced either. Kept on, because they only keep sites visible: ECH removal, QUIC -> HTTPS, canaries.
     #[serde(default)]
     pub audit: bool,
-    /// Warn: blocked sites show a warning page with Continue instead (security categories, the Always block
-    /// list and encrypted DNS stay blocked). Continue opens that site for that device for `warn_minutes`.
-    #[serde(default)]
-    pub warn: bool,
+    /// No longer used (there is no box-wide Warn mode: Warn is set per category). Still read so that older
+    /// settings files load.
+    #[serde(default, rename = "warn")]
+    pub _warn: bool,
+    /// How long Continue on the warning page opens that site for that device.
     #[serde(default = "d_warn_minutes")]
     pub warn_minutes: u32,
     /// No longer used: a category set to Block or Warn by hand always acts, Audit only or not. Still read so
@@ -165,6 +166,10 @@ pub struct GroupCfg {
     /// "allow-only", except protected apps (updates, sign-in) and local names (see `is_local_name`).
     #[serde(default)]
     pub allow_only: bool,
+    /// Audit only for this group: blocks and warnings are only logged ("would block"). The box-wide
+    /// Config::audit does the same for every group.
+    #[serde(default)]
+    pub audit: bool,
 }
 
 /// Names that never leave the network: no dot (a computer's own name), reverse lookups, and the usual
@@ -316,6 +321,8 @@ pub struct Group {
     pub kind: String,
     /// GroupCfg::allow_only.
     pub allow_only: bool,
+    /// GroupCfg::audit.
+    pub audit: bool,
 }
 
 /// A category's own action in a group.
@@ -349,8 +356,8 @@ pub struct Policy {
     pub block_ipv4: Option<std::net::Ipv4Addr>,
     pub block_ipv6: Option<std::net::Ipv6Addr>,
     pub block_ttl: u32,
+    /// Audit only for the whole box (each group can also be Audit only, see Group::audit).
     pub audit: bool,
-    pub warn: bool,
     pub warn_secs: u64,
     /// Sites people chose to continue to from the warning page; kept across reloads.
     pub passes: Passes,
@@ -389,7 +396,7 @@ impl Assign {
     }
 }
 
-/// Categories that are always blocked, also in warn mode.
+/// Categories that are always blocked, also when set to Warn or Monitor.
 pub const HARD: &[&str] = &[
     "malware",
     "phishing",
@@ -574,6 +581,7 @@ impl Config {
                     name: g.name.clone(),
                     kind: g.kind.clone(),
                     allow_only: g.allow_only,
+                    audit: g.audit,
                     subnets: g.subnets.clone(),
                     by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
                     block: crate::schedule::Blocks::new(
@@ -634,7 +642,6 @@ impl Config {
             block_ipv6: self.block_ipv6,
             block_ttl: self.block_ttl,
             audit: self.audit,
-            warn: self.warn && !self.audit,
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
             assign: Assign::default(),
@@ -703,7 +710,7 @@ impl Policy {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
         if let Some(t) = self.through_for(client) {
             return json!({"name": name, "group": null, "through": t, "subnets": [], "by_who": [],
-                "verdict": "allow", "steps": [], "audit": self.audit, "warn_mode": self.warn});
+                "verdict": "allow", "steps": [], "audit": self.audit});
         }
         let assigned = self
             .assign
@@ -742,12 +749,12 @@ impl Policy {
         };
         let Some(g) = group else {
             return json!({"name": name, "group": null, "subnets": subnets, "by_who": by_who,
-                "verdict": "allow", "steps": [], "audit": self.audit, "warn_mode": self.warn});
+                "verdict": "allow", "steps": [], "audit": self.audit});
         };
         let (v, category, audited, steps) = self.explain_steps(g, Some(client), &name);
         json!({"name": name, "group": g.name, "kind": g.kind, "how": how, "subnets": subnets, "by_who": by_who,
             "verdict": v, "audited": audited, "category": category,
-            "steps": steps, "audit": self.audit, "warn_mode": self.warn})
+            "steps": steps, "audit": self.audit_for(g)})
     }
 
     /// What each group would do with `name` (no device: no time limits or Continue passes).
@@ -760,10 +767,10 @@ impl Policy {
             .map(|g| {
                 let (v, category, audited, steps) = self.explain_steps(g, None, &name);
                 json!({"group": g.name, "kind": g.kind, "verdict": v, "category": category,
-                    "audited": audited, "steps": steps})
+                    "audited": audited, "steps": steps, "audit": self.audit_for(g)})
             })
             .collect();
-        json!({"name": name, "groups": groups, "audit": self.audit, "warn_mode": self.warn})
+        json!({"name": name, "groups": groups, "audit": self.audit})
     }
 
     /// The steps for one group: (verdict, category, audited, steps). With a client, its used-up time limits
@@ -886,9 +893,6 @@ impl Policy {
                     v = if passed { "passed" } else { "warn" };
                 }
             }
-            if hard && self.warn {
-                steps.push(json!({"step": "warn", "hard": true, "continued": false}));
-            }
         }
         let audited = v == "block" && self.audits(g, &category);
         (
@@ -948,27 +952,28 @@ impl Policy {
         Some(Verdict::Block { category })
     }
 
-    /// The action for a blocked `category` in `group`: its own (set by hand) or the mode's. Security
-    /// categories always block. A category set by hand overrides the mode, Audit only included; the rest
-    /// say Block in Audit only (the caller logs it as audit, see `audits`).
+    /// Audit only for `group`: the whole box or this group.
+    pub fn audit_for(&self, group: &Group) -> bool {
+        self.audit || group.audit
+    }
+
+    /// The action for a blocked `category` in `group`: what it is set to (Block when not set). Security
+    /// categories always block. In Audit only a warning is not shown either: it says Block, and the caller
+    /// only logs it (see `audits`). Monitor stays Monitor.
     pub fn act_for(&self, group: &Group, category: &str) -> Act {
         if HARD.contains(&category) || category == "allow-only" {
             return Act::Block;
         }
-        match (group.actions.get(category).copied(), self.audit) {
-            (Some(Act::Monitor), _) => Act::Monitor,
-            (Some(Act::Warn), true) => Act::Warn,
-            (_, true) => Act::Block,
-            (Some(a), false) => a,
-            (None, false) if self.warn => Act::Warn,
-            (None, false) => Act::Block,
+        match group.actions.get(category).copied() {
+            Some(Act::Monitor) => Act::Monitor,
+            Some(Act::Warn) if !self.audit_for(group) => Act::Warn,
+            _ => Act::Block,
         }
     }
 
-    /// Whether a block of `category` in `group` is only logged ("would block"): Audit only, unless the
-    /// category is set to Block by hand (that overrides the mode).
-    pub fn audits(&self, group: &Group, category: &str) -> bool {
-        self.audit && group.actions.get(category) != Some(&Act::Block)
+    /// Whether a block in `group` is only logged ("would block"): Audit only, for the box or the group.
+    pub fn audits(&self, group: &Group, _category: &str) -> bool {
+        self.audit_for(group)
     }
 
     /// `decide`, then the category's action for this client: Block, Warn (or Passed when they chose to
@@ -1162,29 +1167,24 @@ mod tests {
         assert_eq!(kind(&p, "game.example"), "monitor");
         assert_eq!(kind(&p, "adult.example"), "block");
         assert_eq!(kind(&p, "evil.example"), "block");
-        // warn mode: a category set to Block stays blocked
-        let p = build("warn = true");
-        assert_eq!(kind(&p, "adult.example"), "warn");
-        let c = cfg.replace("\"gambling=warn\"", "\"gambling=block\"");
-        let mut p2 = Config::parse(&format!("warn = true\n{c}"))
-            .unwrap()
-            .build(&mut |_| {});
-        p2.lists.add_domain("gambling", "casino.example");
-        assert_eq!(kind(&p2, "casino.example"), "block");
-        // audit only: what follows the mode is only logged; what is set by hand overrides it
-        let p = build("audit = true");
+        // (older settings files with the old switches still load)
+        let p = build("warn = true\naudit_overrides = true");
+        assert_eq!(kind(&p, "adult.example"), "block");
         assert_eq!(kind(&p, "casino.example"), "warn");
+        // audit only, for the box: blocks and warnings are only logged, Monitor stays, security too
+        let p = build("audit = true");
+        assert_eq!(kind(&p, "casino.example"), "audit");
+        assert_eq!(kind(&p, "adult.example"), "audit");
+        assert_eq!(kind(&p, "evil.example"), "audit");
+        assert_eq!(kind(&p, "game.example"), "monitor");
+        // ... or for one group
+        let mut p = build("");
+        for g in &mut p.groups {
+            g.audit = true;
+        }
+        assert_eq!(kind(&p, "casino.example"), "audit");
         assert_eq!(kind(&p, "adult.example"), "audit");
         assert_eq!(kind(&p, "game.example"), "monitor");
-        // (an older settings file with the old switch still loads, and works the same)
-        let p = build("audit = true\naudit_overrides = true");
-        assert_eq!(kind(&p, "casino.example"), "warn");
-        assert_eq!(kind(&p, "adult.example"), "audit");
-        let mut p3 = Config::parse(&format!("audit = true\n{c}"))
-            .unwrap()
-            .build(&mut |_| {});
-        p3.lists.add_domain("gambling", "casino.example");
-        assert_eq!(kind(&p3, "casino.example"), "block");
     }
 
     #[test]
@@ -1265,9 +1265,11 @@ mod tests {
             e["steps"].as_array().unwrap().last().unwrap()["step"],
             "allow_only"
         );
-        // in Warn mode it still blocks: there is nothing to continue to
+        // set to Warn it still blocks: there is nothing to continue to
         let mut p = c.build(&mut |_| {});
-        p.warn = true;
+        for g in &mut p.groups {
+            g.actions.insert("allow-only".into(), Act::Warn);
+        }
         let g = p.group_for(ip).unwrap();
         assert_eq!(p.decide_for(g, ip, "news.example"), other);
     }
@@ -1396,9 +1398,13 @@ mod tests {
     }
 
     #[test]
-    fn warn_mode_and_continue() {
+    fn warn_and_continue() {
         let mut p = policy();
-        p.warn = true;
+        for g in &mut p.groups {
+            for c in ["gambling", "malware", "deny-list"] {
+                g.actions.insert(c.into(), Act::Warn);
+            }
+        }
         let me: IpAddr = "10.1.9.7".parse().unwrap();
         let other: IpAddr = "10.1.9.8".parse().unwrap();
         let students = p.group_for(me).unwrap();

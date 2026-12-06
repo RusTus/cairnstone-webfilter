@@ -33,7 +33,7 @@ _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
               "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule",
-              "limit", "category_actions", "kind", "allow_only")
+              "limit", "category_actions", "kind", "allow_only", "audit")
 ACTIONS = ("block", "warn", "monitor")   # a category's own action (the filter's policy::Act)
 # Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
 HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
@@ -136,6 +136,7 @@ class Group(BaseModel):
     category_actions: list[str] = Field(default=[], max_length=200)   # "category=block|warn|monitor"
     kind: str = ""   # "" (people) or "iot" (things nobody signs in on: see _clean)
     allow_only: bool = False   # lockdown: only the Always allow list (the filter's GroupCfg::allow_only)
+    audit: bool = False   # Audit only for this group: blocks and warnings are only logged (GroupCfg::audit)
 
 
 class Save(BaseModel):
@@ -279,7 +280,7 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc),
             "schedule": _schedules(name, g.schedule, categories), "limit": _limits(name, g.limit, categories),
             "category_actions": _actions(name, g.category_actions, categories),
-            **({"allow_only": True} if g.allow_only else {})}
+            **({"allow_only": True} if g.allow_only else {}), **({"audit": True} if g.audit else {})}
 
 
 def _actions(group: str, xs: list[str], categories: set[str]) -> list[str]:
@@ -387,16 +388,16 @@ def get_policy(user: str = Depends(current_user)):
 
 
 _mode_cache: tuple = (None, "block")
-MODES = ("audit", "warn", "block")
+MODES = ("audit", "block")
 
 
 def _mode_of(cfg: dict) -> str:
-    return "audit" if cfg.get("audit") else "warn" if cfg.get("warn") else "block"
+    return "audit" if cfg.get("audit") else "block"
 
 
 def mode() -> str:
-    """The main switch: audit (log what would be blocked, block nothing), warn (a warning page with Continue;
-    security categories stay blocked) or block."""
+    """The main switch: audit (Audit only for the whole box: log what would be blocked, block nothing) or block
+    (Live: each category blocks, warns or monitors as set; a group can still be Audit only by itself)."""
     global _mode_cache
     try:
         m = os.stat(FILTER).st_mtime_ns
@@ -456,16 +457,16 @@ def get_mode(user: str = Depends(current_user)):
 
 @router.put("/mode")
 def set_mode(body: Mode, user: str = Depends(current_user)):
-    """The main switch: audit, warn or block."""
+    """The main switch: audit (Audit only) or block (Live)."""
     if body.mode not in MODES:
         raise HTTPException(422, "Unknown mode.")
     with _LOCK:
         cfg, _ = _read()
         cfg.pop("audit_overrides", None)  # (the old switch: a category set by hand now always overrides the mode)
         cfg.pop("audit", None)
-        cfg.pop("warn", None)
-        if body.mode != "block":
-            cfg = {body.mode: True, **cfg}
+        cfg.pop("warn", None)  # (the old box-wide Warn mode: Warn is set per category now)
+        if body.mode == "audit":
+            cfg = {"audit": True, **cfg}
         reload = _write(cfg, check=False)
         try:
             with open(ADMIN_LOG, "a") as f:

@@ -82,9 +82,8 @@ The first time an administrator signs in, the **Getting started** checklist open
 
 1. the network bridge is up and confirmed;
 2. threats are blocked (malware, phishing, crypto mining are recommended; content categories as your rules require);
-3. how strict to start: **Audit only** (nothing is blocked, you see what would be), **Warn** (people see a
-   warning and can carry on) or **Block**. A new box starts in Audit only; a common start is a week of that,
-   then Block;
+3. how strict to start: **Audit only** (nothing is blocked, you see what would be) or **Live** (each category
+   blocks, warns or monitors as set). A new box starts in Audit only; a common start is a week of that, then Live;
 4. alerts are set up;
 5. your two-step sign-in;
 6. a downloaded copy of the settings.
@@ -92,12 +91,12 @@ The first time an administrator signs in, the **Getting started** checklist open
 Press **Finish** when done (you can finish early). It can be opened again from the bottom of the Status page.
 
 Above the steps, **Ready to go live?** checks everything that matters before the box goes inline on a production
-network (or moves from Audit only to Block): the bridge, WAN and LAN the right way round, traffic through the filter,
+network (or moves from Audit only to Live): the bridge, WAN and LAN the right way round, traffic through the filter,
 the services, the hardware bypass, the threat lists, the clock, a recent backup and the hardware. Red lines stop going
 live; amber lines are worth a look. It only reads. The full checklist, with a quick test and how to go back, is in
 [GO-LIVE.md](GO-LIVE.md).
 
-Below it, in Audit only or Warn, **What blocking would stop** lists the sites that would have been blocked in the last 24
+Below it, in Audit only, **What blocking would stop** lists the sites that would have been blocked in the last 24
 hours, per policy group, most devices first. **Allow** puts a site on that group's Always allow list (administrators);
 malware and phishing sites are never offered. Clear the list of what people need for work, then switch to Block.
 
@@ -116,8 +115,12 @@ Groups chosen by who come first, in order from the left (**Move left** changes t
 device that fits nothing gets the catch-all group (Everyone, 0.0.0.0/0). A new group starts with the whole network;
 under the boxes it says how many of the devices seen this week the group gets, and warns when that is all of them.
 Per group: categories to block, Always allow and
-Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The mode switch at
-the top (Audit only / Warn / Block) applies to the whole box, every group included; a new box starts in Audit only.
+Always block lists, SafeSearch, and protection switches (encrypted DNS, QUIC, browser bypass). The **Audit only**
+switch at the top applies to the whole box, every group included; a new box starts in Audit only. When it is off the
+page shows a green **Live** badge. Each group also has its own **Audit only** switch (under Protection), to try one
+group's settings while the others are live; its tab then shows an **Audit** badge. In Audit only nothing is blocked,
+no warning page is shown and SafeSearch is not forced: what would be blocked or warned about is logged as "Would
+block". Monitor still logs as Monitor.
 
 **Apps** (the card under the others): programs and services the filter recognises, about 40 of them, grouped by
 kind (file sharing, remote access, VPNs, games, messaging, video and social, work). Ticking one for a group stops:
@@ -150,32 +153,26 @@ used it this week.
 Alert: **Remote-control program in use** (Alerts page, Security, default Serious) shows on the wall screen when a device
 uses one of these, blocked or not: a scam may be going on right now. Marked as handled, it stays quiet for a day.
 
-Modes: in **Audit** app connections show as "Would block" in Activity. In **Warn** an app's websites show the
+In **Audit only** app connections show as "Would block" in Activity. Set to **Warn**, an app's websites show the
 warning page; a program's own connections have no page to show, so they are blocked. Try new app blocks in Audit
-first.
+only first.
 
 **Downloads** (Policy, a card per group): stop downloads of **programs** (.exe, .msi, installers, .apk, .dmg),
 **scripts** (.js, .vbs, .ps1, .bat, .hta, .lnk), **disk images** (.iso, .img, .vhd) and **password-protected archives**
 (encrypted .zip, which virus scanners cannot look inside). A file is recognised by the name the site gives it, the type
 it declares and its first bytes, so a renamed program is still a program; a page's own scripts and pictures never
 count. Only downloads the box can see are checked: HTTPS from groups with HTTPS inspection on, and plain HTTP through
-the proxy. A blocked download shows the block page with the file name (also in Warn mode); in Audit mode it shows as
+the proxy. A blocked download shows the block page with the file name (also when set to Warn); in Audit only it shows as
 "Would block" in Activity, with the file name. The wall shows them as "download" alerts (warning; change the level
 under Wall screen settings).
 
-**A category's own action** (the "What happens" box on every content category, app and download type; only the four
-security categories do not have it). **Not blocked** is the same as unticking. Every ticked item starts on **Follow the
-mode** (Block, Warn or Audit only, at the top of the page). Pick **Always block** (blocked, also in Warn mode),
-**Warn** (warning page with Continue, also in Block mode) or **Monitor** (allowed, logged as "Monitored", in reports
-and wall alerts) to make one category behave differently in that group. Example: Staff blocks most things, warns on
-social networks and only watches games. On an app it covers its websites and its own connections; a program's own
-connection and a download have no page to continue from, so Warn blocks those (Monitor lets them through, logged).
-Security categories cannot be changed: always blocked; if one is wrong, put
-that site on Always allow.
-
-**A category's own action wins over the mode**, Audit only included: in Audit only, what follows the mode is only
-logged, but a category set by hand to Always block or Warn still does that. Useful for trying the box out while, say,
-adult content must stay blocked from day one: set Adult to Always block. "Why?" in Activity shows which action was used.
+**What happens** (the box on every content category, app and download type; only the four security categories do
+not have it): one setting per item, for that group. **Block** (the block page; a ticked tile starts on Block),
+**Warn** (warning page with Continue), **Monitor** (allowed, logged as "Monitored", in reports and wall alerts) or
+**Off** (the same as unticking). Example: Staff blocks most things, warns on social networks and only watches games.
+On an app it covers its websites and its own connections; a program's own connection and a download have no page to
+continue from, so Warn blocks those (Monitor lets them through, logged). Security categories cannot be changed:
+always blocked; if one is wrong, put that site on Always allow. "Why?" in Activity shows which setting was used.
 
 **IoT devices** (Devices page, **Mark as IoT**; the box suggests likely ones: TVs, Chromecasts, printers, camera makers'
 cards): things nobody signs in on go to the **IoT** policy group, made the first time you mark one. It has no content
@@ -235,7 +232,7 @@ it then updates itself every few hours. It needs about 2 GB of memory (the box a
 to 25 MB are held until scanned and then delivered, or replaced by the block page naming the file and the virus;
 bigger files and files from trusted download sites pass straight through, so a large Windows or Linux image never
 waits. Pictures, pages and a page's own scripts are not scanned. It never stops traffic by failing: when the scanner
-is down, busy or slow, files pass unscanned and the wall shows "Virus scanning is not running". In Audit mode files
+is down, busy or slow, files pass unscanned and the wall shows "Virus scanning is not running". In Audit only files
 with a virus are delivered and reported. Files caught show on the card (last 7 days), in Activity and on the wall
 (critical; change the level under What raises an alert). To test it, download the EICAR test file (a harmless file
 every scanner reports) from a device that goes through the box.

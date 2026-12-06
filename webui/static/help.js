@@ -867,7 +867,7 @@ const HELP = {
     body: [
       'For networks that set browsers to use a proxy (Group Policy, a setup file or WPAD), for example where the box cannot ' +
       'sit in line, or for a second building. The proxy is part of the filter and uses the same policy: groups, categories, ' +
-      'lists, SafeSearch, Warn and Audit mode. Bridge filtering carries on as before, and the two can be used together.',
+      'lists, SafeSearch, Warn and Audit only. Bridge filtering carries on as before, and the two can be used together.',
       'HTTPS is not decrypted: the proxy checks the site name the browser asks for, and the name in the encrypted ' +
       'connection\'s handshake, so a connection opened for an allowed name cannot carry a blocked site.',
       'The filter picks up a change within a few seconds. Off is the default.',
@@ -1007,41 +1007,40 @@ const HELP = {
       'public, well-maintained sources. Tick a category to block every site on its list for this group.',
       'The Security ones (malware, phishing, crypto mining) protect against attacks and should stay on for everyone.',
       'Greyed-out categories have not been downloaded. Turn their download on under Status, Category lists.',
-      'A ticked content category follows the mode at the top of the page (Block, Warn or Audit only) unless you give it ' +
-      'its own action in the box under its name: Always block, Warn, or Monitor. That way one group can block most ' +
-      'things and only warn on, or just watch, a few. See the help next to that box.',
+      'A ticked category is blocked. The choice under its name can make it Warn or Monitor instead, or Off (the same ' +
+      'as unticking it). That way one group can block most things and only warn on, or just watch, a few. See the ' +
+      'help next to that choice.',
     ],
   },
   cat_actions: {
-    title: 'What happens: its own action',
-    short: 'Block, warn or just watch this one category, app or download type, whatever the mode',
+    title: 'What happens: Block, Warn, Monitor or Off',
+    short: 'One setting per category, app and download type, for this group',
     body: [
       'This choice is on every category (Newly registered, VPN, File hosting and Piracy included), every app and ' +
-      'every download type. Only the four security categories do not have it.',
-      'Not blocked: the same as leaving the tile unticked. Picking any other choice ticks it.',
-      'Every ticked item starts on "Follow the mode": it does what the mode at the top of the Policy page says ' +
-      '(Block, Warn or Audit only). Pick something else here to make this one item behave differently, in this ' +
-      'group only. Other groups are not affected.',
-      'Always block: blocked with the block page, also when the mode is Warn. For things that must never get a ' +
-      'Continue button (adult content in a school, for example).',
-      'Warn: the warning page with Continue, also when the mode is Block. Continuing is logged and opens that site ' +
-      'on that device for a while. For things people sometimes need for work (social networks, file sharing).',
-      'Monitor (allow, watch): not blocked at all, but every visit is logged as "Monitored" in Activity, counted in ' +
+      'every download type. Only the four security categories do not have it: they are always blocked.',
+      'Block: blocked with the block page. Ticking a tile starts it on Block.',
+      'Warn: the warning page with Continue. Continuing is logged and opens that site on that device for a while. ' +
+      'For things people sometimes need for work (social networks, file sharing).',
+      'Monitor (allow, log): not blocked at all, but every visit is logged as "Monitored" in Activity, counted in ' +
       'reports, and raises a wall alert at the level set under What raises an alert. For things you want to know ' +
       'about without stopping them yet.',
-      'A category\'s own action always wins over the mode at the top, Audit only included: in Audit only, what follows ' +
-      'the mode is only logged as "Would block", but Always block and Warn set here still do that. Example: trying the ' +
-      'box out in Audit only while gambling must stay blocked from day one: set Gambling to Always block.',
+      'Off: not blocked and not singled out (the same as leaving the tile unticked).',
+      'It is for this group only. Other groups are not affected.',
+      'Audit only (the switch at the top of the page for the whole box, or the one under Protection for this group): ' +
+      'Block and Warn are only logged, as "Would block", and nothing is stopped. Monitor still logs as Monitor. Switch ' +
+      'Audit only off and everything works as set here.',
       'Apps: the choice covers the app\'s websites and its own connections (and its port match, if on). Warn shows ' +
       'the warning page on its websites; a program\'s own connection (BitTorrent, a game, a VPN client) has no page ' +
       'to show, so Warn blocks that part. Monitor lets all of it through and logs it.',
-      'Download types: a download has no page to continue from, so Warn blocks it like Always block (the block page ' +
+      'Download types: a download has no page to continue from, so Warn blocks it like Block (the block page ' +
       'says whom to ask). Monitor lets the file through and logs it with its name.',
-      'Security categories (malware, phishing, crypto mining, threats) cannot be changed: they are always blocked, ' +
-      'in every mode. If one blocks something it should not, put that one site on Always allow.',
-      'What wins, in order: Always allow, Always block, encrypted DNS, apps, then the category with its action. ' +
-      'Schedules decide whether a category is ticked at this time of day; its action then applies. "Why?" next to ' +
-      'any line in Activity shows the action that was used.',
+      'HTTPS sites (nearly all of them): the warning page and the block page can only show for devices in groups with ' +
+      'HTTPS inspection on. Everywhere else the browser shows its own connection error, with no Continue button, so ' +
+      'Warn works like Block on those sites.',
+      'If a security category blocks something it should not, put that one site on Always allow.',
+      'What wins, in order: Always allow, Always block, encrypted DNS, apps, then the category with its setting. ' +
+      'Schedules decide whether a category is ticked at this time of day; its setting then applies. "Why?" next to ' +
+      'any line in Activity shows the setting that was used.',
     ],
   },
   detect: {
@@ -1071,12 +1070,12 @@ const HELP = {
       'Also by port (rough): for apps that hide their greeting, you can add a match by port. It catches the app when ' +
       'nothing else does, but also any other program using those ports. Turn it on only after checking ' +
       '"What would this break?".',
-      'Each blocked app has a "What happens" choice under it: Follow the mode, Always block, Warn or Monitor (allow ' +
-      'and log). See the help next to that choice.',
+      'Each blocked app has a "What happens" choice under it: Block, Warn or Monitor (allow and log). See the help ' +
+      'next to that choice.',
       'Protected apps (Teams, Zoom, Microsoft 365, Google Workspace, updates...) are checked first: no other app rule, ' +
       'port match or category stops them. You can protect more apps from "What would this break?".',
-      'Modes: in Audit, app connections show as "Would block". In Warn, the app\'s websites show the warning page; a ' +
-      'program\'s own connections have no page to show, so they are blocked. In Block, both are stopped.',
+      'In Audit only, app connections show as "Would block". Set to Warn, the app\'s websites show the warning page; a ' +
+      'program\'s own connections have no page to show, so they are blocked. Set to Block, both are stopped.',
       '"What would this break?" shows what the filter saw from this group in the last 7 days: how many connections and ' +
       'devices, how they were recognised, and which protected apps those devices also use.',
     ],
@@ -1135,10 +1134,10 @@ const HELP = {
       'Trusted download sites (the vendors\' own download servers: Microsoft, Ubuntu, Debian, Apple, Google and others) ' +
       'are never checked, however big the file. Add your own suppliers there; never sites where anyone can upload files.',
       'Each type has a "What happens" choice: Monitor lets those files through and logs each one with its name (to ' +
-      'see what people download before you block it); Warn and Always block both block, since a download has no ' +
+      'see what people download before you block it); Warn and Block both block, since a download has no ' +
       'page to continue from.',
       'To let one site\'s downloads through for a group, put the site on its Always allow list. A blocked download ' +
-      'shows the block page with the file name, also in Warn mode. In Audit mode it shows as "Would block" in Activity.',
+      'shows the block page with the file name, also when set to Warn. In Audit only it shows as "Would block" in Activity.',
     ],
   },
   scan: {
@@ -1152,28 +1151,24 @@ const HELP = {
       'Files up to 25 MB are held until scanned, then delivered or blocked. Bigger files pass straight through, and so ' +
       'do files from trusted download sites (Policy, Downloads), so a big Windows or Linux image never waits.',
       'It never stops traffic by failing: if the scanner is down, busy or slow, files pass unscanned, and the wall ' +
-      'screen shows that it is not running. In Audit mode files with a virus are delivered and reported.',
+      'screen shows that it is not running. In Audit only files with a virus are delivered and reported.',
       'Test it with the EICAR test file (a harmless file every virus scanner reports) from a device that goes through ' +
       'the box.',
     ],
   },
   enforce: {
-    title: 'Mode: audit, warn or block',
-    short: 'The main switch for the whole policy',
+    title: 'Audit only or Live',
+    short: 'Try the policy without stopping anything',
     body: [
-      'Block: the policy works as set (blocked categories, Always block, SafeSearch, encrypted DNS).',
-      'Warn: blocked sites show a warning page instead, with a Continue button. Continuing is logged and opens that ' +
-      'site on that device for an hour; the wall screen shows who continued. Malware, phishing, crypto-mining, ' +
-      'threats, encrypted DNS and the Always block list stay blocked.',
-      'HTTPS sites (nearly all of them): the warning page and the block page can only show for devices in groups with ' +
-      'HTTPS inspection on (their devices trust the box\'s certificate). Everywhere else the browser shows its own ' +
-      'certificate or connection error and there is no Continue button, so warn works like block on those sites.',
-      'Audit only: nothing is blocked and SafeSearch is not forced, but everything is logged. What would be blocked ' +
-      'shows as "Would block" in Activity and on the devices, and raises the same wall alerts. Use it to try the box ' +
-      'on a live network first. Categories set by hand to Always block or Warn (under their name) still do that.',
-      'The mode is the default for every ticked category. A category can have its own action instead (Always block, ' +
-      'Warn or Monitor, under its name on the Policy page), so one group can block most things but only warn on a few.',
-      'Still on in every mode, because they only keep sites visible: removing the ECH key, asking browsers to use ' +
+      'Live (Audit only off): every category, app and download type does what it is set to: Block, Warn or Monitor. ' +
+      'Always block, SafeSearch and encrypted DNS blocking work too.',
+      'Audit only: nothing is blocked, no warning page is shown and SafeSearch is not forced, but everything is ' +
+      'logged. What would be blocked or warned about shows as "Would block" in Activity and on the devices, and raises ' +
+      'the same wall alerts. Monitor still logs as Monitor. Use it to try the box, or a new group, on a live network first.',
+      'The switch at the top of the Policy page is for the whole box. Each group also has its own switch, under ' +
+      'Protection: turn it on to try one group\'s settings while the others are live. A group with its switch on shows ' +
+      'an Audit badge on its tab.',
+      'Still on in Audit only, because they only keep sites visible: removing the ECH key, asking browsers to use ' +
       'HTTPS instead of QUIC, and the "this network filters DNS" answers.',
     ],
   },

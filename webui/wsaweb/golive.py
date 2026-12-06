@@ -134,10 +134,9 @@ def _security(have: dict, blocked: set, now: float) -> dict:
 
 def _mode(m: str) -> dict:
     text = {"audit": ("Audit only", "Nothing is blocked; what would be is logged. Safe to go live like this, then "
-                      "check Reports for a few days before Block."),
-            "warn": ("Warn", "People see a warning page and can carry on. Security threats stay blocked."),
-            "block": ("Block", "The policy is enforced from the moment the box is inline.")}.get(m, (m, ""))
-    return _c("mode", "info", "Mode: " + text[0], text[1], "#/setup")
+                      "check Reports for a few days before switching Audit only off."),
+            "block": ("Live", "The policy is enforced from the moment the box is inline.")}.get(m, (m, ""))
+    return _c("mode", "info", text[0], text[1], "#/setup")
 
 
 def _clock() -> dict:

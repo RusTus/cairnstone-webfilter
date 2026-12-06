@@ -224,7 +224,7 @@ impl Flows {
         }
         if seg.dst_port == 853 && group.block_doh {
             self.done.insert(key, now);
-            if policy.audit {
+            if policy.audit_for(group) {
                 let ev = event(None, vec![], false, "audit", Some("doh".into()));
                 return (Decision::Accept, Some(ev));
             }
@@ -722,7 +722,10 @@ mod tests {
     #[test]
     fn warn_resets_until_continued() {
         let mut p = policy();
-        p.warn = true;
+        for g in &mut p.groups {
+            g.actions
+                .insert("gambling".into(), crate::policy::Act::Warn);
+        }
         let mut f = Flows::default();
         let s = seg(
             [10, 0, 0, 5],

@@ -269,7 +269,7 @@ pub fn process(
 
     // 2. SafeSearch
     if group.safe_search
-        && !policy.audit
+        && !policy.audit_for(group)
         && let Some(target) = safe_search_target(&qname)
     {
         let ips = safe.0.get(target).cloned().unwrap_or_default();
@@ -401,7 +401,10 @@ mod tests {
     #[test]
     fn warn_answers_briefly_then_passes_after_continue() {
         let mut p = policy();
-        p.warn = true;
+        for g in &mut p.groups {
+            g.actions
+                .insert("gambling".into(), crate::policy::Act::Warn);
+        }
         let r = response(
             "www.casino.example.",
             RecordType::A,

@@ -83,7 +83,7 @@ check("audit only: would-be blocks alert, marked, plus a box notice",
 g = alerts([ev(980, "192.0.2.5", "www.casino.example", "gambling", "warn"),
             ev(990, "192.0.2.5", "www.casino.example", "gambling", "continue")], 1000, FakeIdent(), {}, 0, {},
            {"gambling": "warning"})
-check("warn mode: a warning, then Continue, is one alert marked continued",
+check("set to Warn: a warning, then Continue, is one alert marked continued",
       [(x["kind"], x.get("warned"), x.get("continued"), x["count"]) for x in g if x["kind"] == "blocked"]
       == [("blocked", True, True, 2)], g)
 
