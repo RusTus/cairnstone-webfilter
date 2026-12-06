@@ -106,6 +106,24 @@ check("GoDaddy secret kept root-only and never sent back", os.stat(gdi).st_mode 
       and "gd_secret_0123456789" in open(gdi).read() and "gd_secret_0123456789" not in json.dumps(c)
       and c["letsencrypt"]["godaddy"]["saved"] and c["letsencrypt"]["provider"] == "godaddy", c["letsencrypt"])
 
+# the test (staging) certificate first, then the real one: certbot must not keep the test one
+le(name="test.example.com", staging=True)
+c = wait()
+check("test certificate first", c["job"].get("ok") and "STAGING" in (c["current"].get("issuer") or ""), c["current"])
+le(name="test.example.com")
+c = wait()
+calls = [json.loads(x) for x in open(f"{tmp}/le/calls.jsonl")]
+check("then the real one: renewal forced, the test certificate replaced", c["job"].get("ok") and "--force-renewal" in calls[-1]
+      and "--test-cert" not in calls[-1] and "STAGING" not in (c["current"].get("issuer") or ""), (c["current"], calls[-1]))
+le(name="test2.example.com", staging=True)
+wait()
+rconf = f"{tmp}/le/renewal/wsa-web.conf"
+open(rconf, "w").write(open(rconf).read().replace("staging-v02", "v02"))   # certbot's record lost: no forced renewal
+le(name="test2.example.com")
+c = wait()
+check("a test certificate left in place after asking for a real one is reported, not 'installed'",
+      c["job"].get("ok") is False and "kept the test certificate" in c["job"].get("message", ""), c["job"])
+
 # upload own
 d = f"{tmp}/own"
 os.makedirs(d)

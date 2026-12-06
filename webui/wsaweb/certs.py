@@ -267,7 +267,16 @@ def _godaddy_check(name: str) -> None:
         raise HTTPException(422, msg[:400])
 
 
-def _run(args: list[str], name: str, user: str) -> None:
+def _lineage_is_staging() -> bool:
+    """Does the Let's Encrypt certificate on the box come from the test (staging) service?"""
+    try:
+        with open(os.path.join(LE_DIR, "renewal", LINEAGE + ".conf")) as f:
+            return "staging" in f.read()
+    except OSError:
+        return False
+
+
+def _run(args: list[str], name: str, user: str, staging: bool = False) -> None:
     env = {**os.environ, "WSA_NO_RESTART": "1", "WSA_WEB_CERT": CERT}
     ok, msg, tail = False, "", []
     try:
@@ -280,6 +289,9 @@ def _run(args: list[str], name: str, user: str) -> None:
             ok = d.returncode == 0 and pin() is not None
             msg = "Certificate installed. The web interface restarts in a few seconds." if ok else \
                 "certbot succeeded but the certificate could not be put in place: " + (d.stderr.strip() or "unknown error")
+            if ok and not staging and "STAGING" in ((describe(CERT) or {}).get("issuer") or "").upper():
+                ok = False
+                msg = "Let's Encrypt kept the test certificate instead of issuing a real one. Try again; if it stays, send us the details below."
         else:
             msg = "Let's Encrypt did not issue the certificate. See the details below."
     except subprocess.TimeoutExpired:
@@ -330,7 +342,10 @@ def letsencrypt(r: LetsEncrypt, user: str = Depends(current_user)):
     args += ["--email", email] if email else ["--register-unsafely-without-email"]
     if r.staging:
         args.append("--test-cert")
-    threading.Thread(target=_run, args=(args, name, user), daemon=True).start()
+    elif _lineage_is_staging():
+        # from the test certificate to a real one: certbot would keep the test one (not due for renewal yet)
+        args.append("--force-renewal")
+    threading.Thread(target=_run, args=(args, name, user, r.staging), daemon=True).start()
     return {"ok": True, "running": True}
 
 

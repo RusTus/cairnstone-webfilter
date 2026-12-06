@@ -32,14 +32,23 @@ name = opt("-d")
 if name.startswith("fail."):
     print(f"Certbot failed to authenticate some domains (authenticator: dns). Domain: {name}\nType: dns", file=sys.stderr)
     sys.exit(1)
+# like certbot: the same name again, not due for renewal and no --force-renewal: nothing happens (exit 0)
+names_file = os.path.join(live, "names")
+if os.path.exists(names_file) and open(names_file).read() == name and "--force-renewal" not in a:
+    print("Certificate not yet due for renewal; no action taken.")
+    sys.exit(0)
 os.makedirs(live, exist_ok=True)
 os.makedirs(os.path.dirname(renewal), exist_ok=True)
+open(names_file, "w").write(name)
+staging = "--test-cert" in a
 key = os.path.join(live, "privkey.pem")
 if not os.path.exists(key):
     subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", key],
                    check=True, capture_output=True)
-subprocess.run(["openssl", "req", "-x509", "-new", "-key", key, "-days", "90", "-subj", "/CN=" + name,
+subprocess.run(["openssl", "req", "-x509", "-new", "-key", key, "-days", "90",
+                "-subj", ("/O=(STAGING) Fake Test CA" if staging else "/O=Fake CA") + "/CN=" + name,
                 "-addext", "subjectAltName=DNS:" + name, "-out", os.path.join(live, "fullchain.pem")],
                check=True, capture_output=True)
-open(renewal, "w").write("deploy_hook = " + opt("--deploy-hook") + "\n")
+open(renewal, "w").write("deploy_hook = " + opt("--deploy-hook") + "\nserver = https://acme-" +
+                         ("staging-v02" if staging else "v02") + ".api.letsencrypt.org/directory\n")
 print("Successfully received certificate.")
