@@ -434,6 +434,9 @@ All on the **Alerts** page.
   messages an hour. Box problems (a service stopped, filtering off, low memory) also say when they are fixed.
 - **Summary report by email**: a daily or weekly digest (lookups, blocks, top categories, sites and devices, failed
   sign-ins, waiting requests, anything not running). Uses the same mail server. **Preview** shows it now.
+- **Monthly summary for managers**: one email a month in plain words about the month before, for owners and
+  managers: visits checked and stopped, dangerous sites stopped and the devices that tried most, viruses and risky
+  downloads caught, the most blocked kinds of site, staff requests and whether the filter is working.
 - **Syslog / SIEM**: each event as it happens (blocked or all lookups and connections, intrusion alerts, the admin
   log), as syslog with JSON or as CEF, over UDP, TCP or TLS.
 

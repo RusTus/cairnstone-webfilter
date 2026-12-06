@@ -41,6 +41,18 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  manager_report: {
+    title: 'Monthly summary for managers',
+    short: 'One plain-words email a month about the month before',
+    body: [
+      'For owners and managers rather than IT: how many website visits the filter checked and stopped, how many attempts ' +
+      'to reach dangerous sites it stopped (and which devices tried most often), viruses and risky downloads caught, the ' +
+      'most blocked kinds of site, how staff requests were answered, and whether the filter itself is working.',
+      'Sent on the day and hour you choose, about the calendar month before, through the mail server set up for alerts. ' +
+      'Leave To empty to send it to the alert recipients.',
+      'Preview shows this month so far; Send last month’s now sends the real one, to check it arrives.',
+    ],
+  },
   new_wait: {
     title: 'New devices wait',
     short: 'A device first seen after you turn this on goes to a group you choose until you let it in',

@@ -5566,10 +5566,11 @@ async function alertsPage(main) {
     });
   }
   main.innerHTML = '<div class="page-head"><h1>Alerts' + helpTip('alerts') + '</h1></div><div id="al-root"><p class="muted">Loading…</p></div>' +
-    '<div id="sm-root" class="sm-root"></div><div id="sg-root" class="sm-root"></div>';
+    '<div id="sm-root" class="sm-root"></div><div id="mg-root" class="sm-root"></div><div id="sg-root" class="sm-root"></div>';
   try { s = await api('/api/alerts'); } catch (e) { return; }
   draw();
   summaryCard(document.getElementById('sm-root'));
+  managerCard(document.getElementById('mg-root'));
   siemCard(document.getElementById('sg-root'));
 }
 
@@ -5682,6 +5683,56 @@ async function summaryCard(root) {
     });
   }
   try { s = await api('/api/summary'); } catch (e) { return; }
+  draw();
+}
+
+// the monthly summary for managers: plain words, last month
+async function managerCard(root) {
+  let s;
+  function draw(note) {
+    if (!root.isConnected) return;
+    const last = s.last || {};
+    const state = !s.enabled ? '<span class="badge b-plain">Off</span>' : last.time && !last.ok
+      ? '<span class="badge b-bad" title="' + esc(last.error || '') + '">Last send failed</span>'
+      : '<span class="badge b-ok">Next: ' + esc(new Date(s.next * 1000).toLocaleString(...LOC({ day: 'numeric', month: 'short',
+        hour: '2-digit', minute: '2-digit' }))) + '</span>';
+    root.innerHTML = card('purple', 'message', 'Monthly summary for managers', '<div class="card-body form-grid">' +
+      '<p>Once a month, in plain words, for owners and managers: what the filter stopped last month, the devices worth a ' +
+      'look, how staff requests were answered and whether the filter itself is working. No jargon, no tables.</p>' +
+      (s.mail_ready ? '' : '<p class="form-error">Set up the mail server under Email above first.</p>') +
+      '<label class="switch-row"><span><b>Send the monthly summary</b></span><input type="checkbox" class="switch" id="mg-on"' +
+        (s.enabled ? ' checked' : '') + '></label>' +
+      '<div class="form-row sm-when"><div class="sm-at"><label>On day<select id="mg-day">' + Array.from({ length: 28 }, function (_, i) {
+        return '<option value="' + (i + 1) + '"' + (i + 1 === s.day ? ' selected' : '') + '>' + (i + 1) + '</option>'; }).join('') +
+      '</select></label><label>At<select id="mg-hour">' + Array.from({ length: 24 }, function (_, h) {
+        return '<option value="' + h + '"' + (h === s.hour ? ' selected' : '') + '>' + String(h).padStart(2, '0') + ':00</option>'; }).join('') +
+      '</select></label></div></div>' +
+      '<label>To<input id="mg-to" value="' + esc(s.to.join(', ')) + '" placeholder="' +
+        esc(s.alert_recipients.length ? 'Same as the alerts: ' + s.alert_recipients.join(', ') : 'manager@example.org') + '"></label>' +
+      '<div class="btn-row"><button type="button" class="btn" id="mg-save">' + icon('check') + 'Save</button>' +
+      '<button type="button" class="btn ghost" id="mg-preview">' + icon('search') + 'Preview this month so far</button>' +
+      (s.mail_ready ? '<button type="button" class="btn ghost" id="mg-send">' + icon('send') + 'Send last month’s now</button>' : '') + '</div>' +
+      '<p class="form-error" id="mg-err" hidden></p><p class="form-ok" id="mg-ok"' + (note ? '' : ' hidden') + '>' + esc(note || '') + '</p>' +
+      '<pre class="sm-preview" id="mg-text" hidden></pre></div>', state, 'manager_report');
+    const $ = function (id) { return document.getElementById(id); };
+    function msg(okText, errText) { $('mg-ok').textContent = okText || ''; $('mg-ok').hidden = !okText; $('mg-err').textContent = errText || ''; $('mg-err').hidden = !errText; }
+    $('mg-save').addEventListener('click', async function () {
+      try {
+        s = await api('/api/manager-report', { method: 'PUT', body: { enabled: $('mg-on').checked, day: Number($('mg-day').value),
+          hour: Number($('mg-hour').value), to: $('mg-to').value.split(/[,;\s]+/).filter(Boolean) } });
+        draw('Saved.');
+      } catch (e) { msg('', e.message); }
+    });
+    $('mg-preview').addEventListener('click', async function () {
+      try { const p = await api('/api/manager-report/preview?this_month=1'); $('mg-text').textContent = 'Subject: ' + p.subject + '\n\n' + p.text; $('mg-text').hidden = false; }
+      catch (e) { msg('', e.message); }
+    });
+    if ($('mg-send')) $('mg-send').addEventListener('click', async function () {
+      msg('Sending…');
+      try { await api('/api/manager-report/send', { method: 'POST' }); msg('Sent. Check that it arrived.'); } catch (e) { msg('', e.message); }
+    });
+  }
+  try { s = await api('/api/manager-report'); } catch (e) { return; }
   draw();
 }
 
