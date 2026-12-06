@@ -159,6 +159,8 @@ echo "--- allow for a while"
 python3 webui/tests/test_tempallow.py "$u" "$tmp" || fail=1
 echo "--- review the allow list"
 python3 webui/tests/test_allowreview.py "$u" "$tmp" || fail=1
+echo "--- undo a policy change"
+python3 webui/tests/test_undo.py "$u" || fail=1
 echo "--- help desk, two-step sign-in, admin log"
 python3 webui/tests/test_hardening.py "$u" || fail=1
 echo "--- getting started"

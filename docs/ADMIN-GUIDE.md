@@ -367,7 +367,9 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
   one-line summary. It uses today's settings and says when the result at the time was different.
 - **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory).
 - **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
-- **Admin log**: who changed what, and every sign-in (administrators only).
+- **Admin log**: who changed what, and every sign-in (administrators only). Each policy change has an **Undo** button: it puts back
+  what that change did (for lists, only the entries it added or took off) and keeps anything changed since. A removed group
+  comes back with its settings; the undo is logged too.
 
 ## 7. Access requests
 

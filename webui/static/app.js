@@ -6080,7 +6080,7 @@ async function adminLogPage(main) {
         (r.why ? ' ' + esc(r.why) : '') + (r.ip ? ' <span class="muted">from ' + esc(r.ip) + '</span>' : '') +
         (r.role === 'viewer' ? ' <span class="muted">(help desk)</span>' : '');
     }
-    const skip = { t: 1, user: 1, action: 1, changes: 1 };
+    const skip = { t: 1, user: 1, action: 1, changes: 1, id: 1, reverts: 1, undone: 1 };
     let out = Object.keys(r).filter(function (k) { return !skip[k]; }).map(function (k) {
       return '<span class="muted">' + esc(k) + ':</span> ' + esc(val(r[k]));
     }).join(' · ');
@@ -6089,14 +6089,33 @@ async function adminLogPage(main) {
         return '<li>' + esc(change(c)) + '</li>';
       }).join('') + (r.changes.length > 8 ? '<li class="muted">and ' + (r.changes.length - 8) + ' more</li>' : '') + '</ul>';
     }
+    if (r.reverts) out = '<span class="badge b-info">Undid an earlier change</span> ' + out;
     return out;
+  }
+  function undoCell(r) {
+    if (r.action !== 'policy' || !r.id) return '';
+    if (r.undone) return '<span class="badge b-plain">Undone</span>';
+    return '<button type="button" class="btn ghost small-btn" data-undo="' + esc(r.id) + '">' + icon('refresh') + 'Undo</button>';
   }
   function draw(more) {
     document.getElementById('al-table').innerHTML = rows.length ? '<table><thead><tr><th>When</th><th>Account</th><th>What</th>' +
-      '<th>Details</th></tr></thead><tbody>' + rows.map(function (r) {
+      '<th>Details</th><th></th></tr></thead><tbody>' + rows.map(function (r) {
         return '<tr><td class="nowrap">' + esc(when(r.t)) + '</td><td>' + esc(r.user || '') + '</td><td>' +
-          esc(LABELS[r.action] || r.action || '') + '</td><td class="wrap">' + details(r) + '</td></tr>';
+          esc(LABELS[r.action] || r.action || '') + '</td><td class="wrap">' + details(r) + '</td><td class="nowrap">' + undoCell(r) + '</td></tr>';
       }).join('') + '</tbody></table>' : '<p class="empty">Nothing found.</p>';
+    document.querySelectorAll('[data-undo]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const r = rows.find(function (x) { return x.id === b.dataset.undo; });
+        const n = r && r.changes ? r.changes.length : 0;
+        if (!confirm('Undo this policy change' + (n > 1 ? ' (' + n + ' settings)' : '') + '? Lists are merged: anything added since stays.')) return;
+        b.disabled = true;
+        try {
+          const x = await api('/api/policy/revert', { method: 'POST', body: { id: b.dataset.undo } });
+          if (x.skipped && x.skipped.length) alert('Undone, except: ' + x.skipped.join('; ') + '.');
+          load();
+        } catch (e) { alert(e.message); b.disabled = false; }
+      });
+    });
     document.getElementById('al-more').hidden = !more;
     document.getElementById('al-count').textContent = rows.length ? rows.length + (more ? '+' : '') + ' entries' : '';
   }

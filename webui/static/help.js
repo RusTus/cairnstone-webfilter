@@ -41,6 +41,16 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  undo_change: {
+    title: 'Undo a policy change',
+    short: 'Every policy change in the admin log has an Undo button',
+    body: [
+      'Undo puts the settings back the way they were before that change, and logs the undo as a change of its own (which can be undone too).',
+      'Changes made since are kept. For lists (Always allow, Always block, subnets, groups...) only the entries that change added or took ' +
+      'off are put back; anything added later stays. A setting changed again since is left alone, and you are told.',
+      'A removed group comes back with its settings, in its old place. A group that was added is removed.',
+    ],
+  },
   allow_review: {
     title: 'Review the Always allow list',
     short: 'Entries nobody used for 90 days, and entries for sites that are now dangerous',
@@ -408,6 +418,7 @@ const HELP = {
       'Every change made through the web interface is kept here with the account and the time: policy, settings, ' +
       'backups, answers to access requests, two-step sign-in. Sign-ins are listed too, failed ones with the address ' +
       'they came from.',
+      'Policy changes have an Undo button: it puts back what that change did, keeping anything changed since.',
       'Only administrators can see it. Passwords and keys are never written to it. The file is ' +
       '/var/log/wsa/admin.jsonl on the box (one JSON line per entry), rotated with the other logs.',
     ],

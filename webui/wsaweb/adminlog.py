@@ -57,4 +57,6 @@ def get_log(user: str = Depends(admin_user), limit: int = Query(100, ge=1, le=10
         if len(sel) > limit:
             break
     more = len(sel) > limit
+    undone = {r["reverts"] for r in rows if r.get("reverts")}
+    sel = [{**r, "undone": True} if r.get("id") in undone else r for r in sel]
     return {"rows": sel[:limit], "more": more, "users": users, "actions": actions}

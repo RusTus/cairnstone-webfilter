@@ -74,7 +74,8 @@ with open(log) as f:
     entries = [e for e in map(json.loads, f) if e.get("what") == "policy"]
 check("changes in admin log", len(entries) == 2 and entries[0]["user"] == "admin"
       and any(c.get("setting") == "deny" for c in entries[0]["changes"])
-      and entries[1]["changes"] == [{"group": "Guests", "change": "removed"}], entries)
+      and [{k: c[k] for k in ("group", "change")} for c in entries[1]["changes"]] == [{"group": "Guests", "change": "removed"}]
+      and entries[1]["changes"][0]["was"]["subnets"] == ["10.0.50.0/24"], entries)
 # the main switch: audit, warn, block
 st, r = call("GET", "/api/policy/mode")
 check("block by default", st == 200 and r["mode"] == "block", r)

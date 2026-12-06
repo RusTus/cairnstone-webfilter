@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +20,7 @@ import tomllib
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .auth import current_user
+from .auth import admin_user, current_user
 from .status import lists as downloaded_lists
 
 FILTER = os.environ.get("WSA_FILTER", "/etc/wsa/filter.toml")
@@ -332,8 +333,10 @@ def _schedules(group: str, ss: list[Schedule], categories: set[str]) -> list[dic
     return out
 
 
-def _audit(user: str, before: list[dict], after: list[dict]) -> None:
+def _audit(user: str, before: list[dict], after: list[dict], **extra) -> None:
+    """One admin log line per policy change, with an id so it can be undone. A removed group keeps its settings."""
     changes = []
+    at = {g["name"]: i for i, g in enumerate(before)}
     old = {g["name"]: g for g in before}
     for g in after:
         o = old.pop(g["name"], None)
@@ -343,10 +346,13 @@ def _audit(user: str, before: list[dict], after: list[dict]) -> None:
         for k in GROUP_KEYS:
             if o.get(k) != g.get(k):
                 changes.append({"group": g["name"], "setting": k, "from": o.get(k), "to": g.get(k)})
-    changes += [{"group": n, "change": "removed"} for n in old]
+    changes += [{"group": n, "change": "removed", "was": g, "at": at[n]} for n, g in old.items()]
+    if not changes:
+        return
     try:
         with open(ADMIN_LOG, "a") as f:
-            f.write(json.dumps({"t": int(time.time()), "user": user, "what": "policy", "changes": changes}) + "\n")
+            f.write(json.dumps({"t": int(time.time()), "user": user, "what": "policy", "id": secrets.token_hex(6),
+                                "changes": changes, **extra}) + "\n")
     except OSError:
         pass
 
@@ -588,3 +594,79 @@ def allow_site(group: str, site: str, user: str) -> str:
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
     return site
+
+
+def _undo_one(c: dict, groups: list[dict], by: dict) -> str | None:
+    """Undoes one logged change on the settings in place. Returns why it could not, or None."""
+    name = c.get("group", "")
+    if c.get("change") == "added":
+        if name not in by:
+            return f"group {name} is gone already"
+        groups.remove(by.pop(name))
+        return None
+    if c.get("change") == "removed":
+        if not isinstance(c.get("was"), dict):
+            return f"group {name} was removed before the log kept its settings"
+        if name in by:
+            return f"there is a group called {name} again"
+        defaults = Group(name="x", subnets=["0.0.0.0/0"]).model_dump(by_alias=True)
+        g = {k: v for k, v in c["was"].items() if k in GROUP_KEYS and v is not None
+             and (k in ("name", "subnets") or v != defaults.get(k))}
+        groups.insert(min(int(c.get("at", len(groups))), len(groups)), g)
+        by[name] = g
+        return None
+    g, k = by.get(name), c.get("setting")
+    if g is None:
+        return f"group {name} is gone"
+    if k not in GROUP_KEYS or k == "name":
+        return None
+    cur, a, b = _group_out(g)[k], c.get("from"), c.get("to")
+    if cur == a:
+        return None
+    if cur == b:
+        new = a
+    elif isinstance(cur, list) and isinstance(a or [], list) and isinstance(b or [], list):
+        plus = [x for x in (b or []) if x not in (a or [])]
+        minus = [x for x in (a or []) if x not in (b or [])]
+        new = [x for x in cur if x not in plus] + [x for x in minus if x not in cur]
+    else:
+        return f"{name}, {k} was changed again since"
+    if new is None:
+        g.pop(k, None)
+    else:
+        g[k] = new
+    return None
+
+
+class Revert(BaseModel):
+    id: str = Field(min_length=1, max_length=32)
+
+
+@router.post("/revert")
+def revert(body: Revert, user: str = Depends(admin_user)):
+    """Undo one policy change from the admin log, as far as later changes allow (lists are merged)."""
+    from .adminlog import _tail
+    rows = _tail()
+    e = next((r for r in rows if r.get("id") == body.id and r.get("action") == "policy"), None)
+    if e is None:
+        raise HTTPException(404, "That change is not in the admin log.")
+    if any(r.get("reverts") == body.id for r in rows):
+        raise HTTPException(409, "That change was undone already.")
+    with _LOCK:
+        cfg, _ = _read()
+        groups = cfg.setdefault("group", [])
+        before = [_group_out(g) for g in groups]
+        by = {g.get("name"): g for g in groups}
+        skipped = [w for w in (_undo_one(c, groups, by) for c in reversed(e.get("changes", []))) if w]
+        if [_group_out(g) for g in groups] == before:
+            raise HTTPException(409, "Nothing to undo: " + ("; ".join(skipped) if skipped else "the settings are like that already") + ".")
+        if not any(g.get("kind") != "iot" for g in groups):
+            raise HTTPException(409, "Undoing this would leave no group for people.")
+        reload = _write(cfg)
+        _audit(user, before, [_group_out(g) for g in groups], reverts=body.id)
+    from . import sync, users
+    users.write_assign()
+    sync.on_local_change(user)
+    if reload.returncode != 0:
+        raise HTTPException(500, "Undone, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return {"ok": True, "skipped": skipped}
