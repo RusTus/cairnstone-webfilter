@@ -39,6 +39,42 @@ def enabled() -> bool:
         return True
 
 
+def _conf() -> dict:
+    try:
+        with open(CONF) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_conf(d: dict) -> None:
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF), prefix=".requests-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    os.chmod(tmp, 0o644)  # the block page (its own user) reads it
+    os.replace(tmp, CONF)
+
+
+HOST = re.compile(r"[A-Za-z0-9.\-]{1,253}(:\d{1,5})?|\[[0-9A-Fa-f:.]{2,45}\](:\d{1,5})?")
+
+
+def note_admin_url(host: str) -> None:
+    """Remember how admins reach the web interface (the address of their last sign-in): the block page links
+    there ("Administrator: allow this site"). Only the address; the link still needs an admin sign-in."""
+    if not HOST.fullmatch(host):
+        return
+    url = f"https://{host}"
+    try:
+        d = _conf()
+        if d.get("admin_url") != url:
+            d["admin_url"] = url
+            _write_conf(d)
+    except OSError:
+        pass
+
+
 def _load() -> list[dict]:
     try:
         with open(REQUESTS) as f:
@@ -149,12 +185,9 @@ class Settings(BaseModel):
 
 @router.put("/settings")
 def put_settings(body: Settings, user: str = Depends(current_user)):
-    os.makedirs(os.path.dirname(CONF), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF), prefix=".requests-")
-    with os.fdopen(fd, "w") as f:
-        json.dump({"enabled": body.enabled}, f)
-    os.chmod(tmp, 0o644)  # the block page (its own user) reads it
-    os.replace(tmp, CONF)
+    d = _conf()
+    d["enabled"] = body.enabled
+    _write_conf(d)
     _audit(user, what="settings", enabled=body.enabled)
     return {"enabled": body.enabled}
 

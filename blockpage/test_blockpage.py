@@ -130,6 +130,22 @@ with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
     json.dump({"enabled": False}, f)
 check("no form when requests are turned off", 'action="/__request"' not in req("GET", "games.example")[1])
 
+# what matched, and the administrator's link (written by the web interface at an admin's sign-in)
+info = {"category": "gambling", "group": "Staff", "entry": "casino.example"}
+html_ = bp.page("www.casino.example", "192.0.2.5", info, "dark")
+check("the page says which entry matched", "casino.example</dd>" in html_ and ">Matched<" in html_)
+check("no admin link before an admin has signed in", "#/allow" not in html_)
+with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
+    json.dump({"enabled": False, "admin_url": "https://192.0.2.1:8443"}, f)
+html_ = bp.page("www.casino.example", "192.0.2.5", info, "dark")
+check("admin link to the web interface's confirm box",
+      'href="https://192.0.2.1:8443/#/allow?site=www.casino.example&amp;group=Staff&amp;category=gambling"' in html_, html_[-600:])
+check("no admin link for a security category",
+      "#/allow" not in bp.page("bad.example", "192.0.2.5", dict(info, category="malware"), "dark"))
+with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
+    json.dump({"enabled": False, "admin_url": "javascript:alert(1)"}, f)
+check("a bad admin address is not linked", "#/allow" not in bp.page("www.casino.example", "192.0.2.5", info, "dark"))
+
 # branding
 st, text = req("GET", "evil.example")
 check("no branding: no organisation bar, no logo", 'class="org"' not in text and "/__logo" not in text)

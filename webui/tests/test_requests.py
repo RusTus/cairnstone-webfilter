@@ -76,7 +76,10 @@ check("nothing left waiting", call("GET", "/api/requests/count")[1]["pending"] =
 check("...or on the wall screen", not [a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "request"])
 st, x = call("PUT", "/api/requests/settings", {"enabled": False})
 conf = tmp + "/requests.json"
-check("turn the form off", st == 200 and json.load(open(conf)) == {"enabled": False}
+cj = json.load(open(conf))
+check("an admin's sign-in noted how admins reach the box (the block page's allow link)",
+      cj.get("admin_url", "").startswith("https://127.0.0.1"), cj)
+check("turn the form off", st == 200 and cj.get("enabled") is False
       and oct(os.stat(conf).st_mode & 0o777) == "0o644" and call("GET", "/api/requests")[1]["enabled"] is False)
 call("PUT", "/api/requests/settings", {"enabled": True})
 log = open(tmp + "/logs/admin.jsonl").read()

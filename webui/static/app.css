@@ -325,6 +325,7 @@ td .sub { color: var(--muted); font-size: 12px; }
 .why-panel .notice { display: flex; gap: 8px; align-items: flex-start; }
 .why-panel .notice svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .why-panel .notice.pv-ports { border-color: var(--red); background: color-mix(in srgb, var(--red) var(--tint), var(--card)); }
+.why-panel .notice.bad { border-color: var(--red); background: color-mix(in srgb, var(--red) var(--tint), var(--card)); }
 #apppv .switch-row { margin-top: 14px; border-top: 1px solid var(--line); }
 .switches { display: grid; gap: 2px; padding-top: 6px; padding-bottom: 6px; }
 .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0;
@@ -685,11 +686,15 @@ a.btn.ghost:hover { color: var(--link); }
 /* "Why?" panel: every step the filter takes */
 #why, #watch, #apppv { position: fixed; inset: 0; z-index: 50; }
 #why[hidden] { display: none; }
+#allowpv { position: fixed; inset: 0; z-index: 60; }
 .why-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
 .why-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); overflow-y: auto;
   background: var(--card); border-top: 4px solid var(--blue); box-shadow: -4px 0 18px rgba(0, 0, 0, .3); --accent: var(--blue); }
 .why-panel .card-head h2 { flex: 1; }
 .why-btn { color: var(--muted); }
+.allow-btn { color: var(--ok-ink); margin-left: 2px; }
+.why-allow { margin-top: 14px; align-items: center; }
+.why-allow .hint { margin: 0; }
 .trail { list-style: none; margin: 14px 0 0; padding: 0; }
 .trail li { position: relative; display: flex; gap: 12px; padding: 0 0 16px; }
 .trail li:not(:last-child)::before { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--line); }

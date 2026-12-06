@@ -148,8 +148,20 @@ fn why(policy: &Policy, ip: IpAddr, name: &str) -> String {
         Verdict::Warn { category } => (true, true, Some(category)),
         _ => (false, false, None),
     };
+    // what matched, for the block page: the list entry ("casino.example") and the step that stopped it
+    let (mut entry, mut step) = (None, None);
+    if blocked {
+        let ex = policy.explain(ip, name);
+        if let Some(s) = ex["steps"]
+            .as_array()
+            .and_then(|a| a.iter().find(|s| s["result"] == "stop"))
+        {
+            entry = s["entry"].as_str().map(str::to_string);
+            step = s["step"].as_str().map(str::to_string);
+        }
+    }
     serde_json::json!({"blocked": blocked, "warn": warn, "category": category, "group": g.name,
-        "name": name, "audit": policy.audit, "minutes": policy.warn_secs / 60})
+        "name": name, "audit": policy.audit, "minutes": policy.warn_secs / 60, "entry": entry, "step": step})
     .to_string()
 }
 

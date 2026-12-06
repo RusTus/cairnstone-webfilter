@@ -214,7 +214,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, review: reviewPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage, allow: allowPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -436,9 +436,10 @@ async function activity(main) {
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
-          (e.site ? whyBtn(e.client, e.site, e) : '') + '</td></tr>';
+          (e.site ? whyBtn(e.client, e.site, e) : '') + allowRowBtn(e) + '</td></tr>';
       }).join('') + '</tbody></table>';
     wireWhy(t);
+    wireAllow(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
     });
@@ -1748,8 +1749,105 @@ function whyHtml(d, then) {
         '. Settings, lists or the device have changed since; the steps show how it is treated now.</p>';
     }
   }
+  const stopped = d.verdict === 'block' || d.verdict === 'warn';
+  const stop = (d.steps || []).find(function (x) { return x.result === 'stop'; }) || {};
+  const allowBtn = stopped && d.group && ME.role === 'admin' && !/^(limit:|dl:)/.test(d.category || '') ?
+    '<div class="btn-row why-allow"><button type="button" class="btn" data-allow-now="' + esc(JSON.stringify({ site: d.name, group: d.group,
+      category: d.category || '', entry: stop.entry || '' })) + '">' + icon('check') + 'Allow…</button><span class="hint">Adds it to ' +
+      esc(d.group) + '’s Always allow list, after you confirm.</span></div>' : '';
   return '<p class="muted">' + site + ' for ' + esc(d.device || d.client) + ', with today’s settings:</p>' + note +
-    '<ol class="trail">' + out.join('') + '</ol>';
+    '<ol class="trail">' + out.join('') + '</ol>' + allowBtn;
+}
+// ---- Allow a blocked site (from "Why?", from a blocked row in Activity, or from the block page's administrator link) ----
+const ALLOW_WARN_CATS = ['malware', 'phishing', 'cryptojacking', 'threats'];
+function parentOf(site) {
+  const p = site.split('.');
+  return p.length > 2 ? p.slice(-2).join('.') : '';
+}
+async function allowPanel(o, done) {
+  let groups = [o.group];
+  try { groups = (await api('/api/policy')).groups.map(function (g) { return g.name; }); } catch (e) { /* the one we know */ }
+  if (o.group && groups.indexOf(o.group) < 0) groups.unshift(o.group);
+  const choices = [o.site];
+  if (o.entry && choices.indexOf(o.entry) < 0) choices.push(o.entry);
+  const par = parentOf(o.site);
+  if (par && choices.indexOf(par) < 0) choices.push(par);
+  const sec = ALLOW_WARN_CATS.indexOf(o.category) >= 0;
+  const bg = document.createElement('div');
+  bg.id = 'allowpv';
+  bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Allow a site"><div class="card-head">' +
+    '<span class="i">' + icon('check') + '</span><h2>Allow a site</h2><button type="button" class="icon-btn why-x" title="Close">' + icon('x') +
+    '</button></div><div class="card-body">' +
+    (o.category ? '<p class="muted">Blocked as <b>' + esc(catName(o.category === 'deny-list' ? 'Always block' : o.category)) + '</b>' +
+      (o.entry ? ', because it matched <span class="mono">' + esc(o.entry) + '</span>' : '') + '.</p>' : '') +
+    (sec ? '<p class="notice bad">This is a security category (malware, phishing and the like). Allow it only if you are sure ' +
+      'it is a mistake.</p>' : '') +
+    (o.category === 'deny-list' ? '<p class="notice">It is on this group’s Always block list: Always allow wins, but you may ' +
+      'rather take it off that list on the Policy page.</p>' : '') +
+    '<h3 class="sub-head">What to allow</h3>' + choices.map(function (c, i) {
+      return '<label class="check-row"><input type="radio" name="al-site" value="' + esc(c) + '"' + (i === 0 ? ' checked' : '') + '> <span class="mono">' +
+        esc(c) + '</span>' + (i === 0 ? ' <span class="muted">(this site and its subdomains)</span>' : c === par ? ' <span class="muted">' +
+        '(the whole domain)</span>' : ' <span class="muted">(the entry that matched)</span>') + '</label>';
+    }).join('') +
+    '<h3 class="sub-head">For which policy groups</h3>' + groups.map(function (g) {
+      return '<label class="check-row"><input type="checkbox" data-al-group="' + esc(g) + '"' + (g === o.group ? ' checked' : '') + '> ' +
+        esc(g) + (g === o.group ? ' <span class="muted">(the device’s group)</span>' : '') + '</label>';
+    }).join('') +
+    '<p class="hint">It goes on each group’s Always allow list (Policy page) and works within seconds; the person may need to ' +
+    'reload the page. Logged in the admin log.</p><p class="form-error" id="al-err" hidden></p><p class="save-msg" id="al-msg"></p>' +
+    '<div class="btn-row"><button type="button" class="btn" id="al-go">' + icon('check') + 'Allow</button>' +
+    '<button type="button" class="btn ghost" id="al-cancel">Cancel</button></div></div></aside>';
+  document.body.appendChild(bg);
+  const close = function () { bg.remove(); };
+  bg.querySelector('.why-back').addEventListener('click', close);
+  bg.querySelector('.why-x').addEventListener('click', close);
+  bg.querySelector('#al-cancel').addEventListener('click', close);
+  bg.querySelector('#al-go').addEventListener('click', async function (ev) {
+    const site = bg.querySelector('[name="al-site"]:checked').value;
+    const gs = Array.prototype.filter.call(bg.querySelectorAll('[data-al-group]'), function (c) { return c.checked; })
+      .map(function (c) { return c.dataset.alGroup; });
+    const er = bg.querySelector('#al-err');
+    if (!gs.length) { er.textContent = 'Pick at least one group.'; er.hidden = false; return; }
+    if (sec && !confirm('Allow ' + site + ' although it is in a security category?')) return;
+    ev.currentTarget.disabled = true;
+    try { await api('/api/review/allow', { method: 'POST', body: { site: site, groups: gs } }); }
+    catch (e) { er.textContent = e.message; er.hidden = false; ev.currentTarget.disabled = false; return; }
+    bg.querySelector('#al-msg').textContent = 'Allowed: ' + site + ' for ' + gs.join(', ') + '.';
+    bg.querySelector('#al-go').hidden = true;
+    bg.querySelector('#al-cancel').textContent = 'Close';
+    if (done) done(site, gs);
+  });
+}
+// a blocked, warned or would-block row: allow its site straight from Activity
+function allowRowBtn(e) {
+  if (ME.role !== 'admin' || !e.site || !e.group || e.virus || e.file || ['block', 'warn', 'audit'].indexOf(e.action) < 0 ||
+      /^(limit:|dl:)/.test(e.category || '') || /^[0-9.:]+$/.test(e.site)) return '';
+  return '<button type="button" class="icon-btn small allow-btn" data-allow-now="' + esc(JSON.stringify({ site: e.site, group: e.group,
+    category: e.category || '', entry: '' })) + '" title="Allow ' + esc(e.site) + '…" aria-label="Allow">' + icon('check') + '</button>';
+}
+function wireAllow(root, done) {
+  root.querySelectorAll('[data-allow-now]').forEach(function (b) {
+    b.addEventListener('click', function () { allowPanel(JSON.parse(b.dataset.allowNow), done); });
+  });
+}
+// #/allow?site=&group=&category=: the block page's "Administrator: allow this site" link
+function allowPage(main) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const site = (q.get('site') || '').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 253);
+  main.innerHTML = '<div class="page-head"><h1>Allow a site</h1></div><div class="card"><div class="card-body">' +
+    (site ? '<p>A blocked page sent you here for <span class="mono">' + esc(site) + '</span>' + (q.get('group') ? ', policy group <b>' +
+      esc(q.get('group')) + '</b>' : '') + '.</p><div class="btn-row"><button type="button" class="btn" id="al-open">' + icon('check') +
+      'Allow…</button><a class="btn ghost" href="#/activity?site=' + encodeURIComponent(site) + '">Show it in Activity</a></div>' :
+      '<p class="muted">No site given.</p>') + '</div></div>';
+  if (!site) return;
+  if (ME.role !== 'admin') {
+    main.querySelector('.card-body').insertAdjacentHTML('beforeend', '<p class="notice">Only administrators can allow sites.</p>');
+    main.querySelector('#al-open').disabled = true;
+    return;
+  }
+  const o = { site: site, group: q.get('group') || '', category: q.get('category') || '', entry: '' };
+  main.querySelector('#al-open').addEventListener('click', function () { allowPanel(o); });
+  allowPanel(o);
 }
 async function showWhy(client, site, then) {
   let el = document.getElementById('why');
@@ -1771,6 +1869,7 @@ async function showWhy(client, site, then) {
   try {
     const d = await api('/api/explain?client=' + encodeURIComponent(client) + '&name=' + encodeURIComponent(site));
     body.innerHTML = whyHtml(d, then);
+    wireAllow(body, function () { showWhy(client, site, then); });
   } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
 }
 

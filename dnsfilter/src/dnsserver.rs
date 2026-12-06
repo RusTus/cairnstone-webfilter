@@ -501,9 +501,15 @@ mod tests {
     /// asked; a question nobody answers gets "server failure"; UDP and TCP.
     #[test]
     fn answers_through_the_check() {
-        let up_port = free_port();
-        let up = UdpSocket::bind(("127.0.0.1", up_port)).unwrap();
-        let upt = TcpListener::bind(("127.0.0.1", up_port)).unwrap();
+        // a port free for both UDP and TCP (a free UDP port can be taken for TCP)
+        let (up_port, up, upt) = (0..50)
+            .find_map(|_| {
+                let p = free_port();
+                let u = UdpSocket::bind(("127.0.0.1", p)).ok()?;
+                let t = TcpListener::bind(("127.0.0.1", p)).ok()?;
+                Some((p, u, t))
+            })
+            .unwrap();
         std::thread::spawn(move || {
             let mut b = [0u8; 512];
             while let Ok((n, from)) = up.recv_from(&mut b) {

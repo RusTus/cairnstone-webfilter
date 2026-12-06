@@ -169,6 +169,9 @@ def login(body: Login, request: Request, response: Response):
         SESSIONS[token] = {"user": user, "ip": ip, "exp": time.time() + ttl, "seen": time.time(), "role": role}
         _save()
     audit(user, "sign-in", ok=True, ip=ip, role=role)
+    if role == "admin":
+        from . import requests as reqs
+        reqs.note_admin_url(request.headers.get("host") or "")
     response.set_cookie(COOKIE, token, max_age=ttl, httponly=True, samesite="strict",
                         secure=not DEV, path="/")
     return {"user": user}

@@ -397,6 +397,9 @@ const HELP = {
       'The block page has a short form: the person can give their name and must say why they need the site. The request ' +
       'arrives here with what the box knows (device, signed-in user, category, policy group), shows on the wall screen ' +
       'and goes out as an alert, at the level chosen on the Wall screen page.',
+      'For administrators the block page also has a link, "Administrator: allow this site": it opens this web interface ' +
+      '(the address you last signed in from) on an Allow box, so you can allow the site in one click after signing in, ' +
+      'without copying anything. In Activity, the green tick on a blocked row and the Allow button in "Why?" do the same.',
       'Allow puts the site on the Always allow list of a policy group (the person\'s own, unless you pick another) and ' +
       'the site opens within a minute or two. Decline just records it. Either way it is in the admin log.',
       'The form is not offered for malware, phishing and other security categories. A device can send at most 5 ' +

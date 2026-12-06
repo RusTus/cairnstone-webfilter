@@ -295,6 +295,7 @@ background:var(--amber);color:#1b1300}
 button:hover{filter:brightness(1.08)}
 .note{font-size:13px}
 form.ask{display:grid;gap:12px;align-items:stretch;margin-top:14px}
+.admin{margin-top:16px;font-size:13px}.admin a{color:var(--muted)}
 form.ask label{display:grid;gap:4px;color:var(--muted);font-size:13px}
 form.ask input,form.ask textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);
 border-radius:4px;padding:8px 10px;width:100%}
@@ -322,6 +323,26 @@ def requests_on() -> bool:
             return bool(json.load(f).get("enabled", True))
     except (OSError, ValueError, AttributeError):
         return True
+
+
+def admin_url() -> str:
+    """How admins reach the web interface (written there at an admin's sign-in), or ""."""
+    try:
+        with open(REQUESTS_CONF) as f:
+            u = json.load(f).get("admin_url") or ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return u if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.:\[\]-]{1,260}", u) else ""
+
+
+def admin_link(site: str, info: dict, t: dict) -> str:
+    """'Administrator: allow this site': opens the web interface on a confirm box (an admin signs in there first).
+    Not for security categories or bare addresses."""
+    u = admin_url()
+    if not u or info.get("category") in NO_REQUEST or is_ip(site) or site == "this site":
+        return ""
+    q = urllib.parse.urlencode({"site": site, "group": info.get("group") or "", "category": info.get("category") or ""})
+    return f'<p class="admin"><a href="{html.escape(u + "/#/allow?" + q)}" rel="noopener">{html.escape(t["admin_allow"])}</a></p>'
 
 
 def request_form(site: str, client_ip: str, info: dict, t: dict | None = None) -> str:
@@ -360,6 +381,9 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
     file_row = f'<dt>{e(t["file"])}</dt><dd class="file">{e(file)}</dd>\n' if file else ""
     if virus:
         file_row += f'<dt>{e(t["virus"])}</dt><dd class="file">{e(virus)}</dd>\n'
+    # what matched: the entry on the list that blocked it ("casino.example" on the gambling list)
+    ent = info.get("entry")
+    matched = f'<dt>{e(t["matched"])}</dt><dd class="file">{e(ent)}</dd>\n' if isinstance(ent, str) and ent and not file else ""
     return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(t["page_blocked"])}</title><style>{css(theme)}</style></head><body>
@@ -367,10 +391,11 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
 <h1>{e(title)}</h1><div class="site">{e(site)}</div></div></div>
 <div class="body"><dl>
 {file_row}<dt>{e(t["category"])}</dt><dd><span class="cat">{e(label)}</span></dd>
+{matched}
 <dt>{e(t["policy"])}</dt><dd>{e(info.get("group") or "-")}</dd>
 <dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
 <dt>{e(t["time"])}</dt><dd>{e(when_text())}</dd>
-</dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}</div></main></body></html>"""
+</dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}{admin_link(site, info, t) if form else ""}</div></main></body></html>"""
 
 
 def fill_line(template: str, v: dict) -> str:

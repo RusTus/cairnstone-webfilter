@@ -346,6 +346,16 @@ security categories). Requests appear on the **Requests** page (with a count in 
 alerts. **Allow** adds the site to the Always allow list of the person's group (or another you choose); **Decline**
 just records it. The form can be turned off on the Requests page.
 
+**Allowing without copy and paste.** The block page shows what matched (the entry on the list, like `casino.example`
+for `www.casino.example`). Under the form, **Administrator: allow this site** opens the web interface on an Allow box:
+pick the exact site, the entry that matched or the whole domain, and the groups; one click puts it on their Always
+allow lists. The link goes to the address you last signed in to the web interface from, and only works after an admin
+signs in, so it is safe for everyone to see. It is not shown for security categories.
+
+In **Activity**, blocked, warned and would-block rows have a green tick next to "Why?": it opens the same Allow box.
+The "Why?" panel has an **Allow…** button too. Security categories ask once more before allowing. Downloads and used-up
+time limits are not allowed this way (use the trusted download sites or the limit itself).
+
 ## 7a. Searches
 
 With HTTPS inspection on, the filter reads what people search for on Google, Bing, YouTube, DuckDuckGo, Yahoo,
