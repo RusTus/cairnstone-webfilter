@@ -107,7 +107,43 @@ os.unlink(mj)
 _, g, by = get(ad)
 check("in line again: the bridge checks are back", "bridge" in by and "connection" not in by, list(by))
 
+# what blocking would stop, per policy group
+now = int(time.time())
+rows = [("192.0.2.31", "games.example", "games", "Everyone"), ("192.0.2.32", "games.example", "games", "Everyone"),
+        ("192.0.2.31", "games.example", "games", "Everyone"), ("192.0.2.33", "chat.example", "chat", "Everyone"),
+        ("192.0.2.34", "bad-thing.example", "malware", "Staff"), ("192.0.2.35", "fine.example", None, "Staff")]
+with open(os.path.join(tmp, "logs", "dns.jsonl"), "a") as f:
+    for c, n, cat, grp in rows:
+        f.write(json.dumps({"t": now, "client": c, "server": "192.0.2.1", "group": grp, "name": n, "type": "A",
+                            "action": "pass" if n == "fine.example" else "audit", "category": cat}) + "\n")
+for _ in range(30):
+    st, w = call(ad, "GET", "/api/golive/would?hours=1")
+    if any(g["group"] == "Staff" for g in w.get("groups", [])):
+        break
+    time.sleep(0.3)
+gr = {g["group"]: g for g in w.get("groups", [])}
+ev = gr.get("Everyone", {})
+check("would block: grouped by policy group", st == 200 and set(gr) >= {"Everyone", "Staff"}, (st, w))
+check("...most devices first, with counts", ev.get("sites", [{}])[0].get("site") == "games.example"
+      and ev["sites"][0]["devices"] == 2 and ev["sites"][0]["count"] == 3 and ev["sites"][0]["category"] == "games"
+      and "chat.example" in [x["site"] for x in ev["sites"]], ev)
+check("...allowed lookups are not counted", all(x["site"] != "fine.example" for x in gr["Staff"]["sites"]), gr["Staff"])
+check("...threat sites are marked", gr["Staff"]["sites"][0]["threat"] is True, gr["Staff"])
+st, r = call(ad, "POST", "/api/golive/allow", {"group": "Everyone", "site": "games.example"})
+_, pol = call(ad, "GET", "/api/policy")
+every = next(g for g in pol["groups"] if g["name"] == "Everyone")
+check("Allow puts the site on the group's allow list", st == 200 and "games.example" in every["allow"], (st, r, every["allow"]))
+st, r = call(ad, "POST", "/api/golive/allow", {"group": "Staff", "site": "bad-thing.example"})
+check("a malware site is not allowed from here", st == 409, (st, r))
+st, r = call(ad, "POST", "/api/golive/allow", {"group": "Nobody", "site": "chat.example"})
+check("an unknown group is refused", st == 404, (st, r))
+every["allow"] = [x for x in every["allow"] if x != "games.example"]
+st, r = call(ad, "PUT", "/api/policy", {"version": pol["version"], "groups": pol["groups"]})
+check("(put the policy back)", st == 200, (st, r))
+
 hd = session()
 call(hd, "POST", "/api/auth/login", {"username": "helpdesk", "password": "helpdesk"})
 check("the help desk can read it", get(hd)[0] == 200)
+check("the help desk cannot allow from here",
+      call(hd, "POST", "/api/golive/allow", {"group": "Everyone", "site": "chat.example"})[0] == 403)
 sys.exit(1 if fails else 0)

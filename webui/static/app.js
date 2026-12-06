@@ -404,6 +404,7 @@ async function activity(main) {
     '<input type="search" name="who" placeholder="User" value="' + esc(q.get('who') || '') + '">' +
     '<input type="search" name="site" placeholder="Site contains…" value="' + esc(q.get('site') || '') + '">' +
     '<select name="action"><option value="">Any result</option><option value="block">Blocked</option>' +
+    '<option value="audit">Would block (Audit only)</option><option value="warn">Warning shown</option>' +
     '<option value="pass">Allowed (lookups)</option><option value="allow">Allowed (connections)</option>' +
     '<option value="end">Finished (with data)</option><option value="through">Passing through only</option></select>' +
     '<select name="kind"><option value="">Lookups and connections</option><option value="dns">Lookups</option>' +
@@ -414,6 +415,7 @@ async function activity(main) {
     '<span>Show traffic passing through</span><input type="checkbox" class="switch" name="through" value="true"></label></form>' +
     '<div class="table-wrap" id="act-table"></div></section>';
   const form = document.getElementById('act-filters');
+  if (q.get('action')) form.elements.action.value = q.get('action');
   async function load() {
     const p = new URLSearchParams(new FormData(form));
     let rows;
@@ -5179,6 +5181,45 @@ async function summaryCard(root) {
   draw();
 }
 
+// ---- go live: what blocking would stop, per policy group, with Allow buttons ----
+async function wouldCard(root) {
+  if (!root) return;
+  let w;
+  try { w = await api('/api/golive/would?hours=24'); } catch (e) { return; }
+  if (!document.body.contains(root)) return;
+  if (w.mode === 'block' && !w.groups.length) { root.innerHTML = ''; return; }
+  const admin = ME.role === 'admin';
+  const verb = w.mode === 'warn' ? 'got the warning page' : 'would have been blocked';
+  const body = w.groups.length ? w.groups.map(function (g) {
+    return '<div class="wb-group"><h3>' + esc(g.group || 'No group') + ' <span class="muted small">' + g.total + ' ' +
+      (g.total === 1 ? 'lookup' : 'lookups') + ' · ' + g.devices + ' ' + (g.devices === 1 ? 'device' : 'devices') + ' · ' + g.sites_total + ' ' +
+      (g.sites_total === 1 ? 'site' : 'sites') + '</span></h3><div class="table-wrap"><table><thead><tr><th>Site</th><th>Category</th>' +
+      '<th class="num">Devices</th><th class="num">Lookups</th><th>Last</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      g.sites.map(function (x) {
+        return '<tr><td class="mono">' + esc(x.site) + '</td><td>' + (x.category ? '<span class="badge ' + (x.threat ? 'b-bad' : 'b-info') + '">' +
+          esc(catName(x.category)) + '</span>' : '') + '</td><td class="num">' + x.devices + '</td><td class="num">' + x.count + '</td><td>' +
+          esc(ago(x.last)) + '</td>' + (admin ? '<td class="right">' + (x.threat ? '<span class="muted small">Keep blocked</span>' :
+          '<button type="button" class="btn ghost small" data-wb-group="' + esc(g.group) + '" data-wb-site="' + esc(x.site) + '">' +
+          icon('check') + 'Allow</button>') + '</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table></div>' + (g.sites_total > g.sites.length ? '<p class="hint">The ' + g.sites.length +
+      ' sites on the most devices. <a href="#/activity?action=audit">See all in Activity</a></p>' : '') + '</div>';
+  }).join('') : '<p class="empty">Nothing ' + verb + ' in the last 24 hours.</p>';
+  root.innerHTML = card('amber', 'ban', 'What blocking would stop', '<div class="card-body"><p class="muted">Sites that ' + verb +
+    ' in the last 24 hours, per policy group. Allow what people need for work before switching to Block: it goes on that group’s ' +
+    'Always allow list.</p>' + body + '<p class="form-error" id="wb-err" hidden></p></div>',
+    '<span class="badge b-plain">Last 24 h</span>', 'golive');
+  root.querySelectorAll('[data-wb-site]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      const err = document.getElementById('wb-err');
+      err.hidden = true; b.disabled = true;
+      try {
+        await api('/api/golive/allow', { method: 'POST', body: { group: b.dataset.wbGroup, site: b.dataset.wbSite }, busy: 'Allowing…' });
+        b.outerHTML = '<span class="badge b-ok">' + icon('check') + 'Allowed</span>';
+      } catch (e) { err.textContent = e.message; err.hidden = false; b.disabled = false; }
+    });
+  });
+}
+
 // ---- access requests from the block page ----
 function setRequestCount(n) {
   const el = document.getElementById('req-count');
@@ -5499,7 +5540,7 @@ async function setupPage(main) {
         'blocked; what would be is logged as Would block, whatever is chosen in step 3.' };
     const all = [conOk, secOk, true, s.alerts, s.twostep, s.backup];
     const left = all.filter(function (x) { return !x; }).length;
-    root.innerHTML = '<div id="gl-root"></div><p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
+    root.innerHTML = '<div id="gl-root"></div><div id="gl-would"></div><p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
       (left ? '<b>' + left + ' to do.</b>' : '<b>All done.</b>') + '</p><div class="stack">' +
       step(1, conOk, 'How this box is connected', conMode === 'inline' ? (s.bridge.ok
         ? '<p>Traffic passes through the filter between <b>' + esc(s.bridge.wan) + '</b> (to the router) and <b>' + esc(s.bridge.lan) +
@@ -5563,6 +5604,7 @@ async function setupPage(main) {
         esc(timeShort(g.time)) + (btn ? ' · just now' : '') + '</span>.</p></section>';
     if (btn) el.querySelectorAll('.gl-list li').forEach(function (li, i) { li.style.animationDelay = (i * 35) + 'ms'; li.classList.add('gl-in'); });
     document.getElementById('gl-again').addEventListener('click', goLive);
+    wouldCard(document.getElementById('gl-would'));
   }
   function wire() {
     document.getElementById('su-block').addEventListener('click', async function () {

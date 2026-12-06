@@ -97,6 +97,10 @@ the services, the hardware bypass, the threat lists, the clock, a recent backup 
 live; amber lines are worth a look. It only reads. The full checklist, with a quick test and how to go back, is in
 [GO-LIVE.md](GO-LIVE.md).
 
+Below it, in Audit only or Warn, **What blocking would stop** lists the sites that would have been blocked in the last 24
+hours, per policy group, most devices first. **Allow** puts a site on that group's Always allow list (administrators);
+malware and phishing sites are never offered. Clear the list of what people need for work, then switch to Block.
+
 ## 5. The policy
 
 **Policy** page. One or more groups; a device can be put in a group two ways ("Applies to"):

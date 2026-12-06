@@ -1115,3 +1115,11 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .conn-dns { margin-top: 14px; }
 .conn-ok { display: flex; gap: 6px; align-items: flex-start; color: var(--green); margin: 4px 0 0; }
 .conn-ok svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+
+/* go live: what blocking would stop */
+.wb-group + .wb-group { margin-top: 22px; }
+.wb-group h3 { margin: 14px 0 6px; font-size: 1rem; }
+.wb-group table { table-layout: fixed; width: 100%; }
+.wb-group th:nth-child(1) { width: 34%; } .wb-group th:nth-child(2) { width: 18%; }
+.wb-group th:nth-child(3), .wb-group th:nth-child(4) { width: 11%; } .wb-group th:nth-child(5) { width: 13%; }
+.wb-group td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

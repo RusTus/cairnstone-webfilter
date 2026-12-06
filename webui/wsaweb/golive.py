@@ -7,9 +7,10 @@ import glob
 import os
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
-from .auth import current_user
+from .auth import admin_user, current_user
 
 router = APIRouter(prefix="/api/golive")
 SECURITY = ("malware", "phishing")
@@ -241,3 +242,53 @@ def checks(now: float | None = None) -> list[dict]:
 def get_golive(user: str = Depends(current_user)):
     cs = checks()
     return {"ready": not any(c["state"] == "bad" for c in cs), "checks": cs, "time": int(time.time())}
+
+
+WOULD = ("audit", "warn")  # would have been blocked (Audit only) or got the warning page (Warn)
+
+
+def would_block(events: list, since: int, top: int = 10) -> list[dict]:
+    """What blocking would stop, per policy group: the sites (most devices first), each with its category and how
+    many devices and lookups. Threat categories are marked: those are not offered for allowing here."""
+    groups: dict[str, dict] = {}
+    for e in events:
+        if e.t < since or e.action not in WOULD or e.kind not in ("dns", "conn"):
+            continue
+        g = groups.setdefault(e.group or "", {"group": e.group or "", "total": 0, "devices": set(), "sites": {}})
+        g["total"] += 1
+        g["devices"].add(e.client)
+        s = g["sites"].setdefault(e.site, {"site": e.site, "category": e.category, "count": 0, "devices": set(), "last": 0})
+        s["count"] += 1
+        s["devices"].add(e.client)
+        s["last"] = max(s["last"], e.t)
+        if e.category and not s["category"]:
+            s["category"] = e.category
+    out = []
+    for g in sorted(groups.values(), key=lambda g: -g["total"]):
+        sites = sorted(g["sites"].values(), key=lambda s: (-len(s["devices"]), -s["count"], s["site"]))
+        out.append({"group": g["group"], "total": g["total"], "devices": len(g["devices"]), "sites_total": len(sites),
+                    "sites": [{**s, "devices": len(s["devices"]), "threat": s["category"] in SECURITY} for s in sites[:top]]})
+    return out
+
+
+@router.get("/would")
+def get_would(hours: int = Query(24, ge=1, le=24 * 7), user: str = Depends(current_user)):
+    from . import activity, policy
+    return {"hours": hours, "mode": policy.mode(),
+            "groups": would_block(activity.STORE.snapshot(), int(time.time()) - hours * 3600)}
+
+
+class AllowIn(BaseModel):
+    group: str = Field(min_length=1, max_length=100)
+    site: str = Field(min_length=1, max_length=253)
+
+
+@router.post("/allow")
+def post_allow(body: AllowIn, user: str = Depends(admin_user)):
+    """Always allow a site for one policy group, from the would-block list. Threat sites are refused here."""
+    from fastapi import HTTPException
+    from . import activity, policy
+    if any(e.site == body.site and e.category in SECURITY for e in activity.STORE.snapshot()):
+        raise HTTPException(409, "Malware and phishing sites are not allowed from here: add them on the Policy page if you are sure.")
+    site = policy.allow_site(body.group, body.site, user)
+    return {"ok": True, "site": site, "group": body.group}

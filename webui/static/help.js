@@ -323,6 +323,8 @@ const HELP = {
       'One list read live from the box: the bridge, which way round WAN and LAN are, whether traffic goes through the ' +
       'filter, the services, the hardware bypass, the threat lists, the clock, a recent backup and the hardware. ' +
       'Nothing here changes anything.',
+      'In Audit only or Warn, What blocking would stop lists the sites that would have been blocked in the last 24 hours, ' +
+      'per policy group. Allow puts one on that group\u2019s Always allow list; malware and phishing are never offered.',
       'Red lines stop going live: fix them first. Amber lines are worth a look but do not stop it. Going live in ' +
       'Audit only is the safe start: nothing is blocked, and Reports show what would be. docs/GO-LIVE.md has the ' +
       'steps, a quick test and how to go back.',
