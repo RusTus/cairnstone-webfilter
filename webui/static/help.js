@@ -41,6 +41,17 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  allow_for: {
+    title: 'Allow for a while',
+    short: 'For good, for 1 hour, until the end of today or for 1 week; a timed allow comes off by itself',
+    body: [
+      'Most unblock requests are for one job. Allow a site for 1 hour, until the end of today or for 1 week, and it comes ' +
+      'off the Always allow list by itself when the time runs out (checked every minute), so the list does not keep growing.',
+      'The Always allow card on the Policy page lists what is allowed for a while, with Keep for good and End now.',
+      'If the site was already allowed for good, allowing it for a while leaves it allowed for good. Taking it off the list ' +
+      'by hand before the time runs out is fine: nothing happens when the time is up. Each change is in the admin log.',
+    ],
+  },
   what_it_is: {
     title: 'What it is',
     short: 'Normal, IoT or Server: one setting per device, the same on Devices and Logged-on users',

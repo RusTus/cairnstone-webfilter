@@ -369,6 +369,11 @@ In **Activity**, blocked, warned and would-block rows have a green tick next to 
 The "Why?" panel has an **Allow…** button too. Security categories ask once more before allowing. Downloads and used-up
 time limits are not allowed this way (use the trusted download sites or the limit itself).
 
+**Allow for a while.** The Allow box and the Requests page ask **For how long**: for good, for 1 hour, until the end of
+today or for 1 week. A timed allow comes off the Always allow list by itself when the time runs out. The Always allow
+card on the Policy page lists them under **For a while**, with **Keep for good** and **End now**. A site already
+allowed for good stays allowed for good.
+
 ## 7a. Searches
 
 With HTTPS inspection on, the filter reads what people search for on Google, Bing, YouTube, DuckDuckGo, Yahoo,

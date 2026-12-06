@@ -89,17 +89,21 @@ def get_review(days: int = Query(7, ge=1, le=90), user: str = Depends(current_us
 class Allow(BaseModel):
     site: str = Field(min_length=1, max_length=253)
     groups: list[str] = Field(min_length=1, max_length=50)
+    span: str = Field(default="", max_length=8)  # "" for good, or 1h / today / week (tempallow.py)
 
 
 @router.post("/allow")
 def allow(body: Allow, user: str = Depends(admin_user)):
-    from . import policy
-    out = [policy.allow_site(g, body.site, user) for g in body.groups]
+    from . import tempallow
+    tempallow.until_of(body.span)  # refuses a bad span before anything changes
+    res = [tempallow.allow(g, body.site, body.span, user) for g in body.groups]
+    out = [r["site"] for r in res]
     with _LOCK:
         d = _load()
         d.pop(body.site, None)
         _save(d)
-    return {"site": out[0], "groups": body.groups}
+    return {"site": out[0], "groups": body.groups, "until": res[0]["until"],
+            "already": [g for g, r in zip(body.groups, res) if r.get("already")]}
 
 
 class Keep(BaseModel):

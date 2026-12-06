@@ -137,7 +137,12 @@ async function start() {
     try { await api('/api/auth/logout', { method: 'POST', noRedirect: true, quiet: true }); } catch (e) { /* ignore */ }
     showLogin();
   });
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', function () {  // a side panel does not follow you to another page
+    const pv = document.getElementById('allowpv'), why = document.getElementById('why');
+    if (pv) pv.remove();
+    if (why) why.hidden = true;
+    route();
+  });
   loadBrand();
   await loadFormat();
   try {
@@ -1797,8 +1802,9 @@ async function allowPanel(o, done) {
       return '<label class="check-row"><input type="checkbox" data-al-group="' + esc(g) + '"' + (g === o.group ? ' checked' : '') + '> ' +
         esc(g) + (g === o.group ? ' <span class="muted">(the device’s group)</span>' : '') + '</label>';
     }).join('') +
+    '<h3 class="sub-head">For how long' + helpTip('allow_for') + '</h3><label class="al-span">' + spanSelect('id="al-span"') + '</label>' +
     '<p class="hint">It goes on each group’s Always allow list (Policy page) and works within seconds; the person may need to ' +
-    'reload the page. Logged in the admin log.</p><p class="form-error" id="al-err" hidden></p><p class="save-msg" id="al-msg"></p>' +
+    'reload the page. A time-limited allow comes off by itself. Logged in the admin log.</p><p class="form-error" id="al-err" hidden></p><p class="save-msg" id="al-msg"></p>' +
     '<div class="btn-row"><button type="button" class="btn" id="al-go">' + icon('check') + 'Allow</button>' +
     '<button type="button" class="btn ghost" id="al-cancel">Cancel</button></div></div></aside>';
   document.body.appendChild(bg);
@@ -1813,14 +1819,31 @@ async function allowPanel(o, done) {
     const er = bg.querySelector('#al-err');
     if (!gs.length) { er.textContent = 'Pick at least one group.'; er.hidden = false; return; }
     if (sec && !confirm('Allow ' + site + ' although it is in a security category?')) return;
-    ev.currentTarget.disabled = true;
-    try { await api('/api/review/allow', { method: 'POST', body: { site: site, groups: gs } }); }
-    catch (e) { er.textContent = e.message; er.hidden = false; ev.currentTarget.disabled = false; return; }
-    bg.querySelector('#al-msg').textContent = 'Allowed: ' + site + ' for ' + gs.join(', ') + '.';
+    const span = bg.querySelector('#al-span').value;
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    let r;
+    try { r = await api('/api/review/allow', { method: 'POST', body: { site: site, groups: gs, span: span } }); }
+    catch (e) { er.textContent = e.message; er.hidden = false; btn.disabled = false; return; }
+    bg.querySelector('#al-msg').textContent = 'Allowed: ' + site + ' for ' + gs.join(', ') + ', ' + untilText(r.until) + '.' +
+      (r.already && r.already.length ? ' It was already allowed for good in ' + r.already.join(', ') + ', so it stays that way there.' : '');
     bg.querySelector('#al-go').hidden = true;
     bg.querySelector('#al-cancel').textContent = 'Close';
     if (done) done(site, gs);
   });
+}
+// "for good" or when a temporary allow ends
+const SPANS = [['', 'For good'], ['1h', 'For 1 hour'], ['today', 'Until the end of today'], ['week', 'For 1 week']];
+function untilText(t) {
+  if (!t) return 'for good';
+  const d = new Date(t * 1000), now = new Date();
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return 'until ' + time;
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d - now < 86400000 * 1.01) return 'until the end of today';
+  return 'until ' + d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + time;
+}
+function spanSelect(attr) {
+  return '<select ' + attr + '>' + SPANS.map(function (s) { return '<option value="' + s[0] + '">' + esc(s[1]) + '</option>'; }).join('') + '</select>';
 }
 // a blocked, warned or would-block row: allow its site straight from Activity
 function allowRowBtn(e) {
@@ -2330,6 +2353,8 @@ async function policyPage(main) {
   let DL = null, INS = null;
   try { DL = await api('/api/downloads'); } catch (e) { /* the policy page works without it */ }
   try { INS = await api('/api/settings/inspection'); } catch (e) { /* only for the hint */ }
+  let TEMP = [];    // sites allowed for a while (tempallow.py)
+  try { TEMP = (await api('/api/allow-temp')).items; } catch (e) { /* the policy page works without it */ }
   let LIM = null;   // today's use of each time and data limit (as saved)
   try { LIM = await api('/api/limits'); } catch (e) { /* the policy page works without it */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
@@ -2702,7 +2727,8 @@ async function policyPage(main) {
     }).join('') + '</div>';
     const allow = '<div class="card-body"><textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories. ' +
-      'A page address like example.com/maths allows only that part (seen with HTTPS inspection, or on plain HTTP).</p></div>';
+      'A page address like example.com/maths allows only that part (seen with HTTPS inspection, or on plain HTTP).</p>' +
+      tempList(g) + '</div>';
     const deny = '<div class="card-body"><textarea data-list="deny" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.deny)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. ' +
       'A page address like youtube.com/shorts blocks only that part (seen with HTTPS inspection, or on plain HTTP).</p></div>';
@@ -3004,6 +3030,7 @@ async function policyPage(main) {
     main.querySelectorAll('[data-list]').forEach(function (t) {
       t.addEventListener('input', function () { g[t.dataset.list] = unlines(t.value); changed(); });
     });
+    main.querySelectorAll('[data-temp]').forEach(function (b) { b.addEventListener('click', function () { tempAct(b); }); });
     main.querySelector('[data-f="name"]').addEventListener('input', function (ev) {
       g.name = ev.target.value; main.querySelector('.tab.on').textContent = g.name || '(no name)'; changed();
     });
@@ -3045,6 +3072,28 @@ async function policyPage(main) {
     const m = document.getElementById('save-msg');
     m.textContent = msg; m.className = 'save-msg ' + (ok ? 'ok' : 'bad');
     if (!ok) document.getElementById('save').disabled = false;
+  }
+  // sites on this group's Always allow list for a while only
+  function tempList(g) {
+    const t = TEMP.filter(function (x) { return x.group === g.name && (g.allow || []).indexOf(x.site) >= 0; });
+    if (!t.length) return '';
+    return '<h3 class="sub-head">For a while' + helpTip('allow_for') + '</h3><ul class="temp-list">' + t.map(function (x) {
+      return '<li><span class="mono">' + esc(x.site) + '</span> <span class="muted">' + esc(untilText(x.until)) + ' · ' + esc(x.user) +
+        '</span>' + (ME.role === 'admin' ? '<span class="temp-act"><button type="button" class="btn ghost small" data-temp="keep" data-site="' +
+        esc(x.site) + '">Keep for good</button><button type="button" class="btn ghost small" data-temp="end" data-site="' + esc(x.site) +
+        '">End now</button></span>' : '') + '</li>';
+    }).join('') + '</ul>';
+  }
+  async function tempAct(b) {
+    if (dirty) { alert('Save or undo your other changes first.'); return; }
+    b.disabled = true;
+    try {
+      await api('/api/allow-temp', { method: 'POST', body: { group: groups[sel].name, site: b.dataset.site, action: b.dataset.temp } });
+      const fresh = await api('/api/policy');
+      groups = fresh.groups; version = fresh.version;
+      TEMP = (await api('/api/allow-temp')).items;
+    } catch (e) { alert(e.message); b.disabled = false; return; }
+    draw();
   }
   // one click: the remote-control programs and tunnels scammers and attackers use, with what was seen this week
   function riskyPanel() {
@@ -5584,6 +5633,7 @@ async function requestsPage(main) {
       (r.user ? ' · ' + esc(r.user) : '') + ' · <span class="muted">' + esc(ago(r.t)) + '</span></div>' +
       '<blockquote>' + esc(r.why) + '</blockquote></div>' +
       '<div class="req-act"><label class="muted small">Allow for<select data-group="' + esc(r.id) + '">' + gopts + '</select></label>' +
+      '<label class="muted small">How long' + spanSelect('data-span="' + esc(r.id) + '"') + '</label>' +
       '<div class="btn-row"><button type="button" class="btn" data-allow="' + esc(r.id) + '">' + icon('check') + 'Allow</button>' +
       '<button type="button" class="btn ghost" data-decline="' + esc(r.id) + '">' + icon('x') + 'Decline</button></div></div></li>';
   }
@@ -5604,7 +5654,8 @@ async function requestsPage(main) {
           const st = STATUS[r.status];
           return '<tr><td>' + esc(when(r.t)) + '</td><td>' + esc(r.site) + '</td><td>' + devCell(r) + '</td><td class="wrap">' +
             (r.who ? '<b>' + esc(r.who) + ':</b> ' : '') + esc(r.why) + '</td><td><span class="badge ' + st[1] + '">' + st[0] +
-            '</span><div class="muted small">' + esc(r.by || '') + (r.allowed_for ? ' · for ' + esc(r.allowed_for) : '') + '</div></td></tr>';
+            '</span><div class="muted small">' + esc(r.by || '') + (r.allowed_for ? ' · for ' + esc(r.allowed_for) : '') +
+            (r.until ? ' · ' + esc(untilText(r.until)) : '') + '</div></td></tr>';
         }).join('') + '</tbody></table></div>' : '<p class="empty">None yet.</p>') + '</div>';
     wire();
   }
@@ -5619,9 +5670,10 @@ async function requestsPage(main) {
   async function decide(id, decision) {
     err('');
     const sel = document.querySelector('[data-group="' + id + '"]');
+    const sp = document.querySelector('[data-span="' + id + '"]');
     try {
       await api('/api/requests/' + encodeURIComponent(id), { method: 'POST',
-        body: { decision: decision, group: decision === 'allow' && sel ? sel.value : '' } });
+        body: { decision: decision, group: decision === 'allow' && sel ? sel.value : '', span: decision === 'allow' && sp ? sp.value : '' } });
       await load();
     } catch (e) { err(e.message); }
   }

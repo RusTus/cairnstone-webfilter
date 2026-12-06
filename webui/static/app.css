@@ -1158,3 +1158,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .role-pick > span { flex: none; white-space: nowrap; }
 .dev-title .role-pick { margin-left: 4px; }
 .dev-title .role-pick .muted { flex-basis: auto; }
+.al-span select { width: auto; }
+.temp-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.temp-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.temp-list .temp-act { margin-left: auto; display: flex; gap: 6px; }
+.req-act label + label { margin-top: 6px; }

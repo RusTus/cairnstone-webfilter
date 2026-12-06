@@ -538,6 +538,26 @@ def ensure_iot_group(user: str) -> str:
     return name
 
 
+def unallow_site(group: str, site: str, user: str) -> bool:
+    """Takes a site off a group's Always allow list (a temporary allow ran out). False when it was not there."""
+    site = _domain(site)
+    with _LOCK:
+        cfg, _ = _read()
+        g = next((x for x in cfg.get("group", []) if x.get("name") == group), None)
+        if g is None or site not in g.get("allow", []):
+            return False
+        before = [_group_out(x) for x in cfg["group"]]
+        g["allow"] = [a for a in g.get("allow", []) if a != site]
+        reload = _write(cfg)
+        _audit(user, before, [_group_out(x) for x in cfg["group"]])
+    from . import sync, users
+    users.write_assign()
+    sync.on_local_change(user)
+    if reload.returncode != 0:
+        print("policy: the filter did not reload: " + reload.stderr.strip()[-300:], flush=True)
+    return True
+
+
 def allow_site(group: str, site: str, user: str) -> str:
     """Adds a site to a group's Always allow list (an access request was granted). Returns the site as saved."""
     site = _domain(site)

@@ -196,11 +196,11 @@ class Decision(BaseModel):
     decision: str
     group: str = Field(default="", max_length=64)  # allow: for this policy group (default: the person's)
     note: str = Field(default="", max_length=300)
+    span: str = Field(default="", max_length=8)  # allow: "" for good, or 1h / today / week
 
 
 @router.post("/{rid}")
 def decide(rid: str, body: Decision, user: str = Depends(current_user)):
-    from . import policy
     if body.decision not in ("allow", "decline"):
         raise HTTPException(422, "Allow or decline.")
     items = collect()
@@ -210,10 +210,12 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
     if r["status"] != "pending":
         raise HTTPException(409, "This request was already answered.")
     if body.decision == "allow":
+        from . import tempallow
+        tempallow.until_of(body.span)
         group = body.group or r["group"]
         if not group:
             raise HTTPException(422, "Choose the policy group to allow it for.")
-        policy.allow_site(group, r["site"], user)
+        r["until"] = tempallow.allow(group, r["site"], body.span, user)["until"]
         r["allowed_for"] = group
     with _LOCK:
         items = _load()
@@ -221,7 +223,8 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
             if x["id"] == rid:
                 x.update({"status": "allowed" if body.decision == "allow" else "declined", "by": user,
                           "decided": int(time.time()), "note": _text(body.note, 300),
-                          **({"allowed_for": r["allowed_for"]} if "allowed_for" in r else {})})
+                          **({"allowed_for": r["allowed_for"]} if "allowed_for" in r else {}),
+                          **({"until": r["until"]} if r.get("until") else {})})
                 r = x
         _save(items)
     _audit(user, what=body.decision, site=r["site"], device=r["client"], group=r.get("allowed_for"))
