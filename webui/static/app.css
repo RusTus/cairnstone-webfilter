@@ -1092,3 +1092,17 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
   .ex-stats { grid-template-columns: 1fr; } .ex-site { grid-template-columns: 1fr 1fr 60px; } .ex-form input#ex-box { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .ex-click, .ex-pulse { animation: none; } }
 .ex-barw span { width: 0; transition: width .6s ease-out; }
+
+/* Settings, Network: how this box is connected */
+.conn-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.conn-mode { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--stripe); cursor: pointer; }
+.conn-mode.on { border-color: var(--blue); box-shadow: inset 3px 0 0 var(--blue); }
+.conn-mode.soon { opacity: .6; cursor: default; }
+.conn-mode input[type=radio] { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--blue); }
+.conn-mode p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.45; }
+.conn-mode p.small { font-size: 12.5px; }
+.conn-title { font-weight: 600; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.conn-dns { margin-top: 14px; }
+.conn-ok { display: flex; gap: 6px; align-items: flex-start; color: var(--green); margin: 4px 0 0; }
+.conn-ok svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }

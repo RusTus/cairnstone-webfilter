@@ -54,6 +54,9 @@ pub struct Config {
     /// Proxy mode settings (JSON, written by the web interface; see proxy.rs).
     #[serde(default = "d_proxy")]
     pub proxy_file: PathBuf,
+    /// DNS server mode settings (JSON, written by the web interface; see dnsserver.rs).
+    #[serde(default = "d_dns_server")]
+    pub dns_server_file: PathBuf,
     /// HTTPS inspection settings (JSON, written by the web interface; see inspect.rs).
     #[serde(default = "d_inspect")]
     pub inspect_file: PathBuf,
@@ -213,6 +216,9 @@ fn d_flow_log() -> PathBuf {
 }
 fn d_proxy() -> PathBuf {
     crate::proxy::CONF.into()
+}
+fn d_dns_server() -> PathBuf {
+    crate::dnsserver::CONF.into()
 }
 fn d_inspect() -> PathBuf {
     crate::inspect::CONF.into()

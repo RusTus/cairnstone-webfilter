@@ -208,6 +208,13 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   back to the old settings by itself. The block page moves with the address. The filtering bridge (WAN, LAN) has
   no address and is not changed here. Only a port set up by Debian's own network settings (ifupdown) can be
   changed; the page says so otherwise.
+- **Network, How this box is connected**: **In line** (the bridge, the normal way, everything checked) or
+  **DNS server**: one port, nothing rewired. Your DHCP server hands out the box's address as the DNS server; the box
+  passes each question on to the DNS servers you list (your domain controllers on a Windows network, otherwise
+  the router) and checks the answer for the device that asked, so categories, the block page, safe search and
+  per-device logs work. It sees names only (no apps, intrusion detection or site names inside HTTPS), and a device
+  set to another DNS server gets around it unless the firewall blocks DNS to the internet. Only devices on private
+  networks may ask it. **Gateway on a stick** and **Watch only** follow in a later release.
 - **Web interface**: its port (8443 standard; a new port is tried for 2 minutes like a new address, Keep in the
   banner), who may open it (any address, or only listed networks; a list without your own address is refused, and the
   block page is never affected), when people are signed out (idle time and longest sign-in), and the box's

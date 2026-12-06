@@ -521,6 +521,77 @@ async function settingsPage(main) {
     });
   }
   async function drawNet(body) {
+    await drawNet0(body);
+    if (!body.querySelector('#conn-wrap')) body.insertAdjacentHTML('beforeend', '<div id="conn-wrap"></div>');
+    await connCard(body.querySelector('#conn-wrap'));
+  }
+
+  // How this box is connected: in line, gateway on a stick, DNS server or watch only
+  async function connCard(wrap) {
+    let c;
+    try { c = await api('/api/settings/connection'); } catch (e) { wrap.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const modes = [
+      { id: 'inline', title: 'In line (bridge)', what: 'Traffic goes through the box, between your router and your network. Needs two network ' +
+          'ports (three with a separate management port).', works: 'Everything: names, site names in HTTPS, apps, intrusion detection, ' +
+          'HTTPS inspection.', warn: 'If the box stops, hardware bypass (where the box has it) or the software fail-open keeps the network up.',
+        tag: 'Recommended' },
+      { id: 'gateway', title: 'Gateway on a stick', what: 'Devices use the box as their gateway, on one port; it passes everything on to ' +
+          'your router.', works: 'Almost everything, like in line.', warn: 'No fail-open: if this box stops, the internet stops. Every ' +
+          'packet crosses the one port twice, so about half its speed.' },
+      { id: 'dns', title: 'DNS server', what: 'Devices use the box as their DNS server (your DHCP server hands it out). It asks your own ' +
+          'DNS servers and checks every name a device looks up.', works: 'Categories, block page, safe search, logs and reports per device.',
+        warn: 'Names only: no apps, no intrusion detection, no site names inside HTTPS. A device set to another DNS server gets ' +
+          'around it, unless your firewall blocks DNS to the internet.' },
+      { id: 'watch', title: 'Watch only', what: 'A switch mirror (SPAN) port copies traffic to the box. Nothing goes through it.',
+        works: 'Logs, reports, alerts and intrusion detection, with no risk to the network.', warn: 'Blocks nothing.' }
+    ];
+    let pick = wrap._pick || c.mode;
+    const lock = admin ? '' : ' disabled';
+    const st = c.dns.status;
+    const dnsState = c.mode !== 'dns' ? '' : !st ? '<p class="hint">Starting\u2026</p>' :
+      st.error ? '<p class="form-error">' + icon('alert') + ' ' + esc(st.error) + '</p>' :
+      st.listening ? '<p class="conn-ok">' + icon('check') + '<span>Answering: ' + esc(num(st.answered || 0)) + ' questions answered' +
+        (st.failed ? ', ' + esc(num(st.failed)) + ' not answered by your DNS servers' : '') +
+        (st.refused ? ', ' + esc(num(st.refused)) + ' refused (from outside your private networks)' : '') + ' since it started.</span></p>' : '';
+    const tiles = modes.map(function (m) {
+      const avail = c.available.indexOf(m.id) >= 0;
+      return '<label class="conn-mode' + (pick === m.id ? ' on' : '') + (avail ? '' : ' soon') + '"><input type="radio" name="conn" value="' +
+        m.id + '"' + (pick === m.id ? ' checked' : '') + (avail ? lock : ' disabled') + '><div><div class="conn-title">' + esc(m.title) +
+        (m.tag ? ' <span class="badge b-ok">' + esc(m.tag) + '</span>' : '') + (c.mode === m.id ? ' <span class="badge">Now</span>' : '') +
+        (avail ? '' : ' <span class="badge b-warn">Coming in a later release</span>') + '</div>' +
+        '<p>' + esc(m.what) + '</p><p class="small"><b>Works:</b> ' + esc(m.works) + '</p>' +
+        '<p class="small warn-text">' + icon('alert') + '<span>' + esc(m.warn) + '</span></p></div></label>';
+    }).join('');
+    const addr = c.address || 'this box\u2019s address';
+    const dnsBox = pick === 'dns' ? '<div class="conn-dns form-grid">' +
+      '<label>Pass questions on to these DNS servers, one per line<textarea name="upstream" rows="3" class="mono" placeholder="' +
+        esc((c.dns.suggested || []).join('\n') || '192.168.1.1') + '"' + lock + '>' + esc((c.dns.upstream.length ? c.dns.upstream : c.dns.suggested || []).join('\n')) +
+        '</textarea><span class="hint">Your domain controllers on a Windows network (so names like <span class="mono">server1</span> ' +
+        'and your own domain keep working), otherwise your router.</span></label>' +
+      '<p class="hint"><b>Then</b> set your DHCP server (the router, or Windows DHCP) to hand out <span class="mono">' + esc(addr) +
+        '</span> as the DNS server. Give a second DNS server only if devices may get around the filter when this box is off.</p>' +
+      dnsState + '</div>' : '';
+    wrap.innerHTML = card('blue', 'network', 'How this box is connected', '<div class="card-body"><div class="conn-modes">' + tiles + '</div>' + dnsBox +
+      (admin ? '<div class="btn-row"><button type="button" class="btn" id="conn-save">Save</button><span class="save-msg" id="conn-msg"></span></div>' : '') +
+      '</div>', null, 'connection');
+    wrap.querySelectorAll('input[name=conn]').forEach(function (r) {
+      r.addEventListener('change', function () { wrap._pick = r.value; connCard(wrap); });
+    });
+    const sv = wrap.querySelector('#conn-save');
+    if (sv) sv.addEventListener('click', async function () {
+      const msg = wrap.querySelector('#conn-msg');
+      const ta = wrap.querySelector('textarea[name=upstream]');
+      const up = ta ? ta.value.split(/\s+/).filter(Boolean) : c.dns.upstream;
+      sv.disabled = true;
+      try {
+        await api('/api/settings/connection', { method: 'PUT', body: { mode: pick, upstream: up } });
+        wrap._pick = null; await connCard(wrap);
+        const m2 = wrap.querySelector('#conn-msg'); if (m2) { m2.className = 'save-msg ok'; m2.textContent = 'Saved.'; }
+      } catch (e) { msg.className = 'save-msg err'; msg.textContent = e.message; sv.disabled = false; }
+    });
+  }
+
+  async function drawNet0(body) {
     let n;
     try { n = await api('/api/settings/network'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
     const lock = !admin || !n.managed || n.pending ? ' disabled' : '';

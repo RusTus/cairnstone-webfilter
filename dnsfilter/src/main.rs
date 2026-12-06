@@ -12,6 +12,7 @@ mod apps;
 mod conntrack;
 mod divert;
 mod dnsrw;
+mod dnsserver;
 mod downloads;
 mod flows;
 mod inbound;
@@ -345,6 +346,26 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     sh.inspect_conf = cfg.inspect_file.clone();
     let shared = Arc::new(sh);
     proxy::spawn(cfg.proxy_file.clone(), Arc::clone(&shared));
+    // DNS server mode (off until Settings, Network turns it on): answers checked like those crossing the bridge
+    {
+        let (policy, safe, path, generation) = (
+            Arc::clone(&policy),
+            Arc::clone(&safe),
+            cfg.log_file.clone(),
+            Arc::clone(&log_generation),
+        );
+        let log = std::sync::Mutex::new((open_log(&path), generation.load(Ordering::Relaxed)));
+        let check: Arc<dnsserver::Check> =
+            Arc::new(move |answer: &[u8], client: IpAddr, server: IpAddr| {
+                let mut l = log.lock().ok()?;
+                let g = generation.load(Ordering::Relaxed);
+                if l.1 != g {
+                    *l = (open_log(&path), g); // reload or log rotation: reopen
+                }
+                check_answer(answer, client, server, &policy, &safe, l.0.as_mut())
+            });
+        dnsserver::spawn(cfg.dns_server_file.clone(), dnsserver::STATUS.into(), check);
+    }
     // HTTPS inspection on the bridge (off until Settings turns it on)
     divert::teardown();
     let divert = divert::spawn(Arc::clone(&shared), lan_name(&cfg));
@@ -469,9 +490,22 @@ fn handle(
     if udp.src_port != 53 {
         return None;
     }
+    check_answer(udp.payload, udp.dst, udp.src, policy, safe, log).map(|b| udp.with_payload(&b))
+}
+
+/// Check one DNS answer for the device it is going to (crossing the bridge, or from DNS server mode); Some(new
+/// answer) when it must be changed. Logged.
+fn check_answer(
+    payload: &[u8],
+    client: IpAddr,
+    server: IpAddr,
+    policy: &RwLock<Policy>,
+    safe: &RwLock<SafeTargets>,
+    log: Option<&mut LineWriter<fs::File>>,
+) -> Option<Vec<u8>> {
     let p = policy.read().ok()?;
     let s = safe.read().ok()?;
-    let out = dnsrw::process(udp.payload, udp.dst, &p, &s)?;
+    let out = dnsrw::process(payload, client, &p, &s)?;
     let app = p.apps.by_name(&out.qname);
     // addresses of protected apps (Teams, Zoom...): never stopped by another app's greeting or port rule
     if let Some(a) = app.filter(|a| p.apps.is_protected(a)) {
@@ -500,13 +534,13 @@ fn handle(
             Action::Through => ("through", None),
         };
         let line = serde_json::json!({
-            "t": now_secs(), "client": udp.dst.to_string(), "server": udp.src.to_string(),
+            "t": now_secs(), "client": client.to_string(), "server": server.to_string(),
             "group": out.group, "name": out.qname, "type": out.qtype,
             "action": action, "category": category, "answers": out.answers, "app": app,
         });
         let _ = writeln!(log, "{line}");
     }
-    out.rewritten.map(|b| udp.with_payload(&b))
+    out.rewritten
 }
 
 /// Log bytes and duration of allowed connections when they end. The listener has its own handle on the

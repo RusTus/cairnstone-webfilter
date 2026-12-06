@@ -578,6 +578,18 @@ const HELP = {
       'best when all clocks agree. Kerberos refuses clocks more than 5 minutes apart.',
     ],
   },
+  connection: {
+    title: 'How this box is connected',
+    short: 'Where the box sits in your network, and what it can see',
+    body: [
+      'In line is the normal way: the box sits between your router and your network and sees everything. Use it when the ' +
+      'box has two or more network ports.',
+      'DNS server needs only one port and nothing rewired: your DHCP server tells devices to use the box for DNS, the box ' +
+      'asks your own DNS servers and checks each answer for the device that asked. It sees names only, so apps, intrusion ' +
+      'detection and site names inside HTTPS need in line. Only devices on private networks may ask it.',
+      'Gateway on a stick and watch only follow in a later release.',
+    ],
+  },
   mgmt_port: {
     title: 'Management port',
     short: 'The address you reach this web interface on',
