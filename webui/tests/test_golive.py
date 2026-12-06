@@ -90,6 +90,23 @@ check("an old daily backup is amber and says the daily backup stopped", by["back
       and "stopped" in by["backup"]["detail"], by["backup"])
 os.unlink(p)
 
+# DNS server / watch only (Settings, Network): no bridge checks, the mode's own check instead
+mj = os.path.join(tmp, "root", "etc", "wsa", "mode.json")
+os.makedirs(os.path.dirname(mj), exist_ok=True)
+open(mj, "w").write('{"mode": "dns"}')
+_, g, by = get(ad)
+check("DNS server mode: its own check, no bridge or bypass lines", "bridge" not in by and "path" not in by
+      and "bypass" not in by and by.get("connection", {}).get("title") == "DNS server not answering", list(by))
+open(mj, "w").write('{"mode": "watch"}')
+_, g, by = get(ad)
+check("watch only with no mirror port chosen is red", by.get("connection", {}).get("state") == "bad"
+      and by["connection"]["title"] == "No mirror port", by.get("connection"))
+st, su = call(ad, "GET", "/api/setup")
+check("Getting started knows the mode", su.get("connection") == "watch", su.get("connection"))
+os.unlink(mj)
+_, g, by = get(ad)
+check("in line again: the bridge checks are back", "bridge" in by and "connection" not in by, list(by))
+
 hd = session()
 call(hd, "POST", "/api/auth/login", {"username": "helpdesk", "password": "helpdesk"})
 check("the help desk can read it", get(hd)[0] == 200)

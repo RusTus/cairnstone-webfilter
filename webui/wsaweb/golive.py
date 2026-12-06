@@ -187,16 +187,53 @@ def _hardware() -> dict:
     return _c("hardware", worst, ps[0]["title"], "; ".join(p["detail"] for p in ps[:3]), "#/status")
 
 
+def _connection(mode: str) -> list[dict]:
+    """Gateway on a stick, DNS server or watch only (Settings, Network): is that part working?"""
+    from . import connection, health
+    c = connection.get_connection("")
+    st = c["dns"]["status"] or {}
+    dns_ok = bool(st.get("listening")) and not st.get("error")
+    dns_why = st.get("error") or "not answering yet (wsa-dns starts it within a few seconds)"
+    link = "#/settings?tab=network"
+    if mode == "dns":
+        return [_c("connection", "ok" if dns_ok else "bad", "DNS server answering" if dns_ok else "DNS server not answering",
+                   ("Devices that use this box as their DNS server are filtered by name. Your DHCP server hands out "
+                    f"{c['address'] or 'this box'} as the DNS server.") if dns_ok else dns_why.capitalize() + ".", link)]
+    if mode == "gateway":
+        out = [_c("connection", "ok" if c["gateway_on"] else "bad",
+                  "Forwarding as the gateway" if c["gateway_on"] else "Not forwarding",
+                  "Devices that use this box as their gateway go through the filter." if c["gateway_on"] else
+                  "Gateway on a stick is chosen but not on: save it again in Settings, Network, or see the admin log.", link),
+               _c("dnsserver", "ok" if dns_ok else "bad", "DNS server answering" if dns_ok else "DNS server not answering",
+                  "Devices get this box as their DNS server too, so it sees the names they look up." if dns_ok else
+                  dns_why.capitalize() + ".", link),
+               _c("bypass", "warn", "No fail-open as a gateway",
+                  "If this box stops, devices that use it as their gateway lose the internet until it is back or the "
+                  "DHCP server hands out the router again.", link)]
+        return out
+    port = c["watch"]["port"]
+    p = next((x for x in health.ports() if x["name"] == port), None)
+    if not p:
+        return [_c("connection", "bad", "No mirror port", "Choose the port the switch's mirror port is plugged into.", link)]
+    return [_c("connection", "ok" if p["link"] else "bad", "Reading copies on " + port if p["link"] else port + " has no link",
+               "Watch only: nothing is blocked; what would be is logged as Would block." if p["link"] else
+               "Check the cable to the switch's mirror (SPAN) port.", link)]
+
+
 def checks(now: float | None = None) -> list[dict]:
-    from . import bypass, health, policy, status
+    from . import bypass, connection, health, policy, status
     now = now or time.time()
-    br = status.bridge()
     have = {x["category"]: x["updated"] for x in status.lists()}
     cfg, _ = policy._read()
     groups = cfg.get("group", [])
     blocked = set(groups[0].get("block_categories", [])) if groups else set()
-    return [_bridge(br), _orientation(health.orientation(now)), _path(health.path()), _services(status.services()),
-            _bypass(bypass._state(), now), _security(have, blocked, now), _clock(), _backup(now), _hardware(),
+    m = connection.mode()
+    if m == "inline":
+        net = [_bridge(status.bridge()), _orientation(health.orientation(now)), _path(health.path())]
+        bp = [_bypass(bypass._state(), now)]
+    else:
+        net, bp = _connection(m), []
+    return [*net, _services(status.services()), *bp, _security(have, blocked, now), _clock(), _backup(now), _hardware(),
             _mode(policy.mode())]
 
 

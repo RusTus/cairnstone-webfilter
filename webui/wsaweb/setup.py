@@ -36,7 +36,7 @@ def _backup_downloaded() -> bool:
 
 @router.get("")
 def get_setup(user: str = Depends(current_user)):
-    from . import alerts, lists, policy, requests, status, totp
+    from . import alerts, connection, lists, policy, requests, status, totp
     br = status.bridge()
     try:
         on = {c for c, x in lists.parse(lists._read()).items() if x["enabled"]}
@@ -51,6 +51,7 @@ def get_setup(user: str = Depends(current_user)):
         "done": done(),
         "bridge": {"ok": bool(br.get("up") and br.get("confirmed")), "wan": br.get("wan"), "lan": br.get("lan"),
                    "up": br.get("up"), "confirmed": br.get("confirmed")},
+        "connection": connection.mode(),
         "group": first.get("name"),
         "lists": {"enabled": sorted(on), "downloaded": sorted(have)},
         "blocked": first.get("block_categories", []),

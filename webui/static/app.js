@@ -2472,6 +2472,7 @@ async function policyPage(main) {
         'schedules') + '</div>' +
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
+    modeNote('policy');
     main.querySelectorAll('#mode-seg [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
         const m = b.dataset.mode;
@@ -3670,8 +3671,29 @@ async function idsPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Intrusions' + helpTip('ids') + '</h1></div><div id="ids-root"><p class="muted">Loading…</p></div>' +
     '<div id="scan-root"></div><div id="ib-root"></div>';
+  modeNote('ids');
   await Promise.all([draw(), drawScan(), drawInbound()]);
   timer = setInterval(function () { draw(); drawScan(); drawInbound(); }, 20000);
+}
+
+// ---- what the way this box is connected (Settings, Network) means for a page ----
+const MODE_NOTES = {
+  dns: { ids: 'This box is a DNS server only: traffic does not pass through it, so intrusion detection, the port scan check and ' +
+      'connections from the internet see nothing. They need in line, gateway on a stick or watch only.',
+    policy: 'This box is a DNS server only: categories, site lists, safe search and the block page work by name; app rules by ' +
+      'greeting, port rules, download rules and HTTPS inspection need the traffic to pass through the box.' },
+  watch: { policy: 'Watch only: nothing is blocked, whatever the mode below. What a policy would block or warn about is logged ' +
+      'as Would block.' },
+  gateway: {}
+};
+async function modeNote(page) {
+  let c;
+  try { c = await api('/api/settings/connection'); } catch (e) { return; }
+  const t = (MODE_NOTES[c.mode] || {})[page];
+  const head = document.querySelector('#main .page-head');
+  if (!t || !head || document.getElementById('mode-note')) return;
+  head.insertAdjacentHTML('afterend', '<p class="notice" id="mode-note">' + icon('info') + ' ' + esc(t) +
+    ' <a href="#/settings?tab=network">Settings, Network</a></p>');
 }
 
 // ---- assistant: questions in plain language, answered from this box's own lookups ----
@@ -5400,11 +5422,17 @@ async function setupPage(main) {
     const MODES = [['audit', 'Audit only', 'Nothing is blocked yet: see what would be, for a few days.'],
       ['warn', 'Warn', 'People see a warning page and can carry on (on HTTPS sites only with HTTPS inspection; otherwise warn ' +
         'works like block).'], ['block', 'Block', 'The policy is enforced.']];
-    const all = [s.bridge.ok, secOk, true, s.alerts, s.twostep, s.backup];
+    const conMode = s.connection || 'inline';
+    const conOk = conMode !== 'inline' || s.bridge.ok;
+    const CONN_TEXT = { dns: 'DNS server: devices that use this box as their DNS server are filtered by name. The go-live check ' +
+        'above says whether it is answering.', gateway: 'Gateway on a stick: devices that use this box as their gateway go ' +
+        'through the filter on its one port.', watch: 'Watch only: a switch mirror port copies the traffic to the box. Nothing is ' +
+        'blocked; what would be is logged as Would block, whatever is chosen in step 3.' };
+    const all = [conOk, secOk, true, s.alerts, s.twostep, s.backup];
     const left = all.filter(function (x) { return !x; }).length;
     root.innerHTML = '<div id="gl-root"></div><p class="su-intro">A few steps to finish setting up this filter. Each one can also be changed later on its own page. ' +
       (left ? '<b>' + left + ' to do.</b>' : '<b>All done.</b>') + '</p><div class="stack">' +
-      step(1, s.bridge.ok, 'Network bridge', s.bridge.ok
+      step(1, conOk, 'How this box is connected', conMode === 'inline' ? (s.bridge.ok
         ? '<p>Traffic passes through the filter between <b>' + esc(s.bridge.wan) + '</b> (to the router) and <b>' + esc(s.bridge.lan) +
           '</b> (to the network). If the box fails, the bypass keeps the network running.</p>'
         : '<p>The filter sits between the router and the rest of the network, as a bridge. ' +
@@ -5413,6 +5441,9 @@ async function setupPage(main) {
           s.bridge.up ? 'The bridge is up but not confirmed yet: on the box, run <code>sudo wsa-bridge confirm</code> once the network works through it.'
             : 'Set it up on the box with <code>sudo wsa-bridge apply WAN LAN</code> (the two network ports; <code>ip -br link</code> lists them), ' +
               'then <code>sudo wsa-bridge confirm</code>.') + '</p><p class="hint">See <a href="#/status">Status</a> for the ports and services.</p>') +
+        '<p class="hint">No second port, or not ready to go in line yet? Choose DNS server, gateway on a stick or watch only in ' +
+        '<a href="#/settings?tab=network">Settings, Network</a>.</p>' : '<p>' + esc(CONN_TEXT[conMode] || conMode) + '</p>' +
+        '<div class="btn-row"><a class="btn ghost" href="#/settings?tab=network">' + icon('network') + 'Settings, Network</a></div>') +
       step(2, secOk, 'Block threats', '<p>Choose what to block for <b>' + esc(s.group || 'everyone') + '</b>. The lists are downloaded ' +
         'from their public sources and kept up to date. Security threats are recommended for every network.</p>' +
         '<div class="su-cats"><span class="muted small">Security</span>' + sec.map(function (c) { return box(c, true); }).join('') + '</div>' +
