@@ -33,12 +33,21 @@ let lastInput = Date.now();
 });
 async function api(path, opts) {
   opts = opts || {};
-  const r = await fetch(path, {
-    method: opts.method || 'GET', credentials: 'same-origin',
-    headers: Object.assign({ 'X-WSA': '1', 'X-WSA-Active': Date.now() - lastInput < 20000 ? '1' : '0' },
-      opts.body ? { 'Content-Type': 'application/json' } : {}),
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(path, {
+      method: opts.method || 'GET', credentials: 'same-origin',
+      headers: Object.assign({ 'X-WSA': '1', 'X-WSA-Active': Date.now() - lastInput < 20000 ? '1' : '0' },
+        opts.body ? { 'Content-Type': 'application/json' } : {}),
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) {
+    // The browser never reached the box: it is restarting, the network dropped, or a new certificate
+    // is in use that this tab has not accepted yet.
+    const lost = new Error('Lost the connection to the box. Reload the page (the web interface may have just restarted, for example with a new certificate).');
+    lost.status = 0;
+    throw lost;
+  }
   if (r.status === 401 && !opts.noRedirect) { showLogin(); throw new Error('signed out'); }
   const data = await r.json().catch(function () { return {}; });
   if (!r.ok) {
