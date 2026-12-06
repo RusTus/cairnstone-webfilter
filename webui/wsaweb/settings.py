@@ -153,10 +153,13 @@ def get_network(user: str = Depends(any_user)):
     except s.Refused:
         mode, managed = "other", False
     resolv = ROOT + "/etc/resolv.conf"
-    dns = [line.split()[1] for line in _read("/etc/resolv.conf").splitlines()
+    rtext = _read("/etc/resolv.conf")
+    dns = [line.split()[1] for line in rtext.splitlines()
            if line.startswith("nameserver ") and len(line.split()) > 1]
+    srch = s.search_line(rtext)
     return {**out, "iface": iface, "managed": managed, "mode": mode, "address": cur["address"], "gateway": cur["gateway"],
-            "dns": dns, "dns_managed_elsewhere": os.path.islink(resolv)}
+            "dns": dns, "dns_managed_elsewhere": os.path.islink(resolv),
+            "domain": s.own_domain(), "search": srch.split()[1:] if srch else []}
 
 
 class NetIn(BaseModel):
@@ -165,6 +168,8 @@ class NetIn(BaseModel):
     address: str = Field("", max_length=43)
     gateway: str = Field("", max_length=39)
     dns: list[str] = Field(default_factory=list, max_length=3)
+    domain: str | None = Field(None, max_length=253)
+    search: list[str] | None = Field(None, max_length=6)
 
 
 @router.put("/network")
@@ -174,6 +179,13 @@ def put_network(body: NetIn, user: str = Depends(admin_user)):
     if body.hostname != cur["hostname"]:
         helper("hostname", body.hostname)
         changed.append("hostname")
+    if body.domain is not None or body.search is not None:
+        dom = (body.domain if body.domain is not None else cur.get("domain", "")).strip().lower().rstrip(".")
+        srch = [x.strip().lower().rstrip(".") for x in (body.search if body.search is not None else cur.get("search", []))
+                if x.strip()]
+        if dom != cur.get("domain", "") or srch != cur.get("search", []):
+            helper("domain", "--name", dom, "--search", " ".join(srch))
+            changed.append("domain")
     dns = [d.strip() for d in body.dns if d.strip()]
     net_changed = body.mode != cur.get("mode") or (body.mode == "static" and (
         body.address != (cur.get("address") or "") or body.gateway != (cur.get("gateway") or "") or dns != cur.get("dns")))
@@ -192,8 +204,8 @@ def put_network(body: NetIn, user: str = Depends(admin_user)):
         result.update(network=True, new_ip=new_ip, undo_secs=system().UNDO_SECS)
     if changed:
         audit(user, "settings", what="network", changed=changed, mode=body.mode, address=body.address or None,
-              gateway=body.gateway or None, dns=dns or None, hostname=body.hostname,
-              before={k: cur.get(k) for k in ("mode", "address", "gateway", "dns", "hostname")})
+              gateway=body.gateway or None, dns=dns or None, hostname=body.hostname, domain=body.domain, search=body.search,
+              before={k: cur.get(k) for k in ("mode", "address", "gateway", "dns", "hostname", "domain", "search")})
     return result
 
 

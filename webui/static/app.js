@@ -539,13 +539,25 @@ async function settingsPage(main) {
         '<label>DNS servers, one per line (up to 3)<textarea name="dns" rows="3" class="mono"' + lock + (n.dns_managed_elsewhere ? ' disabled' : '') + '>' +
           esc((n.dns || []).join('\n')) + '</textarea><span class="hint">What the box itself uses (list downloads, updates, time servers). ' +
           'Devices on the network keep using their own DNS.</span></label></div>', null, 'mgmt_port') +
-      card('purple', 'server', 'Host name', '<div class="card-body form-grid"><label>Name<input name="hostname" maxlength="63" value="' +
+      card('purple', 'server', 'Name and domain', '<div class="card-body form-grid"><label>Host name<input name="hostname" maxlength="63" value="' +
         esc(n.hostname) + '"' + (admin ? '' : ' disabled') + '><span class="hint">Letters, digits and hyphens. Shown in emails, reports ' +
-        'and the diagnostic report.</span></label></div>') +
+        'and the diagnostic report.</span></label>' +
+        '<label>Domain<input name="domain" class="mono" maxlength="253" placeholder="example.com" value="' + esc(n.domain || '') + '"' +
+        (admin ? '' : ' disabled') + '><span class="hint">The box’s full name is <span class="mono" id="st-fqdn"></span>. Leave empty ' +
+        'for none.</span></label>' +
+        '<label>Search domains, one per line (up to 6)<textarea name="search" rows="3" class="mono" placeholder="corp.local&#10;example.com"' +
+        (admin && !n.dns_managed_elsewhere ? '' : ' disabled') + '>' + esc((n.search || []).join('\n')) + '</textarea>' +
+        '<span class="hint">Short names the box looks up (like <span class="mono">dc1</span>) are tried with each, in order.' +
+        (!st ? ' With DHCP, your DHCP server may replace these when the lease renews.' : '') + '</span></label></div>') +
       '</div><p class="hint st-undo">' + icon('shield') + 'A new address is tried for 2 minutes: open the box at its new address and ' +
       'press Keep. If you don’t (or can’t reach it), it goes back to the old settings by itself.</p>' + saveRow('st-net-save') + '</form>';
     const f = document.getElementById('st-net');
     let mode = st ? 'static' : 'dhcp';
+    const fqdn = function () {
+      const d = f.domain.value.trim().replace(/\.$/, '');
+      document.getElementById('st-fqdn').textContent = (f.hostname.value.trim() || n.hostname) + (d ? '.' + d : '');
+    };
+    f.hostname.addEventListener('input', fqdn); f.domain.addEventListener('input', fqdn); fqdn();
     const sync2 = function () {
       ['address', 'gateway'].forEach(function (k) { f[k].disabled = !!lock || mode !== 'static'; });
       f.dns.disabled = !!lock || mode !== 'static' || n.dns_managed_elsewhere;
@@ -562,7 +574,8 @@ async function settingsPage(main) {
       ev.preventDefault();
       const msg = document.getElementById('st-net-save-msg');
       const bodyIn = { hostname: f.hostname.value.trim(), mode: mode, address: f.address.value.trim(), gateway: f.gateway.value.trim(),
-        dns: f.dns.value.split(/[\s,]+/).filter(Boolean) };
+        dns: f.dns.value.split(/[\s,]+/).filter(Boolean), domain: f.domain.value.trim(),
+        search: f.search.value.split(/[\s,]+/).filter(Boolean) };
       const netChange = mode !== n.mode || (mode === 'static' && (bodyIn.address !== (n.address || '') || bodyIn.gateway !== (n.gateway || '') ||
         bodyIn.dns.join(' ') !== (n.dns || []).join(' ')));
       if (netChange && !confirm(mode === 'static'

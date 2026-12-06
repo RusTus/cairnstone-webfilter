@@ -9,6 +9,7 @@ it also works by hand.
   wsa-system net-apply ... --check    only check them
   wsa-system web-port 9443 [--check]  move the web interface to another port (on trial, like net-apply)
   wsa-system web-keep | web-revert
+  wsa-system domain --name example.com --search "corp.local example.com"   the box's domain and search domains
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -113,11 +114,66 @@ def set_time(zone: str | None, ntp: list[str] | None) -> None:
         run(["systemctl", "restart", "systemd-timesyncd.service"])
 
 
-# ---- host name ----
+# ---- host name and domain ----
+def check_domain(d: str) -> None:
+    if len(d) > 253 or not d or not all(LABEL.match(x) for x in d.split(".")):
+        raise Refused(f"{d!r} is not a domain name (like example.com or corp.local)")
+
+
+def own_domain() -> str:
+    """The domain in the box's full name, from the 127.0.1.1 line of /etc/hosts ("" when it has none)."""
+    for line in (read("/etc/hosts") or "").splitlines():
+        parts = line.split()
+        if parts and parts[0] == "127.0.1.1":
+            for x in parts[1:]:
+                if "." in x:
+                    return x.split(".", 1)[1]
+    return ""
+
+
+def hosts_entry(name: str, domain: str) -> str:
+    return f"127.0.1.1\t{name}.{domain}\t{name}" if domain else f"127.0.1.1\t{name}"
+
+
+def search_line(text: str) -> str | None:
+    """The search (or old-style domain) line of a resolv.conf, as `search ...`."""
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[0] in ("search", "domain") and len(parts) > 1:
+            return "search " + " ".join(parts[1:])
+    return None
+
+
+def set_domain(domain: str, search: list[str]) -> None:
+    """The box's own domain (its full name NAME.DOMAIN in /etc/hosts) and the search domains in /etc/resolv.conf
+    (short names are tried with each, in order)."""
+    for d in ([domain] if domain else []) + search:
+        check_domain(d)
+    if len(search) > 6:
+        raise Refused("at most 6 search domains")
+    resolv = p("/etc/resolv.conf")
+    if os.path.islink(resolv):
+        raise Refused("/etc/resolv.conf is managed by another service here; set the search domains there")
+    name = (read("/etc/hostname") or "").strip() or "localhost"
+    hosts = read("/etc/hosts")
+    if hosts is not None:
+        lines = [hosts_entry(name, domain) if (line.split() or [""])[0] == "127.0.1.1" else line
+                 for line in hosts.splitlines()]
+        if not any((x.split() or [""])[0] == "127.0.1.1" for x in lines):
+            lines.insert(1 if lines else 0, hosts_entry(name, domain))
+        write("/etc/hosts", "\n".join(lines) + "\n")
+    keep = [x for x in (read("/etc/resolv.conf") or "").splitlines() if (x.split() or [""])[0] not in ("search", "domain")]
+    at = next((i for i, x in enumerate(keep) if x.startswith("nameserver")), len(keep))
+    if search:
+        keep.insert(at, "search " + " ".join(search))
+    write("/etc/resolv.conf", "\n".join(keep) + "\n")
+
+
 def set_hostname(name: str) -> None:
     if not LABEL.match(name):
         raise Refused("a host name is letters, digits and hyphens (up to 63), not starting or ending with a hyphen")
     old = (read("/etc/hostname") or "").strip()
+    domain = own_domain()
     run(["hostnamectl", "set-hostname", name])
     hosts = read("/etc/hosts")
     if hosts is not None:
@@ -125,12 +181,12 @@ def set_hostname(name: str) -> None:
         for line in hosts.splitlines():
             parts = line.split()
             if parts and parts[0] == "127.0.1.1":
-                line, done = f"127.0.1.1\t{name}", True
+                line, done = hosts_entry(name, domain), True
             elif old and old in parts[1:] and not parts[0].startswith("#"):
                 line = parts[0] + "\t" + " ".join(name if x == old else x for x in parts[1:])
             lines.append(line)
         if not done:
-            lines.insert(1 if lines else 0, f"127.0.1.1\t{name}")
+            lines.insert(1 if lines else 0, hosts_entry(name, domain))
         write("/etc/hosts", "\n".join(lines) + "\n")
 
 
@@ -221,8 +277,17 @@ def block_address(new: str | None) -> str | None:
     return old
 
 
-def restart_port(iface: str) -> None:
+def port_down(iface: str) -> None:
+    """Take the port down while its OLD settings are still in place, so ifdown stops what they started: after a
+    move from DHCP to static, ifdown reading the new (static) settings would leave the DHCP client running, and
+    it would keep adding its own address next to the static one and rewrite /etc/resolv.conf."""
     run(["ifdown", "--force", iface], check=False)
+    for cmd in (["dhcpcd", "--release", iface], ["dhclient", "-r", iface]):  # a client left over from before
+        if FAKE or shutil.which(cmd[0]):
+            run(cmd, check=False)
+
+
+def port_up(iface: str) -> None:
     run(["ip", "addr", "flush", "dev", iface], check=False)
     run(["ifup", iface])
 
@@ -270,11 +335,13 @@ def net_apply(mode: str, address: str | None, gateway: str | None, dns: list[str
     write(PENDING, json.dumps(pend, indent=1), 0o644)
     run(["systemctl", "stop", "wsa-net-revert.timer"], check=False)
     run(["systemd-run", "--quiet", "--collect", "--unit=wsa-net-revert", f"--on-active={UNDO_SECS}", SELF, "net-revert"])
+    port_down(iface)
     write(f, "\n".join(lines) + "\n")
     if dns and mode == "static":
-        write("/etc/resolv.conf", "# set by the web interface (Settings, Network)\n" +
+        srch = search_line(read("/etc/resolv.conf") or "")
+        write("/etc/resolv.conf", "# set by the web interface (Settings, Network)\n" + (srch + "\n" if srch else "") +
               "".join(f"nameserver {s}\n" for s in dns))
-    restart_port(iface)
+    port_up(iface)
     ip = address.split("/")[0] if mode == "static" else new_address(iface)
     if ip:
         block_address(ip)
@@ -295,10 +362,11 @@ def net_revert() -> None:
     if not raw:
         return
     pend = json.loads(raw)
+    port_down(pend["iface"])
     shutil.copy2(p(UNDO + "/interfaces"), p(pend["file"]))
     if os.path.isfile(p(UNDO + "/resolv.conf")):
         shutil.copy2(p(UNDO + "/resolv.conf"), p("/etc/resolv.conf"))
-    restart_port(pend["iface"])
+    port_up(pend["iface"])
     if pend.get("block_ipv4"):
         block_address(pend["block_ipv4"])
     run(["systemctl", "stop", "wsa-net-revert.timer"], check=False)
@@ -370,6 +438,9 @@ def main() -> int:
     t.add_argument("--ntp-default", action="store_true")
     h = sub.add_parser("hostname")
     h.add_argument("name")
+    dm = sub.add_parser("domain")
+    dm.add_argument("--name", default="", help="the box's own domain (empty: none)")
+    dm.add_argument("--search", default="", help="search domains, separated by spaces")
     n = sub.add_parser("net-apply")
     n.add_argument("--mode", required=True)
     n.add_argument("--address")
@@ -392,6 +463,8 @@ def main() -> int:
             set_time(a.zone, [] if a.ntp_default else (a.ntp.split() if a.ntp is not None else None))
         elif a.cmd == "hostname":
             set_hostname(a.name)
+        elif a.cmd == "domain":
+            set_domain(a.name.strip().lower().rstrip("."), [x.lower().rstrip(".") for x in a.search.split()])
         elif a.cmd == "net-apply":
             print(json.dumps(net_apply(a.mode, a.address, a.gateway, a.dns.split() if a.dns is not None else None,
                                        a.check)))

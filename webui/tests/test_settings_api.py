@@ -77,6 +77,14 @@ st, r = call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode"
                                                     "gateway": "192.168.137.2", "dns": ["192.168.137.2"]})
 check("host name only: no network trial", st == 200 and r["changed"] == ["hostname"] and not r["network"]
       and "hostnamectl set-hostname filter-2" in cmds(), (st, r))
+st, r = call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode": "static", "address": "192.168.137.50/24",
+                                                    "gateway": "192.168.137.2", "dns": ["192.168.137.2"],
+                                                    "domain": "example.com", "search": ["corp.local", "example.com"]})
+st2, n = call(hd, "GET", "/api/settings/network")
+check("domain and search domains: no network trial", st == 200 and "domain" in r["changed"] and not r["network"]
+      and n["search"] == ["corp.local", "example.com"] and n["dns"] == ["192.168.137.2"], (st, r, n))
+check("bad search domain refused", call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode": "static",
+      "address": "192.168.137.50/24", "gateway": "192.168.137.2", "dns": ["192.168.137.2"], "search": ["bad_name"]})[0] == 422)
 st, r = call(ad, "PUT", "/api/settings/network", {"hostname": "filter-2", "mode": "dhcp", "address": "", "gateway": "", "dns": []})
 check("back to DHCP on trial, then undone", st == 200 and r["network"] and call(ad, "POST", "/api/settings/network/undo")[0] == 200
       and "address 192.168.137.50/24" in rd("/etc/network/interfaces"), (st, r))

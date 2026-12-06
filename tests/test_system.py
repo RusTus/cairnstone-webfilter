@@ -78,6 +78,22 @@ with tempfile.TemporaryDirectory() as root:
           and "127.0.1.1\tfilter-1" in r("/etc/hosts") and "localhost" in r("/etc/hosts"), out)
     check("bad host name refused", tool("hostname", "-bad")[0] == 2 and tool("hostname", "a b")[0] == 2)
 
+    w("/etc/resolv.conf", "domain corp.local\nnameserver 192.168.137.2\n")
+    w("/etc/hostname", "filter-1\n")  # hostnamectl is faked
+    rc, out, _ = tool("domain", "--name", "Example.com", "--search", "corp.local example.com")
+    check("domain: full name in /etc/hosts", rc == 0 and "127.0.1.1\tfilter-1.example.com\tfilter-1" in r("/etc/hosts"), out + r("/etc/hosts"))
+    check("domain: search domains before the DNS servers, old domain line gone",
+          r("/etc/resolv.conf") == "search corp.local example.com\nnameserver 192.168.137.2\n", r("/etc/resolv.conf"))
+    w("/etc/hostname", "filter-1\n")
+    rc, _, _ = tool("hostname", "filter-2")
+    check("host name change keeps the domain", rc == 0 and "127.0.1.1\tfilter-2.example.com\tfilter-2" in r("/etc/hosts"), r("/etc/hosts"))
+    check("bad domain refused", tool("domain", "--name", "bad_domain..com")[0] == 2 and tool("domain", "--search", "-x.com")[0] == 2)
+    w("/etc/hostname", "filter-2\n")
+    rc, _, _ = tool("domain", "--name", "", "--search", "")
+    check("domain cleared", rc == 0 and "127.0.1.1\tfilter-2\n" in r("/etc/hosts") and "search" not in r("/etc/resolv.conf"), r("/etc/hosts"))
+    tool("domain", "--name", "example.com", "--search", "corp.local example.com")
+    w("/etc/resolv.conf", "search corp.local example.com\nnameserver 192.168.137.2\n")
+
     check("gateway outside the network refused", tool("net-apply", "--mode", "static", "--address", "192.168.137.50/24",
                                                        "--gateway", "10.0.0.1")[0] == 2)
     check("network address refused", tool("net-apply", "--mode", "static", "--address", "192.168.137.0/24")[0] == 2)
@@ -88,8 +104,12 @@ with tempfile.TemporaryDirectory() as root:
     check("static: stanza replaced, the rest kept", rc == 0 and "iface ens33 inet static\n    address 192.168.137.50/24\n"
           "    gateway 192.168.137.2\n# This is an autoconfigured IPv6 interface\niface ens33 inet6 auto" in ifc
           and "allow-hotplug ens33" in ifc and "iface lo inet loopback" in ifc and "inet dhcp" not in ifc, out + (ifc or ""))
-    check("static: DNS servers written", r("/etc/resolv.conf").endswith("nameserver 192.168.137.2\nnameserver 1.1.1.1\n"))
+    check("static: DNS servers written, search domains kept", r("/etc/resolv.conf").endswith(
+        "search corp.local example.com\nnameserver 192.168.137.2\nnameserver 1.1.1.1\n"), r("/etc/resolv.conf"))
     check("undo scheduled before the port restarts", cmds.index("--unit=wsa-net-revert") < cmds.index("ifup ens33"), cmds)
+    check("DHCP to static: the port goes down and the DHCP client is released before the restart",
+          cmds.index("ifdown --force ens33") < cmds.index("ifup ens33") and "dhcpcd --release ens33" in cmds
+          and cmds.index("dhcpcd --release ens33") < cmds.index("ifup ens33"), cmds)
     check("block address follows (fake ip: the address asked for)", 'block_ipv4 = "192.168.137.50"' in r("/etc/wsa/filter.toml")
           and "reload-or-restart wsa-dns.service" in cmds, r("/etc/wsa/filter.toml"))
     pend = json.loads(r("/etc/wsa/network-pending.json"))
@@ -99,7 +119,7 @@ with tempfile.TemporaryDirectory() as root:
 
     rc, out, cmds = tool("net-revert")
     check("undo: everything back", rc == 0 and r("/etc/network/interfaces") == IFACES and
-          r("/etc/resolv.conf") == "nameserver 192.168.137.2\n" and 'block_ipv4 = "192.168.137.133"' in r("/etc/wsa/filter.toml")
+          r("/etc/resolv.conf") == "search corp.local example.com\nnameserver 192.168.137.2\n" and 'block_ipv4 = "192.168.137.133"' in r("/etc/wsa/filter.toml")
           and r("/etc/wsa/network-pending.json") is None and "ifup ens33" in cmds, out + cmds)
 
     rc, out, cmds = tool("net-apply", "--mode", "static", "--address", "192.168.137.60/24", "--gateway", "192.168.137.2")
