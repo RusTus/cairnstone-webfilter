@@ -41,6 +41,32 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  allow_only: {
+    title: 'Allow list only',
+    short: 'Lockdown: every site not on the group’s Always allow list is blocked',
+    body: [
+      'For exams, kiosks and the like. Only the sites on the Always allow list (and their subdomains) work; everything ' +
+      'else is blocked as "Not on the allow list". The security categories are still checked.',
+      'Names that stay on your network keep working: computer names without a dot, reverse lookups and names ending in ' +
+      '.local, .lan, .internal, .corp, .home or .intranet. If your domain has a public-style name (like corp.example.com), ' +
+      'put it on the allow list; the Lockdown template does that for you when Settings, Directory is filled in.',
+      'Windows and other protected apps (updates, Microsoft sign-in) keep working. Sites often need others to load ' +
+      '(fonts, sign-in pages): try them on a device in the group and use Activity to allow what is missing.',
+      'People can still ask for a site from the block page.',
+    ],
+  },
+  templates: {
+    title: 'Group templates',
+    short: 'Start a new group from a copy of this one, or from Guests, Lockdown or Staff',
+    body: [
+      'Copy: the same categories and switches as the group you are looking at.',
+      'Guests: for guest Wi-Fi. Security categories, adult (if downloaded), gambling, dating, illegal downloads, VPNs and ' +
+      'newly registered sites blocked; SafeSearch on; 2 GB of data a day per device.',
+      'Lockdown: Allow list only. Nothing works but the sites you list (and your own network\'s names).',
+      'Staff: only the security categories are blocked.',
+      'Templates start with nobody in them: give the group addresses, Active Directory groups or device names, then Save.',
+    ],
+  },
   allow_for: {
     title: 'Allow for a while',
     short: 'For good, for 1 hour, until the end of today or for 1 week; a timed allow comes off by itself',

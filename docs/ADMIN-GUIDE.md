@@ -191,6 +191,17 @@ the device's page and on each computer line in **Logged-on users**, and both cha
 device in the IoT group (needs its MAC address). Server adds the device (by MAC, else address) to the Servers list on
 the Users page, so people signing in there don't move it into their group. A device is one of these at a time.
 
+**Add group** offers templates: a copy of the group you are on, **Guests** (guest Wi-Fi: security, adult, gambling,
+dating, illegal downloads, VPNs and new sites blocked, SafeSearch on, 2 GB a day per device), **Lockdown** (allow list
+only) and **Staff** (security categories only). Templates start with nobody in them: give them addresses, Active
+Directory groups or device names before saving.
+
+**Allow list only** (the Always allow card): lockdown for exams and kiosks. Every site not on the group's Always allow
+list is blocked ("Not on the allow list"). Names on your own network keep working (computer names, reverse lookups,
+.local, .lan, .internal, .corp, .home, .intranet); put a public-style domain name like corp.example.com on the list (the
+Lockdown template does it from Settings, Directory). Protected apps (updates, Microsoft sign-in) keep working. People
+can still ask for a site from the block page.
+
 **Schedules** (the Schedules card, per group): change what a group blocks at times of day. A schedule has days, a
 start and an end time, and either **Also block** (more categories while it is on: social networks during lessons) or
 **Allow** (categories the group normally blocks: games at lunch). Outside its times the group's own categories apply.

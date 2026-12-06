@@ -32,7 +32,7 @@ _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
               "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule",
-              "limit", "category_actions", "kind")
+              "limit", "category_actions", "kind", "allow_only")
 ACTIONS = ("block", "warn", "monitor")   # a category's own action (the filter's policy::Act)
 # Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
 HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
@@ -134,6 +134,7 @@ class Group(BaseModel):
     limit: list[Limit] = Field(default=[], max_length=20)
     category_actions: list[str] = Field(default=[], max_length=200)   # "category=block|warn|monitor"
     kind: str = ""   # "" (people) or "iot" (things nobody signs in on: see _clean)
+    allow_only: bool = False   # lockdown: only the Always allow list (the filter's GroupCfg::allow_only)
 
 
 class Save(BaseModel):
@@ -275,7 +276,8 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
             "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc),
             "schedule": _schedules(name, g.schedule, categories), "limit": _limits(name, g.limit, categories),
-            "category_actions": _actions(name, g.category_actions, categories)}
+            "category_actions": _actions(name, g.category_actions, categories),
+            **({"allow_only": True} if g.allow_only else {})}
 
 
 def _actions(group: str, xs: list[str], categories: set[str]) -> list[str]:

@@ -1713,6 +1713,9 @@ function whyHtml(d, then) {
           ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.' + schedNote)
           : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.' + schedNote));
       }
+    } else if (st.step === 'allow_only') {
+      out.push(st.local ? whyStep('pass', 'Allow list only', site + ' is a name on your own network: not blocked.')
+        : whyStep('stop', 'Allow list only', grp + ' allows only the sites on its Always allow list, and ' + site + ' is not on it: blocked.'));
     } else if (st.step === 'limit') {
       const c = String(st.category || '').replace(/^limit:/, '');
       out.push(whyStep('stop', 'Time and data limits', c === 'all'
@@ -2725,7 +2728,10 @@ async function policyPage(main) {
       return '<label class="switch-row"><span><b>' + esc(s[1]) + helpTip(s[0]) + '</b><small class="muted">' + esc(s[2]) +
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
     }).join('') + '</div>';
-    const allow = '<div class="card-body"><textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
+    const allow = '<div class="card-body"><label class="switch-row"><span><b>Allow list only' + helpTip('allow_only') + '</b><small class="muted">' +
+      'Lockdown (exams, kiosks): every site not on this list is blocked. Computer names on your network still work.</small></span>' +
+      '<input type="checkbox" class="switch" data-sw="allow_only"' + (g.allow_only ? ' checked' : '') + '></label>' +
+      '<textarea data-list="allow" rows="7" spellcheck="false" placeholder="example.com">' +
       esc(lines(g.allow)) + '</textarea><p class="hint">One site per line, like example.com. Covers the whole site. Wins over categories. ' +
       'A page address like example.com/maths allows only that part (seen with HTTPS inspection, or on plain HTTP).</p>' +
       tempList(g) + '</div>';
@@ -2880,14 +2886,7 @@ async function policyPage(main) {
     main.querySelectorAll('[data-tab]').forEach(function (b) {
       b.addEventListener('click', function () { sel = Number(b.dataset.tab); draw(); });
     });
-    document.getElementById('add-group').addEventListener('click', function () {
-      // the whole network to start with: say who it is for (AD groups, device names), or narrow the addresses
-      groups.push({ name: 'New group', subnets: ['0.0.0.0/0', '::/0'], ad_groups: [], device_names: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
-        safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
-        quic: g.quic, app_except: (g.app_except || []).slice(), schedule: [], limit: [] });
-      sel = groups.length - 1; dirty = true; draw();
-      main.querySelector('[data-f="name"]').select();
-    });
+    document.getElementById('add-group').addEventListener('click', function () { templatePanel(g); });
     const del = document.getElementById('del-group');
     if (del) del.addEventListener('click', function () {
       if (!confirm('Remove the group "' + g.name + '"? Its devices move to the next matching group.')) return;
@@ -3072,6 +3071,69 @@ async function policyPage(main) {
     const m = document.getElementById('save-msg');
     m.textContent = msg; m.className = 'save-msg ' + (ok ? 'ok' : 'bad');
     if (!ok) document.getElementById('save').disabled = false;
+  }
+  // Add group: start from this group, or from a template (Guest, Lockdown, Staff)
+  async function templatePanel(g) {
+    let domain = '';
+    try {
+      const d = await api('/api/directory');
+      domain = (d.base || '').split(',').map(function (x) { return x.trim(); }).filter(function (x) { return /^dc=/i.test(x); })
+        .map(function (x) { return x.slice(3).toLowerCase(); }).join('.');
+    } catch (e) { /* no directory */ }
+    const have = {};
+    cats.forEach(function (c) { have[c.category] = true; });
+    const pick = function (xs) { return xs.filter(function (c) { return have[c]; }); };
+    const secu = pick(['malware', 'phishing', 'cryptojacking', 'threats']);
+    const base = function (name) {
+      return { name: name, subnets: [], ad_groups: [], device_names: [], block_categories: secu.slice(), allow: [], deny: [],
+        safe_search: false, strip_ech: true, bypass_canaries: true, block_doh: true, quic: 'block', app_except: [], schedule: [], limit: [],
+        category_actions: [] };
+    };
+    const T = [
+      ['copy', 'Copy of ' + g.name, 'The same categories and switches as ' + g.name + ', for the whole network to start with.', function () {
+        return Object.assign(base('New group'), { subnets: ['0.0.0.0/0', '::/0'], block_categories: g.block_categories.slice(),
+          safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh, quic: g.quic,
+          app_except: (g.app_except || []).slice() });
+      }],
+      ['guest', 'Guests', 'Guest Wi-Fi: security, adult, gambling, illegal downloads and VPNs blocked, SafeSearch on, 2 GB a day per device.',
+        function () {
+          return Object.assign(base('Guests'), { block_categories: secu.concat(pick(['adult', 'gambling', 'dating', 'warez', 'vpn', 'newly_registered'])),
+            safe_search: true, limit: [{ name: 'Data a day', categories: [], minutes: null, mb: 2000 }] });
+        }],
+      ['lockdown', 'Lockdown', 'Allow list only (exams, kiosks): nothing but the sites you list.' + (domain ? ' Your domain (' + domain +
+        ') is already on the list so sign-in keeps working.' : ''), function () {
+          return Object.assign(base('Lockdown'), { allow_only: true, safe_search: true, allow: domain ? [domain] : [] });
+        }],
+      ['staff', 'Staff', 'Security categories only: malware, phishing, crypto-mining and threats stay blocked, everything else is allowed.',
+        function () { return base('Staff'); }],
+    ];
+    const bg = document.createElement('div');
+    bg.id = 'allowpv';
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Add a group"><div class="card-head">' +
+      '<span class="i">' + icon('plus') + '</span><h2>Add a group</h2><button type="button" class="icon-btn why-x" title="Close">' + icon('x') +
+      '</button></div><div class="card-body"><h3 class="sub-head">Start from' + helpTip('templates') + '</h3>' + T.map(function (t, i) {
+        return '<label class="tpl-row"><input type="radio" name="tpl" value="' + i + '"' + (i === 0 ? ' checked' : '') + '><span><b>' +
+          esc(t[1]) + '</b><small class="muted">' + esc(t[2]) + '</small></span></label>';
+      }).join('') + '<p class="hint">You can change everything afterwards. Guests, Lockdown and Staff start with nobody in them: say who ' +
+      'they are for (addresses, Active Directory groups or device names), then Save.</p><div class="btn-row"><button type="button" class="btn" ' +
+      'id="tpl-go">' + icon('plus') + 'Add</button><button type="button" class="btn ghost" id="tpl-cancel">Cancel</button></div></div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    bg.querySelector('.why-x').addEventListener('click', close);
+    bg.querySelector('#tpl-cancel').addEventListener('click', close);
+    bg.querySelector('#tpl-go').addEventListener('click', function () {
+      const t = T[Number(bg.querySelector('[name="tpl"]:checked').value)];
+      const ng = t[3]();
+      let n = ng.name, k = 2;
+      while (groups.some(function (x) { return x.name === n; })) n = ng.name + ' ' + k++;
+      ng.name = n;
+      close();
+      groups.push(ng);
+      sel = groups.length - 1; dirty = true; draw();
+      const f = t[0] === 'copy' ? main.querySelector('[data-f="name"]') : main.querySelector('[data-f="subnets"]');
+      if (f) { f.focus(); if (t[0] === 'copy') f.select(); }
+    });
   }
   // sites on this group's Always allow list for a while only
   function tempList(g) {

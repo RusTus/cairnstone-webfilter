@@ -163,4 +163,16 @@ call("PUT", "/api/policy/mode", {"mode": "block"})
 st, p = call("GET", "/api/policy")
 st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], category_actions=[])]})
 check("(actions removed)", st == 200, r)
+
+st, p = call("GET", "/api/policy")
+check("allow list only is off by default", p["groups"][0]["allow_only"] is False, p["groups"][0])
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], allow_only=True)]})
+with open(filter_path, "rb") as f:
+    got = tomllib.load(f)["group"][0].get("allow_only")
+check("allow list only saved", st == 200 and got is True, (st, r, got))
+st, p = call("GET", "/api/policy")
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [dict(p["groups"][0], allow_only=False)]})
+with open(filter_path, "rb") as f:
+    got = tomllib.load(f)["group"][0]
+check("...and off again (left out of the file)", st == 200 and "allow_only" not in got, got)
 sys.exit(1 if fails else 0)

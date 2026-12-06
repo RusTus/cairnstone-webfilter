@@ -160,6 +160,29 @@ pub struct GroupCfg {
     /// categories still blocked, everything logged). The web UI keeps such a group's settings to its kind.
     #[serde(default)]
     pub kind: String,
+    /// Allow list only (lockdown: exams, kiosks): everything not on the allow list is blocked as
+    /// "allow-only", except protected apps (updates, sign-in) and local names (see `is_local_name`).
+    #[serde(default)]
+    pub allow_only: bool,
+}
+
+/// Names that never leave the network: no dot (a computer's own name), reverse lookups, and the usual
+/// private suffixes. Allow list only does not block them, so signing in to a domain keeps working.
+pub fn is_local_name(name: &str) -> bool {
+    let n = name.trim_end_matches('.');
+    !n.contains('.')
+        || [
+            ".arpa",
+            ".local",
+            ".lan",
+            ".internal",
+            ".localdomain",
+            ".home",
+            ".corp",
+            ".intranet",
+        ]
+        .iter()
+        .any(|s| n.ends_with(s))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -290,6 +313,8 @@ pub struct Group {
     pub actions: HashMap<String, Act>,
     /// GroupCfg::kind ("" or "iot").
     pub kind: String,
+    /// GroupCfg::allow_only.
+    pub allow_only: bool,
 }
 
 /// A category's own action in a group.
@@ -549,6 +574,7 @@ impl Config {
                 Group {
                     name: g.name.clone(),
                     kind: g.kind.clone(),
+                    allow_only: g.allow_only,
                     subnets: g.subnets.clone(),
                     by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
                     block: crate::schedule::Blocks::new(
@@ -789,6 +815,13 @@ impl Policy {
                 verdict = Some(("block", e.1.to_string()));
             }
         }
+        if verdict.is_none() && g.allow_only {
+            let local = is_local_name(&name);
+            steps.push(json!({"step": "allow_only", "local": local, "result": if local { "pass" } else { "stop" }}));
+            if !local {
+                verdict = Some(("block", "allow-only".into()));
+            }
+        }
         let (mut v, mut category) = verdict.unwrap_or(("allow", String::new()));
         if v == "allow"
             && let Some(c) = self.limits.over(client, self.lists.lookup(&name))
@@ -882,7 +915,7 @@ impl Policy {
     /// categories always block. In Audit only this says Block (the caller logs it as audit, see `audits`),
     /// unless the category is set to Monitor, or to Warn with `audit_overrides`.
     pub fn act_for(&self, group: &Group, category: &str) -> Act {
-        if HARD.contains(&category) {
+        if HARD.contains(&category) || category == "allow-only" {
             return Act::Block;
         }
         match (group.actions.get(category).copied(), self.audit) {
@@ -951,6 +984,9 @@ impl Policy {
         match self.lists.lookup(name) {
             Some(cat) if group.block.contains(cat) => Verdict::Block {
                 category: cat.to_string(),
+            },
+            _ if group.allow_only && !is_local_name(name) => Verdict::Block {
+                category: "allow-only".into(),
             },
             _ => Verdict::Allow,
         }
@@ -1112,6 +1148,60 @@ mod tests {
             .build(&mut |_| {});
         p3.lists.add_domain("gambling", "casino.example");
         assert_eq!(kind(&p3, "casino.example"), "block");
+    }
+
+    #[test]
+    fn allow_list_only() {
+        let c = Config::parse(
+            r#"
+            block_ipv4 = "192.0.2.10"
+            [[group]]
+            name = "Exams"
+            subnets = ["0.0.0.0/0"]
+            block_categories = ["malware"]
+            allow = ["exam.example"]
+            allow_only = true
+        "#,
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.lists.add_domain("malware", "evil.example");
+        let ip: IpAddr = "10.0.0.5".parse().unwrap();
+        let g = p.group_for(ip).unwrap();
+        assert_eq!(
+            p.decide_for(g, ip, "www.exam.example"),
+            Verdict::AllowListed
+        );
+        let other = Verdict::Block {
+            category: "allow-only".into(),
+        };
+        assert_eq!(p.decide_for(g, ip, "news.example"), other);
+        assert_eq!(
+            p.decide_for(g, ip, "evil.example"),
+            Verdict::Block {
+                category: "malware".into()
+            }
+        );
+        for local in [
+            "dc01",
+            "dc01.corp.local",
+            "5.0.0.10.in-addr.arpa",
+            "files.intranet",
+        ] {
+            assert_eq!(p.decide_for(g, ip, local), Verdict::Allow, "{local}");
+        }
+        let e = p.explain(ip, "news.example");
+        assert_eq!(e["verdict"], "block");
+        assert_eq!(e["category"], "allow-only");
+        assert_eq!(
+            e["steps"].as_array().unwrap().last().unwrap()["step"],
+            "allow_only"
+        );
+        // in Warn mode it still blocks: there is nothing to continue to
+        let mut p = c.build(&mut |_| {});
+        p.warn = true;
+        let g = p.group_for(ip).unwrap();
+        assert_eq!(p.decide_for(g, ip, "news.example"), other);
     }
 
     #[test]

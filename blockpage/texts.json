@@ -36,7 +36,7 @@
   "cats": {"adult": "Adult content", "gambling": "Gambling", "malware": "Malware", "phishing": "Phishing",
            "threats": "Security threat", "cryptojacking": "Crypto mining", "dating": "Dating", "games": "Games",
            "social_networks": "Social networks", "warez": "Piracy", "filehosting": "File sharing", "vpn": "VPN",
-           "doh": "Encrypted DNS", "ads": "Advertising", "deny-list": "Blocked by your administrator",
+           "doh": "Encrypted DNS", "ads": "Advertising", "deny-list": "Blocked by your administrator", "allow-only": "Not on the list of allowed sites",
            "dl:programs": "Programs", "dl:scripts": "Scripts", "dl:disk_images": "Disk images", "dl:encrypted": "Password-protected archives", "virus": "Virus"}
  },
  "es": {
@@ -75,7 +75,7 @@
   "cats": {"adult": "Contenido para adultos", "gambling": "Juegos de azar", "malware": "Software malicioso", "phishing": "Suplantación (phishing)",
            "threats": "Amenaza de seguridad", "cryptojacking": "Minería de criptomonedas", "dating": "Citas", "games": "Juegos",
            "social_networks": "Redes sociales", "warez": "Piratería", "filehosting": "Compartir archivos", "vpn": "VPN",
-           "doh": "DNS cifrado", "ads": "Publicidad", "deny-list": "Bloqueado por su administrador",
+           "doh": "DNS cifrado", "ads": "Publicidad", "deny-list": "Bloqueado por su administrador", "allow-only": "No está en la lista de sitios permitidos",
            "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imágenes de disco", "dl:encrypted": "Archivos comprimidos con contraseña", "virus": "Virus"}
  },
  "fr": {
@@ -114,7 +114,7 @@
   "cats": {"adult": "Contenu pour adultes", "gambling": "Jeux d'argent", "malware": "Logiciels malveillants", "phishing": "Hameçonnage",
            "threats": "Menace de sécurité", "cryptojacking": "Minage de cryptomonnaies", "dating": "Rencontres", "games": "Jeux",
            "social_networks": "Réseaux sociaux", "warez": "Piratage", "filehosting": "Partage de fichiers", "vpn": "VPN",
-           "doh": "DNS chiffré", "ads": "Publicité", "deny-list": "Bloqué par votre administrateur",
+           "doh": "DNS chiffré", "ads": "Publicité", "deny-list": "Bloqué par votre administrateur", "allow-only": "Absent de la liste des sites autorisés",
            "dl:programs": "Programmes", "dl:scripts": "Scripts", "dl:disk_images": "Images disque", "dl:encrypted": "Archives protégées par mot de passe", "virus": "Virus"}
  },
  "de": {
@@ -153,7 +153,7 @@
   "cats": {"adult": "Inhalte für Erwachsene", "gambling": "Glücksspiel", "malware": "Schadsoftware", "phishing": "Phishing",
            "threats": "Sicherheitsbedrohung", "cryptojacking": "Krypto-Mining", "dating": "Partnersuche", "games": "Spiele",
            "social_networks": "Soziale Netzwerke", "warez": "Raubkopien", "filehosting": "Dateifreigabe", "vpn": "VPN",
-           "doh": "Verschlüsseltes DNS", "ads": "Werbung", "deny-list": "Von Ihrem Administrator gesperrt",
+           "doh": "Verschlüsseltes DNS", "ads": "Werbung", "deny-list": "Von Ihrem Administrator gesperrt", "allow-only": "Nicht auf der Liste erlaubter Seiten",
            "dl:programs": "Programme", "dl:scripts": "Skripte", "dl:disk_images": "Datenträgerabbilder", "dl:encrypted": "Passwortgeschützte Archive", "virus": "Virus"}
  },
  "nl": {
@@ -192,7 +192,7 @@
   "cats": {"adult": "Inhoud voor volwassenen", "gambling": "Gokken", "malware": "Malware", "phishing": "Phishing",
            "threats": "Beveiligingsdreiging", "cryptojacking": "Cryptomining", "dating": "Daten", "games": "Games",
            "social_networks": "Sociale netwerken", "warez": "Piraterij", "filehosting": "Bestanden delen", "vpn": "VPN",
-           "doh": "Versleutelde DNS", "ads": "Advertenties", "deny-list": "Geblokkeerd door uw beheerder",
+           "doh": "Versleutelde DNS", "ads": "Advertenties", "deny-list": "Geblokkeerd door uw beheerder", "allow-only": "Niet op de lijst met toegestane sites",
            "dl:programs": "Programma's", "dl:scripts": "Scripts", "dl:disk_images": "Schijfkopieën", "dl:encrypted": "Met wachtwoord beveiligde archieven", "virus": "Virus"}
  },
  "pt": {
@@ -231,7 +231,7 @@
   "cats": {"adult": "Conteúdo adulto", "gambling": "Jogos de azar", "malware": "Malware", "phishing": "Phishing",
            "threats": "Ameaça de segurança", "cryptojacking": "Mineração de criptomoedas", "dating": "Namoro", "games": "Jogos",
            "social_networks": "Redes sociais", "warez": "Pirataria", "filehosting": "Compartilhamento de arquivos", "vpn": "VPN",
-           "doh": "DNS criptografado", "ads": "Publicidade", "deny-list": "Bloqueado pelo seu administrador",
+           "doh": "DNS criptografado", "ads": "Publicidade", "deny-list": "Bloqueado pelo seu administrador", "allow-only": "Não está na lista de sites permitidos",
            "dl:programs": "Programas", "dl:scripts": "Scripts", "dl:disk_images": "Imagens de disco", "dl:encrypted": "Arquivos compactados com senha", "virus": "Vírus"}
  },
  "it": {
@@ -270,7 +270,7 @@
   "cats": {"adult": "Contenuti per adulti", "gambling": "Gioco d'azzardo", "malware": "Malware", "phishing": "Phishing",
            "threats": "Minaccia alla sicurezza", "cryptojacking": "Mining di criptovalute", "dating": "Incontri", "games": "Giochi",
            "social_networks": "Social network", "warez": "Pirateria", "filehosting": "Condivisione di file", "vpn": "VPN",
-           "doh": "DNS cifrato", "ads": "Pubblicità", "deny-list": "Bloccato dal tuo amministratore",
+           "doh": "DNS cifrato", "ads": "Pubblicità", "deny-list": "Bloccato dal tuo amministratore", "allow-only": "Non è nell'elenco dei siti consentiti",
            "dl:programs": "Programmi", "dl:scripts": "Script", "dl:disk_images": "Immagini disco", "dl:encrypted": "Archivi protetti da password", "virus": "Virus"}
  }
 }
