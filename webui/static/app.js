@@ -2900,7 +2900,7 @@ async function policyPage(main) {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
       return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + (x.kind === 'iot' ? icon('plug') : '') +
-        esc(x.name) + (x.audit && p.mode !== 'audit' ? ' <span class="badge b-warn tab-audit">Audit</span>' : '') + '</button>';
+        esc(x.name) + (x.audit ? ' <span class="badge b-warn tab-audit">Audit</span>' : '') + '</button>';
     }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>' +
       (sy && sy.joined ? '<p class="sites-note">' + icon('globe') + '<span>Shared with ' + esc(sy.members.length - 1) +
         (sy.members.length === 2 ? ' other site' : ' other sites') + ': changes here go to all of them. Which devices a group ' +
@@ -2911,10 +2911,10 @@ async function policyPage(main) {
       sec.map(function (c) { return catTile(c, g); }).join('') + '</div><h3 class="sub-head">Content</h3><div class="tiles">' +
       con.map(function (c) { return catTile(c, g); }).join('') + '</div></div>';
     const sw = '<div class="card-body switches"><label class="switch-row audit-row"><span><b>Audit only for this group' + helpTip('enforce') +
-      '</b><small class="muted">' + (p.mode === 'audit' ? 'The whole box is in Audit only now (switch at the top).'
-        : 'Only log what this group would block or be warned about; nothing is stopped. Monitor still logs as Monitor.') +
-      '</small></span><input type="checkbox" class="switch" data-sw="audit"' + (g.audit || p.mode === 'audit' ? ' checked' : '') +
-      (p.mode === 'audit' ? ' disabled' : '') + '></label>' + SWITCHES.map(function (s) {
+      '</b><small class="muted">Only log what this group would block or be warned about; nothing is stopped. Monitor still logs ' +
+      'as Monitor.' + (p.mode === 'audit' ? ' <b>The whole box is in Audit only now</b> (switch at the top); this switch says what ' +
+        'this group does once that is off.' : '') +
+      '</small></span><input type="checkbox" class="switch" data-sw="audit"' + (g.audit ? ' checked' : '') + '></label>' + SWITCHES.map(function (s) {
       const on = s[0] === 'quic' ? g.quic === 'block' : !!g[s[0]];
       return '<label class="switch-row"><span><b>' + esc(s[1]) + helpTip(s[0]) + '</b><small class="muted">' + esc(s[2]) +
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
@@ -2986,8 +2986,16 @@ async function policyPage(main) {
     const aa = document.getElementById('audit-all');
     aa.addEventListener('change', async function () {
       const m = aa.checked ? 'audit' : 'block';
+      if (!aa.checked && dirty) {
+        alert('Save your changes first (Save and apply), so each group\'s own Audit only switch is in place before going live.');
+        aa.checked = true; return;
+      }
+      const live = groups.filter(function (x) { return !x.audit; }).map(function (x) { return x.name; });
+      const stay = groups.filter(function (x) { return x.audit; }).map(function (x) { return x.name; });
       if (!confirm(aa.checked ? 'Audit only for the whole box?\n\n' + AUDIT_TEXT
-        : 'Go live?\n\nEvery group blocks, warns and monitors as set (groups with their own Audit only switch on stay in Audit only).')) {
+        : 'Go live?\n\n' + (live.length ? 'Starts blocking, warning and monitoring as set: ' + live.join(', ') + '.'
+          : 'No group starts blocking: every group has its own Audit only switch on.') +
+          (stay.length ? '\nStays in Audit only (its own switch): ' + stay.join(', ') + '.' : ''))) {
         aa.checked = !aa.checked; return;
       }
       aa.disabled = true;
