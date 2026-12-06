@@ -157,6 +157,8 @@ echo "--- getting started"
 python3 webui/tests/test_setup.py "$u" || fail=1
 echo "--- ready to go live"
 python3 webui/tests/test_golive.py "$u" "$tmp" || fail=1
+echo "--- time and data limits"
+python3 webui/tests/test_limits.py "$u" "$tmp" || fail=1
 python3 webui/tests/test_dnsvia.py "$u" "$tmp/logs" || fail=1
 echo "--- web terminal"
 python3 webui/tests/test_terminal.py "$u" "$tmp/logs" || fail=1

@@ -124,6 +124,10 @@ def T(lang: str) -> dict:
 
 
 def label_of(cat: str | None, t: dict) -> str:
+    if cat == "limit:all":   # a time or data limit used up for today (policy group limits)
+        return t["limit_all"]
+    if cat and cat.startswith("limit:"):
+        return t["limit"].replace("{category}", label_of(cat[6:], t))
     return t["cats"].get(cat or "", (cat or "").replace("_", " ").capitalize() or t["filtered"])
 
 

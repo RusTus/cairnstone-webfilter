@@ -1123,3 +1123,11 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .wb-group th:nth-child(1) { width: 34%; } .wb-group th:nth-child(2) { width: 18%; }
 .wb-group th:nth-child(3), .wb-group th:nth-child(4) { width: 11%; } .wb-group th:nth-child(5) { width: 13%; }
 .wb-group td:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* policy: time and data limits */
+.s-chip.s-limit { border-color: var(--blue); color: var(--info-ink); background: color-mix(in srgb, var(--blue) var(--tint), var(--card)); }
+.sched.lim + .sched.lim, .app-intro + .sched.lim { margin-top: 14px; }
+.sched.lim input[type=number] { width: 11em; }
+.lim-use { margin-top: 12px; }
+.lim-devs { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 6px; }
+.lim-dev { white-space: nowrap; }

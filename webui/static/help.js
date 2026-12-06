@@ -924,6 +924,20 @@ const HELP = {
       'all times.',
     ],
   },
+  limits: {
+    title: 'Time and data limits',
+    short: 'A daily allowance per device',
+    body: [
+      'A limit gives each device in this group so many minutes, or so many megabytes, a day: for some categories ' +
+      '(games, social networks) or, with no category picked, for all traffic. A limit can have both.',
+      'When a device has used it up, those sites are blocked for it until midnight on the box\'s clock. The block ' +
+      'page says the daily limit is used up. The Always allow list still wins.',
+      'Time is counted roughly: a minute counts when the device looked up or was connected to one of the sites in ' +
+      'it. A video left playing counts; a long article read after the page loaded may not. Data is counted from ' +
+      'connections as they end, so a long download shows when it finishes.',
+      'Limits are per device (address). A person on two computers gets the allowance on each.',
+    ],
+  },
   downloads: {
     title: 'Downloads',
     short: 'Files this group cannot download',

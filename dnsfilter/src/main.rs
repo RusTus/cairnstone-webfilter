@@ -17,6 +17,7 @@ mod downloads;
 mod flows;
 mod inbound;
 mod inspect;
+mod limits;
 mod lists;
 mod packet;
 mod policy;
@@ -115,6 +116,7 @@ fn main() -> ExitCode {
         }
         ["why", ip, name] => match ip.parse::<IpAddr>() {
             Ok(ip) => {
+                policy.limits.load(&cfg.limits_file);
                 println!("{}", why(&policy, ip, name));
                 ExitCode::SUCCESS
             }
@@ -123,6 +125,7 @@ fn main() -> ExitCode {
         ["explain", ip, name] => match ip.parse::<IpAddr>() {
             Ok(ip) => {
                 policy.assign.load(&cfg.assign_file);
+                policy.limits.load(&cfg.limits_file);
                 println!("{}", policy.explain(ip, name));
                 ExitCode::SUCCESS
             }
@@ -243,13 +246,18 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
 
 /// Re-read the AD group assignments whenever the web UI rewrites them.
 fn spawn_assign(path: PathBuf, assign: policy::Assign) {
+    spawn_reread(path, move |f| assign.load(f));
+}
+
+/// Call `load` now and whenever the file changes (checked every 5 seconds).
+fn spawn_reread(path: PathBuf, load: impl Fn(&std::path::Path) + Send + 'static) {
     std::thread::spawn(move || {
         let mut seen = None;
         loop {
             let m = fs::metadata(&path).and_then(|m| m.modified()).ok();
             if m != seen {
                 seen = m;
-                assign.load(&path);
+                load(&path);
             }
             std::thread::sleep(Duration::from_secs(5));
         }
@@ -431,6 +439,8 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     let divert = divert::spawn(Arc::clone(&shared), lan_name(&cfg));
     if let Ok(p) = policy.read() {
         spawn_assign(cfg.assign_file.clone(), p.assign.clone());
+        let limits = p.limits.clone();
+        spawn_reread(cfg.limits_file.clone(), move |f| limits.load(f));
     }
     let mut log = open_log(&cfg.log_file);
     let mut flow_log = open_log(&cfg.flow_log_file);
@@ -453,6 +463,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                     if let Ok(mut w) = policy.write() {
                         p.passes = w.passes.clone(); // Continue choices survive a reload
                         p.assign = w.assign.clone();
+                        p.limits = w.limits.clone();
                         p.protected_ips = w.protected_ips.clone();
                         p.except_ips = w.except_ips.clone();
                         *w = p;

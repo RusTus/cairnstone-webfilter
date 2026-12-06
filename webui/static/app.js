@@ -1703,6 +1703,11 @@ function whyHtml(d, then) {
           ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.' + schedNote)
           : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.' + schedNote));
       }
+    } else if (st.step === 'limit') {
+      const c = String(st.category || '').replace(/^limit:/, '');
+      out.push(whyStep('stop', 'Time and data limits', c === 'all'
+        ? 'This device has used up its daily allowance for all traffic: blocked until midnight.'
+        : 'This device has used up its daily allowance for <b>' + esc(catName(c)) + '</b>: blocked until midnight.'));
     } else if (st.step === 'app') {
       const nm = esc(APP_NAMES[st.app] || st.app);
       out.push(st.result === 'stop'
@@ -2155,6 +2160,8 @@ async function policyPage(main) {
   let DL = null, INS = null;
   try { DL = await api('/api/downloads'); } catch (e) { /* the policy page works without it */ }
   try { INS = await api('/api/settings/inspection'); } catch (e) { /* only for the hint */ }
+  let LIM = null;   // today's use of each time and data limit (as saved)
+  try { LIM = await api('/api/limits'); } catch (e) { /* the policy page works without it */ }
   let groups = JSON.parse(JSON.stringify(p.groups));
   let version = p.version, sel = 0, dirty = false, saving = false;
   function isByWho(x) { return (x.ad_groups || []).length > 0 || (x.device_names || []).length > 0; }
@@ -2317,6 +2324,44 @@ async function policyPage(main) {
       'lessons or work hours, or allow something at lunch. Times are the box\'s clock. Security categories always stay blocked.' +
       (p.mode === 'audit' ? ' Audit mode: nothing is stopped yet; scheduled blocks show as "Would block" in Activity.' : '') + '</p>' +
       rows + '<div class="btn-row"><button type="button" class="btn ghost" id="sched-add">' + icon('plus') + 'Add a schedule</button></div></div>';
+  }
+  function limitUse(g, l) {
+    const lg = LIM && LIM.groups.find(function (x) { return x.group === g.name; });
+    const u = lg && lg.limits.find(function (x) { return x.name === l.name; });
+    if (!u) return '<p class="hint lim-use">Today: nothing counted yet' + (dirty ? ' (save to start counting a new limit)' : '') + '.</p>';
+    const over = u.devices.filter(function (d) { return d.over; });
+    const show = u.devices.slice(0, 6).map(function (d) {
+      const part = [];
+      if (l.minutes) part.push(d.minutes + ' of ' + l.minutes + ' min');
+      if (l.mb) part.push(d.mb + ' of ' + l.mb + ' MB');
+      return '<span class="lim-dev' + (d.over ? ' over' : '') + '">' + devLink(d.client) + ' <span class="muted">' + esc(part.join(', ')) + '</span>' +
+        (d.over ? ' <span class="badge b-bad">Used up</span>' : '') + '</span>';
+    }).join('');
+    return '<div class="lim-use"><span class="muted small">Today: ' + u.devices_total + ' ' + (u.devices_total === 1 ? 'device' : 'devices') +
+      (over.length ? ', <b>' + over.length + ' used up</b>' : '') + '</span>' + (show ? '<div class="lim-devs">' + show + '</div>' : '') + '</div>';
+  }
+  function limitBody(g) {
+    const list = g.limit || [];
+    const choices = cats.filter(function (c) { return HARD.indexOf(c.category) < 0 && c.category.indexOf(':') < 0; });
+    const rows = list.map(function (l, i) {
+      const picked = l.categories || [];
+      return '<div class="sched lim" data-lim="' + i + '"><div class="sched-top">' +
+        '<input class="sched-name" data-l="name" value="' + esc(l.name) + '" maxlength="64" aria-label="Limit name">' +
+        '<button type="button" class="btn ghost small-btn" data-l-del>' + icon('x') + 'Remove</button></div>' +
+        '<div class="sched-when"><label class="sched-time">Minutes a day<input type="number" min="1" max="1440" data-l="minutes" placeholder="No time limit" value="' +
+        esc(l.minutes || '') + '"></label><label class="sched-time">Megabytes a day<input type="number" min="1" data-l="mb" placeholder="No data limit" value="' +
+        esc(l.mb || '') + '"></label><span class="muted small">' + (picked.length ? 'For the categories picked below.' : 'For <b>all traffic</b> (pick categories to narrow it).') +
+        '</span></div><div class="sched-cats">' + choices.map(function (c) {
+          const sel = picked.indexOf(c.category) >= 0;
+          return '<button type="button" class="s-chip' + (sel ? ' s-limit' : '') + '" data-l-cat="' + esc(c.category) + '" aria-pressed="' + sel + '">' +
+            (sel ? icon('clock') : '') + esc(catName(c.category)) + '</button>';
+        }).join('') + '</div>' + limitUse(g, l) + '</div>';
+    }).join('');
+    return '<div class="card-body"><p class="hint app-intro">A daily allowance per device: minutes of use, megabytes, or both. When a ' +
+      'device has used it up, those sites are blocked for it until midnight (box clock). A minute counts when the device used one of the ' +
+      'sites in it. The Always allow list still wins.' +
+      (p.mode === 'audit' ? ' Audit mode: nothing is stopped yet; used-up limits show as "Would block" in Activity.' : '') + '</p>' +
+      rows + '<div class="btn-row"><button type="button" class="btn ghost" id="lim-add">' + icon('plus') + 'Add a limit</button></div></div>';
   }
   function dlBody(g) {
     if (!DL) return '<div class="card-body"><p class="muted">Not available.</p></div>';
@@ -2507,6 +2552,8 @@ async function policyPage(main) {
       '<div class="grid one apps-grid">' + card('blue', 'clock', 'Schedules', schedBody(g),
         (g.schedule || []).length ? esc((g.schedule || []).filter(schedOn).length) + ' of ' + esc((g.schedule || []).length) + ' on now' : null,
         'schedules') + '</div>' +
+      '<div class="grid one apps-grid">' + card('teal', 'clock', 'Time and data limits', limitBody(g),
+        (g.limit || []).length ? esc((g.limit || []).length) + ((g.limit || []).length === 1 ? ' limit' : ' limits') : null, 'limits') + '</div>' +
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
     modeNote('policy');
@@ -2559,7 +2606,7 @@ async function policyPage(main) {
       // the whole network to start with: say who it is for (AD groups, device names), or narrow the addresses
       groups.push({ name: 'New group', subnets: ['0.0.0.0/0', '::/0'], ad_groups: [], device_names: [], block_categories: g.block_categories.slice(), allow: [], deny: [],
         safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh,
-        quic: g.quic, app_except: (g.app_except || []).slice(), schedule: [] });
+        quic: g.quic, app_except: (g.app_except || []).slice(), schedule: [], limit: [] });
       sel = groups.length - 1; dirty = true; draw();
       main.querySelector('[data-f="name"]').select();
     });
@@ -2649,6 +2696,36 @@ async function policyPage(main) {
         g.schedule.splice(Number(row.dataset.sched), 1); changed(); draw();
       });
     });
+    document.getElementById('lim-add').addEventListener('click', function () {
+      g.limit = g.limit || [];
+      g.limit.push({ name: 'Limit ' + (g.limit.length + 1), categories: [], minutes: 60 });
+      changed(); draw();
+      const n = main.querySelectorAll('.lim .sched-name');
+      n[n.length - 1].select();
+    });
+    main.querySelectorAll('[data-lim]').forEach(function (row) {
+      const l = g.limit[Number(row.dataset.lim)];
+      row.querySelector('[data-l="name"]').addEventListener('input', function (ev) { l.name = ev.target.value; changed(); });
+      row.querySelectorAll('[data-l="minutes"], [data-l="mb"]').forEach(function (t) {
+        t.addEventListener('change', function () {
+          const v = parseInt(t.value, 10);
+          if (v > 0) l[t.dataset.l] = v; else delete l[t.dataset.l];
+          changed();
+        });
+      });
+      row.querySelectorAll('[data-l-cat]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const c = b.dataset.lCat, has = (l.categories || []).indexOf(c) >= 0;
+          l.categories = (l.categories || []).filter(function (x) { return x !== c; });
+          if (!has) l.categories.push(c);
+          changed(); draw();
+        });
+      });
+      row.querySelector('[data-l-del]').addEventListener('click', function () {
+        if (!confirm('Remove the limit "' + l.name + '"?')) return;
+        g.limit.splice(Number(row.dataset.lim), 1); changed(); draw();
+      });
+    });
     const rb = document.getElementById('app-risky');
     if (rb) rb.addEventListener('click', function () { riskyPanel(); });
     main.querySelectorAll('[data-app-why]').forEach(function (b) {
@@ -2700,6 +2777,7 @@ async function policyPage(main) {
       const fresh = await api('/api/policy');
       groups = fresh.groups; version = fresh.version;
       if (sel >= groups.length) sel = 0;
+      try { LIM = await api('/api/limits'); } catch (e) { /* keep the last */ }
       msg = 'Saved. The filter is using the new settings.';
     } catch (e) { msg = e.message; }
     saving = false; draw();

@@ -171,6 +171,12 @@ Friday is Friday night into Saturday morning); 00:00 to 00:00 is the whole day; 
 schedules overlap, blocking wins. Security categories always stay blocked, and the Always allow and Always block lists
 apply at all times. Each schedule shows "On now" or "Off now"; the "Why?" trace names the schedules that were on.
 
+**Time and data limits** (per group): a daily allowance per device, in minutes, megabytes or both, for some categories
+(games, social networks) or for all traffic. When a device has used one up, those sites are blocked for it until
+midnight (box clock); the block page says "Daily limit used up". The card shows today's use per device. Time is
+counted roughly: a minute counts when the device looked up or was connected to one of the sites in it; data is counted
+from connections as they end. Limits go by device address, and the Always allow list still wins.
+
 **Trusted download sites** (the button on the Downloads card; for all groups): the vendors' own download servers
 (Microsoft's ISO and update servers, Ubuntu, Debian, Fedora, Apple, Google, Adobe, Dell, HP, Lenovo, NVIDIA...) are
 never checked, however big the file. Add your own suppliers' download sites there, or take a built-in one off. Never add

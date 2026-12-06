@@ -31,7 +31,8 @@ router = APIRouter(prefix="/api/policy")
 _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
-              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule")
+              "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule",
+              "limit")
 # Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
 HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -92,7 +93,7 @@ def dumps(cfg: dict) -> str:
     return "".join(out)
 
 
-SUB_TABLES = ("schedule",)   # an empty one is left out (TOML has no way to write an empty array of tables)
+SUB_TABLES = ("schedule", "limit")   # an empty one is left out (TOML has no way to write an empty array of tables)
 
 
 # ---- request model and checks ----
@@ -105,6 +106,13 @@ class Schedule(BaseModel):
     allow_categories: list[str] = Field(default=[], max_length=100)
 
     model_config = {"populate_by_name": True}
+
+
+class Limit(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    categories: list[str] = Field(default=[], max_length=100)   # empty: all traffic
+    minutes: int | None = Field(None, ge=1, le=1440)
+    mb: int | None = Field(None, ge=1, le=10_000_000)
 
 
 class Group(BaseModel):
@@ -122,6 +130,7 @@ class Group(BaseModel):
     device_names: list[str] = Field(default=[], max_length=100)
     app_except: list[str] = Field(default=[], max_length=500)
     schedule: list[Schedule] = Field(default=[], max_length=20)
+    limit: list[Limit] = Field(default=[], max_length=20)
 
 
 class Save(BaseModel):
@@ -242,7 +251,36 @@ def _clean(g: Group, categories: set[str]) -> dict:
             "safe_search": g.safe_search, "strip_ech": g.strip_ech, "bypass_canaries": g.bypass_canaries,
             "block_doh": g.block_doh, "quic": g.quic, "ad_groups": list(dict.fromkeys(ad)),
             "device_names": list(dict.fromkeys(dev)), "app_except": dedupe(exc),
-            "schedule": _schedules(name, g.schedule, categories)}
+            "schedule": _schedules(name, g.schedule, categories), "limit": _limits(name, g.limit, categories)}
+
+
+def _limits(group: str, ls: list[Limit], categories: set[str]) -> list[dict]:
+    out = []
+    for x in ls:
+        name = " ".join(x.name.split())
+        if not name or any(c in name for c in "\"\\"):
+            raise HTTPException(422, f'Group "{group}": a limit needs a name (letters, numbers and spaces).')
+        where = f'Group "{group}", limit "{name}"'
+        if x.minutes is None and x.mb is None:
+            raise HTTPException(422, f"{where}: give minutes a day, megabytes a day, or both.")
+        unknown = [c for c in x.categories if c not in categories]
+        if unknown:
+            raise HTTPException(422, f"{where}: unknown category: {', '.join(unknown)}.")
+        hard = [c for c in x.categories if c in HARD]
+        if hard:
+            raise HTTPException(422, f"{where}: security categories ({', '.join(hard)}) are always blocked.")
+        if any(":" in c for c in x.categories):
+            raise HTTPException(422, f"{where}: limits count site categories, not apps or download types.")
+        d = {"name": name, "categories": list(dict.fromkeys(x.categories))}
+        if x.minutes is not None:
+            d["minutes"] = x.minutes
+        if x.mb is not None:
+            d["mb"] = x.mb
+        out.append(d)
+    names = [d["name"].lower() for d in out]
+    if len(set(names)) != len(names):
+        raise HTTPException(422, f'Group "{group}": two limits have the same name.')
+    return out
 
 
 def _schedules(group: str, ss: list[Schedule], categories: set[str]) -> list[dict]:

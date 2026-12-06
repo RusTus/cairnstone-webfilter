@@ -46,6 +46,9 @@ pub struct Config {
     /// Address -> group name, for devices whose signed-in user is in a group's AD groups (JSON object).
     #[serde(default = "d_assign")]
     pub assign_file: PathBuf,
+    /// Device address -> categories used up today (time and data limits; written by the web interface).
+    #[serde(default = "d_limits")]
+    pub limits_file: PathBuf,
     /// Queue for the first packets of HTTPS / QUIC / DNS-over-TLS connections (site names).
     #[serde(default = "d_flow_queue")]
     pub flow_queue: u16,
@@ -143,6 +146,9 @@ pub struct GroupCfg {
     /// Rules by time of day: `[[group.schedule]]` (schedule.rs).
     #[serde(default)]
     pub schedule: Vec<crate::schedule::ScheduleCfg>,
+    /// Time and data limits a day, per device: `[[group.limit]]` (limits.rs).
+    #[serde(default)]
+    pub limit: Vec<crate::limits::LimitCfg>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -204,6 +210,9 @@ fn d_socket() -> PathBuf {
 }
 fn d_assign() -> PathBuf {
     "/var/lib/wsa/web/assign.json".into()
+}
+fn d_limits() -> PathBuf {
+    "/var/lib/wsa/web/limits.json".into()
 }
 fn d_inbound() -> PathBuf {
     "/run/wsa/inbound.json".into()
@@ -284,6 +293,8 @@ pub struct Policy {
     pub passes: Passes,
     /// Address -> group name (from AD groups); wins over subnets. Kept across reloads.
     pub assign: Assign,
+    /// Devices over a time or data limit today. Kept across reloads.
+    pub limits: crate::limits::Limits,
     /// Apps by site name, greeting and port (apps.rs).
     pub apps: crate::apps::Apps,
     /// Addresses protected apps' names resolved to. Kept across reloads.
@@ -445,6 +456,9 @@ impl Config {
                 crate::schedule::Schedule::parse(s)
                     .map_err(|e| format!("group {}: {e}", g.name))?;
             }
+            for l in &g.limit {
+                l.check().map_err(|e| format!("group {}: {e}", g.name))?;
+            }
         }
         Ok(c)
     }
@@ -544,6 +558,7 @@ impl Config {
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
             assign: Assign::default(),
+            limits: crate::limits::Limits::default(),
             apps,
             protected_ips: crate::apps::ProtectedIps::default(),
             except_ips: crate::apps::ExceptIps::default(),
@@ -718,7 +733,14 @@ impl Policy {
                 verdict = Some(("block", e.1.to_string()));
             }
         }
-        let (mut v, category) = verdict.unwrap_or(("allow", String::new()));
+        let (mut v, mut category) = verdict.unwrap_or(("allow", String::new()));
+        if v == "allow"
+            && let Some(c) = self.limits.over(client, self.lists.lookup(&name))
+        {
+            steps.push(json!({"step": "limit", "category": c, "result": "stop"}));
+            v = "block";
+            category = c;
+        }
         if v == "block" && self.warn {
             let hard = HARD.contains(&category.as_str());
             let passed = !hard && self.passes.has(client, &name);
@@ -775,7 +797,14 @@ impl Policy {
 
     /// `decide`, then warn mode for this client: Warn, or Passed when they chose to continue.
     pub fn decide_for(&self, group: &Group, client: IpAddr, name: &str) -> Verdict {
-        match self.decide(group, name) {
+        let v = match self.decide(group, name) {
+            Verdict::Allow => match self.limits.over(client, self.lists.lookup(name)) {
+                Some(category) => Verdict::Block { category },
+                None => Verdict::Allow,
+            },
+            v => v,
+        };
+        match v {
             Verdict::Block { category } if self.warn && !HARD.contains(&category.as_str()) => {
                 if self.passes.has(client, name) {
                     Verdict::Passed { category }
@@ -854,6 +883,62 @@ mod tests {
             .add_domain("gambling", "school-casino-lesson.example");
         p.lists.add_domain("malware", "evil.example");
         p
+    }
+
+    #[test]
+    fn a_used_up_limit_blocks_but_the_allow_list_wins() {
+        let mut p = policy();
+        p.lists.add_domain("games", "game.example");
+        p.lists.add_domain("gambling", "casino2.example");
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("limits.json");
+        std::fs::write(&f, r#"{"10.1.9.7": ["games"], "10.1.9.8": ["*"]}"#).unwrap();
+        p.limits.load(&f);
+        let a: IpAddr = "10.1.9.7".parse().unwrap();
+        let b: IpAddr = "10.1.9.8".parse().unwrap();
+        let g = p.group_for(a).unwrap();
+        let cat = |v: Verdict| match v {
+            Verdict::Block { category } => Some(category),
+            _ => None,
+        };
+        assert_eq!(
+            cat(p.decide_for(g, a, "game.example")).as_deref(),
+            Some("limit:games")
+        );
+        assert_eq!(cat(p.decide_for(g, a, "fine.example")), None);
+        assert_eq!(
+            cat(p.decide_for(g, b, "fine.example")).as_deref(),
+            Some("limit:all")
+        );
+        // a category the group blocks anyway keeps its own name; the allow list still wins
+        assert_eq!(
+            cat(p.decide_for(g, b, "casino2.example")).as_deref(),
+            Some("gambling")
+        );
+        assert!(matches!(
+            p.decide_for(g, b, "school-casino-lesson.example"),
+            Verdict::AllowListed
+        ));
+        for (ip, name) in [
+            (a, "game.example"),
+            (b, "fine.example"),
+            (a, "fine.example"),
+        ] {
+            let e = p.explain(ip, name);
+            assert_eq!(
+                e["category"].as_str(),
+                cat(p.decide_for(g, ip, name)).as_deref(),
+                "{ip} {name}"
+            );
+        }
+        assert_eq!(
+            p.explain(a, "game.example")["steps"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["step"],
+            "limit"
+        );
     }
 
     #[test]
@@ -1163,5 +1248,26 @@ mod schedule_tests {
         let bad = ok.replace("12:00", "noon");
         let e = Config::parse(&bad).unwrap_err();
         assert!(e.contains("Students") && e.contains("Lunch"), "{e}");
+    }
+
+    #[test]
+    fn group_limits_parse_and_bad_ones_are_refused() {
+        let ok = r#"
+            [[group]]
+            name = "Students"
+            subnets = ["10.1.0.0/16"]
+            [[group.limit]]
+            name = "Games"
+            categories = ["games"]
+            minutes = 60
+            [[group.limit]]
+            name = "Data"
+            categories = []
+            mb = 500
+        "#;
+        assert!(Config::parse(ok).is_ok());
+        let e = Config::parse(&ok.replace("minutes = 60", "minutes = 0")).unwrap_err();
+        assert!(e.contains("Students") && e.contains("Games"), "{e}");
+        assert!(Config::parse(&ok.replace("mb = 500", "")).is_err());
     }
 }

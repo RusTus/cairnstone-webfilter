@@ -122,6 +122,8 @@ function catName(c) {
     const rest = String(c).slice(4), ports = /:ports$/.test(rest), id = ports ? rest.slice(0, -6) : rest;
     return (APP_NAMES[id] || id) + (ports ? ' (by port)' : ' (app)');
   }
+  if (c === 'limit:all') return 'Daily limit used up';
+  if (c && String(c).indexOf('limit:') === 0) return 'Daily limit used up: ' + catName(String(c).slice(6));
   return CATEGORY_NAMES[c] || (c ? String(c).replace(/_/g, ' ') : 'Other');
 }
 function ago(t) {

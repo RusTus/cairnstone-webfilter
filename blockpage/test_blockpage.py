@@ -198,6 +198,8 @@ lang_conf(people="en", region="en-US", clock="")
 check("time as in the region (12-hour)", re.search(r"\d\d/\d\d/\d{4} \d\d:\d\d [AP]M", req("GET", "evil.example")[1]))
 lang_conf(people="en", region="en-GB", clock="")
 check("time as in the region (24-hour, day first)", re.search(r"<dd>\d\d/\d\d/\d{4} \d\d:\d\d</dd>", req("GET", "evil.example")[1]))
+check("a used-up limit says so", bp.label_of("limit:games", bp.EN) == "Daily limit used up: Games"
+      and bp.label_of("limit:all", bp.EN) == "Daily limit used up")
 check("every language has every text", all(set(bp.TEXT[x]) == set(bp.EN) and set(bp.TEXT[x]["cats"]) == set(bp.EN["cats"]) for x in bp.TEXT))
 # proxy mode: the client's address from the proxy on this box; the browser setup file
 st, text = req("GET", "evil.example", headers={"X-WSA-Client": "10.9.8.7"})
