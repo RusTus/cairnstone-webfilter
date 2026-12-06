@@ -1045,8 +1045,11 @@ async function settingsPage(main) {
     async function tick() {
       if (!document.body.contains(body)) return;
       let u;
-      try { u = await fetch('/api/update', { credentials: 'same-origin', headers: { 'X-WSA': '1' } }).then(function (r) {
+      // a request caught by the restart can hang for good: give up on it after 8 seconds and ask again
+      const ac = new AbortController(), cut = setTimeout(function () { ac.abort(); }, 8000);
+      try { u = await fetch('/api/update', { credentials: 'same-origin', headers: { 'X-WSA': '1' }, signal: ac.signal }).then(function (r) {
         if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { gone = true; updTimer = setTimeout(tick, 3000); return; }
+      finally { clearTimeout(cut); }
       if (u.running) {
         const pre = document.getElementById('upd-log');
         if (pre) { pre.textContent = u.log || ''; pre.scrollTop = pre.scrollHeight; } else drawUpdates(body);
