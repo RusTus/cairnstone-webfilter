@@ -64,6 +64,8 @@ for bad, what in ((dict(guests, subnets=["10.0.500.0/24"]), "bad subnet"),
                   (dict(guests, quic="maybe"), "bad QUIC value")):
     st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [p["groups"][0], bad]})
     check(f"{what} refused", st == 422 and isinstance(r.get("detail"), (str, list)), (st, r))
+st, r = call("PUT", "/api/policy", {"version": p["version"], "groups": [p["groups"][0], dict(guests, subnets=["IT-PC7"])]})
+check("a device name typed as an address points to Device names", st == 422 and "Device names" in str(r.get("detail")), r)
 st, p2 = call("GET", "/api/policy")
 check("refused saves change nothing", p2["version"] == p["version"])
 

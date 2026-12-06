@@ -234,7 +234,8 @@ def _clean(g: Group, categories: set[str]) -> dict:
         try:
             subnets.append(str(ipaddress.ip_network(s.strip(), strict=False)))
         except ValueError:
-            raise HTTPException(422, f'Group "{name}": "{s}" is not an address or subnet (example: 10.0.5.0/24).')
+            hint = (" A device's name goes under Device names, above." if re.fullmatch(r"[A-Za-z][\w.*-]*", s.strip()) else "")
+            raise HTTPException(422, f'Group "{name}": "{s}" is not an address or subnet (example: 10.0.5.0/24).{hint}')
     unknown = [c for c in g.block_categories if c not in categories]
     if unknown:
         raise HTTPException(422, f"Unknown category: {', '.join(unknown)}.")
