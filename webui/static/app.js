@@ -1878,6 +1878,37 @@ async function showWhy(client, site, then) {
 }
 
 // ---- devices ----
+// "What it is": the same choice on the Devices page and the Users page, stored once per device
+const ROLES = [['normal', 'Normal'], ['iot', 'IoT (not filtered)'], ['server', 'Server (shared sign-ins)']];
+const ROLE_SAY = {
+  iot: 'IoT: it goes to the IoT policy group. No content filtering, never asked to sign in, no warnings or limits. Malware, ' +
+    'phishing, crypto mining and security threats stay blocked, and everything it does is still logged.',
+  server: 'Server: many people sign in through it (mail, remote desktop, a VPN check). Their sign-ins are listed there, but ' +
+    'none of them becomes the person at it, so it never takes their policy. It is still filtered.',
+  normal: 'Normal: filtered by the policy group of whoever is signed in at it, or by its address.' };
+function roleSelect(ip, role, hasMac) {
+  if (ME.role !== 'admin') return role && role !== 'normal' ? '<span class="badge b-info">' + esc(role === 'iot' ? 'IoT' : 'Server') + '</span>' : '';
+  return '<label class="role-pick"><span class="muted">What it is</span><select data-role-ip="' + esc(ip) + '">' + ROLES.map(function (r) {
+    return '<option value="' + r[0] + '"' + (r[0] === (role || 'normal') ? ' selected' : '') + (r[0] === 'iot' && !hasMac ? ' disabled' : '') + '>' +
+      esc(r[1]) + '</option>';
+  }).join('') + '</select>' + helpTip('what_it_is') + '</label>';
+}
+function wireRoles(root, after) {
+  root.querySelectorAll('[data-role-ip]').forEach(function (sel) {
+    const was = sel.value;
+    sel.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    sel.addEventListener('change', async function () {
+      const v = sel.value, ip = sel.dataset.roleIp;
+      if (!confirm('Change what ' + ip + ' is?\n\n' + ROLE_SAY[v] + '\n\nThe same setting shows on the Devices page and the Users page.')) {
+        sel.value = was; return;
+      }
+      sel.disabled = true;
+      try { await api('/api/devices/' + encodeURIComponent(ip) + '/role', { method: 'PUT', body: { role: v } }); }
+      catch (e) { alert(e.message); }
+      after();
+    });
+  });
+}
 // Mark as IoT (by MAC): the device goes to the IoT policy group, made the first time
 async function markIot(ip, on, after) {
   if (on && !confirm('Mark ' + ip + ' as IoT?\n\nIt goes to the IoT policy group: no content filtering, never asked to sign in, ' +
@@ -1944,9 +1975,11 @@ async function devicesPage(main) {
         'categories still blocked, everything logged">' + icon('plug') + 'IoT</span>' : d.iot_hint && ME.role === 'admin' ?
         '<div class="sub iot-hint">' + esc(d.iot_hint) + ' · <button type="button" class="link-btn" data-iot="' + esc(d.ip) +
         '">Mark as IoT</button></div>' : '';
+      const srvb = d.role === 'server' ? ' <span class="badge b-info" title="Server: many people sign in through it; none of them ' +
+        'becomes the person at it">' + icon('server') + 'Server</span>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + self + iot + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
+      return '<tr><td>' + name + self + iot + srvb + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -2187,8 +2220,7 @@ async function devicePage(main) {
       '<button class="icon-btn" id="rename" title="Name this device">' + icon('pencil') + '</button>' +
       (d.iot ? '<span class="badge b-info" title="No content filtering, never asked to sign in, security categories still blocked">' +
         icon('plug') + 'IoT</span>' : '') +
-      (ME.role === 'admin' && (d.about || {}).mac ? '<button type="button" class="btn ghost small-btn" id="iot-btn">' +
-        (d.iot ? 'Not IoT' : 'Mark as IoT') + '</button>' + helpTip('iot') : '') +
+      roleSelect(ip, d.role, !!(d.about || {}).mac) +
       '<span class="muted">' + (d.name || d.auto_name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
       (d.user ? 'Signed in: ' + esc(d.user) + ' · ' : '') + 'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
       '<div class="grid stats">' +
@@ -2228,8 +2260,7 @@ async function devicePage(main) {
     const more = document.getElementById('more');
     if (more) more.addEventListener('click', function () { shown += 100; draw(); });
     document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
-    const ib = document.getElementById('iot-btn');
-    if (ib) ib.addEventListener('click', function () { markIot(ip, !d.iot, draw); });
+    wireRoles(main, draw);
     const idb = document.getElementById('identify-again');
     if (idb) idb.addEventListener('click', async function () {
       idb.disabled = true;
@@ -4821,9 +4852,9 @@ function placeLine(x) {
     (pc ? 'Their computer' : 'A server they signed in through') + '">' + (pc ? '■' : '◆') + '</span>' +
     '<a href="#/device?ip=' + encodeURIComponent(x.ip) + '">' + esc(x.device || x.ip) + '</a>' +
     (x.device ? ' <span class="muted small mono">' + esc(x.ip) + '</span>' : '') +
-    (pc ? '' : ' <span class="badge b-info">Server</span>') +
+    (x.role === 'iot' ? ' <span class="badge b-info">IoT</span>' : '') +
     ' <span class="muted small">' + esc(x.t >= Date.now() / 1000 - 86400 ? hm(x.t) : ago(x.t).toLowerCase()) +
-    '</span></div>';
+    '</span>' + roleSelect(x.ip, x.role, x.mac_known) + '</div>';
 }
 function personStats(p) {
   const s = p.today || { lookups: 0, blocked: 0, would: 0, sites: 0, bytes: 0 };
@@ -4908,7 +4939,7 @@ async function usersPage(main) {
       (find ? 'Nobody matches.' : 'Nobody signed in.') + '</td></tr>';
     tb.querySelectorAll('tr.u-row').forEach(function (tr) {
       function toggle(ev) {
-        if (ev.target.closest('a')) return;
+        if (ev.target.closest('a, select, .role-pick')) return;
         const k = tr.dataset.key;
         open[k] = !open[k];
         drawRows();
@@ -4917,6 +4948,7 @@ async function usersPage(main) {
       tr.addEventListener('click', toggle);
       tr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(ev); } });
     });
+    wireRoles(tb, draw);
   }
   async function loadDetail(k) {
     try { details[k] = await api('/api/users/people/' + encodeURIComponent(k)); } catch (e) { delete open[k]; }
@@ -4994,8 +5026,9 @@ async function usersPage(main) {
         'class="mono" spellcheck="false">' + esc(d.ignore.join('\n')) + '</textarea><div class="btn-row">' +
         '<button type="button" class="btn" id="u-save">' + icon('check') + 'Save</button><span class="save-msg" id="u-msg">' +
         '</span></div></div>') +
-      card('purple', 'server', 'Servers', '<div class="card-body"><p class="muted">One per line: an address (192.0.2.20), a ' +
-        'subnet, or a device name (* for any characters: EXCH*). Machines many people sign in through: mail, remote desktop, ' +
+      card('purple', 'server', 'Servers (shared sign-ins)', '<div class="card-body"><p class="muted">One per line: an address (192.0.2.20), a ' +
+        'subnet, a device name (* for any characters: EXCH*) or a network card (MAC address: what "What it is: Server" on ' +
+        'a device adds, on this page or on Devices). Machines many people sign in through: mail, remote desktop, ' +
         'a firewall checking VPN users. Their sign-ins are listed there, but none of them becomes the person at the server, ' +
         'so it never takes their policy. It is still filtered, with the default policy (or a policy group by device name).</p>' +
         '<textarea id="u-servers" rows="4" class="mono" spellcheck="false">' + esc((d.server_list || []).join('\n')) + '</textarea>' +

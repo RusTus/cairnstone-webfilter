@@ -494,6 +494,33 @@ def set_iot(addr: str, body: Iot, user: str = Depends(admin_user)):
     return {"ip": ip, "mac": mac, "iot": body.on, "group": group}
 
 
+class Role(BaseModel):
+    role: str   # "normal", "iot" or "server"
+
+
+def role_of(ip: str, mac: str | None, iot: dict, srv) -> str:
+    return "iot" if mac and mac in iot else "server" if srv(ip) else "normal"
+
+
+@router.put("/{addr}/role")
+def set_role(addr: str, body: Role, user: str = Depends(admin_user)):
+    """What a device is, the same from the Devices page and the Users page: Normal, IoT (its own policy group: no content
+    filtering, never asked to sign in) or Server (many people sign in through it: none of them becomes the person there).
+    One at a time."""
+    if body.role not in ("normal", "iot", "server"):
+        raise HTTPException(422, "What it is: normal, iot or server.")
+    ip = _ip(addr)
+    mac = Ident().mac_of.get(ip)
+    if body.role == "iot" or (mac and mac in load_iot()):
+        set_iot(addr, Iot(on=body.role == "iot"), user)
+    srv = users.server_matcher()
+    if (body.role == "server") != srv(ip):
+        users.set_device_server(ip, mac, body.role == "server", user)
+        if body.role != "server" and users.server_matcher()(ip):
+            raise HTTPException(409, "It is still a server through a subnet or name on the Servers list (Logged-on users page).")
+    return {"ip": ip, "mac": mac, "role": body.role}
+
+
 # ---- devices seen ----
 def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
     devs: dict[str, dict] = {}
@@ -526,6 +553,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
                         "group": None, "sites": set()}
     out = []
     gw, mine, identify, roles, iot = gateways(), own_macs(), identify_enabled(), port_roles(), load_iot()
+    srv = users.server_matcher()
     for d in devs.values():
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
@@ -538,6 +566,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
         d["this_box"] = bool(d["mac"] and d["mac"].lower() in mine)
         d["iot"] = bool(d["mac"] and d["mac"] in iot)
+        d["role"] = role_of(d["ip"], d["mac"], iot, srv)
         d["iot_hint"] = None if d["iot"] or d["this_box"] or d["gateway"] else iot_hint(rec)
         if not d["name"] and not d["auto_name"]:
             d["unnamed_why"] = unnamed_why(d, rec, gw, mine, identify)
@@ -663,6 +692,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
         "ip": ip, "iot": bool(ident.mac_of.get(ip) in load_iot()),
+        "role": role_of(ip, ident.mac_of.get(ip), load_iot(), users.server_matcher()),
         "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),

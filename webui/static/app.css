@@ -1153,3 +1153,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .iot-rules svg.i { width: 16px; height: 16px; color: var(--ok-ink); flex: none; }
 .iot-devs { margin: 6px 0 0; padding-left: 18px; }
 .iot-hint { color: var(--info-ink); }
+.role-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12.5px; flex: none; width: auto; }
+.role-pick select { font-size: 12.5px; padding: 2px 6px; width: auto; flex: none; min-width: 0; }
+.role-pick > span { flex: none; white-space: nowrap; }
+.dev-title .role-pick { margin-left: 4px; }
+.dev-title .role-pick .muted { flex-basis: auto; }

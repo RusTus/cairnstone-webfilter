@@ -186,6 +186,11 @@ card (MAC address), so it stays IoT when its address changes; it must be on the 
 other groups, whoever is signed in. Its own Always allow and Always block lists still work. Because IoT devices have
 their own group, blocking something for people never breaks a Chromecast. "Why?" for an IoT device says so.
 
+**What it is** (one setting per device: **Normal**, **IoT** or **Server (shared sign-ins)**): the same drop-down is on
+the device's page and on each computer line in **Logged-on users**, and both change the same thing. IoT puts the
+device in the IoT group (needs its MAC address). Server adds the device (by MAC, else address) to the Servers list on
+the Users page, so people signing in there don't move it into their group. A device is one of these at a time.
+
 **Schedules** (the Schedules card, per group): change what a group blocks at times of day. A schedule has days, a
 start and an end time, and either **Also block** (more categories while it is on: social networks during lessons) or
 **Allow** (categories the group normally blocks: games at lunch). Outside its times the group's own categories apply.

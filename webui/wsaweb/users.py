@@ -39,6 +39,7 @@ PC_TTL = 30 * 24 * 3600  # a computer's name is kept at its address this long af
 AUTO_SERVICE = re.compile(r"^(msol_[0-9a-f]+|aad_[0-9a-f]+|healthmailbox[0-9a-f]*)$", re.I)
 SERVICE_KEEP = 5  # service accounts remembered per address
 SHARED_KEEP = 8  # people remembered per server (the Servers list)
+MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 SERVER_ENTRY = re.compile(r"^[A-Za-z0-9*?._:/-]{1,128}$")
 
 
@@ -72,23 +73,30 @@ def server_matcher(entries: list[str] | None = None):
     if entries is None:
         with _LOCK:
             entries = list(_load()["servers"])
-    nets, pats = [], []
+    nets, pats, macs = [], [], set()
     for x in entries:
+        if MAC.match(x.lower()):   # a device's network card ("What it is: Server" on Devices or Users)
+            macs.add(x.lower())
+            continue
         try:
             nets.append(ipaddress.ip_network(x, strict=False))
         except ValueError:
             pats.append(x.lower())
     names: dict[str, set[str]] = {}
-    if pats:
+    mac_of: dict[str, str] = {}
+    if pats or macs:
         from .devices import Ident  # (devices imports this module)
-        names = device_names(Ident())
+        ident = Ident()
+        mac_of = ident.mac_of
+        if pats:
+            names = device_names(ident)
 
     def match(ip: str) -> bool:
         try:
             a = ipaddress.ip_address(ip)
         except ValueError:
             return False
-        if any(a.version == n.version and a in n for n in nets):
+        if any(a.version == n.version and a in n for n in nets) or mac_of.get(ip) in macs:
             return True
         return any(fnmatch.fnmatchcase(n, p) for p in pats for n in names.get(ip, ()))
     return match
@@ -662,6 +670,19 @@ def set_ignore(body: Ignore, user: str = Depends(current_user)):
     return {"ignore": names}
 
 
+def server_list() -> list[str]:
+    with _LOCK:
+        return list(_load()["servers"])
+
+
+def set_device_server(ip: str, mac: str | None, on: bool, user: str) -> None:
+    """'What it is: Server' for one device (Devices or Users page): its network card (else its address) on the list."""
+    key = mac or ip
+    cur = server_list()
+    keep = [x for x in cur if x.lower() not in {ip, (mac or "").lower()}]
+    set_servers(Servers(servers=keep + ([key] if on else [])), user)
+
+
 class Servers(BaseModel):
     servers: list[str] = Field(default_factory=list, max_length=200)
 
@@ -803,6 +824,14 @@ def people(detail: str | None = None) -> dict:
         p["site"] = p["site"] or r.get("site")
         if r.get("groups") and len(r["groups"]) > len(p.get("groups", [])):
             p["groups"] = r["groups"]
+    # "What it is" for each place: the same per-device setting as on the Devices page
+    from .devices import Ident, iot_ips
+    ident = Ident()
+    iots = iot_ips(ident)
+    for p in by.values():
+        for x in p["places"]:
+            x["role"] = "server" if x["kind"] == "server" else "iot" if x["ip"] in iots else "normal"
+            x["mac_known"] = x["ip"] in ident.mac_of
     for p in by.values():
         p["places"].sort(key=lambda x: (x["kind"] != "computer", not x["current"], -x["t"]))
         pcs = [x for x in p["places"] if x["kind"] == "computer"]

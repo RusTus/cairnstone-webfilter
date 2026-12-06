@@ -41,6 +41,23 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  what_it_is: {
+    title: 'What it is',
+    short: 'Normal, IoT or Server: one setting per device, the same on Devices and Logged-on users',
+    body: [
+      'This is one setting per device. Choosing it on the Devices page or on the Logged-on users page is the same thing: ' +
+      'both pages show and change the same setting, and it does the same everywhere.',
+      'Normal: filtered by the policy group of whoever is signed in at it, or by its address.',
+      'IoT (not filtered): TVs, Chromecasts, printers, cameras. It goes to the IoT policy group: no content filtering, never ' +
+      'asked to sign in, no warnings or limits. Malware, phishing, crypto mining and security threats stay blocked and ' +
+      'everything is logged. Needs the device\'s network card (MAC), so it is greyed out for devices the box has not seen ' +
+      'on its inside.',
+      'Server (shared sign-ins): a machine many people sign in through (mail, remote desktop, a VPN check). Their sign-ins ' +
+      'are listed there, but none of them becomes the person at it, so it never takes their policy. It is still filtered. ' +
+      'It is kept on the Servers list (Logged-on users page) by its network card, or its address when the card is not known.',
+      'A device is one of these at a time.',
+    ],
+  },
   iot: {
     title: 'IoT devices',
     short: 'TVs, Chromecasts, printers and cameras: not filtered, still watched',
