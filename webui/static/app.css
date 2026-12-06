@@ -1148,3 +1148,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .keep-ov.idle { opacity: .7; }
 .tile:has(.cat-act) .tile-text { flex: 1 1 auto; }
 .app-extra .cat-act { flex: 1 0 100%; margin-top: 0; }
+.iot-rules { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; }
+.iot-rules li { display: flex; gap: 8px; align-items: center; }
+.iot-rules svg.i { width: 16px; height: 16px; color: var(--ok-ink); flex: none; }
+.iot-devs { margin: 6px 0 0; padding-left: 18px; }
+.iot-hint { color: var(--info-ink); }

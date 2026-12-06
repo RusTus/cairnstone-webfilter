@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from .activity import BLOCKED, STORE, Event
 from . import searches, users
-from .auth import STATE_DIR, current_user
+from .auth import STATE_DIR, admin_user, current_user
 
 NAMES_FILE = os.path.join(STATE_DIR, "devices.json")
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
@@ -271,6 +271,56 @@ class Ident:
         return admin, auto
 
 
+# ---- IoT: things nobody signs in on (TVs, Chromecasts, printers, cameras), marked by MAC address ----
+IOT_FILE = os.path.join(STATE_DIR, "iot.json")
+IOT_KINDS = {"TV / media": "a TV or media player", "TV / speaker": "a TV or speaker", "Printer": "a printer",
+             "Device": "an embedded device"}
+IOT_MAKERS = {"camera": ("hikvision", "dahua", "axis comm", "reolink", "amcrest", "hanwha", "uniview", "arlo", "wyze",
+                         "ring ", "ring,", "lorex", "ubiquiti"),
+              "smart home device": ("sonos", "ecobee", "nest labs", "tuya", "espressif", "shelly", "signify", "philips lighting",
+                                    "lutron", "ezviz", "tp-link kasa", "roku", "amazon technologies", "google, inc"),
+              }
+
+
+def load_iot() -> dict[str, dict]:
+    """MAC -> {t, user}: devices an admin marked as IoT."""
+    try:
+        with open(IOT_FILE) as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if MAC_RE.match(k) and isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _save_iot(d: dict) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".iot-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f, indent=1, sort_keys=True)
+    os.replace(tmp, IOT_FILE)
+
+
+def iot_ips(ident: "Ident | None" = None) -> set[str]:
+    """The current addresses of the devices marked as IoT."""
+    marks = load_iot()
+    if not marks:
+        return set()
+    ident = ident or Ident()
+    return {ip for ip, mac in ident.mac_of.items() if mac in marks}
+
+
+def iot_hint(rec: dict) -> str | None:
+    """Why this device looks like IoT (a suggestion only: the admin decides), or None."""
+    kind = rec.get("kind")
+    if kind in IOT_KINDS:
+        return f"Looks like {IOT_KINDS[kind]}" + (f" ({rec['os']})" if rec.get("os") and rec["os"] != "Embedded Linux" else "")
+    maker = (rec.get("maker") or "").lower()
+    for what, makers in IOT_MAKERS.items():
+        if any(m in maker for m in makers) and kind not in ("Computer", "Phone", "Phone or tablet", "Tablet", "Watch"):
+            return f"Made by {rec['maker'].split(',')[0]}: often a {what}"
+    return None
+
+
 # ---- names the admin gives (keyed by MAC address when the detector knows it, else by IP address) ----
 def load_saved() -> dict[str, str]:
     try:
@@ -405,6 +455,45 @@ def set_name(addr: str, body: Name, user: str = Depends(current_user)):
     return {"ip": ip, "mac": mac, "name": name or None}
 
 
+class Iot(BaseModel):
+    on: bool
+
+
+@router.put("/{addr}/iot")
+def set_iot(addr: str, body: Iot, user: str = Depends(admin_user)):
+    """Mark a device as IoT (by its MAC address, so it stays marked when its address changes): it goes to the IoT
+    policy group (made the first time): no content filtering, never asked to sign in, security categories still
+    blocked, everything logged."""
+    ip = _ip(addr)
+    ident = Ident()
+    mac = ident.mac_of.get(ip)
+    if not mac:
+        raise HTTPException(422, "The box does not know this device's network card (MAC address) yet, so it cannot follow "
+                                 "it when its address changes. It must be on the inside of the box and have been seen lately.")
+    with _LOCK:
+        d = load_iot()
+        was = mac in d
+        if body.on:
+            d[mac] = {"t": int(time.time()), "user": user}
+        else:
+            d.pop(mac, None)
+        _save_iot(d)
+    group = None
+    if body.on:
+        from . import policy
+        group = policy.ensure_iot_group(user)
+    from . import users as us
+    us.write_assign()
+    if was != body.on:
+        try:
+            with open(ADMIN_LOG, "a") as f:
+                f.write(json.dumps({"t": int(time.time()), "user": user, "what": "device-iot", "device": ip, "mac": mac,
+                                    "on": body.on}) + "\n")
+        except OSError:
+            pass
+    return {"ip": ip, "mac": mac, "iot": body.on, "group": group}
+
+
 # ---- devices seen ----
 def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
     devs: dict[str, dict] = {}
@@ -436,7 +525,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
             devs[ip] = {"ip": ip, "first": None, "last": None, "lookups": 0, "blocks": 0, "bytes": 0,
                         "group": None, "sites": set()}
     out = []
-    gw, mine, identify, roles = gateways(), own_macs(), identify_enabled(), port_roles()
+    gw, mine, identify, roles, iot = gateways(), own_macs(), identify_enabled(), port_roles(), load_iot()
     for d in devs.values():
         d["sites"] = len(d["sites"])
         d["name"] = ident.admin_name(d["ip"])
@@ -448,6 +537,8 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
                   "side": side_of(rec, roles) if rec else None, "gateway": d["ip"] in gw})
         d["last"] = max(d["last"] or 0, rec.get("last") or 0) or None
         d["this_box"] = bool(d["mac"] and d["mac"].lower() in mine)
+        d["iot"] = bool(d["mac"] and d["mac"] in iot)
+        d["iot_hint"] = None if d["iot"] or d["this_box"] or d["gateway"] else iot_hint(rec)
         if not d["name"] and not d["auto_name"]:
             d["unnamed_why"] = unnamed_why(d, rec, gw, mine, identify)
         d["first_seen"] = rec.get("first") or d["first"]
@@ -571,7 +662,9 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
             down += e.bytes_down
             data_site[site_of(e.site)] += e.bytes_up + e.bytes_down
     return {
-        "ip": ip, "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
+        "ip": ip, "iot": bool(ident.mac_of.get(ip) in load_iot()),
+        "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
+        "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
         "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": mine[-1].t if mine else None,

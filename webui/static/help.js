@@ -41,6 +41,24 @@ const HELP = {
       '"Blocked" to see only what the policy stopped.',
     ],
   },
+  iot: {
+    title: 'IoT devices',
+    short: 'TVs, Chromecasts, printers and cameras: not filtered, still watched',
+    body: [
+      'Things nobody signs in on (smart TVs, Chromecasts, speakers, printers, cameras, thermostats) break easily under web ' +
+      'filtering: they cannot show a block page or a warning, cannot sign in, and often call home over encrypted DNS. Mark ' +
+      'them as IoT and they get their own policy group, made the first time you mark one.',
+      'The IoT group: no content categories, no apps, warnings, schedules or limits, encrypted DNS and QUIC allowed, and ' +
+      'never asked to sign in. Malware, phishing, crypto mining and security threats stay blocked, and everything is still ' +
+      'logged, so nothing is invisible: you can still see what a camera talks to, and raise alerts on it.',
+      'A device is marked by its network card (MAC address), so it stays marked when its address changes. The box must have ' +
+      'seen that card, so the device has to be on the inside of the box.',
+      'Suggestions: the Devices page says when a device looks like IoT (a TV, Chromecast, printer or a camera maker\'s card). ' +
+      'It is only a suggestion; nothing is marked until you click Mark as IoT.',
+      'Because IoT devices have their own group, blocking something for people (Google, say) never breaks a Chromecast. To ' +
+      'stop one IoT device reaching a site, use the IoT group\'s Always block list. "Why?" for an IoT device says it is IoT.',
+    ],
+  },
   devices: {
     title: 'Devices',
     short: 'Every computer, phone and gadget the filter has seen',

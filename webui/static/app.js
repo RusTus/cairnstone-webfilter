@@ -1656,6 +1656,10 @@ function whyHtml(d, then) {
       '<i>Show traffic passing through</i>.');
   } else if (!d.group) {
     g = whyStep('stop', 'Policy group', 'No group covers this address, so it is not filtered.');
+  } else if (d.kind === 'iot' || w.iot) {
+    g = whyStep('pass', 'Policy group: ' + d.group, 'This device is <b>marked as IoT</b> on the Devices page (by its network card, ' +
+      'so it stays marked when its address changes). IoT devices get no content filtering and are never asked to sign in; ' +
+      'the security categories stay blocked and everything is logged.');
   } else if (d.how === 'assigned') {
     const c = (w.groups || []).filter(function (x) { return x.group === d.group; })[0];
     const because = c && c.ad_match.length ? 'the signed-in user is in AD group <b>' + esc(c.ad_match[0]) + '</b>'
@@ -1874,6 +1878,16 @@ async function showWhy(client, site, then) {
 }
 
 // ---- devices ----
+// Mark as IoT (by MAC): the device goes to the IoT policy group, made the first time
+async function markIot(ip, on, after) {
+  if (on && !confirm('Mark ' + ip + ' as IoT?\n\nIt goes to the IoT policy group: no content filtering, never asked to sign in, ' +
+    'no warnings or limits. Malware, phishing, crypto mining and security threats stay blocked, and everything it does is ' +
+    'still logged. It is followed by its network card, so it stays marked when its address changes.')) return;
+  try {
+    await api('/api/devices/' + encodeURIComponent(ip) + '/iot', { method: 'PUT', body: { on: on } });
+  } catch (e) { alert(e.message); return; }
+  after();
+}
 function editName(ip, after) {
   const name = prompt('Name for ' + ip + ' (leave empty to remove the name):', NAMES[ip] || AUTO[ip] || '');
   if (name === null) return;
@@ -1926,9 +1940,13 @@ async function devicesPage(main) {
         : d.auto_name ? '<a href="' + href + '">' + esc(d.auto_name) + '</a> <span class="muted small">detected</span>' + helpTip('detected')
         : '<a class="unnamed" href="' + href + '">Unnamed</a>' + helpTip('unnamed') + unnamedWhy(d);
       const self = d.this_box ? ' <span class="badge b-info" title="The filter box\u2019s own management address">This box</span>' : '';
+      const iot = d.iot ? ' <span class="badge b-info" title="Marked as IoT: no content filtering, never asked to sign in, security ' +
+        'categories still blocked, everything logged">' + icon('plug') + 'IoT</span>' : d.iot_hint && ME.role === 'admin' ?
+        '<div class="sub iot-hint">' + esc(d.iot_hint) + ' · <button type="button" class="link-btn" data-iot="' + esc(d.ip) +
+        '">Mark as IoT</button></div>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + self + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
+      return '<tr><td>' + name + self + iot + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -1970,6 +1988,9 @@ async function devicesPage(main) {
     });
     main.querySelectorAll('[data-name]').forEach(function (b) {
       b.addEventListener('click', function () { editName(b.dataset.name, draw); });
+    });
+    main.querySelectorAll('[data-iot]').forEach(function (b) {
+      b.addEventListener('click', function () { markIot(b.dataset.iot, true, draw); });
     });
     drawDnsVia();
   }
@@ -2164,6 +2185,10 @@ async function devicePage(main) {
       '<div class="page-head"><div class="dev-title"><h1>' + esc(d.name || d.auto_name || d.ip) + '</h1>' +
       (!d.name && d.auto_name ? '<span class="badge b-plain" title="Name the device gave itself">Detected</span>' + helpTip('detected') : '') +
       '<button class="icon-btn" id="rename" title="Name this device">' + icon('pencil') + '</button>' +
+      (d.iot ? '<span class="badge b-info" title="No content filtering, never asked to sign in, security categories still blocked">' +
+        icon('plug') + 'IoT</span>' : '') +
+      (ME.role === 'admin' && (d.about || {}).mac ? '<button type="button" class="btn ghost small-btn" id="iot-btn">' +
+        (d.iot ? 'Not IoT' : 'Mark as IoT') + '</button>' + helpTip('iot') : '') +
       '<span class="muted">' + (d.name || d.auto_name ? esc(d.ip) + ' · ' : '') + (d.group ? 'Policy: ' + esc(d.group) + ' · ' : '') +
       (d.user ? 'Signed in: ' + esc(d.user) + ' · ' : '') + 'Last seen ' + esc(ago(d.last).toLowerCase()) + '</span></div>' + range + '</div>' +
       '<div class="grid stats">' +
@@ -2203,6 +2228,8 @@ async function devicePage(main) {
     const more = document.getElementById('more');
     if (more) more.addEventListener('click', function () { shown += 100; draw(); });
     document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
+    const ib = document.getElementById('iot-btn');
+    if (ib) ib.addEventListener('click', function () { markIot(ip, !d.iot, draw); });
     const idb = document.getElementById('identify-again');
     if (idb) idb.addEventListener('click', async function () {
       idb.disabled = true;
@@ -2584,9 +2611,10 @@ async function policyPage(main) {
   function orderFlow() {
     const all = function (x) { return (x.subnets || []).some(function (n) { return n === '0.0.0.0/0' || n === '::/0'; }); };
     const who = [], addr = [];
-    let rest = null;
+    let rest = null, iot = null;
     groups.forEach(function (x, i) {
-      if (isByWho(x)) who.push(i);
+      if (x.kind === 'iot') iot = i;
+      else if (isByWho(x)) who.push(i);
       else if (all(x) && rest === null) rest = i;
       else addr.push(i);
     });
@@ -2617,13 +2645,16 @@ async function policyPage(main) {
       stage('3', 'Everyone else', 'Every device nothing above took.',
         rest !== null ? chip(rest) : '<span class="of-warn">' + icon('alert') + 'No group covers every device: the rest are not filtered.</span>') +
       '</div><div class="of-arrow" aria-hidden="true"><span>Checked this way</span></div>' +
-      '<p class="of-foot muted small">Before all this, addresses passing through from other sites (and the don\'t-filter list) are never filtered. ' +
+      '<p class="of-foot muted small">Before all this, addresses passing through from other sites (and the don\'t-filter list) are never filtered' +
+      (iot !== null ? ', and devices marked as IoT (Devices page) go to <button type="button" class="link-btn" data-of="' + iot + '">' +
+        esc(groups[iot].name) + '</button>, whoever is signed in' : '') + '. ' +
       'Why? next to any line in Activity shows these steps for that device.</p></section>';
   }
   function draw() {
     const g = groups[sel];
     const tabs = '<div class="tabs">' + groups.map(function (x, i) {
-      return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + esc(x.name) + '</button>';
+      return '<button type="button" class="tab' + (i === sel ? ' on' : '') + '" data-tab="' + i + '">' + (x.kind === 'iot' ? icon('plug') : '') +
+        esc(x.name) + '</button>';
     }).join('') + '<button type="button" class="tab add" id="add-group">' + icon('plus') + 'Add group</button>' + helpTip('groups') + '</div>' +
       (sy && sy.joined ? '<p class="sites-note">' + icon('globe') + '<span>Shared with ' + esc(sy.members.length - 1) +
         (sy.members.length === 2 ? ' other site' : ' other sites') + ': changes here go to all of them. Which devices a group ' +
@@ -2694,6 +2725,7 @@ async function policyPage(main) {
         (g.limit || []).length ? esc((g.limit || []).length) + ((g.limit || []).length === 1 ? ' limit' : ' limits') : null, 'limits') + '</div>' +
       '<div class="grid one apps-grid">' + card('red', 'download', 'Downloads', dlBody(g), esc(dlOn(g)) + ' blocked', 'downloads') + '</div>';
     wire();
+    if (g.kind === 'iot') iotView(g);
     modeNote('policy');
     const kb = document.getElementById('keep-ov');
     if (kb) kb.addEventListener('change', async function () {
@@ -2728,6 +2760,34 @@ async function policyPage(main) {
         if (ok && sm2 && !dirty) { sm2.className = 'save-msg ok'; sm2.textContent = 'Now ' + info[1] + '. The filter applies it within a few seconds.'; }
       });
     });
+  }
+  // The IoT group: its settings follow from what it is; only its Always allow and Always block lists are edited here
+  function iotView(g) {
+    const grid = main.querySelector('.grid.policy');
+    Array.prototype.slice.call(grid.children, 0, 2).forEach(function (el) { el.hidden = true; });
+    main.querySelectorAll('.apps-grid').forEach(function (el) { el.hidden = true; });
+    grid.insertAdjacentHTML('afterbegin', card('blue', 'plug', 'IoT devices', '<div class="card-body iot-body"><p>Things nobody signs in ' +
+      'on: TVs, Chromecasts, speakers, printers, cameras. Mark a device as IoT on the <a href="#/devices">Devices</a> page (the ' +
+      'box suggests likely ones); it is followed by its network card, so it stays here when its address changes.</p><ul class="iot-rules">' +
+      '<li>' + icon('check') + 'No content filtering, no warnings, no time limits</li>' +
+      '<li>' + icon('check') + 'Never asked to sign in</li>' +
+      '<li>' + icon('check') + 'Encrypted DNS and QUIC allowed (many TVs and speakers need them)</li>' +
+      '<li>' + icon('shield') + 'Malware, phishing, crypto mining and security threats stay blocked</li>' +
+      '<li>' + icon('activity') + 'Everything is still logged in Activity and on the device\u2019s page</li></ul>' +
+      '<p class="hint">Because IoT devices have their own group, blocking something in another group never breaks a Chromecast ' +
+      'or a printer. To stop one IoT device reaching a site, use Always block here.</p><div id="iot-devs" class="muted">Loading the ' +
+      'devices…</div></div>', null, 'iot'));
+    api('/api/devices?within=3650').then(function (list) {
+      const el = document.getElementById('iot-devs');
+      if (!el) return;
+      const iot = list.filter(function (d) { return d.iot; });
+      el.className = '';
+      el.innerHTML = '<h3 class="sub-head">' + esc(num(iot.length)) + (iot.length === 1 ? ' device' : ' devices') + '</h3>' +
+        (iot.length ? '<ul class="iot-devs">' + iot.map(function (d) {
+          return '<li><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(d.name || d.auto_name || d.ip) + '</a> <span class="mono muted">' +
+            esc(d.ip) + '</span></li>';
+        }).join('') + '</ul>' : '<p class="muted">None marked yet.</p>');
+    }).catch(function () { /* the list is optional */ });
   }
   // the Audit tick: categories set to Block or Warn by hand (in any group, as saved) keep acting in Audit only
   function overrides() {

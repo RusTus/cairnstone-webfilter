@@ -178,6 +178,14 @@ stops nothing. With this ticked, categories set by hand to Always block or Warn 
 is only logged; the number says how many. Useful for trying the box out while, say, adult content must stay blocked
 from day one. "Why?" in Activity shows which action was used and whether Audit kept it.
 
+**IoT devices** (Devices page, **Mark as IoT**; the box suggests likely ones: TVs, Chromecasts, printers, camera makers'
+cards): things nobody signs in on go to the **IoT** policy group, made the first time you mark one. It has no content
+categories, apps, warnings, schedules or limits, allows encrypted DNS and QUIC, and is never asked to sign in; malware,
+phishing, crypto mining and security threats stay blocked and everything is logged. A device is followed by its network
+card (MAC address), so it stays IoT when its address changes; it must be on the inside of the box. IoT comes before all
+other groups, whoever is signed in. Its own Always allow and Always block lists still work. Because IoT devices have
+their own group, blocking something for people never breaks a Chromecast. "Why?" for an IoT device says so.
+
 **Schedules** (the Schedules card, per group): change what a group blocks at times of day. A schedule has days, a
 start and an end time, and either **Also block** (more categories while it is on: social networks during lessons) or
 **Allow** (categories the group normally blocks: games at lunch). Outside its times the group's own categories apply.

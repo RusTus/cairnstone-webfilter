@@ -32,7 +32,7 @@ _LOCK = threading.Lock()
 
 GROUP_KEYS = ("name", "subnets", "block_categories", "allow", "deny", "safe_search", "strip_ech",
               "bypass_canaries", "block_doh", "quic", "ad_groups", "device_names", "app_except", "schedule",
-              "limit", "category_actions")
+              "limit", "category_actions", "kind")
 ACTIONS = ("block", "warn", "monitor")   # a category's own action (the filter's policy::Act)
 # Security categories (the filter's policy::HARD): always blocked, a schedule cannot allow them.
 HARD = ("malware", "phishing", "cryptojacking", "threats", "deny-list", "doh")
@@ -133,6 +133,7 @@ class Group(BaseModel):
     schedule: list[Schedule] = Field(default=[], max_length=20)
     limit: list[Limit] = Field(default=[], max_length=20)
     category_actions: list[str] = Field(default=[], max_length=200)   # "category=block|warn|monitor"
+    kind: str = ""   # "" (people) or "iot" (things nobody signs in on: see _clean)
 
 
 class Save(BaseModel):
@@ -202,10 +203,30 @@ def _schedule(group: str, s: Schedule, categories: set[str]) -> dict:
             "allow_categories": dedupe(s.allow_categories)}
 
 
+SECURITY = ("malware", "phishing", "cryptojacking", "threats")
+IOT_NAME = "IoT"
+
+
+def _iot(g: Group, name: str) -> dict:
+    """The IoT group: devices marked as IoT on the Devices page (by MAC address), whatever their address. No content
+    filtering, no apps, limits, schedules or own actions, encrypted DNS and QUIC allowed (TVs and speakers use them),
+    never asked to sign in; the security categories stay blocked and everything is logged. Its Always allow and
+    Always block lists still work."""
+    return {"name": name, "kind": "iot", "subnets": [], "block_categories": list(SECURITY),
+            "allow": list(dict.fromkeys(_entry(d) for d in g.allow if d.strip())),
+            "deny": list(dict.fromkeys(_entry(d) for d in g.deny if d.strip())),
+            "safe_search": False, "strip_ech": False, "bypass_canaries": True, "block_doh": False, "quic": "allow",
+            "ad_groups": [], "device_names": [], "app_except": [], "schedule": [], "limit": [], "category_actions": []}
+
+
 def _clean(g: Group, categories: set[str]) -> dict:
     name = g.name.strip()
     if not name or any(c in name for c in "\n\r\t\"\\"):
         raise HTTPException(422, "Group name: use letters, numbers and spaces.")
+    if g.kind not in ("", "iot"):
+        raise HTTPException(422, f'Group "{name}": unknown kind of group.')
+    if g.kind == "iot":
+        return _iot(g, name)
     subnets = []
     for s in g.subnets:
         try:
@@ -464,6 +485,10 @@ def save_policy(body: Save, user: str = Depends(current_user)):
         from . import apps, downloads
         cats |= apps.rule_keys() | set(downloads.KINDS)
         groups = [_clean(g, cats) for g in body.groups]
+        if sum(g.get("kind") == "iot" for g in groups) > 1:
+            raise HTTPException(422, "There can be only one IoT group.")
+        if all(g.get("kind") == "iot" for g in groups):
+            raise HTTPException(422, "Keep at least one group for people besides the IoT group.")
         names = [g["name"].lower() for g in groups]
         if len(set(names)) != len(names):
             raise HTTPException(422, "Two groups have the same name.")
@@ -481,6 +506,36 @@ def save_policy(body: Save, user: str = Depends(current_user)):
     if reload.returncode != 0:
         raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
     return {"ok": True, "version": new_version}
+
+
+def iot_group() -> str | None:
+    """The IoT group's name, when there is one."""
+    try:
+        cfg, _ = _read()
+    except Exception:
+        return None
+    return next((g["name"] for g in cfg.get("group", []) if g.get("kind") == "iot"), None)
+
+
+def ensure_iot_group(user: str) -> str:
+    """Make the IoT group the first time a device is marked as IoT (placed first: assigned devices go to it whatever
+    their address). Returns its name."""
+    with _LOCK:
+        cfg, _ = _read()
+        have = next((g["name"] for g in cfg.get("group", []) if g.get("kind") == "iot"), None)
+        if have:
+            return have
+        before = [_group_out(x) for x in cfg.get("group", [])]
+        names = {g.get("name", "").lower() for g in cfg.get("group", [])}
+        name = IOT_NAME if IOT_NAME.lower() not in names else "IoT devices"
+        cfg["group"] = [_iot(Group(name=name, subnets=[]), name), *cfg.get("group", [])]
+        reload = _write(cfg)
+        _audit(user, before, [_group_out(x) for x in cfg["group"]])
+    from . import sync
+    sync.on_local_change(user)
+    if reload.returncode != 0:
+        raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return name
 
 
 def allow_site(group: str, site: str, user: str) -> str:

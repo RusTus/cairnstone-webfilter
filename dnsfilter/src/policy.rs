@@ -156,6 +156,10 @@ pub struct GroupCfg {
     /// Time and data limits a day, per device: `[[group.limit]]` (limits.rs).
     #[serde(default)]
     pub limit: Vec<crate::limits::LimitCfg>,
+    /// What the group is for: "" (people), "iot" (things nobody signs in on: no content filtering, security
+    /// categories still blocked, everything logged). The web UI keeps such a group's settings to its kind.
+    #[serde(default)]
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -284,6 +288,8 @@ pub struct Group {
     pub app_except: crate::apps::AppExcept,
     /// Categories with their own action (see GroupCfg::category_actions).
     pub actions: HashMap<String, Act>,
+    /// GroupCfg::kind ("" or "iot").
+    pub kind: String,
 }
 
 /// A category's own action in a group.
@@ -542,6 +548,7 @@ impl Config {
                 }
                 Group {
                     name: g.name.clone(),
+                    kind: g.kind.clone(),
                     subnets: g.subnets.clone(),
                     by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
                     block: crate::schedule::Blocks::new(
@@ -820,7 +827,7 @@ impl Policy {
                 steps.push(json!({"step": "warn", "hard": true, "continued": false}));
             }
         }
-        json!({"name": name, "group": g.name, "how": how, "subnets": subnets, "by_who": by_who,
+        json!({"name": name, "group": g.name, "kind": g.kind, "how": how, "subnets": subnets, "by_who": by_who,
             "verdict": v, "audited": v == "block" && self.audits(g, &category),
             "category": if category.is_empty() { None } else { Some(category) },
             "steps": steps, "audit": self.audit, "warn_mode": self.warn})

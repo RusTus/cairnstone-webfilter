@@ -95,6 +95,8 @@ echo "--- device identification"
 python3 sense/test_wsaidentify.py || fail=1
 echo "--- devices"
 python3 webui/tests/test_devices.py "$u" || fail=1
+echo "--- IoT devices"
+python3 webui/tests/test_iot.py "$u" "$tmp" || fail=1
 echo "--- category lists"
 python3 webui/tests/test_lists.py "$u" "$tmp" || fail=1
 echo "--- wall screen"

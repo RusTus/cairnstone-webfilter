@@ -254,6 +254,16 @@ def device_names(ident) -> dict[str, set[str]]:
     return out
 
 
+def _iot_assign() -> dict[str, str]:
+    from . import devices, policy
+    try:
+        name = policy.iot_group()
+        return {ip: name for ip in devices.iot_ips()} if name else {}
+    except Exception as e:   # never let it stop the other assignments
+        print(f"assign: IoT: {e}", flush=True)
+        return {}
+
+
 def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] | None = None) -> dict[str, str]:
     """Address -> policy group: the first policy group (in order) whose AD groups include the signed-in user's, or
     whose device names match the device's - and whose addresses (if any) contain the device's address."""
@@ -261,6 +271,9 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     now = now or int(time.time())
     pg = _policy_groups()
     out = {}
+    # devices marked as IoT (Devices page, by MAC) go to the IoT group, whoever is signed in and whatever they are called
+    iot = _iot_assign()
+    out.update(iot)
     if not pg:
         return out
     if names is None and any(g["dev"] for g in pg):
@@ -269,6 +282,8 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     names = names or {}
     users = {ip: {x.lower() for x in b.get("groups") or []} for ip, b in binds.items() if now - b["t"] <= USER_TTL}
     for ip in set(users) | set(names):
+        if ip in iot:
+            continue
         mine, mynames = users.get(ip, set()), names.get(ip, set())
         for g in pg:
             if ((mine & g["ad"]) or any(fnmatch.fnmatchcase(n, p) for p in g["dev"] for n in mynames)) and _within(ip, g):
@@ -298,8 +313,9 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
             chosen = g["name"]
         groups.append({"group": g["name"], "ad_groups": sorted(g["ad"]), "device_names": g["dev"], "ad_match": ad,
                        "name_match": name, "within": within, "limited": bool(g["nets"]), "chosen": hit})
+    iot = _iot_assign().get(ip)
     return {"user": user_at(current, now), "user_groups": sorted((current or {}).get("groups") or []),
-            "names": mynames, "groups": groups, "chosen": chosen}
+            "names": mynames, "groups": groups, "chosen": iot or chosen, "iot": iot}
 
 
 def write_assign() -> None:
