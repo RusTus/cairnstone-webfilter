@@ -2782,14 +2782,14 @@ async function statusPage(main) {
     wireLists(main, L, draw);
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid one" id="ports-wrap"></div>' +
-    (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div>' : '') +
+    (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div><div class="grid one" id="wd-wrap"></div>' : '') +
     '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   portsCard(document.getElementById('ports-wrap'));
   healthCard(document.getElementById('health-wrap'));
   await draw();
-  if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); }
+  if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); watchdogCard(document.getElementById('wd-wrap')); }
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
@@ -3040,6 +3040,40 @@ async function bypassCard(root) {
   on('bp-on', function () { go('/api/bypass', { method: 'PUT', body: { enabled: true } }); });
   on('bp-off', function () { go('/api/bypass', { method: 'PUT', body: { enabled: false } }, 'Turn off hardware bypass? The relays stay in bypass and the network no longer goes through the filter.'); });
   if (again) setTimeout(function () { bypassCard(root); }, again);
+}
+
+// Hardware watchdog (opt-in): a timer on the mainboard restarts the box if it freezes.
+async function watchdogCard(root) {
+  let w;
+  try { w = await api('/api/settings/watchdog'); } catch (e) { return; }
+  if (!root || !document.body.contains(root)) return;
+  const dev = (w.devices || [])[0];
+  const found = dev ? '<span class="mono">' + esc(dev.identity || dev.name) + '</span>' : null;
+  let badge, body;
+  if (w.on && w.active) {
+    badge = '<span class="badge b-ok">On</span>';
+    body = '<p>If this box stops responding for ' + esc(w.secs) + ' seconds, the mainboard’s timer (' + found + ') restarts it.</p>';
+  } else if (w.on) {
+    badge = '<span class="badge b-warn">Not running yet</span>';
+    body = '<p>Turned on, but the timer is not running' + (found ? ' (' + found + ')' : '') + '. Restart the box once; if this ' +
+      'stays, send us the diagnostic report.</p>';
+  } else {
+    badge = '<span class="badge b-plain">Off</span>';
+    body = '<p>If this box freezes, a timer on its mainboard can restart it by itself after about a minute. It only acts when ' +
+      'the box itself stops responding, never because of something on the network.</p>' +
+      '<p class="muted">During the restart a bypass card keeps the network running; without one, the network is down until the ' +
+      'box is back (about 1 to 2 minutes). ' + (found ? 'Found: ' + found + '.' : 'Turning it on looks for one (it loads the ' +
+      'usual chipset watchdog drivers); some boxes have none.') + '</p>';
+  }
+  body += '<div class="btn-row"><button type="button" class="btn' + (w.on ? ' ghost' : '') + '" id="wd-go">' +
+    (w.on ? 'Turn off the watchdog' : icon('shield') + 'Turn on the watchdog') + '</button></div>';
+  root.innerHTML = card('blue', 'refresh', 'Watchdog', '<div class="card-body">' + body + '</div>', badge, 'watchdog');
+  document.getElementById('wd-go').addEventListener('click', async function () {
+    if (w.on && !confirm('Turn off the watchdog? A frozen box then stays frozen until someone restarts it.')) return;
+    this.disabled = true;
+    try { await api('/api/settings/watchdog', { method: 'PUT', body: { on: !w.on } }); } catch (e) { alert(e.message); }
+    watchdogCard(root);
+  });
 }
 
 // The diagnostic report (wsa-report): everything about the box on one page, to copy into a support conversation.

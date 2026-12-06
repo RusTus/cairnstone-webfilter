@@ -318,3 +318,20 @@ def undo_web(user: str = Depends(admin_user)):
     helper("web-revert", later=True)
     audit(user, "settings", what="web port undone")
     return {"ok": True}
+
+
+@router.get("/watchdog")
+def get_watchdog(user: str = Depends(any_user)):
+    return system().watchdog_status()
+
+
+class WatchdogIn(BaseModel):
+    on: bool
+
+
+@router.put("/watchdog")
+def put_watchdog(body: WatchdogIn, user: str = Depends(admin_user)):
+    before = system().watchdog_status()
+    out = json.loads(helper("watchdog", "on" if body.on else "off") or "{}")
+    audit(user, "settings", what="watchdog " + ("on" if body.on else "off"), before=before["on"])
+    return out

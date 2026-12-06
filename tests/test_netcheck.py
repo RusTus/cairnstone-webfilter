@@ -104,5 +104,25 @@ with tempfile.TemporaryDirectory() as root:
     rc, out, cmds = run(BROKEN)
     check("DHCP ports are not checked", out["state"] == "ok" and "ifup" not in cmds, (out, cmds))
 
+    # hardware watchdog (opt-in)
+    rc, out, cmds = run(GOOD, "watchdog", "status")
+    check("watchdog: off, none loaded", rc == 0 and out == {"on": False, "devices": [], "active": False, "secs": 60}, out)
+    rc, out, cmds = run(GOOD, "watchdog", "on")
+    check("watchdog: no hardware: refused, drivers tried, nothing written", rc == 2 and "modprobe wdat_wdt" in cmds
+          and "modprobe sp5100_tco" in cmds and not os.path.exists(root + "/etc/systemd/system.conf.d/wsa-watchdog.conf"), (out, cmds))
+    w("/sys/class/watchdog/watchdog0/identity", "iTCO_wdt\n")
+    w("/sys/class/watchdog/watchdog0/state", "inactive\n")
+    w("/sys/class/watchdog/watchdog0/timeout", "30\n")
+    rc, out, cmds = run(GOOD, "watchdog", "on")
+    conf = r("/etc/systemd/system.conf.d/wsa-watchdog.conf")
+    check("watchdog: on with a loaded watchdog", rc == 0 and out["on"] and "RuntimeWatchdogSec=60s" in conf
+          and "daemon-reexec" in cmds and "modprobe" not in cmds and not os.path.exists(root + "/etc/modules-load.d/wsa-watchdog.conf"),
+          (out, cmds, conf))
+    w("/sys/class/watchdog/watchdog0/state", "active\n")
+    check("watchdog: running", run(GOOD, "watchdog", "status")[1]["active"] is True)
+    rc, out, cmds = run(GOOD, "watchdog", "off")
+    check("watchdog: off again", rc == 0 and not out["on"] and not os.path.exists(root + "/etc/systemd/system.conf.d/wsa-watchdog.conf")
+          and "daemon-reexec" in cmds, (out, cmds))
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

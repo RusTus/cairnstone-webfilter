@@ -1079,6 +1079,16 @@ const HELP = {
       'older disk; a growing number, or unreadable sectors, means it is time to replace it.',
     ],
   },
+  watchdog: {
+    title: 'Watchdog',
+    short: 'Restarts the box by itself if it freezes',
+    body: [
+      'Most mainboards have a watchdog timer. While the box runs normally, Linux resets it every few seconds; if the box ' +
+      'freezes and stops resetting it, the mainboard restarts the box after about a minute.',
+      'It is off until you turn it on. Turning it on loads the usual chipset watchdog drivers if none is running; if the ' +
+      'box has no watchdog, it says so and nothing changes. During the restart a bypass card keeps the network running.',
+    ],
+  },
   bypass: {
     title: 'Hardware bypass',
     short: 'The relay board that keeps the network running if the box fails',

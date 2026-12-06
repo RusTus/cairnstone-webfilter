@@ -66,6 +66,11 @@ body = {"hostname": n["hostname"], "mode": "static", "address": "192.168.137.50/
 st, e = call(ad, "PUT", "/api/settings/network", body)
 check("bad gateway refused before anything changes", st == 422 and "gateway" in e.get("detail", "")
       and "inet dhcp" in rd("/etc/network/interfaces"), (st, e))
+st_w, wd = call(hd, "GET", "/api/settings/watchdog")
+check("watchdog: off by default, help desk can look", st_w == 200 and wd["on"] is False, (st_w, wd))
+check("help desk cannot turn the watchdog on", call(hd, "PUT", "/api/settings/watchdog", {"on": True})[0] == 403)
+st_w, e = call(ad, "PUT", "/api/settings/watchdog", {"on": True})
+check("watchdog: no hardware here: refused with the reason", st_w == 422 and "no hardware watchdog" in str(e).lower(), (st_w, e))
 check("help desk cannot change the network", call(hd, "PUT", "/api/settings/network", body)[0] == 403)
 st, r = call(ad, "PUT", "/api/settings/network", {**body, "gateway": "192.168.137.2", "dns": ["192.168.137.2"]})
 check("fixed address: applied on trial", st == 200 and r["network"] and r["new_ip"] == "192.168.137.50"

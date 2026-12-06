@@ -12,6 +12,7 @@ it also works by hand.
   wsa-system domain --name example.com --search "corp.local example.com"   the box's domain and search domains
   wsa-system net-check       compare the management port with its saved settings; set it up again if wrong twice
   wsa-system net-check-set on|off
+  wsa-system watchdog status|on|off   the hardware watchdog (restart the box if it freezes; opt-in)
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -495,6 +496,57 @@ def net_check_set(on: bool) -> None:
         write(NETCHECK_OFF, "the management port self-check is off (Settings, Network)\n")
 
 
+# ---- hardware watchdog (opt-in) ----
+WATCHDOG_CONF = "/etc/systemd/system.conf.d/wsa-watchdog.conf"
+WATCHDOG_MODULES = "/etc/modules-load.d/wsa-watchdog.conf"
+WATCHDOG_SECS = 60
+# chipset watchdog drivers in Debian's kernel, tried (only when the admin turns the watchdog on) if none is loaded:
+# ACPI's watchdog table, Intel chipsets, AMD chipsets
+WATCHDOG_DRIVERS = ["wdat_wdt", "iTCO_wdt", "sp5100_tco"]
+
+
+def watchdogs() -> list[dict]:
+    d = p("/sys/class/watchdog")
+    out = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not re.match(r"^watchdog\d+$", n):
+            continue
+        attr = lambda a: (read(f"/sys/class/watchdog/{n}/{a}") or "").strip()  # noqa: E731
+        out.append({"name": n, "identity": attr("identity"), "state": attr("state"), "timeout": attr("timeout")})
+    return out
+
+
+def watchdog_status() -> dict:
+    devs = watchdogs()
+    return {"on": os.path.exists(p(WATCHDOG_CONF)), "devices": devs,
+            "active": any(x["state"] == "active" for x in devs), "secs": WATCHDOG_SECS}
+
+
+def watchdog_set(on: bool) -> dict:
+    if on:
+        loaded = None
+        if not watchdogs():
+            for drv in WATCHDOG_DRIVERS:
+                run(["modprobe", drv], check=False)
+                if watchdogs():
+                    loaded = drv
+                    break
+        if not watchdogs():
+            raise Refused("no hardware watchdog found on this box (none of " + ", ".join(WATCHDOG_DRIVERS) + " found one)")
+        if loaded:
+            write(WATCHDOG_MODULES, f"# loaded for the hardware watchdog (Status page)\n{loaded}\n")
+        write(WATCHDOG_CONF, "# set by the web interface (Status, Watchdog): restart the box if it freezes\n"
+              f"[Manager]\nRuntimeWatchdogSec={WATCHDOG_SECS}s\nRebootWatchdogSec=5min\n")
+    else:
+        for f in (WATCHDOG_CONF, WATCHDOG_MODULES):
+            try:
+                os.unlink(p(f))
+            except FileNotFoundError:
+                pass
+    run(["systemctl", "daemon-reexec"])  # systemd takes the watchdog setting from its configuration on re-exec
+    return watchdog_status()
+
+
 # ---- the web interface's port ----
 def web_port_now() -> int:
     for line in (read(WEB_ENV) or "").splitlines():
@@ -577,6 +629,8 @@ def main() -> int:
     sub.add_parser("net-check")
     nc = sub.add_parser("net-check-set")
     nc.add_argument("on", choices=["on", "off"])
+    wd = sub.add_parser("watchdog")
+    wd.add_argument("what", choices=["status", "on", "off"])
     sub.add_parser("net-keep")
     sub.add_parser("net-revert")
     a = ap.parse_args()
@@ -603,6 +657,8 @@ def main() -> int:
             print(json.dumps(net_check()))
         elif a.cmd == "net-check-set":
             net_check_set(a.on == "on")
+        elif a.cmd == "watchdog":
+            print(json.dumps(watchdog_status() if a.what == "status" else watchdog_set(a.what == "on")))
         elif a.cmd == "net-keep":
             net_keep()
         elif a.cmd == "net-revert":
