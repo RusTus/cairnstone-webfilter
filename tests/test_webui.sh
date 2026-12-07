@@ -187,6 +187,7 @@ python3 webui/tests/test_awayblock.py || fail=1
 python3 webui/tests/test_phone.py || fail=1
 python3 webui/tests/test_signin.py || fail=1
 python3 webui/tests/test_person.py || fail=1
+python3 webui/tests/test_clues.py || fail=1
 if command -v node >/dev/null; then node webui/tests/test_rules.js || fail=1; fi
 echo "--- category corrections"
 python3 webui/tests/test_corrections.py "$u" "$tmp/filter.toml" "$tmp/logs" "$tmp/lists" || fail=1

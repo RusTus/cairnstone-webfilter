@@ -1239,3 +1239,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
   #main, .main, body { margin: 0 !important; padding: 0 !important; background: #fff !important; color: #000 !important; }
   .card { break-inside: avoid; box-shadow: none !important; }
 }
+.dev-search { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 0 12px; border: 1px solid var(--input-line, var(--line));
+  border-radius: 8px; background: var(--input, var(--card)); }
+.dev-search .i { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.dev-search input { flex: 1; border: 0; background: none; padding: 10px 0; font: inherit; color: inherit; outline: none; min-width: 0; }
+.u-find .i { width: 14px; height: 14px; vertical-align: -2px; }

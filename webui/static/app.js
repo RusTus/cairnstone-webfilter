@@ -2095,7 +2095,8 @@ function lsAssetHtml(a) {
   const day = function (v) { const t = Date.parse(v); return isNaN(t) ? v : new Date(t).toLocaleDateString(...LOC()); };
   const ago2 = function (v) { const t = Date.parse(v); return isNaN(t) ? v : ago(t / 1000); };
   const user = a.user ? (a.user_domain ? a.user_domain + '\\' : '') + a.user : '';
-  return '<div class="ls-asset"><div class="ls-head"><b>' + esc(a.name || a.key || '?') + '</b>' + (a.type ? ' <span class="badge b-plain">' +
+  return '<div class="ls-asset"><div class="ls-head">' + (a.name ? '<a href="' + devSearchHref(a.name) +
+    '" title="Find it under Devices"><b>' + esc(a.name) + '</b></a>' : '<b>' + esc(a.key || '?') + '</b>') + (a.type ? ' <span class="badge b-plain">' +
     esc(a.type) + '</span>' : '') + (a.url && /^https:\/\//.test(a.url) ? '<a class="btn ghost small-btn" target="_blank" rel="noopener noreferrer" href="' +
     esc(a.url) + '">' + icon('link') + 'Open in Lansweeper</a>' : '') + '</div><dl class="kv">' +
     row('Make and model', [a.manufacturer, a.model].filter(Boolean).join(' ')) + row('Serial number', a.serial) +
@@ -2104,6 +2105,8 @@ function lsAssetHtml(a) {
     row('Location', [a.location, a.department].filter(Boolean).join(' · ')) + row('IP location', a.ip_location) +
     row('Last seen', a.last_seen ? ago2(a.last_seen) : '') + row('Warranty until', a.warranty ? day(a.warranty) : '') + '</dl></div>';
 }
+// The Devices page, searching for a name (every device, not only those seen lately)
+function devSearchHref(name) { return '#/devices?show=&q=' + encodeURIComponent(String(name).split('.')[0]); }
 async function lsDeviceCard(slot, ip, mac, name) {
   let r;
   try { r = await api('/api/lansweeper/device?ip=' + encodeURIComponent(ip) + '&mac=' + encodeURIComponent(mac || '') +
@@ -2366,12 +2369,25 @@ async function devicesPage(main) {
   if (view === null) { try { view = localStorage.getItem('wsa-devices-view'); } catch (e) { /* ignore */ } }
   if (view === null || !DEVICE_VIEWS.some(function (v) { return v[0] === view; })) view = 'within=7';
   let side = new URLSearchParams(location.hash.split('?')[1] || '').get('side') || '';
-  async function draw() {
+  let q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
+  let cache = null;   // {view, list, idset}: typing in the search box filters it without asking the box again
+  const hex = function (s) { return String(s || '').toLowerCase().replace(/[^0-9a-f]/g, ''); };
+  const matches = function (d, words) {
+    const text = [d.name, d.auto_name, d.ip, d.mac, d.user, d.kind, d.os, d.maker, d.group].filter(Boolean).join(' ').toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) >= 0 || (hex(w).length >= 4 && hex(w) === w.replace(/[:.-]/g, '') && hex(d.mac).indexOf(hex(w)) >= 0); });
+  };
+  async function draw(keep) {
     let list, idset = { enabled: false };
-    try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
+    if (keep && cache && cache.view === view) { list = cache.list.slice(); idset = cache.idset; } else {
+      try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
+      try { idset = await api('/api/devices/identify/settings'); } catch (e) { /* shown as off */ }
+      cache = { view: view, list: list.slice(), idset: idset };
+    }
     const wanCount = list.filter(function (d) { return d.side === 'wan' && !d.this_box; }).length;
     if (side) list = list.filter(function (d) { return d.side === side; });
-    try { idset = await api('/api/devices/identify/settings'); } catch (e) { /* shown as off */ }
+    const total = list.length;
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) list = list.filter(function (d) { return matches(d, words); });
     const rows = list.map(function (d) {
       const href = '#/device?ip=' + encodeURIComponent(d.ip);
       const name = d.name ? '<a href="' + href + '">' + esc(d.name) + '</a>'
@@ -2406,11 +2422,12 @@ async function devicesPage(main) {
     main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><div class="head-actions">' +
       '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
       'id="identify-on"' + (idset.enabled ? ' checked' : '') + '></label>' +
-      '<span class="muted">' + esc(num(list.length)) + (list.length === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
+      '<span class="muted">' + (words.length ? esc(num(list.length)) + ' of ' + esc(num(total)) : esc(num(list.length))) + (total === 1 ? ' device' : ' devices') + '</span>' + sel + '</div></div>' +
+      '<div class="dev-search">' + icon('search') + '<input id="dev-q" type="search" placeholder="Search by name, address, network card, user, maker…" value="' + esc(q) + '" aria-label="Search devices"></div>' +
       '<div id="qbar"></div><div id="dnsvia"></div><section class="card accent-green">' + (list.length ? '<div class="table-wrap"><table class="devices"><thead><tr>' +
       '<th>Name</th><th>Address</th><th>What it is</th><th>Policy</th><th>Last seen</th><th class="num">Lookups</th>' +
       '<th class="num">Blocked</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<p class="empty">No devices match.</p>') + '</section>' +
+      : '<p class="empty">No devices match' + (words.length ? ' \u201c' + esc(q.trim()) + '\u201d' + (view ? ' (<button type="button" class="link-btn" id="dev-all">search all devices</button>)' : '') : '') + '.</p>') + '</section>' +
       '<p class="hint">Lookups, blocked and data cover the last 7 days. Last seen also counts what the device ' +
       'detector heard (devices it has learned about are remembered for good).</p>';
     document.getElementById('identify-on').addEventListener('change', async function (ev) {
@@ -2422,7 +2439,19 @@ async function devicesPage(main) {
       try { await api('/api/devices/identify/settings', { method: 'PUT', body: { enabled: cb.checked } }); }
       catch (e) { alert(e.message); cb.checked = !cb.checked; }
     });
-    document.getElementById('dev-side').addEventListener('change', function (ev) { side = ev.target.value; draw(); });
+    document.getElementById('dev-side').addEventListener('change', function (ev) { side = ev.target.value; draw(true); });
+    const qi = document.getElementById('dev-q');
+    let qt;
+    qi.addEventListener('input', function () {
+      clearTimeout(qt);
+      qt = setTimeout(function () {
+        q = qi.value;
+        history.replaceState(null, '', '#/devices' + (q ? '?q=' + encodeURIComponent(q) + (view !== 'within=7' ? '&show=' + encodeURIComponent(view) : '') : ''));
+        draw(true).then(function () { const n = document.getElementById('dev-q'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } });
+      }, 200);
+    });
+    const all = document.getElementById('dev-all');
+    if (all) all.addEventListener('click', function () { view = ''; document.getElementById('dev-view').value = ''; draw(); });
     document.getElementById('dev-view').addEventListener('change', function (ev) {
       view = ev.target.value;
       try { localStorage.setItem('wsa-devices-view', view); } catch (e) { /* ignore */ }
@@ -2593,7 +2622,11 @@ function aboutHtml(d) {
   let html = '<div class="card-body">' + (rows.length ? '<dl class="kv about">' + rows.join('') + '</dl>' :
     '<p class="muted">Not identified yet. The device detector learns about a device when it joins the network or ' +
     'renews its address, usually within an hour or two.</p>');
-  if (d.clues && d.clues.length) {
+  if (d.dns_for_others) {
+    html += '<h3 class="sub-head clue-head">Clues from its lookups</h3><p class="muted small">None: this ' +
+      (d.dns_for_others === 'dc' ? 'domain controller' : 'device') + ' looks names up for other devices (it is their DNS server), ' +
+      'so its lookups say what they are, not what it is. See <a href="#/devices">Devices</a>, whose DNS goes through it.</p>';
+  } else if (d.clues && d.clues.length) {
     html += '<h3 class="sub-head clue-head">Clues from its lookups</h3><ul class="clues">' + d.clues.map(function (c) {
       return '<li>' + esc(c.what) + ' <span class="muted small">(looks up ' + esc(c.seen) + ')</span></li>';
     }).join('') + '</ul>';
@@ -5656,7 +5689,9 @@ function lsPersonHtml(r) {
     : '<div class="u-ls small">' + r.assets.map(function (a) {
       const what = [a.manufacturer, a.model].filter(Boolean).join(' ');
       return '<div>' + (a.url && /^https:\/\//.test(a.url) ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(a.url) + '">' +
-        esc(a.name || a.key) + '</a>' : '<b>' + esc(a.name || a.key) + '</b>') + (what ? ' <span class="muted">' + esc(what) + '</span>' : '') +
+        esc(a.name || a.key) + '</a>' : '<b>' + esc(a.name || a.key) + '</b>') +
+        (a.name ? ' <a class="u-find" href="' + devSearchHref(a.name) + '" title="Find it under Devices">' + icon('search') + '</a>' : '') +
+        (what ? ' <span class="muted">' + esc(what) + '</span>' : '') +
         (a.ip ? ' <span class="mono muted">' + esc(a.ip) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
   return '<div class="u-sec">Their computers in Lansweeper</div>' + list;

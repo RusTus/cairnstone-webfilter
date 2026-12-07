@@ -20,6 +20,16 @@ MIN_CONNS = 10        # a device needs this many connections to count (one or tw
 RELAY_LOOKUPS = 300   # a device with this many lookups and few connections of its own relays them
 
 
+def relays_for_others(ip: str, lookups: int, connections: int) -> str | None:
+    """Whether this device looks names up for other devices (it is their DNS server): "dc" for a domain controller
+    that reports sign-ins, "relay" for any device with many lookups and few connections of its own, else None."""
+    from . import users
+    with users._LOCK:
+        if ip in users._dc_addrs(users._load()):
+            return "dc"
+    return "relay" if lookups >= RELAY_LOOKUPS and connections * 20 < lookups else None
+
+
 def collect(hours: int, now: int | None = None) -> dict:
     from . import activity, users
     from .devices import Ident

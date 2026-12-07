@@ -684,6 +684,14 @@ def timeline(events: list[Event], limit: int = 400, offset: int = 0, until: int 
     return out
 
 
+def _clues(ip: str, mine: list[Event], lookups: int) -> dict:
+    """A DNS server's lookups (a domain controller's, say) are made for the devices that use it: their clues are not
+    about the server itself, so it gets none, and says why."""
+    from .dnsvia import relays_for_others
+    why = relays_for_others(ip, lookups, sum(1 for e in mine if e.kind == "conn"))
+    return {"clues": [], "dns_for_others": why} if why else {"clues": clues(mine), "dns_for_others": None}
+
+
 TL_PAGE = 100  # timeline visits a page
 
 
@@ -723,7 +731,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
-        "clues": clues(mine), "group": group, "since": since, "bucket_secs": span,
+        **_clues(ip, mine, lookups), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": max(mine[-1].t if mine else 0, int((ident.record(ip) or {}).get("last") or 0)) or None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
