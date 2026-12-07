@@ -24,6 +24,7 @@ docker run -d --name es --hostname es --net elk -p 127.0.0.1:9200:9200 -e discov
 for _ in $(seq 90); do docker cp es:/usr/share/elasticsearch/config/certs/http_ca.crt "$tmp/ca.crt" 2>/dev/null && break; sleep 2; done
 es() { curl -sS --fail-with-body --cacert "$tmp/ca.crt" -u "elastic:$PW" -H 'Content-Type: application/json' "https://localhost:9200$1" "${@:2}"; }
 for _ in $(seq 90); do es / >/dev/null 2>&1 && break; sleep 2; done
+chmod 644 "$tmp/ca.crt"   # (a public certificate; Logstash and Kibana run as their own users)
 es / | grep -q '"number"' && echo "up, HTTPS checked against its own CA"
 es /_security/user/kibana_system/_password -X POST -d "{\"password\":\"$PW\"}" >/dev/null
 
@@ -40,8 +41,14 @@ docker run -d --name kb --net elk -p 127.0.0.1:5601:5601 -v "$tmp/ca.crt:/certs/
   -e ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES=/certs/ca.crt -e XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY="$KEY" \
   -e TELEMETRY_OPTIN=false docker.elastic.co/kibana/kibana:$V >/dev/null
 
-for _ in $(seq 120); do (exec 3<>/dev/tcp/127.0.0.1/5514) 2>/dev/null && break; sleep 2; done
-docker logs ls 2>&1 | grep -q 'Pipelines running.*webfilter' || sleep 10
+# (Docker takes connections on the port before Logstash listens: wait for Logstash itself)
+for _ in $(seq 120); do
+  docker logs ls 2>&1 | grep -q 'Pipelines running.*webfilter' && break
+  [ "$(docker inspect -f '{{.State.Running}}' ls)" = true ] || { echo "FAIL Logstash stopped:"; docker logs ls 2>&1 | grep -E 'ERROR|FATAL' | tail -5; exit 1; }
+  sleep 2
+done
+docker logs ls 2>&1 | grep -q 'Pipelines running.*webfilter' || { echo "FAIL Logstash did not start its pipelines"; exit 1; }
+sleep 3
 echo "--- the filter's events, as the box sends them"
 python3 webui/tests/elastic_check.py send "$tmp"
 sleep 8
