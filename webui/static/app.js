@@ -1019,7 +1019,7 @@ async function settingsPage(main) {
   async function drawUpdates(body) {
     clearTimeout(updTimer);
     let u, bk;
-    try { u = await api('/api/update'); bk = await api('/api/backup'); } catch (e) {
+    try { u = await api('/api/update?fresh=1'); bk = await api('/api/backup'); } catch (e) {
       body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return;
     }
     updatePill(u);

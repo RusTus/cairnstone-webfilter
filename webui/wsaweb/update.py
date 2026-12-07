@@ -287,13 +287,21 @@ def _public(s: dict, admin: bool) -> dict:
     return out
 
 
+FRESH = 300   # the Updates page asks again when the last answer is older than this
+
+
 @router.get("")
-def get_update(user: str = Depends(current_user)):
+def get_update(fresh: bool = False, user: str = Depends(current_user)):
+    """fresh (the Updates page): check again first when the last answer is over FRESH seconds old, so the page
+    never says "up to date" from a check hours ago (unless checking is turned off)."""
     from .auth import role_of
     s = _state()
     if s.get("pending") and not running():
         after_start()
         s = _state()
+    elif (fresh and role_of(user) == "admin" and s.get("check", True) and not running() and not s.get("pending")
+          and time.time() - s.get("checked", 0) > FRESH):
+        s = check(force=True, auto=False)
     return _public(s, role_of(user) == "admin")
 
 

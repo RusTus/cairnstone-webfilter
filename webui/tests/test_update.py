@@ -50,6 +50,19 @@ github(tested=A, ready=A)
 _, u = call("POST", "/api/update/check")
 check("up to date", u["state"] == "up_to_date" and u["checked"], u)
 
+github(tested=B, ready=B, ahead=1, messages=["x"])
+_, u = call("GET", "/api/update?fresh=1")
+check("the Updates page: a check minutes old is kept", u["state"] == "up_to_date", u)
+sf = os.path.join(os.path.dirname(root), "state", "update.json")
+st_ = json.load(open(sf))
+st_["checked"] -= 3600
+json.dump(st_, open(sf, "w"))
+_, u = call("GET", "/api/update")
+check("...other pages never check", u["state"] == "up_to_date", u)
+_, u = call("GET", "/api/update?fresh=1")
+check("...an hour old: checked again first, so it never says up to date from an old check",
+      u["state"] == "available" and u["latest"]["commit"] == B, u)
+
 github(tested=B, ready=C)
 _, u = call("POST", "/api/update/check")
 check("the programs on offer are for another commit: not offered yet", u["state"] == "testing", u)
