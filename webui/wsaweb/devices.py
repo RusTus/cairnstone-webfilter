@@ -721,7 +721,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
         "blocked_categories": blocked_cat.most_common(8), "timeline": timeline(mine),
-        "searches": searches.recent(mine, since, limit=100),
+        "searches": searches.recent(searches.merged(mine, since, ip), since, limit=100),
     }
 
 

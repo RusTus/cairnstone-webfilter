@@ -122,6 +122,16 @@ reg = reg.decode("utf-16")
 check("Group Policy file: Chrome and Edge, force-installed, with the key", st == 200
       and r"Policies\Google\Chrome\ExtensionInstallForcelist" in reg and r"Policies\Microsoft\Edge\ExtensionInstallForcelist" in reg
       and f"{eid};{BOX}/ext/update.xml" in reg and f'"token"="{token}"' in reg, reg[:300])
+check("...searches on, the browsers' own DNS over HTTPS off, private windows left alone (by default)",
+      '"send_searches"=dword:00000001' in reg and reg.count('"DnsOverHttpsMode"="off"') == 2 and '"EncryptedClientHelloEnabled"=dword:00000000' in reg
+      and "IncognitoModeAvailability" not in reg, reg)
+check("...and how to add the user and computer names (Group Policy preferences)", "%ComputerName%" in reg and "%LogonUser%" in reg
+      and rf"HKEY_CURRENT_USER\SOFTWARE\Policies\Google\Chrome\3rdparty\extensions\{eid}\policy  user" in reg, reg[-600:])
+_, x = call(ad, "PUT", "/api/ext/settings", {"enabled": True, "box": BOX, "send_searches": False, "doh_off": False, "private_off": True})
+reg2 = call(ad, "GET", "/api/ext/policy.reg?browser=both", raw=True)[1].decode("utf-16")
+check("the ticks change the file", x["send_searches"] is False and x["private_off"] is True and '"send_searches"=dword:00000000' in reg2
+      and "DnsOverHttpsMode" not in reg2 and '"IncognitoModeAvailability"=dword:00000001' in reg2 and '"InPrivateModeAvailability"=dword:00000001' in reg2, reg2)
+call(ad, "PUT", "/api/ext/settings", {"enabled": True, "box": BOX})
 
 now = int(time.time())
 evs = [{"k": "nav", "t": now - 300, "url": "https://docs.example.com/report", "title": "Quarterly report", "how": "link", "q": []},
@@ -131,16 +141,32 @@ evs = [{"k": "nav", "t": now - 300, "url": "https://docs.example.com/report", "t
        {"k": "active", "t": now - 200, "secs": 40, "url": "https://news.example.net/"},
        {"k": "nav", "t": now - 30 * 86400, "url": "https://old.example/", "how": "typed"},
        {"k": "nav", "t": now, "url": "file:///C:/secret.txt", "how": "typed"},
-       {"k": "keys", "t": now, "url": "https://x.example/"}]
-body = {"v": 1, "install": "pc-1", "browser": "Edge", "version": "1.0.1", "events": evs}
+       {"k": "keys", "t": now, "url": "https://x.example/"},
+       {"k": "search", "t": now - 100, "url": "https://www.bing.com/search", "search": "  quarterly\nreport  template "},
+       {"k": "search", "t": now - 90, "url": "https://www.bing.com/search", "search": "how to make a bomb"},
+       {"k": "search", "t": now - 80, "url": "https://www.bing.com/search", "search": ""}]
+body = {"v": 1, "install": "pc-1", "browser": "Edge", "version": "1.0.1", "events": evs, "user": "pat", "computer": "PC-0042"}
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": "wrong"})
 check("reports with the wrong key are refused", st == 403, (st, r))
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": token})
-check("reports kept (old, non-web and unknown ones dropped)", st == 200 and r["kept"] == 5, (st, r))
+check("reports kept (old, non-web, empty and unknown ones dropped)", st == 200 and r["kept"] == 7, (st, r))
 _, x = call(ad, "GET", "/api/ext")
 dv = x["devices"][0] if x["devices"] else {}
 check("the PC is listed: browser, pages, time in front", dv.get("install") == "pc-1" and dv.get("browser") == "Edge"
-      and dv.get("pages") == 3 and dv.get("secs") == 140, x["devices"])
+      and dv.get("pages") == 3 and dv.get("secs") == 140 and dv.get("searches") == 2, x["devices"])
+check("...with the user and computer names the PC gave", dv.get("said_user") == "pat" and dv.get("computer") == "PC-0042", dv)
+_, sr = call(ad, "GET", "/api/searches?hours=24")
+mine = {r["search"]: r for r in sr["searches"] if r.get("via") == "browser"}
+check("searches from the browser on the Searches page, tidied, with the user", "quarterly report template" in mine
+      and mine["quarterly report template"]["user"] == "pat" and mine["quarterly report template"]["site"] == "www.bing.com", sr["searches"][:4])
+check("...and a worrying one is marked", (mine.get("how to make a bomb") or {}).get("concern") == "violence", mine)
+call(ad, "POST", "/api/history/refresh")
+_, rep = call(ad, "GET", "/api/history?days=1")
+w = [r for r in rep["searches"]["worrying"] if r["search"] == "how to make a bomb"]
+check("...and in Reports, once, with the user", len(w) == 1 and w[0]["user"] == "pat", rep["searches"])
+call(ad, "POST", "/api/history/refresh")
+_, rep = call(ad, "GET", "/api/history?days=1")
+check("...not counted again on the next read", sum(r["search"] == "how to make a bomb" for r in rep["searches"]["worrying"]) == 1)
 _, pg = call(ad, "GET", "/api/ext/pages?hours=24")
 hows = {p["url"]: (p["how"], p["person"]) for p in pg["pages"]}
 check("how each page was opened; a redirect is not the person",
@@ -149,6 +175,11 @@ check("how each page was opened; a redirect is not the person",
 check("time in front per site", pg["front"][0] == {"host": "docs.example.com", "secs": 100} and pg["front_secs"] == 140, pg["front"])
 check("the help desk can read the pages", call(hd, "GET", "/api/ext/pages?hours=24")[0] == 200)
 
+body2 = dict(body, install="pc-2", user="%LogonUser%", computer="x" * 80, events=[{"k": "nav", "t": now, "url": "https://a.example/", "how": "typed"}])
+call(plain, "POST", "/api/ext/events", body2, headers={"X-WSA-Ext": token})
+_, x = call(ad, "GET", "/api/ext")
+d2 = next((d for d in x["devices"] if d["install"] == "pc-2"), {})
+check("a name left as %LogonUser% (policy put in as plain text) or too long is not a name", d2 and not d2.get("said_user") and not d2.get("computer"), d2)
 _, x = call(ad, "POST", "/api/ext/token")
 st, _ = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": token})
 check("a new key: the old one no longer works", st == 403 and x["token"] != token)

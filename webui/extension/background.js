@@ -3,6 +3,9 @@
 //   - each page opened in a tab (not frames, not background loads), with its title and HOW it was opened:
 //     a clicked link, typed in the address bar, a bookmark, back/forward, a reload, a form...
 //   - how long each page was in front: its tab active, the browser window focused, the person not idle.
+//   - the words searched for on the big search sites (Google, Bing, DuckDuckGo, Yahoo, YouTube, Ecosia, Brave),
+//     unless the administrator turns that off (Group Policy: send_searches = 0)
+//   - the Windows user and computer names, when Group Policy gives them (user, computer: %LogonUser%, %ComputerName%)
 // Not sent: what is on the page, anything typed into it, cookies, passwords. The part of the address after '?' only
 // when the administrator turns that on (Group Policy: send_query).
 'use strict';
@@ -35,6 +38,26 @@ function clean(u, keepQuery) {
     if (!keepQuery) x.search = '';
     return x.href.slice(0, 600);
   } catch (e) { return null; }
+}
+
+// The words of a search on a search site, from its address ('' when it is not one).
+const ENGINES = [
+  [/(^|\.)google\.[a-z.]+$/, /^\/search/, 'q'],
+  [/(^|\.)bing\.com$/, /^\/search/, 'q'],
+  [/(^|\.)duckduckgo\.com$/, /^\/(html\/?)?$/, 'q'],
+  [/(^|\.)search\.yahoo\.com$/, /^\/search/, 'p'],
+  [/(^|\.)youtube\.com$/, /^\/results/, 'search_query'],
+  [/(^|\.)ecosia\.org$/, /^\/search/, 'q'],
+  [/^search\.brave\.com$/, /^\/search/, 'q'],
+];
+function searchOf(u) {
+  try {
+    const x = new URL(u);
+    for (const [host, path, key] of ENGINES) {
+      if (host.test(x.hostname) && path.test(x.pathname)) return (x.searchParams.get(key) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    }
+  } catch (e) { /* not an address */ }
+  return '';
 }
 
 // One queue, kept in storage so nothing is lost when the browser stops the worker.
@@ -76,6 +99,24 @@ chrome.webNavigation.onCommitted.addListener(async (d) => {
   }, 4000);
   refocus();
 });
+
+// ---- searches (also the ones a page makes without loading a new page, like YouTube's) ----
+const lastSearch = new Map();  // tab -> [words, time]
+async function noteSearch(d) {
+  if (d.frameId !== 0 || d.tabId < 0) return;
+  const words = searchOf(d.url);
+  if (!words) return;
+  const m = await managed();
+  if (m.send_searches === false) return;
+  const t = now(), was = lastSearch.get(d.tabId);
+  if (was && was[0] === words && t - was[1] < 30) return;  // the same search, loaded twice
+  lastSearch.set(d.tabId, [words, t]);
+  if (lastSearch.size > 200) lastSearch.delete(lastSearch.keys().next().value);
+  const url = clean(d.url, m.send_query === true);
+  if (url) queue({ k: 'search', t, url, search: words });
+}
+chrome.webNavigation.onCommitted.addListener(noteSearch);
+chrome.webNavigation.onHistoryStateUpdated.addListener(noteSearch);
 
 // ---- time in front ----
 async function current() {
@@ -127,6 +168,7 @@ async function flush() {
   const batch = q.slice(0, 500);
   const brands = (navigator.userAgentData && navigator.userAgentData.brands || []).map((b) => b.brand).join(' ');
   const body = { v: 1, install: await installId(), version: chrome.runtime.getManifest().version,
+    user: typeof m.user === 'string' ? m.user.slice(0, 64) : '', computer: typeof m.computer === 'string' ? m.computer.slice(0, 64) : '',
     browser: /Edge/.test(brands) ? 'Edge' : /Chrome/.test(brands) ? 'Chrome' : 'Chromium', events: batch };
   try {
     const r = await fetch(BOX + '/api/ext/events', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WSA-Ext': m.token },

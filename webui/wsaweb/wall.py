@@ -134,7 +134,7 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["viruses"].append(e.virus)
     # worrying searches (inspected HTTPS): one alert per device and topic, with the latest words
     from . import searches
-    for e in events:
+    for e in searches.merged(events, since):
         if e.t < since or not e.search:
             continue
         topic = searches.concern(e.search)

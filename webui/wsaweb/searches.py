@@ -103,6 +103,19 @@ def label(topic: str | None) -> str:
     return TOPICS[topic][0] if topic in TOPICS else ""
 
 
+def merged(events, since: int, client: str = "") -> list:
+    """The activity log's events (searches seen by HTTPS inspection) plus the searches the browser extension reported,
+    oldest first. A browser search also seen by inspection (same PC, same words, within two minutes) counts once."""
+    from . import extension
+    own = [e for e in events if e.search and e.t >= since and (not client or e.client == client)]
+    seen = {(e.client, _norm(e.search)): [] for e in own}
+    for e in own:
+        seen[(e.client, _norm(e.search))].append(e.t)
+    extra = [b for b in extension.search_events(since, client)
+             if not any(abs(b.t - t) <= 120 for t in seen.get((b.client, _norm(b.search)), ()))]
+    return sorted(own + extra, key=lambda e: e.t) if extra else own
+
+
 def recent(events, since: int, client: str = "", text: str = "", only_concern: bool = False,
            limit: int = 500) -> list[dict]:
     """Searches, newest first."""
@@ -119,7 +132,8 @@ def recent(events, since: int, client: str = "", text: str = "", only_concern: b
         if only_concern and not c:
             continue
         out.append({"t": e.t, "client": e.client, "site": e.site, "search": e.search, "concern": c,
-                    "concern_label": label(c) if c else None, "group": e.group, "action": e.action})
+                    "concern_label": label(c) if c else None, "group": e.group, "action": e.action,
+                    "via": getattr(e, "via", "inspection"), "said_user": getattr(e, "user", None)})
         if len(out) >= limit:
             break
     return out
@@ -133,11 +147,12 @@ def get_searches(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("
                  q: str = Query("", max_length=100), concern_only: bool = False, user: str = Depends(any_user)):
     from .activity import STORE
     from .devices import Ident
-    rows = recent(STORE.snapshot(), int(time.time()) - hours * 3600, client.strip(), q, concern_only)
+    since = int(time.time()) - hours * 3600
+    rows = recent(merged(STORE.snapshot(), since, client.strip()), since, client.strip(), q, concern_only)
     ident = Ident()
     for r in rows:
         r["name"] = ident.admin_name(r["client"]) or ident.auto_name(r["client"])
-        r["user"] = ident.user(r["client"])
+        r["user"] = r.pop("said_user", None) or ident.user(r["client"])
     top = Counter(_norm(r["search"]) for r in rows).most_common(15)
     return {"searches": rows, "top": top, "worrying": sum(1 for r in rows if r["concern"])}
 

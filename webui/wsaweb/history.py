@@ -157,6 +157,16 @@ class Ingest:
                 "warns = warns + excluded.warns, continues = continues + excluded.continues, "
                 "bytes = bytes + excluded.bytes",
                 [(*k, *v) for k, v in rows.items()])
+            # searches the browser extension reported (one also seen by HTTPS inspection counts once)
+            from . import extension
+            got, mark = extension.new_searches(_meta(db, "pos:pages"))
+            have = {(c, searches._norm(w)): t for t, c, _u, _s, w, _c in found}
+            for b in got:
+                t = have.get((b["client"], searches._norm(b["search"])))
+                if t is None or abs(t - b["t"]) > 120:
+                    found.append((b["t"], b["client"], b["user"] or _user_then(binds.get(b["client"]), b["t"]), b["site"], b["search"],
+                                  searches.concern(b["search"]) or ""))
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('pos:pages', ?)", (mark,))
             db.executemany("INSERT INTO searches (t, client, user, site, term, concern) VALUES (?,?,?,?,?,?)", found)
             db.executemany(
                 "INSERT INTO apps_seen (hour, client, grp, app, how, conns, blocks) VALUES (?,?,?,?,?,?,?) "

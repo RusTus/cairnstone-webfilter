@@ -587,8 +587,16 @@ const HELP = {
       'The browser knows what a person actually did: this extension reports each page opened in a tab, its title, how it was ' +
       'opened (a clicked link, a typed address, a bookmark, a search from the address bar, back or forward, a reload), and how ' +
       'long it was in front while someone was at the keyboard (no keyboard or mouse for a minute counts as away).',
-      'It never sends what is on a page, anything typed into one, passwords or cookies. The part of the address after "?" ' +
-      '(search terms, ids) only when you turn that on.',
+      'It also sends the words searched for on Google, Bing, DuckDuckGo, Yahoo, YouTube, Ecosia and Brave (you can turn that off). ' +
+      'They join the searches HTTPS inspection sees, on the Searches page, the wall screen\'s alerts and each device\'s page, ' +
+      'marked "Browser"; one seen both ways counts once.',
+      'With two Group Policy preferences (step 3) it also says which Windows user and computer it is. Those names are shown ' +
+      'on the pages; policy groups still come from the domain controller, because a PC could claim any name.',
+      'It never sends what is on a page, anything typed into one, passwords or cookies. The rest of an address after "?" ' +
+      '(ids, form values) only when you turn that on.',
+      'The policy file can also turn off the browsers\' own DNS over HTTPS and Encrypted Client Hello, which hide sites from ' +
+      'this box, and private windows, where the extension does not run.',
+      'Away from the office it keeps its reports (up to 5,000) and sends them when the PC can reach this box again.',
       'The box builds and signs the extension itself, with its own key, and offers it at its own address. Group Policy puts ' +
       'it on the PCs (force-installed, so people cannot remove it) and gives it the key for its reports. Browsers only fetch it ' +
       'from a box whose certificate the PCs trust: Let\'s Encrypt, or a certificate from your own certificate authority.',

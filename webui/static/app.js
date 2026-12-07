@@ -1524,7 +1524,8 @@ async function settingsPage(main) {
       '<div class="ex-box">' + icon('shield') + '<b>This box</b><span>Page · how it was opened · time in front</span></div></div>';
     const sends = '<div class="grid two ex-what"><div><h3>' + icon('check') + 'Sent</h3><ul><li>Each page opened in a tab, with its title</li>' +
       '<li>How: a clicked link, typed address, bookmark, search, back/forward, reload</li><li>How long it was in front, with someone at the keyboard</li>' +
-      '<li>Which browser (Chrome or Edge)</li></ul></div><div><h3>' + icon('x') + 'Never sent</h3><ul><li>What is on the page</li><li>Anything typed into pages, passwords, cookies</li>' +
+      '<li>Words searched for on Google, Bing, YouTube and other search sites (unless turned off below)</li>' +
+      '<li>The Windows user and computer names (with the optional step 3)</li><li>Which browser (Chrome or Edge)</li></ul></div><div><h3>' + icon('x') + 'Never sent</h3><ul><li>What is on the page</li><li>Anything typed into pages, passwords, cookies</li>' +
       '<li>Background loads, ads and trackers</li><li>The part of the address after "?" (unless turned on below)</li></ul></div></div>';
     const cert = x.cert.self_signed ? '<p class="form-warn">' + icon('alert') + '<span>This box uses its own certificate, which the PCs do not trust, so the browsers ' +
       'will not download the extension or send it anything. Give the box a trusted certificate first (<a href="#/status">Status, Certificate</a>: ' +
@@ -1537,6 +1538,10 @@ async function settingsPage(main) {
         ['Put it in a Group Policy', 'Group Policy Management: a GPO linked to the computers, Computer Configuration, Preferences, Windows Settings, Registry: ' +
           'add the keys from the file (or, with the Chrome and Edge templates: "Configure the list of force-installed apps and extensions" = <span class="mono">' +
           esc(x.id + ';' + x.update_url) + '</span>, and the token under the extension\'s own policy).'],
+        ['Optional: user and computer names', 'In the same GPO, add two more Registry <i>preferences</i> so each PC fills in its own names ' +
+          '(the file\'s last lines list them): Computer Configuration, value <span class="mono">computer</span> = <span class="mono">%ComputerName%</span>; ' +
+          'User Configuration (a GPO linked to the users), value <span class="mono">user</span> = <span class="mono">%LogonUser%</span>, under ' +
+          '<span class="mono">…\\3rdparty\\extensions\\' + esc(x.id) + '\\policy</span>. These names are shown; policy groups still come from the domain controller.'],
         ['Check one PC', 'Run <span class="mono">gpupdate /force</span>, restart the browser, then open <span class="mono">chrome://policy</span> or ' +
           '<span class="mono">edge://policy</span> and <span class="mono">chrome://extensions</span>. It shows in the list below within a couple of minutes.'],
       ];
@@ -1544,14 +1549,14 @@ async function settingsPage(main) {
         '<dt>Downloads from</dt><dd class="mono">' + esc(x.update_url) + '</dd><dt>Key for reports</dt><dd><span class="mono ex-token">' + esc(x.token) + '</span> ' +
         '<button type="button" class="link-btn" id="ex-newkey">New key</button></dd></dl>' + cert +
         '<ol class="ex-steps">' + steps.map(function (s, i) { return '<li><span class="ex-n">' + (i + 1) + '</span><div><b>' + s[0] + '</b><p>' + s[1] + '</p></div></li>'; }).join('') + '</ol>' +
-        '<p class="hint">Private windows: a force-installed extension does not run in them unless the person allows it. To cover them, turn them off by policy ' +
-        '(Chrome: IncognitoModeAvailability = 1; Edge: InPrivateModeAvailability = 1).</p>';
+        '<p class="hint">Changed a tick above? Save, then download the policy again and update the GPO: the ticks are part of the file.</p>';
     }
     const devs = x.devices.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Signed in</th><th>Browser</th><th>Last report</th>' +
-      '<th class="num">Pages</th><th class="num">In front</th></tr></thead><tbody>' + x.devices.map(function (d) {
-        return '<tr><td><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(d.name || d.ip) + '</a>' + (d.name ? ' <span class="muted small mono">' + esc(d.ip) + '</span>' : '') +
-          '</td><td>' + esc(d.user || '–') + '</td><td>' + esc(d.browser || '') + ' <span class="muted small">' + esc(d.version || '') + '</span></td><td>' + esc(ago(d.last)) +
-          '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td></tr>';
+      '<th class="num">Pages</th><th class="num">Searches</th><th class="num">In front</th></tr></thead><tbody>' + x.devices.map(function (d) {
+        const nm = d.computer || d.name;
+        return '<tr><td><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(nm || d.ip) + '</a>' + (nm ? ' <span class="muted small mono">' + esc(d.ip) + '</span>' : '') +
+          '</td><td>' + esc(d.said_user || d.user || '–') + (d.said_user ? '' : (d.user ? ' <span class="muted small" title="From the domain controller sign-ins">(DC)</span>' : '')) + '</td><td>' + esc(d.browser || '') + ' <span class="muted small">' + esc(d.version || '') + '</span></td><td>' + esc(ago(d.last)) +
+          '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(num(d.searches || 0)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : (x.enabled ? '<p class="muted pad">No browser has reported yet.</p>' : '');
     let pages = '';
     if (pg) {
@@ -1562,7 +1567,7 @@ async function settingsPage(main) {
       }).join('');
       const rows = pg.pages.filter(function (p) { return p.person; }).slice(0, 60).map(function (p) {
         return '<li><span class="ex-time">' + esc(timeShort(p.t)) + '</span><span class="ex-i ' + (HOWC[p.how] || 'b-plain') + '"></span><div><b>' + esc(p.title || p.host) +
-          '</b><span class="muted small">' + esc(p.host) + ' · ' + esc(p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') + '</span></div><span class="badge ' +
+          '</b><span class="muted small">' + esc(p.host) + ' · ' + esc(p.computer || p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') + '</span></div><span class="badge ' +
           (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') + '</li>';
       }).join('');
       pages = card('blue', 'clock', 'Pages opened, last 24 hours', '<div class="card-body"><div class="ex-stats"><div><span class="ex-big">' + esc(num(pg.count)) +
@@ -1576,14 +1581,20 @@ async function settingsPage(main) {
       'knows which pages a person actually opened, how, and how long they looked at them.</p>' + sends +
       '<label class="id-switch"><span>Build and offer the extension</span><input type="checkbox" class="switch" id="ex-on"' + (x.enabled ? ' checked' : '') + '></label>' +
       '<div class="ex-form"><label>The address PCs use for this box<input id="ex-box" value="' + esc(x.box || x.suggested_box) + '" placeholder="https://filter.example.org:8443"></label>' +
-      '<label class="check"><input type="checkbox" id="ex-q"' + (x.send_query ? ' checked' : '') + '> Also send the part of the address after "?" (search terms, ids)</label>' +
+      '<label class="check"><input type="checkbox" id="ex-s"' + (x.send_searches ? ' checked' : '') + '> Send the words searched for on search sites (Searches page and alerts)</label>' +
+      '<label class="check"><input type="checkbox" id="ex-q"' + (x.send_query ? ' checked' : '') + '> Also send the part of every address after "?" (ids, form values)</label>' +
+      '<label class="check"><input type="checkbox" id="ex-doh"' + (x.doh_off ? ' checked' : '') + '> Turn off the browsers\' own DNS over HTTPS and Encrypted Client Hello ' +
+        '<span class="muted small">(they hide sites from this box)</span></label>' +
+      '<label class="check"><input type="checkbox" id="ex-priv"' + (x.private_off ? ' checked' : '') + '> Turn off private windows ' +
+        '<span class="muted small">(Incognito, InPrivate: the extension does not run there)</span></label>' +
       (x.enabled ? '<button type="button" class="btn ghost" id="ex-save">Save</button>' : '') + '</div>' + (x.enabled ? on : cert) +
       '<p class="form-error" id="ex-err" hidden></p>' + devs + '</div>', null, 'extension') + pages + '</div>';
     body.querySelectorAll('.ex-barw [data-w]').forEach(function (b) { b.style.width = b.dataset.w + '%'; });  // (no inline styles: CSP)
     const err = function (m) { const e = document.getElementById('ex-err'); e.textContent = m || ''; e.hidden = !m; };
     const save = async function (enabled) {
       err('');
-      try { await api('/api/ext/settings', { method: 'PUT', body: { enabled: enabled, box: document.getElementById('ex-box').value.trim(), send_query: document.getElementById('ex-q').checked } }); }
+      try { await api('/api/ext/settings', { method: 'PUT', body: { enabled: enabled, box: document.getElementById('ex-box').value.trim(), send_query: document.getElementById('ex-q').checked,
+        send_searches: document.getElementById('ex-s').checked, doh_off: document.getElementById('ex-doh').checked, private_off: document.getElementById('ex-priv').checked } }); }
       catch (e) { err(e.message); return false; }
       drawExtension(body); return true;
     };
@@ -2402,13 +2413,14 @@ function searchChip(x) {
 }
 
 function searchList(rows, showWho) {
-  if (!rows.length) return '<p class="empty">No searches seen. Searches show with HTTPS inspection on.</p>';
+  if (!rows.length) return '<p class="empty">No searches seen. Searches show with HTTPS inspection or the browser extension on.</p>';
   return '<ul class="search-list">' + rows.map(function (r) {
     return '<li><span class="sl-when muted">' + esc(ago(r.t)) + '</span>' +
       searchChip({ search: r.search, concern: r.concern_label }) +
       (r.concern_label ? ' <span class="badge b-serious">' + esc(r.concern_label) + '</span>' : '') +
       (showWho ? ' <a class="muted" href="#/device?ip=' + encodeURIComponent(r.client) + '">' +
-        esc(r.name || r.user || r.client) + '</a>' : '') + ' <span class="muted">' + esc(r.site) + '</span></li>';
+        esc(r.name || r.user || r.client) + '</a>' : '') + ' <span class="muted">' + esc(r.site) + '</span>' +
+      (r.via === 'browser' ? ' <span class="badge b-plain" title="Reported by the browser extension">' + icon('puzzle') + 'Browser</span>' : '') + '</li>';
   }).join('') + '</ul>';
 }
 

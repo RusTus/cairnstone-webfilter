@@ -150,6 +150,7 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .b-ok { --b: var(--green); --bi: var(--ok-ink); } .b-warn { --b: var(--amber); --bi: var(--warn-ink); }
 .b-bad { --b: var(--red); --bi: var(--bad-ink); } .b-info { --b: var(--blue); --bi: var(--info-ink); }
 .b-plain { --b: var(--muted); --bi: var(--muted); }
+.badge > svg { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 0; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; }
 
@@ -1082,10 +1083,11 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .ex-what h3 svg { width: 16px; height: 16px; }
 .ex-what > div:first-child h3 svg { color: var(--green); } .ex-what > div:last-child h3 svg { color: var(--red); }
 .ex-what ul { margin: 0 0 10px; padding-left: 20px; font-size: 13.5px; } .ex-what li { margin: 3px 0; }
-.ex-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 6px 0 12px; }
+.ex-form { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 6px 0 12px; }
+.ex-form > .btn { margin-top: 4px; }
 .ex-form > label:first-child { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .ex-form input#ex-box { width: 320px; }
-.ex-form label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; padding-bottom: 8px; }
+.ex-form label.check { display: inline-flex; gap: 8px; align-items: baseline; font-size: 13px; }
 .ex-kv { margin-bottom: 10px; } .ex-token { filter: blur(4px); transition: filter .2s; cursor: default; } .ex-token:hover { filter: none; }
 .ex-steps { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
 .ex-steps li { display: flex; gap: 12px; align-items: flex-start; }

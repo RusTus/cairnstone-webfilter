@@ -8,8 +8,11 @@ The box builds and signs the extension itself (webui/extension/ + this box's add
 /ext/filter.crx (Group Policy: ExtensionInstallForcelist; allowed outside the store on domain-joined PCs). The key
 the extension sends with its reports comes from Group Policy too (the extension's own policy), not from the file.
 
-Reports go to LOG_DIR/pages.jsonl (rotated with the other logs): one line per page opened ("nav") or time in front
-("active"), with the PC's address, so the Devices and people pages can show them.
+Reports go to LOG_DIR/pages.jsonl (rotated with the other logs): one line per page opened ("nav"), time in front
+("active") or search ("search": the words, from the big search sites, unless the policy turns that off), with the PC's
+address and, when Group Policy gives them, the Windows user and computer names. Those names are what the PC says: shown,
+never used to pick a policy group (anyone with the key could claim another name). Searches join the ones seen by HTTPS
+inspection (Searches page, wall alerts, device page).
 """
 import hashlib
 import io
@@ -21,6 +24,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import types
 import time
 import zipfile
 
@@ -217,6 +221,8 @@ def _public(d: dict, admin: bool) -> dict:
     from . import certs
     from .devices import Ident
     out = {"enabled": bool(d.get("enabled")), "box": d.get("box", ""), "send_query": bool(d.get("send_query")),
+           "send_searches": d.get("send_searches") is not False, "doh_off": d.get("doh_off", True) is not False,
+           "private_off": bool(d.get("private_off")),
            "by": d.get("by"), "t": d.get("t")}
     if d.get("enabled") and d.get("box"):
         out.update(build())
@@ -231,11 +237,14 @@ def _public(d: dict, admin: bool) -> dict:
         if e.get("t", 0) < since or not e.get("install"):
             continue
         s = seen.setdefault(e["install"], {"install": e["install"], "ip": e.get("ip"), "browser": e.get("browser"),
-                                           "version": e.get("version"), "pages": 0, "secs": 0, "last": 0})
+                                           "version": e.get("version"), "pages": 0, "secs": 0, "searches": 0, "last": 0})
         s["ip"], s["browser"], s["version"] = e.get("ip"), e.get("browser"), e.get("version")
+        s["computer"], s["said_user"] = e.get("computer") or s.get("computer"), e.get("user") or s.get("said_user")
         s["last"] = max(s["last"], e.get("t", 0) + e.get("secs", 0))
         if e.get("k") == "nav":
             s["pages"] += 1
+        elif e.get("k") == "search":
+            s["searches"] += 1
         else:
             s["secs"] += e.get("secs", 0)
     ident = Ident()
@@ -258,6 +267,9 @@ class Setting(BaseModel):
     enabled: bool
     box: str = Field("", max_length=300)
     send_query: bool = False
+    send_searches: bool = True
+    doh_off: bool = True
+    private_off: bool = False
 
 
 @router.put("/settings")
@@ -267,9 +279,11 @@ def put_settings(body: Setting, user: str = Depends(admin_user)):
         if body.enabled:
             d["box"] = _origin(body.box or d.get("box", ""))
             d.setdefault("token", secrets.token_urlsafe(24))
-        d.update(enabled=body.enabled, send_query=body.send_query, by=user, t=int(time.time()))
+        d.update(enabled=body.enabled, send_query=body.send_query, send_searches=body.send_searches, doh_off=body.doh_off,
+                 private_off=body.private_off, by=user, t=int(time.time()))
         _save(d)
-    audit(user, "extension-on" if body.enabled else "extension-off", box=d.get("box"), send_query=body.send_query)
+    audit(user, "extension-on" if body.enabled else "extension-off", box=d.get("box"), send_query=body.send_query,
+          send_searches=body.send_searches, doh_off=body.doh_off, private_off=body.private_off)
     return _public(_load(), True)
 
 
@@ -284,12 +298,40 @@ def new_token(user: str = Depends(admin_user)):
     return _public(_load(), True)
 
 
-def _reg(browser: str, eid: str, update_url: str, token: str, send_query: bool) -> str:
-    base = {"chrome": r"SOFTWARE\Policies\Google\Chrome", "edge": r"SOFTWARE\Policies\Microsoft\Edge"}[browser]
-    return (f"[HKEY_LOCAL_MACHINE\\{base}\\ExtensionInstallForcelist]\r\n"
-            f"\"9471\"=\"{eid};{update_url}\"\r\n\r\n"
-            f"[HKEY_LOCAL_MACHINE\\{base}\\3rdparty\\extensions\\{eid}\\policy]\r\n"
-            f"\"token\"=\"{token}\"\r\n\"send_query\"=dword:{1 if send_query else 0:08x}\r\n\r\n")
+BASE = {"chrome": r"SOFTWARE\Policies\Google\Chrome", "edge": r"SOFTWARE\Policies\Microsoft\Edge"}
+
+
+def _reg(browser: str, eid: str, update_url: str, token: str, d: dict) -> str:
+    base = BASE[browser]
+    out = (f"[HKEY_LOCAL_MACHINE\\{base}\\ExtensionInstallForcelist]\r\n"
+           f"\"9471\"=\"{eid};{update_url}\"\r\n\r\n"
+           f"[HKEY_LOCAL_MACHINE\\{base}\\3rdparty\\extensions\\{eid}\\policy]\r\n"
+           f"\"token\"=\"{token}\"\r\n\"send_query\"=dword:{1 if d.get('send_query') else 0:08x}\r\n"
+           f"\"send_searches\"=dword:{0 if d.get('send_searches') is False else 1:08x}\r\n\r\n")
+    extra = []
+    if d.get("doh_off", True):  # the browser's own DNS over HTTPS (and, in Chrome, Encrypted Client Hello) hide sites
+        extra.append('"DnsOverHttpsMode"="off"')
+        if browser == "chrome":
+            extra.append('"EncryptedClientHelloEnabled"=dword:00000000')
+    if d.get("private_off"):  # private windows: the extension does not run in them
+        extra.append('"IncognitoModeAvailability"=dword:00000001' if browser == "chrome" else '"InPrivateModeAvailability"=dword:00000001')
+    if extra:
+        out += f"[HKEY_LOCAL_MACHINE\\{base}]\r\n" + "\r\n".join(extra) + "\r\n\r\n"
+    return out
+
+
+def names_note(eid: str) -> str:
+    """The user and computer names come from Group Policy preferences, which fill in %LogonUser% and %ComputerName%
+    on each PC (a .reg file cannot): said as comments at the end of the file."""
+    lines = ["Windows user and computer names (optional): add these as Group Policy *preferences* (Registry items),",
+             "which put in each PC's own values. A .reg file cannot do that.",
+             "  Computer Configuration > Preferences > Windows Settings > Registry:"]
+    for b in BASE.values():
+        lines.append(f"    HKEY_LOCAL_MACHINE\\{b}\\3rdparty\\extensions\\{eid}\\policy  computer (REG_SZ) = %ComputerName%")
+    lines.append("  User Configuration > Preferences > Windows Settings > Registry:")
+    for b in BASE.values():
+        lines.append(f"    HKEY_CURRENT_USER\\{b}\\3rdparty\\extensions\\{eid}\\policy  user (REG_SZ) = %LogonUser%")
+    return "".join("; " + ln + "\r\n" for ln in lines)
 
 
 @router.get("/policy.reg")
@@ -301,7 +343,7 @@ def policy_reg(browser: str = Query("both", pattern="^(chrome|edge|both)$"), use
     b = build()
     url = d["box"] + "/ext/update.xml"
     text = "Windows Registry Editor Version 5.00\r\n\r\n" + "".join(
-        _reg(x, b["id"], url, d["token"], bool(d.get("send_query"))) for x in (("chrome", "edge") if browser == "both" else (browser,)))
+        _reg(x, b["id"], url, d["token"], d) for x in (("chrome", "edge") if browser == "both" else (browser,))) + names_note(b["id"])
     audit(user, "extension-policy-download", browser=browser)
     return Response(text.encode("utf-16"), media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="browser-extension-{browser}.reg"'})
@@ -330,7 +372,7 @@ def pages(hours: int, ip: str = "", now: float | None = None) -> dict:
             person = e.get("how") in BY_PERSON and "client_redirect" not in q and "server_redirect" not in q
             navs.append({"t": e["t"], "ip": e.get("ip"), "url": e.get("url"), "host": host_of(e.get("url", "")),
                          "title": e.get("title", ""), "how": _how(e), "person": person or "forward_back" in q,
-                         "incognito": bool(e.get("incog"))})
+                         "incognito": bool(e.get("incog")), "said_user": e.get("user"), "computer": e.get("computer")})
         elif e.get("k") == "active":
             h = host_of(e.get("url", ""))
             front[h] = front.get(h, 0) + int(e.get("secs", 0))
@@ -339,7 +381,7 @@ def pages(hours: int, ip: str = "", now: float | None = None) -> dict:
     ident = Ident()
     for n in navs[:300]:
         n["name"] = ident.admin_name(n["ip"]) or ident.auto_name(n["ip"])
-        n["user"] = ident.user(n["ip"])
+        n["user"] = n.pop("said_user", None) or ident.user(n["ip"])
     sites = sorted(({"host": h, "secs": s} for h, s in front.items()), key=lambda x: -x["secs"])[:15]
     return {"hours": hours, "pages": navs[:300], "count": len(navs), "by_person": sum(1 for n in navs if n["person"]),
             "front": sites, "front_secs": total}
@@ -351,6 +393,65 @@ def get_pages(hours: int = Query(24, ge=1, le=720), ip: str = Query("", max_leng
 
 
 # ---- from the browsers ----
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+NAME_RE = re.compile(r"[\w][\w .$@\\-]{0,63}")
+
+
+def said_name(v) -> str | None:
+    """A user or computer name the PC sent ('%LogonUser%' when the policy was put in as plain text: not a name)."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    return v if NAME_RE.fullmatch(v) and "%" not in v else None
+
+
+def new_searches(mark: str) -> tuple[list[dict], str]:
+    """Searches added to the log since MARK ("inode:offset", '' for the start), for the reports' history; the new mark.
+    A rotated log starts again from its beginning."""
+    try:
+        ino, pos = (int(x) for x in mark.split(":"))
+    except ValueError:
+        ino, pos = -1, 0
+    try:
+        with open(PAGES, "rb") as f:
+            st = os.fstat(f.fileno())
+            if st.st_ino != ino or st.st_size < pos:
+                pos = 0
+            f.seek(pos)
+            data = f.read(READ_MAX)
+    except OSError:
+        return [], mark
+    end = data.rfind(b"\n") + 1  # whole lines only; the rest next time
+    out = []
+    for ln in data[:end].split(b"\n"):
+        if b'"k":"search"' not in ln:
+            continue
+        try:
+            e = json.loads(ln)
+            out.append({"t": int(e["t"]), "client": e.get("ip", ""), "site": host_of(e.get("url", "")), "search": e["search"],
+                        "user": e.get("user")})
+        except (ValueError, KeyError, TypeError):
+            pass
+    return out, f"{st.st_ino}:{pos + end}"
+
+
+_SEARCH_CACHE: dict = {"key": None, "rows": []}
+
+
+def search_events(since: float, ip: str = "") -> list:
+    """Searches the browsers reported, oldest first, shaped like the activity log's events (client, site, search)."""
+    try:
+        st = os.stat(PAGES)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    if _SEARCH_CACHE["key"] != key:
+        rows = [types.SimpleNamespace(t=int(e.get("t", 0)), client=e.get("ip", ""), site=host_of(e.get("url", "")),
+                                      search=e["search"], group=None, action="browser", via="browser", user=e.get("user"))
+                for e in _tail() if e.get("k") == "search" and e.get("search")]
+        rows.sort(key=lambda r: r.t)
+        _SEARCH_CACHE.update(key=key, rows=rows)
+    return [r for r in _SEARCH_CACHE["rows"] if r.t >= since and (not ip or r.client == ip)]
 @router.post("/events")
 async def events(request: Request):
     d = _load()
@@ -369,10 +470,13 @@ async def events(request: Request):
     ip = request.client.host if request.client else "?"
     meta = {"ip": ip, "install": str(body.get("install", ""))[:40], "browser": str(body.get("browser", ""))[:20],
             "version": str(body.get("version", ""))[:20]}
+    for k in ("user", "computer"):
+        if v := said_name(body.get(k)):
+            meta[k] = v
     now = time.time()
     lines = []
     for e in evs[:1000]:
-        if not isinstance(e, dict) or e.get("k") not in ("nav", "active"):
+        if not isinstance(e, dict) or e.get("k") not in ("nav", "active", "search"):
             continue
         try:
             t = int(e["t"])
@@ -388,6 +492,11 @@ async def events(request: Request):
             r["how"] = str(e.get("how", ""))[:30]
             r["q"] = [str(x)[:30] for x in (e.get("q") or [])[:6]] if isinstance(e.get("q"), list) else []
             r["incog"] = bool(e.get("incog"))
+        elif e["k"] == "search":
+            words = " ".join(CTRL.sub(" ", str(e.get("search", ""))).split())[:200]
+            if not words:
+                continue
+            r["search"] = words
         else:
             try:
                 r["secs"] = max(0, min(3600, int(e.get("secs", 0))))
