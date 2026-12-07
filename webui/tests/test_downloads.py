@@ -96,4 +96,10 @@ check("wall: a download alert with the file", st == 200 and any(a["category"] ==
       and a["site"] == "tools-example.net" for a in dl), feed.get("alerts"))
 st, ev = call("GET", "/api/activity/events?limit=500")
 check("activity shows the file", any(x.get("file") == "Invoice_0412.zip" for x in ev), st)
+if len(ev) >= 4:
+    st, a = call("GET", "/api/activity/events?limit=2")
+    st, b = call("GET", f"/api/activity/events?limit=2&offset=2&until={a[0]['t']}")
+    check("activity pages: the second page goes on where the first stopped", [x["t"] for x in ev[2:4]] == [x["t"] for x in b], (ev[:4], b))
+    st, c = call("GET", "/api/activity/events?limit=5&until=1")
+    check("...and nothing newer than `until`", c == [], c)
 sys.exit(1 if fails else 0)

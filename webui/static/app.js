@@ -401,6 +401,20 @@ function actUser(e) {
     '">' + esc(e.user) + '</button>' + dc(e.dc) : '') + (thru ? (e.user ? ' ' : '') + thru : '') + (also ? '<div class="sub">' + (e.user ? 'Also: ' : 'Service: ') + also + '</div>' : '');
 }
 
+// Page buttons under a long table: Newest (back to the live first page), Newer, Older. `go(n)` shows page n (0 = newest).
+function pager(page, more, go) {
+  const d = document.createElement('div');
+  d.className = 'pager';
+  d.innerHTML = '<button type="button" class="btn ghost small-btn" data-to="0"' + (page ? '' : ' disabled') + '>Newest</button>' +
+    '<button type="button" class="btn ghost small-btn" data-to="' + (page - 1) + '"' + (page ? '' : ' disabled') + '>Newer</button>' +
+    '<span class="muted small">Page ' + (page + 1) + '</span>' +
+    '<button type="button" class="btn ghost small-btn" data-to="' + (page + 1) + '"' + (more ? '' : ' disabled') + '>Older</button>';
+  d.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () { go(Number(b.dataset.to)); });
+  });
+  return d;
+}
+
 async function activity(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = '<div class="page-head"><h1>Activity' + helpTip('activity') + '</h1><span class="muted" id="act-count"></span></div>' +
@@ -421,13 +435,30 @@ async function activity(main) {
     '<div class="table-wrap" id="act-table"></div></section>';
   const form = document.getElementById('act-filters');
   if (q.get('action')) form.elements.action.value = q.get('action');
+  const PAGE = 500;
+  let page = 0, until = 0, newest = 0;
   async function load() {
+    if (page && !this_page_wanted) return;  // older pages stay as they are (not live)
+    this_page_wanted = false;
     const p = new URLSearchParams(new FormData(form));
+    p.set('limit', PAGE + 1);
+    if (page) { p.set('offset', page * PAGE); p.set('until', until); }
     let rows;
-    try { rows = await api('/api/activity/events?limit=500&' + p.toString()); } catch (e) { return; }
-    document.getElementById('act-count').textContent = rows.length >= 500 ? 'Newest 500' : rows.length + ' events';
+    try { rows = await api('/api/activity/events?' + p.toString()); } catch (e) { return; }
+    const more = rows.length > PAGE;
+    rows = rows.slice(0, PAGE);
+    if (!page && rows.length) newest = rows[0].t;
+    document.getElementById('act-count').textContent = page ? 'Page ' + (page + 1) + ', not live' :
+      more ? 'Newest ' + PAGE + ', live' : rows.length + (rows.length === 1 ? ' event' : ' events');
     const t = document.getElementById('act-table');
-    if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; return; }
+    const pg = pager(page, more, function (to) {
+      if (to && !page) until = newest;
+      page = to;
+      this_page_wanted = true;
+      load();
+      document.getElementById('act-count').scrollIntoView({ block: 'nearest' });
+    });
+    if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; if (page) t.appendChild(pg); return; }
     t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>User</th><th>Address</th><th>Site</th><th>What</th><th>Result</th>' +
       '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
         const what = e.virus ? 'Virus' : e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
@@ -443,24 +474,27 @@ async function activity(main) {
           '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
           (e.site ? whyBtn(e.client, e.site, e) : '') + allowRowBtn(e) + '</td></tr>';
       }).join('') + '</tbody></table>';
+    if (page || more) t.appendChild(pg);
     wireWhy(t);
     wireAllow(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
     });
     t.querySelectorAll('[data-filter-client]').forEach(function (b) {
-      b.addEventListener('click', function () { form.client.value = b.dataset.filterClient; load(); });
+      b.addEventListener('click', function () { form.client.value = b.dataset.filterClient; fresh(); });
     });
     t.querySelectorAll('[data-filter-site]').forEach(function (b) {
-      b.addEventListener('click', function () { form.site.value = b.dataset.filterSite; load(); });
+      b.addEventListener('click', function () { form.site.value = b.dataset.filterSite; fresh(); });
     });
     t.querySelectorAll('[data-filter-who]').forEach(function (b) {
-      b.addEventListener('click', function () { form.who.value = b.dataset.filterWho; load(); });
+      b.addEventListener('click', function () { form.who.value = b.dataset.filterWho; fresh(); });
     });
   }
-  form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
-  form.addEventListener('change', function () { clearTimeout(form._t); form._t = setTimeout(load, 300); });
-  form.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
+  let this_page_wanted = false;
+  function fresh() { page = 0; load(); }  // new filters: back to the newest, live
+  form.addEventListener('input', function () { clearTimeout(form._t); form._t = setTimeout(fresh, 300); });
+  form.addEventListener('change', function () { clearTimeout(form._t); form._t = setTimeout(fresh, 300); });
+  form.addEventListener('submit', function (ev) { ev.preventDefault(); fresh(); });
   await load();
   timer = setInterval(load, 15000);
 }
@@ -2441,10 +2475,10 @@ function timelineHtml(all, shown) {
 async function devicePage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const ip = q.get('ip') || '';
-  let hours = Number(q.get('hours')) || 24, shown = 60;
+  let hours = Number(q.get('hours')) || 24, tlPage = 0, tlUntil = 0, tlNewest = 0;
   async function draw() {
     let d;
-    try { d = await api('/api/devices/' + encodeURIComponent(ip) + '?hours=' + hours); } catch (e) {
+    try { d = await api('/api/devices/' + encodeURIComponent(ip) + '?hours=' + hours + (tlPage ? '&tl_page=' + tlPage + '&tl_until=' + tlUntil : '')); } catch (e) {
       main.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return;
     }
     const range = '<div class="seg text" id="range">' + [[24, '24 hours'], [168, '7 days'], [720, '30 days']].map(function (r) {
@@ -2483,8 +2517,14 @@ async function devicePage(main) {
       ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
         '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
       '<div id="ext-slot"></div>' +
-      card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
-        esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
+      card('teal', 'clock', 'Timeline', '<div class="card-body" id="tl-body">' + timelineHtml(d.timeline, d.timeline.length) + '</div>',
+        tlPage ? 'Page ' + (tlPage + 1) + ', not live' : esc(num(d.timeline.length)) + (d.timeline_more ? '+' : '') + ' visits', 'timeline');
+    if (!tlPage && d.timeline.length) tlNewest = d.timeline[0].start;
+    if (tlPage || d.timeline_more) document.getElementById('tl-body').appendChild(pager(tlPage, d.timeline_more, function (to) {
+      if (to && !tlPage) tlUntil = tlNewest;
+      tlPage = to;
+      draw().then(function () { const tb = document.getElementById('tl-body'); if (tb) tb.scrollIntoView({ block: 'start' }); });
+    }));
 
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
@@ -2499,10 +2539,8 @@ async function devicePage(main) {
       if (v) showWhy(ip, v, null);
     });
         main.querySelectorAll('#range button').forEach(function (b) {
-      b.addEventListener('click', function () { hours = Number(b.dataset.h); shown = 60; draw(); });
+      b.addEventListener('click', function () { hours = Number(b.dataset.h); tlPage = 0; draw(); });
     });
-    const more = document.getElementById('more');
-    if (more) more.addEventListener('click', function () { shown += 100; draw(); });
     document.getElementById('rename').addEventListener('click', function () { editName(ip, draw); });
     const li = document.getElementById('let-in');
     if (li) li.addEventListener('click', async function () {
@@ -2522,7 +2560,7 @@ async function devicePage(main) {
   }
   main.innerHTML = '<p class="muted">Loading…</p>';
   await draw();
-  timer = setInterval(draw, 30000);
+  timer = setInterval(function () { if (!tlPage) draw(); }, 30000);  // an older timeline page is not live
 }
 
 // ---- policy ----

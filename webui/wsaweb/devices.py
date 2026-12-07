@@ -636,9 +636,10 @@ def clues(events: list[Event]) -> list[dict]:
 
 
 # ---- one device ----
-def timeline(events: list[Event], limit: int = 400) -> list[dict]:
+def timeline(events: list[Event], limit: int = 400, offset: int = 0, until: int = 0) -> list[dict]:
     """Visits, newest first. A connection's usage line arrives when it ends, so its span (start = end - secs)
-    can reach back over earlier activity: spans are merged per site after sorting by start."""
+    can reach back over earlier activity: spans are merged per site after sorting by start. Pages: `offset`
+    visits skipped among those started by `until` (when the first page was seen, so new visits don't shift them)."""
     by_site: dict[str, list[tuple[int, Event]]] = {}
     for e in events:
         start = e.t - e.secs if e.kind == "end" else e.t
@@ -671,8 +672,10 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
                 if rank.get(e.action, 0) >= rank.get(v.get("stop") or "audit", 0):
                     v["stop"] = e.action
     visits.sort(key=lambda v: v["start"], reverse=True)
+    if until:
+        visits = [v for v in visits if v["start"] <= until]
     out = []
-    for v in visits[:limit]:
+    for v in visits[offset:offset + limit]:
         v["hosts"] = [h for h, _ in v["hosts"].most_common(4)]
         v["actions"] = sorted(v["actions"])
         v["searches"] = [{"search": t, "concern": searches.label(searches.concern(t)) or None}
@@ -681,7 +684,11 @@ def timeline(events: list[Event], limit: int = 400) -> list[dict]:
     return out
 
 
-def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: Ident) -> dict:
+TL_PAGE = 100  # timeline visits a page
+
+
+def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: Ident, tl_page: int = 0,
+                  tl_until: int = 0) -> dict:
     mine = [e for e in events if e.client == ip and e.t >= since]
     span = 3600 if hours <= 48 else 6 * 3600 if hours <= 24 * 8 else 24 * 3600
     now = int(time.time())
@@ -720,12 +727,18 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "first": mine[0].t if mine else None, "last": max(mine[-1].t if mine else 0, int((ident.record(ip) or {}).get("last") or 0)) or None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
-        "blocked_categories": blocked_cat.most_common(8), "timeline": timeline(mine),
+        "blocked_categories": blocked_cat.most_common(8), **_timeline_page(mine, tl_page, tl_until),
         "searches": searches.recent(searches.merged(mine, since, ip), since, limit=100),
     }
 
 
+def _timeline_page(mine: list[Event], page: int, until: int) -> dict:
+    tl = timeline(mine, TL_PAGE + 1, page * TL_PAGE, until if page else 0)
+    return {"timeline": tl[:TL_PAGE], "timeline_more": len(tl) > TL_PAGE, "timeline_page": page}
+
+
 @router.get("/{addr}")
-def get_device(addr: str, hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(current_user)):
+def get_device(addr: str, hours: int = Query(24, ge=1, le=24 * 31), tl_page: int = Query(0, ge=0, le=10_000),
+               tl_until: int = Query(0, ge=0), user: str = Depends(current_user)):
     ip = _ip(addr)
-    return device_detail(STORE.snapshot(), ip, int(time.time()) - hours * 3600, hours, Ident())
+    return device_detail(STORE.snapshot(), ip, int(time.time()) - hours * 3600, hours, Ident(), tl_page, tl_until)

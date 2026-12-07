@@ -55,6 +55,13 @@ tl3 = timeline([ev(1000, "poker.example", action="audit", cat="gambling")])
 check("Audit only: marked as only logged (Would block), not stopped", tl3[0]["stop"] == "audit", tl3)
 tl4 = timeline([ev(1000, "poker.example", action="audit", cat="gambling"), ev(1005, "poker.example", action="block", cat="gambling")])
 check("...a real block in the same visit wins", tl4[0]["stop"] == "block", tl4)
+many = [ev(10000 + i * 1000, f"s{i}.example") for i in range(250)]
+p1, p2 = timeline(many, 100), timeline(many, 100, 100, many[-1].t)
+check("timeline pages: newest first, the next page goes on where the first stopped",
+      p1[0]["site"] == "s249.example" and p1[-1]["site"] == "s150.example" and p2[0]["site"] == "s149.example", (p1[-1], p2[0]))
+later = many + [ev(10000 + 300 * 1000, "new.example")]
+check("...and a visit after the first page was seen does not shift page two",
+      timeline(later, 100, 100, many[-1].t)[0]["site"] == "s149.example")
 
 # what the device detector learned (its state file; the server reads it on each request when it changes)
 sense_path = os.environ["WSA_SENSE_STATE"]

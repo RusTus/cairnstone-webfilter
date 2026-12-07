@@ -193,17 +193,21 @@ def summary(events: list[Event], since: int, top: int = 8) -> dict:
 
 
 def search(events: list[Event], since: int, client: str = "", site: str = "", action: str = "",
-           kind: str = "", limit: int = 300, who: str = "") -> list[dict]:
+           kind: str = "", limit: int = 300, who: str = "", offset: int = 0, until: int = 0) -> list[dict]:
     """Newest first. Each event carries who was signed in at the device then (user, domain, dc, also: service
-    accounts); `who` keeps the events of user names containing it (service accounts too)."""
+    accounts); `who` keeps the events of user names containing it (service accounts too). Pages: `offset` matches
+    skipped, counted among the events up to `until` (when the first page was seen, so new events don't shift them)."""
     from . import users
     binds, service, dcs = users.snapshot()
     who = who.lower()
     site = site.lower()
     out = []
+    skip = offset
     for e in reversed(events):
         if e.t < since:
             break
+        if until and e.t > until:
+            continue
         if client and e.client != client:
             continue
         if site and site not in e.site:
@@ -216,6 +220,9 @@ def search(events: list[Event], since: int, client: str = "", site: str = "", ac
         if e.action == "through":  # another site or the don't-filter list: its label is in `group`
             w = {**w, "through": e.group}
         if who and who not in w.get("user", "").lower() and not any(who in a["user"].lower() for a in w.get("also", [])):
+            continue
+        if skip:
+            skip -= 1
             continue
         out.append({**e.as_dict(), **w})
         if len(out) >= limit:
@@ -232,7 +239,9 @@ def get_summary(hours: int = Query(24, ge=1, le=24 * 31), user: str = Depends(cu
 def get_events(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("", max_length=64),
                site: str = Query("", max_length=253), action: str = Query("", max_length=20),
                kind: str = Query("", max_length=8), limit: int = Query(300, ge=1, le=2000),
-               who: str = Query("", max_length=128), through: bool = False, user: str = Depends(current_user)):
-    """`through`: also traffic passing through (other sites, the don't-filter list); action=through: only it."""
+               who: str = Query("", max_length=128), through: bool = False,
+               offset: int = Query(0, ge=0, le=1_000_000), until: int = Query(0, ge=0), user: str = Depends(current_user)):
+    """`through`: also traffic passing through (other sites, the don't-filter list); action=through: only it.
+    Older pages: `offset` (rows already shown) and `until` (the newest time on the first page)."""
     return search(STORE.snapshot(through or action == "through"), int(time.time()) - hours * 3600, client.strip(),
-                  site.strip(), action, kind, limit, who.strip())
+                  site.strip(), action, kind, limit, who.strip(), offset, until)

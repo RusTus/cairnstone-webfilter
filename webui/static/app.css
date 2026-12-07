@@ -1196,3 +1196,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .fix-now { padding-bottom: 8px; font-size: 13px; }
 .look-counts { margin: 12px 0 6px; }
 #look-out mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* page buttons under long tables (newest first) */
+.pager { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 14px 0 4px; }
+.pager .btn.ghost { margin-top: 0; }
