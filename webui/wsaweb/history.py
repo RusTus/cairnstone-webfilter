@@ -157,6 +157,14 @@ class Ingest:
                 "warns = warns + excluded.warns, continues = continues + excluded.continues, "
                 "bytes = bytes + excluded.bytes",
                 [(*k, *v) for k, v in rows.items()])
+            # the same words from the same device within a minute are one search
+            kept, last = [], {}
+            for f in sorted(found):
+                k = (f[1], searches._norm(f[4]))
+                if k not in last or f[0] - last[k] > searches.REPEAT_SECS:
+                    kept.append(f)
+                last[k] = f[0]
+            found = kept
             # searches the browser extension reported (one also seen by HTTPS inspection counts once)
             from . import extension
             got, mark = extension.new_searches(_meta(db, "pos:pages"))

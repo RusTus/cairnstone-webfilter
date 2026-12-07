@@ -103,6 +103,9 @@ def label(topic: str | None) -> str:
     return TOPICS[topic][0] if topic in TOPICS else ""
 
 
+REPEAT_SECS = 60
+
+
 def merged(events, since: int, client: str = "") -> list:
     """The activity log's events (searches seen by HTTPS inspection) plus the searches the browser extension reported,
     oldest first. A browser search also seen by inspection (same PC, same words, within two minutes) counts once."""
@@ -118,9 +121,11 @@ def merged(events, since: int, client: str = "") -> list:
 
 def recent(events, since: int, client: str = "", text: str = "", only_concern: bool = False,
            limit: int = 500) -> list[dict]:
-    """Searches, newest first."""
+    """Searches, newest first. The same words from the same device within a minute are one search (a results page
+    seen loading more than once)."""
     text = _norm(text)
     out = []
+    last: dict[tuple, int] = {}
     for e in reversed(events):
         if e.t < since:
             break
@@ -128,6 +133,11 @@ def recent(events, since: int, client: str = "", text: str = "", only_concern: b
             continue
         if text and text not in _norm(e.search):
             continue
+        key = (e.client, _norm(e.search))
+        if key in last and last[key] - e.t <= REPEAT_SECS:
+            last[key] = e.t
+            continue
+        last[key] = e.t
         c = concern(e.search)
         if only_concern and not c:
             continue

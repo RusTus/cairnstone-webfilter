@@ -143,20 +143,23 @@ evs = [{"k": "nav", "t": now - 300, "url": "https://docs.example.com/report", "t
        {"k": "nav", "t": now, "url": "file:///C:/secret.txt", "how": "typed"},
        {"k": "keys", "t": now, "url": "https://x.example/"},
        {"k": "search", "t": now - 100, "url": "https://www.bing.com/search", "search": "  quarterly\nreport  template "},
+       {"k": "search", "t": now - 95, "url": "https://www.bing.com/search", "search": "quarterly report template"},
        {"k": "search", "t": now - 90, "url": "https://www.bing.com/search", "search": "how to make a bomb"},
        {"k": "search", "t": now - 80, "url": "https://www.bing.com/search", "search": ""}]
 body = {"v": 1, "install": "pc-1", "browser": "Edge", "version": "1.0.1", "events": evs, "user": "pat", "computer": "PC-0042"}
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": "wrong"})
 check("reports with the wrong key are refused", st == 403, (st, r))
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": token})
-check("reports kept (old, non-web, empty and unknown ones dropped)", st == 200 and r["kept"] == 7, (st, r))
+check("reports kept (old, non-web, empty and unknown ones dropped)", st == 200 and r["kept"] == 8, (st, r))
 _, x = call(ad, "GET", "/api/ext")
 dv = x["devices"][0] if x["devices"] else {}
 check("the PC is listed: browser, pages, time in front", dv.get("install") == "pc-1" and dv.get("browser") == "Edge"
-      and dv.get("pages") == 3 and dv.get("secs") == 140 and dv.get("searches") == 2, x["devices"])
+      and dv.get("pages") == 3 and dv.get("secs") == 140 and dv.get("searches") == 3, x["devices"])
 check("...with the user and computer names the PC gave", dv.get("said_user") == "pat" and dv.get("computer") == "PC-0042", dv)
 _, sr = call(ad, "GET", "/api/searches?hours=24")
 mine = {r["search"]: r for r in sr["searches"] if r.get("via") == "browser"}
+check("the same search twice within a minute is listed once", sum(r["search"] == "quarterly report template" for r in sr["searches"]) == 1,
+      sr["searches"])
 check("searches from the browser on the Searches page, tidied, with the user", "quarterly report template" in mine
       and mine["quarterly report template"]["user"] == "pat" and mine["quarterly report template"]["site"] == "www.bing.com", sr["searches"][:4])
 check("...and a worrying one is marked", (mine.get("how to make a bomb") or {}).get("concern") == "violence", mine)
