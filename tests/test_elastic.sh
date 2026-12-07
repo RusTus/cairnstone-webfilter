@@ -43,11 +43,11 @@ docker run -d --name kb --net elk -p 127.0.0.1:5601:5601 -v "$tmp/ca.crt:/certs/
 
 # (Docker takes connections on the port before Logstash listens: wait for Logstash itself)
 for _ in $(seq 120); do
-  docker logs ls 2>&1 | grep -q 'Pipelines running.*webfilter' && break
+  docker logs ls 2>&1 | grep -c 'Pipelines running.*webfilter' >/dev/null && break
   [ "$(docker inspect -f '{{.State.Running}}' ls)" = true ] || { echo "FAIL Logstash stopped:"; docker logs ls 2>&1 | grep -E 'ERROR|FATAL' | tail -5; exit 1; }
   sleep 2
 done
-docker logs ls 2>&1 | grep -q 'Pipelines running.*webfilter' || { echo "FAIL Logstash did not start its pipelines"; exit 1; }
+docker logs ls 2>&1 | grep -c 'Pipelines running.*webfilter' >/dev/null || { echo "FAIL Logstash did not start its pipelines"; exit 1; }
 sleep 3
 echo "--- the filter's events, as the box sends them"
 python3 webui/tests/elastic_check.py send "$tmp"
