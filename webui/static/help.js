@@ -619,6 +619,25 @@ const HELP = {
       'Problems with the box itself (a service down, lists out of date) stay up until they are fixed, whatever is chosen here.',
     ],
   },
+  phone: {
+    title: 'Phone app',
+    short: 'A notification on an administrator\'s phone for each new access request, answered there',
+    body: [
+      'Add a phone shows a QR code. Scan it with the phone (Android, Chrome) while on the office Wi-Fi or the VPN, tap Set up, ' +
+      'then Turn on notifications, and add it to the home screen. The code works once, for 10 minutes; the phone gets its own key ' +
+      'and answers requests as the administrator who made the code. Remove a lost phone here: its key stops working at once.',
+      'The notification has Allow (for good) and Decline; the app also has Allow for an hour and for today. Answers show in ' +
+      'Requests and the Admin log as the administrator, "(phone)".',
+      'The box sends the phone\'s push service (Google\'s, on Android) an empty, signed message: the site, the name and the ' +
+      'reason are never in it. The phone then asks the box what is new, so it must reach the box: the office Wi-Fi, the VPN, ' +
+      'or, when ticked, the away port.',
+      'Answer away from the office (off unless ticked): phones may then also fetch the waiting requests and answer them through ' +
+      'the away port (Settings, Browser extension, Away address). Only the phone\'s own key opens that door, and only to the ' +
+      'requests list; the rest of this web interface is never there. Answers sent that way are carried out within a few seconds.',
+      'The phone opens the box at its office address (Settings, Browser extension, box address), so the phone must trust the box\'s ' +
+      'certificate for that name (Status, Certificate): browsers only run such apps over HTTPS.',
+    ],
+  },
   away: {
     title: 'Away from the office',
     short: 'Laptops report to the box from anywhere, through one port on the firewall',

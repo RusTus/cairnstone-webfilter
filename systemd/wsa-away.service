@@ -6,6 +6,7 @@ PartOf=wsa-web.service
 
 [Service]
 # Only the extension's reports, keys, settings and updates (webui/wsaweb/away.py): the internet may reach this port.
+# With Settings, Phone app, "Answer away from the office" ticked: also the phone app's requests list and answers.
 # It reads the extension's settings and writes its reports and keys; nothing else.
 WorkingDirectory=/usr/local/lib/wsa/web
 ExecStart=/usr/local/lib/wsa/venv/bin/python3 -I -m uvicorn wsaweb.away:app --app-dir /usr/local/lib/wsa/web \

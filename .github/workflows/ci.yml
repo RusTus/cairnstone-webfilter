@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the same packages the box uses
-        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-venv curl openssl
+        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
       - name: Extension blocking logic (Node; reads the away filter dnsfilter writes)

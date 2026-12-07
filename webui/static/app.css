@@ -619,9 +619,11 @@ td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-e
   overflow-wrap: anywhere; letter-spacing: .04em; }
 .codes { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 22px;
   font-size: 15px; }
+.ph-pair { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: start; margin-top: 12px; }
+.ph-h { display: flex; gap: 8px; align-items: center; margin: 18px 0 6px; font-size: 14px; }
 .al-changes { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
 @media (max-width: 640px) {
-  .tf-setup { grid-template-columns: 1fr; justify-items: start; }
+  .tf-setup, .ph-pair { grid-template-columns: 1fr; justify-items: start; }
   .codes { grid-template-columns: repeat(2, max-content); }
 }
 .inline-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 12px; }

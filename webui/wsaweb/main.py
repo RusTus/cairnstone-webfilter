@@ -2,10 +2,10 @@
 import os
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import awayblock, dnsvia, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
+from . import awayblock, dnsvia, phone, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import connection  # noqa: F401 (router)
 from . import activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
 
@@ -65,6 +65,7 @@ app.include_router(terminal.router)
 app.include_router(extension.router)
 app.include_router(extension.public)
 app.include_router(awayblock.router)
+app.include_router(phone.router)
 history.start()
 sync.start()
 alerts.start()
@@ -77,6 +78,7 @@ tempallow.start()
 staffstatus.start()
 update.start()
 awayblock.start()
+phone.start()
 
 
 # what the extension calls (with its own key or the shared one): not the web interface
@@ -87,7 +89,7 @@ EXT_PATHS = {"/api/ext/events", "/api/ext/enrol", "/api/ext/config", "/api/ext/h
 @app.middleware("http")
 async def security_headers(request, call_next):
     # the browser extension's download and reports come from every PC, also when only some networks may open the UI
-    ext = request.url.path.startswith("/ext/") or request.url.path in EXT_PATHS
+    ext = request.url.path.startswith("/ext/") or request.url.path in EXT_PATHS or phone.open_path(request.url.path)
     if not ext and not webconf.allowed(request.client.host if request.client else ""):
         # Settings, Web interface: only some networks may open it
         response = PlainTextResponse("This address may not open the web interface of this box.", status_code=403)
@@ -109,13 +111,20 @@ async def security_headers(request, call_next):
         h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                                         "script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; "
                                         "form-action 'none'")
+    elif request.url.path.startswith("/phone/"):
+        # the phone app: it may also ask the box through the away port (only when allowed: phone.py)
+        away = extension._load().get("away", "") if phone.away_on() else ""
+        h["X-Frame-Options"] = "DENY"
+        h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                                        f"connect-src 'self' {away}".rstrip() + "; frame-ancestors 'none'; "
+                                        "base-uri 'none'; form-action 'none'")
     else:
         h["X-Frame-Options"] = "DENY"
         h["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; style-src 'self'; "
                                         "script-src 'self'; frame-ancestors 'none'; base-uri 'none'")
     if request.url.path.startswith("/api/"):
         h["Cache-Control"] = "no-store"
-    elif request.url.path.startswith("/static/"):  # asked again each time (a quick "not changed"): after an update the
+    elif request.url.path.startswith(("/static/", "/phone/")):  # asked again each time (a quick "not changed"): after an update the
         h["Cache-Control"] = "no-cache"            # browser never keeps running the old page
     return response
 
@@ -138,3 +147,25 @@ def terminal_page():
 def wall_page():
     """The wall screen (see wall.py). The page itself holds no data; its feed checks who may see it."""
     return FileResponse(os.path.join(STATIC, "wall.html"), headers={"Cache-Control": "no-cache"})
+
+
+PHONE_FILES = {"": ("index.html", "text/html"), "app.js": ("app.js", "text/javascript"),
+               "store.js": ("store.js", "text/javascript"), "sw.js": ("sw.js", "text/javascript"),
+               "phone.css": ("phone.css", "text/css"), "manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+               "icon-192.png": ("icon-192.png", "image/png"), "icon-512.png": ("icon-512.png", "image/png"),
+               "badge.png": ("badge.png", "image/png")}
+
+
+@app.get("/phone")
+def phone_root():
+    return RedirectResponse("/phone/")
+
+
+@app.get("/phone/{name}")
+@app.get("/phone/")
+def phone_page(name: str = ""):
+    """The phone app (phone.py): served from /phone/ so its service worker may look after just these pages."""
+    if name not in PHONE_FILES:
+        return PlainTextResponse("Not here.", status_code=404)
+    f, kind = PHONE_FILES[name]
+    return FileResponse(os.path.join(STATIC, "phone", f), media_type=kind)

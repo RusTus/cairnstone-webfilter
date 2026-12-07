@@ -403,6 +403,25 @@ today or for 1 week. A timed allow comes off the Always allow list by itself whe
 card on the Policy page lists them under **For a while**, with **Keep for good** and **End now**. A site already
 allowed for good stays allowed for good.
 
+**On your phone.** **Settings, Phone app** (administrators): each new request shows on your phone as a notification
+with **Allow** and **Decline**; the app also lists them with **Allow 1 hour** and **Allow today**. It is the box's own
+page installed as an app (Android, Chrome; nothing from a store):
+
+1. **Add a phone** shows a QR code (it works once, for 10 minutes). On the office Wi-Fi or the VPN, scan it with the
+   phone's camera, tap **Set up**, then **Turn on** notifications.
+2. In Chrome's menu, **Add to Home screen** (or **Install app**).
+
+The phone gets its own key and answers as the administrator who made the code ("admin (phone)" in Requests and the
+Admin log). **Remove** a lost phone in the same list: its key stops working at once. **Test** sends a notification.
+The phone must trust the box's certificate for its office address (Status, Certificate).
+
+The notification goes through the phone's push service (Google's, on Android), but the box sends it only an empty,
+signed message: the site, the person and the reason are fetched from the box by the phone itself. So the phone must
+reach the box: the office Wi-Fi, the VPN, or, when **Answer away from the office too** is ticked (off unless ticked),
+the away port (Settings, Browser extension, Away address). Through the away port a phone with its own key can only
+see the waiting requests and answer them; the rest of the web interface is never there, and with the tick off the port
+refuses phones even when the firewall forwards it.
+
 **Check a site.** At the top of the Policy page, type a site and press **Check**: every group shows Blocked, Warning
 page, Allowed or Allowed (monitored), with the reason (the Always allow or Always block entry, or the category list and
 line that matched) and an **Allow…** button where it is blocked. It uses the saved settings. Time limits and Continue

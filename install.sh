@@ -24,7 +24,7 @@ ui_step "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev \
-  python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn python3-websockets python3-ldap3 \
+  python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 # the clock (Settings, Time): systemd's time client, unless another one (chrony, ntpsec) is already looking after it
 if ! dpkg -s chrony >/dev/null 2>&1 && ! dpkg -s ntpsec >/dev/null 2>&1 && ! dpkg -s ntp >/dev/null 2>&1; then
@@ -55,10 +55,12 @@ install -m 644 "$SRC/blockpage/texts.json" /usr/local/lib/wsa/blockpage-texts.js
 install -m 644 "$SRC/systemd/wsa-dns.service" /etc/systemd/system/wsa-dns.service
 install -m 644 "$SRC/systemd/wsa-blockpage.service" /etc/systemd/system/wsa-blockpage.service
 rm -rf /usr/local/lib/wsa/web
-install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static
+install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static /usr/local/lib/wsa/web/static/phone
 install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
-install -m 644 "$SRC"/webui/static/* /usr/local/lib/wsa/web/static/
+find "$SRC/webui/static" -maxdepth 1 -type f -exec install -m 644 {} /usr/local/lib/wsa/web/static/ \;
+# the phone app (Settings, Phone app)
+install -m 644 "$SRC"/webui/static/phone/* /usr/local/lib/wsa/web/static/phone/
 # the browser extension's files (the box builds and signs it with its own address: Settings, Browser extension)
 install -d -m 755 /usr/local/lib/wsa/web/extension/icons
 install -m 644 "$SRC"/webui/extension/*.js* /usr/local/lib/wsa/web/extension/

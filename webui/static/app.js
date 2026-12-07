@@ -544,11 +544,11 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'phone', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
     [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
-      .concat(admin ? [['extension', 'Browser extension'], ['terminal', 'Terminal']] : []).map(function (t) {
+      .concat(admin ? [['extension', 'Browser extension'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -1681,6 +1681,63 @@ async function settingsPage(main) {
       drawExtension(body);
     });
   }
+  // Phone app (phone.py): administrators' phones get a notification for each new access request and answer it there.
+  async function drawPhone(body, pair) {
+    let x;
+    try { x = await api('/api/phone/phones'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const base = (x.box || location.origin).replace(/\/$/, '');
+    const add = pair ? '<div class="ph-pair"><div class="qr-box">' + QR.svg(base + '/phone/#pair=' + pair.code, 208) + '</div><div>' +
+      '<ol class="steps"><li>On the phone (Android, with Chrome), connect to the office Wi-Fi or the VPN.</li>' +
+      '<li>Scan this code with the phone\'s camera and open the link. Tap <b>Set up</b>, then <b>Turn on</b> notifications.</li>' +
+      '<li>In Chrome\'s menu, <b>Add to Home screen</b> (or <b>Install app</b>): it then opens like an app.</li></ol>' +
+      '<p class="muted small">The code works once, for 10 minutes, and makes the phone answer requests as <b>' + esc(ME.user) + '</b>. ' +
+      'Opens <span class="mono">' + esc(base) + '/phone/</span>: the phone must trust the box\'s certificate (Status, Certificate).</p>' +
+      '<button type="button" class="btn ghost" id="ph-done">Done</button></div></div>'
+      : '<div class="btn-row"><button type="button" class="btn" id="ph-add">' + icon('plus') + 'Add a phone</button></div>';
+    const list = x.phones.length ? '<div class="table-wrap"><table><thead><tr><th>Phone</th><th>Answers as</th><th>Notifications</th><th>Last seen</th><th></th></tr></thead><tbody>' +
+      x.phones.map(function (p) {
+        return '<tr><td>' + icon('phone') + ' ' + esc(p.name) + '</td><td>' + esc(p.user) + '</td><td>' +
+          (p.push ? '<span class="badge b-ok">On</span>' : '<span class="badge b-plain">Not yet</span>') + '</td><td>' + esc(p.last ? ago(p.last) : '') +
+          '</td><td class="actions">' + (p.push ? '<button type="button" class="btn ghost small-btn" data-ph-test="' + esc(p.id) + '">' + icon('send') + 'Test</button> ' : '') +
+          '<button type="button" class="btn ghost small-btn" data-ph-rm="' + esc(p.id) + '" data-name="' + esc(p.name) + '">' + icon('x') + 'Remove</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">No phones yet.</p>';
+    const away = '<div class="ex-form"><label class="check"><input type="checkbox" id="ph-away"' + (x.away ? ' checked' : '') + '> Answer away from the office too, without the VPN, ' +
+      'through the away port' + (x.away_address ? ': <span class="mono">' + esc(x.away_address) + '</span>' : '') + '</label>' +
+      '<p class="muted small">Off: phones answer only on the office Wi-Fi or the VPN, and the away port refuses them even when the firewall forwards it. ' +
+      'On: a phone with its own key may also see the waiting requests and answer them there (nothing else of this web interface). ' +
+      (x.away_address ? '' : '<span class="bad">Needs the away address first (Settings, Browser extension).</span>') + '</p></div>';
+    body.innerHTML = '<div class="grid">' + card('blue', 'phone', 'Phone app', '<div class="pad">' +
+      '<p>Each new access request shows on the phone as a notification with <b>Allow</b> and <b>Decline</b>; the app lists them with Allow for an hour or for today too. ' +
+      'It is this box\'s own page installed as an app: nothing from a store. The notification only says "something new" through the phone\'s push service ' +
+      '(Google\'s, on Android): the site and the name come from this box.</p>' + add + '</div>', null, 'phone') +
+      card('purple', 'list', 'Phones', '<div class="pad">' + list + '<h3 class="ph-h">' + icon('globe') + 'Away from the office</h3>' + away +
+        '<p class="form-error" id="ph-err" hidden></p></div>') + '</div>';
+    const err = function (m) { const e = document.getElementById('ph-err'); e.textContent = m || ''; e.hidden = !m; };
+    const a = document.getElementById('ph-add');
+    if (a) a.addEventListener('click', async function () {
+      try { drawPhone(body, await api('/api/phone/pairs', { method: 'POST' })); } catch (e) { err(e.message); }
+    });
+    const d = document.getElementById('ph-done'); if (d) d.addEventListener('click', function () { drawPhone(body); });
+    document.getElementById('ph-away').addEventListener('change', async function (ev) {
+      try { await api('/api/phone/settings', { method: 'PUT', body: { away: ev.target.checked } }); } catch (e) { ev.target.checked = !ev.target.checked; err(e.message); return; }
+      drawPhone(body);
+    });
+    body.querySelectorAll('[data-ph-test]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { const r = await api('/api/phone/phones/' + encodeURIComponent(b.dataset.phTest) + '/test', { method: 'POST' });
+          err(r.result === 'sent' ? '' : r.result === 'gone' ? 'That phone turned notifications off: open the app on it to turn them on again.' : 'The push service did not take it: try again later.');
+          if (r.result === 'sent') { b.innerHTML = icon('check') + 'Sent'; } else drawPhone(body);
+        } catch (e) { err(e.message); }
+      });
+    });
+    body.querySelectorAll('[data-ph-rm]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('Remove ' + b.dataset.name + '? It stops getting notifications and cannot answer any more (a lost phone: remove it here).')) return;
+        try { await api('/api/phone/phones/' + encodeURIComponent(b.dataset.phRm), { method: 'DELETE' }); } catch (e) { err(e.message); return; }
+        drawPhone(body);
+      });
+    });
+  }
   // Terminal: a root shell on the box (terminal.py). Off by default; password (and two-step code) every time.
   async function drawTerminal(body) {
     let t;
@@ -1760,6 +1817,7 @@ async function settingsPage(main) {
     else if (tab === 'updates') await drawUpdates(body);
     else if (tab === 'terminal') await drawTerminal(body);
     else if (tab === 'extension') await drawExtension(body);
+    else if (tab === 'phone') await drawPhone(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'lansweeper') await drawLansweeper(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
