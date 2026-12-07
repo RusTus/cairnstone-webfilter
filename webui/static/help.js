@@ -1330,6 +1330,19 @@ const HELP = {
       'board itself cannot be detected, so the test shows it is there and works before you turn it on.',
     ],
   },
+  corrections: {
+    title: 'Category corrections',
+    short: 'Put a site the lists got wrong in the right category',
+    body: [
+      'The category lists come from public sources and are sometimes wrong: a fashion magazine listed as Adult, a ' +
+      'company\'s own site listed as Games. A correction puts the site in the right category, or in none, for the site ' +
+      'and everything under it (www., shop. and so on), in every policy group.',
+      'Corrections stay through the nightly list downloads, and they count straight away. The why-was-it-blocked steps ' +
+      'say when a correction decided a site\'s category, and have a "Wrong category?" link for administrators.',
+      'To let only one group use a site without changing what it is, put it on that group\'s Always allow list instead.',
+      'Every correction (and its removal) goes in the Admin log, with who made it and why. Remove one to go back to the list\'s category.',
+    ],
+  },
   lists: {
     title: 'Category lists',
     short: 'The website lists behind the categories',

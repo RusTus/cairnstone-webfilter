@@ -1836,10 +1836,13 @@ function whyHtml(d, then) {
       const title = sec ? 'Security check' : 'Content categories';
       const schedNote = (st.schedules || []).length ? ' Schedules on now: <b>' + esc(st.schedules.join(', ')) + '</b>.' : '';
       if (!st.category) {
-        out.push(whyStep('pass', 'Security and content categories', 'Not in any category list.'));
+        out.push(whyStep('pass', 'Security and content categories', st.corrected ? 'In no category: <b>corrected</b> by an administrator (<a href="#/status?fix=' +
+          encodeURIComponent(d.name) + '">Category corrections</a>).' : 'Not in any category list.'));
       } else {
-        const where = 'Listed in <b>' + esc(catName(st.category)) + '</b>' + at + (st.line ? ', line ' + num(st.line) +
-          ' of that list' : '') + (st.sources && st.sources.length ? ' (from ' + esc(st.sources.join(', ')) + ')' : '') + '.' + parent;
+        const fix = st.corrected ? ' <b>Corrected</b> by an administrator (<a href="#/status?fix=' + encodeURIComponent(d.name) + '">Category corrections</a>).'
+          : (!sec && ME.role === 'admin' ? ' <a href="#/status?fix=' + encodeURIComponent(d.name) + '">Wrong category?</a>' : '');
+        const where = (st.corrected ? 'Put in <b>' : 'Listed in <b>') + esc(catName(st.category)) + '</b>' + at + (st.line && !st.corrected ? ', line ' + num(st.line) +
+          ' of that list' : '') + (st.sources && st.sources.length && !st.corrected ? ' (from ' + esc(st.sources.join(', ')) + ')' : '') + '.' + parent + fix;
         out.push(st.result === 'stop'
           ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.' + schedNote)
           : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.' + schedNote));
@@ -3651,6 +3654,71 @@ function groupOf(groups, ip) {
   });
   return best;
 }
+// Category corrections (corrections.py): a site the lists put in the wrong category, put right for every group.
+async function correctionsCard(wrap, site) {
+  if (!wrap) return;
+  let x;
+  try { x = await api('/api/corrections'); } catch (e) { wrap.innerHTML = ''; return; }
+  const admin = ME.role === 'admin';
+  const catOpt = function (sel) {
+    return '<option value=""' + (sel === '' ? ' selected' : '') + '>No category</option>' + x.categories.map(function (c) {
+      return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(catName(c)) + '</option>';
+    }).join('');
+  };
+  const rows = x.items.length ? '<div class="table-wrap"><table><thead><tr><th>Site</th><th>Now in</th><th>Why</th><th>By</th>' + (admin ? '<th></th>' : '') +
+    '</tr></thead><tbody>' + x.items.map(function (c) {
+      return '<tr><td class="mono">' + esc(c.site) + '</td><td>' + (c.category ? '<span class="badge b-info">' + esc(catName(c.category)) + '</span>' :
+        '<span class="badge b-plain">No category</span>') + '</td><td>' + esc(c.note || '') + '</td><td class="muted small">' + esc(c.by || '') +
+        (c.t ? ' · ' + esc(ago(c.t)) : '') + '</td>' + (admin ? '<td class="num"><button type="button" class="link-btn" data-fix-del="' + esc(c.site) +
+        '">Remove</button></td>' : '') + '</tr>';
+    }).join('') + '</tbody></table></div>' : '<p class="muted pad">No corrections. The lists\' own categories count everywhere.</p>';
+  const form = admin ? '<div class="fix-form"><label>Site<input id="fix-site" placeholder="cosmopolitan.com" value="' + esc(site || '') + '"></label>' +
+    '<button type="button" class="btn ghost" id="fix-check">' + icon('search') + 'Check</button><span id="fix-now" class="fix-now"></span></div>' +
+    '<div class="fix-form" id="fix-set" hidden><label>Right category<select id="fix-cat">' + catOpt('') + '</select></label>' +
+    '<label class="grow">Why (optional)<input id="fix-note" maxlength="200" placeholder="A magazine, not an adult site"></label>' +
+    '<button type="button" class="btn" id="fix-save">' + icon('check') + 'Correct</button></div><p class="form-error" id="fix-err" hidden></p>' : '';
+  wrap.innerHTML = card('teal', 'tag', 'Category corrections', '<div class="card-body"><p class="muted">A site in the wrong category (a magazine listed ' +
+    'as Adult)? Put it right here. It counts for the site and everything under it, in every group, and stays through the daily list ' +
+    'downloads. To let one group in without changing the category, use that group\'s Always allow list instead.</p>' + form + '</div>' +
+    '<div class="card-body flush">' + rows + '</div>', x.items.length ? esc(num(x.items.length)) + (x.items.length === 1 ? ' site' : ' sites') : null, 'corrections');
+  if (!admin) return;
+  const err = function (m) { const e = document.getElementById('fix-err'); e.textContent = m || ''; e.hidden = !m; };
+  const check = async function () {
+    err('');
+    const name = document.getElementById('fix-site').value.trim();
+    if (!name) return;
+    let r;
+    try { r = await api('/api/explain/all?name=' + encodeURIComponent(name)); } catch (e) { err(e.message); return; }
+    const g = (r.groups || [])[0] || {};
+    const step = (g.steps || []).find(function (st) { return st.step === 'categories'; }) || {};
+    const now = document.getElementById('fix-now');
+    now.innerHTML = step.category ? 'Now in <span class="badge b-warn">' + esc(catName(step.category)) + '</span>' +
+      (step.entry ? ' <span class="muted small">(the list names ' + esc(step.entry) + ')</span>' : '') + (step.corrected ? ' <span class="muted small">· corrected here</span>' : '')
+      : 'Not in any category' + (step.corrected ? ' <span class="muted small">· corrected here</span>' : '');
+    const sel = document.getElementById('fix-cat');
+    sel.innerHTML = catOpt('');
+    document.getElementById('fix-set').hidden = false;
+  };
+  document.getElementById('fix-check').addEventListener('click', check);
+  document.getElementById('fix-site').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); check(); } });
+  document.getElementById('fix-save').addEventListener('click', async function (ev) {
+    err(''); ev.target.disabled = true;
+    try {
+      await api('/api/corrections', { method: 'POST', body: { site: document.getElementById('fix-site').value.trim(),
+        category: document.getElementById('fix-cat').value, note: document.getElementById('fix-note').value.trim() } });
+    } catch (e) { err(e.message); ev.target.disabled = false; return; }
+    correctionsCard(wrap);
+  });
+  wrap.querySelectorAll('[data-fix-del]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      if (!confirm('Remove the correction for ' + b.dataset.fixDel + '? The lists\' category counts again.')) return;
+      try { await api('/api/corrections/' + encodeURIComponent(b.dataset.fixDel), { method: 'DELETE' }); } catch (e) { err(e.message); return; }
+      correctionsCard(wrap);
+    });
+  });
+  if (site) check();
+}
+
 async function statusPage(main) {
   async function draw() {
     let s, L;
@@ -3696,11 +3764,12 @@ async function statusPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid one" id="ports-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div><div class="grid one" id="wd-wrap"></div>' : '') +
-    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="health-wrap"></div>' +
+    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="fix-wrap"></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   portsCard(document.getElementById('ports-wrap'));
   healthCard(document.getElementById('health-wrap'));
+  correctionsCard(document.getElementById('fix-wrap'), new URLSearchParams(location.hash.split('?')[1] || '').get('fix') || '');
   await draw();
   if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); watchdogCard(document.getElementById('wd-wrap')); }
   const su = document.getElementById('st-setup');

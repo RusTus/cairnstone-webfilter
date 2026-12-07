@@ -1187,3 +1187,10 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .steps-list { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .u-ls { display: grid; gap: 4px; }
 .u-ls a { color: var(--blue); }
+
+/* ---- category corrections (Status) ---- */
+.fix-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 10px 0 0; }
+.fix-form > label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.fix-form > label.grow { flex: 1 1 260px; }
+.fix-form #fix-site { width: 260px; max-width: 100%; }
+.fix-now { padding-bottom: 8px; font-size: 13px; }

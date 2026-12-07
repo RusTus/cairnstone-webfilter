@@ -95,6 +95,18 @@ pub struct Config {
     /// "don't filter" list. Lookups are logged as "through", nothing is changed or blocked.
     #[serde(default)]
     pub through: Vec<ThroughCfg>,
+    /// An administrator's category corrections: a site (and everything under it) in another category, or in none.
+    #[serde(default, rename = "correction")]
+    pub corrections: Vec<CorrectionCfg>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorrectionCfg {
+    pub site: String,
+    /// The right category ("" or left out: none).
+    #[serde(default)]
+    pub category: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -656,6 +668,13 @@ impl Config {
                 Err(e) => warn(format!("list {} not loaded: {e}", l.path.display())),
             }
         }
+        lists.correct(
+            &self
+                .corrections
+                .iter()
+                .map(|c| (c.site.clone(), c.category.clone()))
+                .collect::<Vec<_>>(),
+        );
         let groups = self
             .groups
             .iter()
@@ -945,6 +964,7 @@ impl Policy {
             steps.push(
                 json!({"step": "categories", "entry": hit.as_ref().map(|e| &e.0),
                 "category": hit.as_ref().map(|e| e.1), "group_blocks": cats, "schedules": active,
+                "corrected": self.lists.is_corrected(&name),
                 "result": if blocked { "stop" } else { "pass" }}),
             );
             if let (true, Some(e)) = (blocked, hit) {

@@ -7,13 +7,15 @@
 //!   ||example.com^              adblock-style domain rule
 //! Comments (#, !) and blank lines are ignored.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
 
 #[derive(Default, Debug)]
 pub struct DomainLists {
     categories: Vec<String>,
     map: HashMap<String, u16>,
+    /// Sites an administrator put in another category (or none): see `correct`.
+    corrected: HashSet<String>,
 }
 
 /// Normalise one list line to a domain, or None.
@@ -83,6 +85,49 @@ impl DomainLists {
         }
     }
 
+    /// An administrator's corrections, after the lists are loaded: each site (and everything under it) is in the
+    /// given category instead, or in none when the category is empty. Entries for names under a corrected site are
+    /// dropped, so a list naming "www.site" separately cannot bring the old category back.
+    pub fn correct(&mut self, fixes: &[(String, String)]) {
+        let sites: HashMap<String, &str> = fixes
+            .iter()
+            .filter_map(|(s, c)| parse_line(s).map(|d| (d, c.as_str())))
+            .collect();
+        if sites.is_empty() {
+            return;
+        }
+        self.map.retain(|name, _| {
+            let mut rest = name.as_str();
+            while let Some(i) = rest.find('.') {
+                rest = &rest[i + 1..];
+                if sites.contains_key(rest) {
+                    return false;
+                }
+            }
+            true
+        });
+        for (site, cat) in sites {
+            let id = self.category_id(cat);
+            self.map.insert(site.clone(), id);
+            self.corrected.insert(site);
+        }
+    }
+
+    /// Whether an administrator's correction decides this name's category (the name or a parent domain).
+    pub fn is_corrected(&self, name: &str) -> bool {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        let mut rest = name.as_str();
+        loop {
+            if self.map.contains_key(rest) {
+                return self.corrected.contains(rest);
+            }
+            match rest.find('.') {
+                Some(i) => rest = &rest[i + 1..],
+                None => return false,
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -93,7 +138,8 @@ impl DomainLists {
         let mut rest = name.as_str();
         loop {
             if let Some(&id) = self.map.get(rest) {
-                return Some((rest.to_string(), &self.categories[id as usize]));
+                let c = &self.categories[id as usize];
+                return (!c.is_empty()).then(|| (rest.to_string(), c.as_str()));
             }
             let i = rest.find('.')?;
             rest = &rest[i + 1..];
@@ -106,7 +152,8 @@ impl DomainLists {
         let mut rest = name.as_str();
         loop {
             if let Some(&id) = self.map.get(rest) {
-                return Some(&self.categories[id as usize]);
+                let c = &self.categories[id as usize];
+                return (!c.is_empty()).then_some(c.as_str());
             }
             {
                 let i = rest.find('.')?;
@@ -119,6 +166,33 @@ impl DomainLists {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrections() {
+        let mut l = DomainLists::default();
+        l.add_list(
+            "adult",
+            "magazine.example\nwww.magazine.example\nxxx.example\n".as_bytes(),
+        )
+        .unwrap();
+        l.add_domain("phishing", "bad.shop.example");
+        l.add_domain("adult", "shop.example");
+        l.correct(&[
+            ("Magazine.example".into(), "".into()),
+            ("shop.example".into(), "shopping".into()),
+        ]);
+        assert_eq!(l.lookup("www.magazine.example"), None);
+        assert_eq!(l.lookup("magazine.example"), None);
+        assert!(l.lookup_entry("a.magazine.example").is_none());
+        assert_eq!(l.lookup("xxx.example"), Some("adult"));
+        assert_eq!(l.lookup("bad.shop.example"), Some("shopping"));
+        assert_eq!(
+            l.lookup_entry("www.shop.example"),
+            Some(("shop.example".into(), "shopping"))
+        );
+        assert!(l.is_corrected("www.shop.example") && l.is_corrected("a.magazine.example"));
+        assert!(!l.is_corrected("xxx.example") && !l.is_corrected("other.example"));
+    }
 
     #[test]
     fn line_formats() {
