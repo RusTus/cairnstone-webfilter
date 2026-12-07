@@ -36,7 +36,7 @@ check("off until set up: says so, asks nothing", st == 200 and r == {"enabled": 
 st, r = call("POST", "/api/lansweeper/sites", {"token": "wrong"})
 check("a bad token is refused, with what to do", st == 502 and "token" in r.get("detail", ""), (st, r))
 st, r = call("POST", "/api/lansweeper/sites", {"token": "good-token"})
-check("the token's sites are listed", st == 200 and r["sites"] == [{"id": "site-1", "name": "Main office"}], r)
+check("the token's sites are listed", st == 200 and r["sites"][0] == {"id": "site-1", "name": "Main office"}, r)
 check("turning it on without a site is refused",
       call("PUT", "/api/lansweeper", {"enabled": True, "token": "good-token", "site_id": ""})[0] == 422)
 st, r = call("PUT", "/api/lansweeper", {"enabled": True, "token": "good-token", "site_id": "site-1", "site_name": "Main office"})
@@ -57,6 +57,10 @@ st, r = call("GET", "/api/lansweeper/device?ip=192.0.2.250")
 check("nothing known: an empty list", st == 200 and r.get("assets") == [], r)
 st, r = call("GET", "/api/lansweeper/person?name=EXAMPLE%5Cjsmith")
 check("a person's computers, by the last logged-on user", sorted(x["name"] for x in r.get("assets", [])) == ["ENG-LT-02", "ENG-PC-07"], r)
+call("PUT", "/api/lansweeper", {"enabled": True, "site_id": "site-2", "site_name": "Branch"})
+st, r = call("POST", "/api/lansweeper/test", {})
+check("test: no assets, and what Lansweeper said about it", st == 200 and r["assets"] == 0
+      and any("Not allowed to read assets" in n for n in r.get("notes", [])), r)
 st, r = call("DELETE", "/api/lansweeper")
 check("disconnect wipes the token and site from the box", st == 200 and not r["has_token"] and not r["enabled"]
       and not r["site_id"] and not os.path.exists(tmp + "/lansweeper.json"), r)

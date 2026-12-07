@@ -33,10 +33,13 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Token good-token":
             return self._send(401, {"errors": [{"message": "Unauthorized"}]})
         if "authorizedSites" in q:
-            return self._send(200, {"data": {"authorizedSites": {"sites": [{"id": "site-1", "name": "Main office"}]}}})
+            return self._send(200, {"data": {"authorizedSites": {"sites": [{"id": "site-1", "name": "Main office"}, {"id": "site-2", "name": "Branch"}]}}})
         if '"assetBasicInfo.ipLocation"' in q:
             # like the real API: a query it cannot run is HTTP 400 with the reasons in the body
             return self._send(400, {"errors": [{"message": "Unknown field path: assetBasicInfo.ipLocation"}]})
+        if '"site-2"' in q:  # a site whose assets the token may not see: an error that comes with an empty answer
+            return self._send(200, {"data": {"site": {"assetResources": None}},
+                                    "errors": [{"message": "Not allowed to read assets on this site"}]})
         conds = re.findall(r'operator: (\w+), path: "([^"]+)", value: "([^"]*)"', q)
         items = [a for a in ASSETS if not conds or any(
             str(a["assetBasicInfo"].get(PATHS.get(p, ""), "")) == v for _, p, v in conds)]

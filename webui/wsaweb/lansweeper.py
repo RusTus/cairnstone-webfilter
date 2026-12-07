@@ -287,9 +287,24 @@ def test(user: str = Depends(admin_user)):
         if not names:
             raise Problem("The token does not give access to the chosen site any more.")
         items, total = search(c, [], 1)
+        notes = []
+        if not total:
+            total, notes = count(c)
     except Problem as e:
         raise HTTPException(502, str(e))
-    return {"ok": True, "site": names[0], "assets": total, "sample": items[:1], "left_out": sorted(_unknown)}
+    return {"ok": True, "site": names[0], "assets": total, "sample": items[:1], "left_out": sorted(_unknown),
+            "notes": notes}
+
+
+def count(conf: dict) -> tuple[int, list[str]]:
+    """When the search finds nothing: ask for the site's assets with the one field every asset has, and keep what
+    Lansweeper says about it (an error that came with an empty answer, or how many it has), for Test connection."""
+    q = (f"{{ site(id: {_lit(conf['site_id'])}) {{ assetResources(assetPagination: {{ limit: 1, page: FIRST }}, "
+         'fields: ["key"]) { total items } } }')
+    d = _gql(conf["token"], q)
+    res = ((d.get("data") or {}).get("site") or {}).get("assetResources") or {}
+    total = int(res.get("total") or len(res.get("items") or []))
+    return total, ["Lansweeper: " + e[:300] for e in _errors(d)][:3]
 
 
 @router.get("/device")

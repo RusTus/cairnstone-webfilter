@@ -1302,7 +1302,11 @@ async function settingsPage(main) {
         out.innerHTML = '<p class="notice">' + icon('check') + '<span>Connected to <b>' + esc(r.site) + '</b>: ' + esc(num(r.assets)) +
           ' assets.' + (a ? ' For example <b>' + esc(a.name || a.key) + '</b>' + (a.ip ? ' (' + esc(a.ip) + ')' : '') + '.' : '') +
           (a && !a.url ? ' Lansweeper gave no link for it, so Open in Lansweeper will not show.' : '') + '</span></p>' +
-          (r.left_out.length ? '<p class="hint">Left out (Lansweeper does not know them): ' + esc(r.left_out.join(', ')) + '.</p>' : '');
+          (r.left_out.length ? '<p class="hint">Left out (Lansweeper does not know them): ' + esc(r.left_out.join(', ')) + '.</p>' : '') +
+          ((r.notes || []).length ? '<p class="form-error">' + r.notes.map(esc).join('<br>') + '</p>' : '') +
+          (!r.assets && !(r.notes || []).length ? '<p class="hint">Lansweeper says this site has no assets the token can see. ' +
+            'In Lansweeper Cloud, check that Assets shows devices on this site (a newly linked installation can take a while to send them), ' +
+            'and that the token\u2019s account may see assets on it.</p>' : '');
       } catch (e) { out.innerHTML = ''; fail(e); }
       t.disabled = false;
     });
