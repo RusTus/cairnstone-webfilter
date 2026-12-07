@@ -1,0 +1,5 @@
+# The project's Logstash setup as shipped, plus a GELF input for checking the GELF format.
+- pipeline.id: webfilter
+  path.config: "/pipelines/logstash.conf"
+- pipeline.id: gelf
+  path.config: "/pipelines/gelf.conf"

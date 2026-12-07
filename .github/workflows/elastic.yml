@@ -1,0 +1,34 @@
+# The filter's events in the real Elastic stack (Elasticsearch, Logstash, Kibana in containers): the ECS and GELF
+# formats, the Logstash setup and the Kibana dashboard the box offers for download.
+name: elastic
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['webui/wsaweb/siem.py', 'webui/elastic/**', 'tools/elastic_dashboard.py', 'tests/test_elastic.sh',
+            'tests/elastic/**', 'webui/tests/elastic_*', '.github/workflows/elastic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  elastic:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The dashboard file matches its generator
+        run: python3 tools/elastic_dashboard.py && git diff --exit-code -- webui/elastic/kibana-dashboard.ndjson
+      - name: Python packages the box uses, and a browser for the screenshots
+        run: |
+          python3 -m venv /tmp/py && /tmp/py/bin/pip install -q fastapi pydantic
+          echo /tmp/py/bin >> "$GITHUB_PATH"
+          cd /tmp && npm init -y >/dev/null && npm install -q playwright@1.47.2 && npx playwright install --with-deps chromium
+          echo "NODE_PATH=/tmp/node_modules" >> "$GITHUB_ENV"
+      - name: Elasticsearch, Logstash and Kibana
+        run: bash tests/test_elastic.sh "$RUNNER_TEMP/elastic"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: elastic
+          path: ${{ runner.temp }}/elastic
+          retention-days: 7

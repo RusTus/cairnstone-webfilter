@@ -58,6 +58,8 @@ rm -rf /usr/local/lib/wsa/web
 install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static /usr/local/lib/wsa/web/static/phone
 install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
+install -d /usr/local/lib/wsa/web/elastic
+install -m 644 "$SRC"/webui/elastic/* /usr/local/lib/wsa/web/elastic/
 find "$SRC/webui/static" -maxdepth 1 -type f -exec install -m 644 {} /usr/local/lib/wsa/web/static/ \;
 # the phone app (Settings, Phone app)
 install -m 644 "$SRC"/webui/static/phone/* /usr/local/lib/wsa/web/static/phone/

@@ -6333,7 +6333,14 @@ async function siemCard(root) {
       '<div class="form-row"><label>Server<input id="sg-host" value="' + esc(s.host) + '" placeholder="siem.example.org" spellcheck="false"></label>' +
       '<div class="sm-at"><label>Port<input id="sg-port" type="number" min="1" max="65535" value="' + esc(s.port) + '"></label>' +
       '<label>Over<select id="sg-tr">' + opts([['udp', 'UDP'], ['tcp', 'TCP'], ['tls', 'TLS']], s.transport) + '</select></label></div></div>' +
-      '<label>Format<select id="sg-fmt">' + opts([['rfc5424', 'Syslog (RFC 5424) with the event as JSON'], ['cef', 'CEF (ArcSight, QRadar…)']], s.format) + '</select></label>' +
+      '<label>Format<select id="sg-fmt">' + opts([['rfc5424', 'Syslog (RFC 5424) with the event as JSON'], ['cef', 'CEF (ArcSight, QRadar…)'],
+        ['ecs', 'JSON lines with Elastic field names, ECS (Elastic, Logstash, Fluent Bit, Vector, OpenSearch…)'], ['gelf', 'GELF (Graylog)']], s.format) + '</select></label>' +
+      '<p class="hint" id="sg-fmt-hint"></p>' +
+      '<p class="hint" id="sg-kit"' + (s.format === 'ecs' ? '' : ' hidden') + '>For Elastic: ' +
+        '<a href="/api/siem/kit/logstash.conf" download>' + icon('download') + 'Logstash setup</a> (port 5514, into the data stream ' +
+        '<span class="mono">logs-cynthology_webfilter-default</span>) and ' +
+        '<a href="/api/siem/kit/kibana-dashboard.ndjson" download>' + icon('download') + 'Kibana dashboard</a> ' +
+        '(Kibana 8.15 or newer: Stack Management, Saved objects, Import).</p>' +
       '<label id="sg-ca-l"' + (s.transport === 'tls' ? '' : ' hidden') + '>CA certificate (optional)<textarea id="sg-ca" rows="3" class="mono" spellcheck="false" ' +
         'placeholder="-----BEGIN CERTIFICATE----- … (empty: the usual trusted authorities)">' + esc(s.ca) + '</textarea></label>' +
       '<div class="sg-src"><label>Lookups<select id="sg-dns">' + opts(WHICH, s.dns) + '</select></label>' +
@@ -6348,9 +6355,22 @@ async function siemCard(root) {
       badge, 'siem');
     const $ = function (id) { return document.getElementById(id); };
     function msg(ok, err) { $('sg-ok').textContent = ok || ''; $('sg-ok').hidden = !ok; $('sg-err').textContent = err || ''; $('sg-err').hidden = !err; }
+    const HINT = {
+      rfc5424: 'Any syslog server. The event is the JSON after the header.',
+      cef: 'For SIEMs that read CEF (ArcSight, QRadar, Splunk with the CEF add-on…).',
+      ecs: 'One JSON object per line, with Elastic Common Schema field names, so the events line up with your other sources.',
+      gelf: 'For a Graylog GELF input (UDP or TCP; usually port 12201).'
+    };
+    function fmtHint() { $('sg-fmt-hint').textContent = HINT[$('sg-fmt').value] || ''; $('sg-kit').hidden = $('sg-fmt').value !== 'ecs'; }
+    fmtHint();
+    $('sg-fmt').addEventListener('change', function () {
+      fmtHint();
+      if (this.value === 'gelf' && ['514', '6514'].indexOf($('sg-port').value) >= 0) $('sg-port').value = 12201;
+      else if (this.value !== 'gelf' && $('sg-port').value === '12201') $('sg-port').value = $('sg-tr').value === 'tls' ? 6514 : 514;
+    });
     $('sg-tr').addEventListener('change', function () {
       $('sg-ca-l').hidden = this.value !== 'tls';
-      $('sg-port').value = { udp: 514, tcp: 514, tls: 6514 }[this.value];
+      if ($('sg-fmt').value !== 'gelf') $('sg-port').value = { udp: 514, tcp: 514, tls: 6514 }[this.value];
     });
     $('sg-save').addEventListener('click', async function () {
       try {

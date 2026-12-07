@@ -141,8 +141,61 @@ check("TLS: intrusion alerts only (not flow records)", sum(" - ids - " in x for 
 st, r = call("POST", "/api/siem/test")
 check("test message", st == 200 and wait_for("tls", 3) and "Test message" in got["tls"][-1], (st, r, got["tls"][-1:]))
 
+# ECS over TCP: one JSON object per line, Elastic field names, no syslog header
+got["tcp"].clear()
+call("PUT", "/api/siem", {"enabled": True, "host": "127.0.0.1", "port": port["tcp"], "transport": "tcp", "format": "ecs",
+                          "dns": "blocked", "flows": "all", "ids": False, "admin": False})
+time.sleep(3)
+append("dns.jsonl", [{"t": now, "client": "192.0.2.7", "name": "ecs.example", "type": "A", "action": "block",
+                      "category": "gambling", "group": "Everyone", "answers": ["198.51.100.1"]}])
+append("flows.jsonl", [{"t": now, "client": "192.0.2.7", "server": "203.0.113.9", "port": 443, "proto": "https",
+                        "sni": "big.example", "action": "end", "bytes_up": 100, "bytes_down": 900, "secs": 2}])
+m = wait_for("tcp", 2)
+try:
+    docs = [json.loads(x) for x in m]
+except ValueError:
+    docs = []
+dns = next((x for x in docs if x.get("dns")), {})
+flow = next((x for x in docs if x.get("destination")), {})
+check("ECS: a lookup with Elastic's field names", dns.get("dns", {}).get("question", {}).get("name") == "ecs.example"
+      and dns.get("source", {}).get("ip") == "192.0.2.7" and dns["event"]["type"] == ["protocol", "denied"]
+      and dns["event"]["dataset"] == "cynthology_webfilter.dns" and dns["rule"]["category"] == "gambling"
+      and dns["@timestamp"].endswith("Z") and dns["ecs"]["version"], m)
+check("ECS: a finished connection with its data and time", flow.get("destination", {}).get("domain") == "big.example"
+      and flow["network"]["bytes"] == 1000 and flow["event"]["duration"] == 2 * 10**9
+      and flow["event"]["type"] == ["connection", "end"], m)
+
+
+# GELF over UDP: Graylog's format
+got["udp"].clear()
+call("PUT", "/api/siem", {"enabled": True, "host": "127.0.0.1", "port": port["udp"], "transport": "udp", "format": "gelf",
+                          "dns": "blocked", "flows": "off", "ids": False, "admin": False})
+time.sleep(3)
+append("dns.jsonl", [{"t": now, "client": "192.0.2.7", "name": "gelf.example", "action": "block", "category": "malware"}])
+m = wait_for("udp", 1)
+g = json.loads(m[0]) if m else {}
+check("GELF: version, short message, level and the fields", g.get("version") == "1.1" and "gelf.example" in g["short_message"]
+      and g["level"] == 4 and g["_name"] == "gelf.example" and g["_category"] == "malware" and g["timestamp"] == now, m)
+check("an unknown format is refused", call("PUT", "/api/siem", {"enabled": False, "host": "x", "format": "xml"})[0] == 422)
+
+
+def get_raw(path):
+    try:
+        with op.open(urllib.request.Request(base + path, headers={"X-WSA": "1"})) as r:
+            return r.status, r.read().decode(), r.headers.get("Content-Disposition", "")
+    except urllib.error.HTTPError as e:
+        return e.code, "", ""
+
+
+st, body, disp = get_raw("/api/siem/kit/logstash.conf")
+check("the Logstash setup to download", st == 200 and "data_stream_dataset" in body and "logstash.conf" in disp, (st, disp))
+st, body, _ = get_raw("/api/siem/kit/kibana-dashboard.ndjson")
+objs = [json.loads(x) for x in body.splitlines() if x.strip()] if st == 200 else []
+check("the Kibana dashboard to download", any(o["type"] == "dashboard" for o in objs) and any(o["type"] == "index-pattern" for o in objs), st)
+check("...nothing else", get_raw("/api/siem/kit/..%2Fsiem.py")[0] == 404 and get_raw("/api/siem/kit/x.conf")[0] == 404)
+
 # a server certificate that is not trusted is refused
-call("PUT", "/api/siem", {"enabled": True, "host": "localhost", "port": port["tls"], "transport": "tls", "ca": "",
+call("PUT", "/api/siem", {"enabled": True, "host": "localhost", "port": port["tls"], "transport": "tls", "ca": "", "format": "rfc5424",
                           "dns": "off", "flows": "blocked", "ids": False, "admin": False})
 st, r = call("POST", "/api/siem/test")
 check("untrusted certificate refused", st == 502 and "certificate" in r["detail"].lower(), (st, r))

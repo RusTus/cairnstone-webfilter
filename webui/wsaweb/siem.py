@@ -1,10 +1,16 @@
 """Send the filter's events to a syslog server or SIEM, as they happen.
 
 Sources (each can be turned on): lookups (dns.jsonl), connections (flows.jsonl) - blocked only, or all -, intrusion
-alerts (Suricata's eve.json, alerts only) and the admin log (admin.jsonl). Each line goes out as one syslog message:
-RFC 5424 with the event as JSON, or CEF (for ArcSight, QRadar and the like). Over UDP, TCP or TLS; with TLS the
-server's certificate is always checked, against the system's trusted authorities or a CA given in the settings.
-Messages over TCP and TLS end with a newline (the usual framing).
+alerts (Suricata's eve.json, alerts only) and the admin log (admin.jsonl). Each line goes out as one message:
+- RFC 5424 syslog with the event as JSON;
+- CEF in syslog (ArcSight, QRadar and the like);
+- ECS: one JSON object per line, with Elastic Common Schema field names (Elastic, Logstash, Elastic Agent, Fluent Bit,
+  Vector, OpenSearch...), no syslog header;
+- GELF 1.1 (Graylog).
+Lookups and connections also say who was signed in at the device then, and the computer's name in the domain, when
+known. Over UDP, TCP or TLS; with TLS the server's certificate is always checked, against the system's trusted
+authorities or a CA given in the settings. Over TCP and TLS each message ends with a newline (GELF: a zero byte), the
+usual framing.
 
 Settings: CONF. Where each file was read up to: STATE_DIR/siem-pos.json, so a restart neither loses nor repeats
 events. When first turned on, sending starts from the end of the files (no flood of old events).
@@ -19,11 +25,15 @@ import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .auth import ADMIN_LOG, STATE_DIR, audit, current_user
 
 CONF = os.environ.get("WSA_SIEM_CONF", "/etc/wsa/siem.json")
+# ready-made setups for receivers (installed next to the web UI's code)
+KITS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "elastic")
+KIT_FILES = {"logstash.conf": "text/plain", "kibana-dashboard.ndjson": "application/x-ndjson"}
 POS = os.path.join(STATE_DIR, "siem-pos.json")
 EVERY = float(os.environ.get("WSA_SIEM_EVERY", "2"))
 LOG_DIR = os.environ.get("WSA_LOG_DIR", "/var/log/wsa")
@@ -33,6 +43,8 @@ BATCH = 2000          # lines per file per round
 MAX_LINE = 16 << 10   # longer lines are cut
 FACILITY = 16         # local0
 BLOCKED = ("block", "warn", "audit", "canary")
+FORMATS = ("rfc5424", "cef", "ecs", "gelf")
+ECS_VERSION = "8.11.0"
 
 router = APIRouter(prefix="/api/siem")
 _LOCK = threading.Lock()
@@ -108,12 +120,13 @@ def _cef(kind: str, ev: dict, sev: int) -> str:
     if kind == "dns":
         sig, name = "dns-" + str(ev.get("action")), "Lookup " + str(ev.get("action"))
         ext = {"src": ev.get("client"), "dhost": ev.get("name"), "act": ev.get("action"), "cat": ev.get("category"),
-               "cs1Label": "group", "cs1": ev.get("group"), "cs2Label": "type", "cs2": ev.get("type")}
+               "cs1Label": "group", "cs1": ev.get("group"), "cs2Label": "type", "cs2": ev.get("type"),
+               "suser": ev.get("user"), "sntdom": ev.get("domain"), "shost": ev.get("computer")}
     elif kind == "flows":
         sig, name = "conn-" + str(ev.get("action")), "Connection " + str(ev.get("action"))
         ext = {"src": ev.get("client"), "dst": ev.get("server"), "dpt": ev.get("port"), "app": ev.get("proto"),
                "dhost": ev.get("sni"), "act": ev.get("action"), "cat": ev.get("category"), "cs1Label": "group",
-               "cs1": ev.get("group")}
+               "cs1": ev.get("group"), "suser": ev.get("user"), "sntdom": ev.get("domain"), "shost": ev.get("computer")}
     elif kind == "ids":
         a = ev.get("alert") or {}
         sig, name = "ids-" + str(a.get("signature_id", "")), a.get("signature") or "Intrusion alert"
@@ -129,18 +142,229 @@ def _cef(kind: str, ev: dict, sev: int) -> str:
     return "CEF:0|" + head + "|" + " ".join(f"{k}={_cef_escape(v)}" for k, v in ext.items() if v not in (None, ""))
 
 
-def message(kind: str, raw: str, d: dict, host: str) -> bytes | None:
-    """One log line -> one syslog message (None: not sent)."""
+class Who:
+    """Who was at a device: the person signed in then and the computer's name in the domain (as on the Activity
+    page). Read once per round."""
+
+    def __init__(self):
+        try:
+            from . import users
+            self.binds, self.service, self.dcs = users.snapshot()
+            self.names = users.computer_names()
+            self._at = users.who_at
+        except Exception:  # (never let a names problem stop the sending)
+            self.binds, self.service, self.dcs, self.names, self._at = {}, {}, {}, {}, None
+
+    def __call__(self, ip, t) -> dict:
+        out = {}
+        if not ip or not isinstance(ip, str):
+            return out
+        if self._at and (self.binds or self.service or self.dcs):
+            try:
+                w = self._at(ip, int(float(t or time.time())), self.binds, self.service, self.dcs)
+            except (TypeError, ValueError):
+                w = {}
+            if w.get("user"):
+                out["user"] = w["user"]
+                if w.get("domain"):
+                    out["domain"] = w["domain"]
+        if ip in self.names:
+            out["computer"] = self.names[ip][0]
+        return out
+
+
+def _iso(t) -> str:
+    try:
+        t = float(t)
+    except (TypeError, ValueError):
+        t = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
+
+
+def _eve_time(ts):
+    """Suricata's timestamp (2026-12-07T10:00:00.123456+0000) -> seconds; None when it is not one."""
+    import datetime
+    try:
+        return datetime.datetime.strptime(str(ts), "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+    except ValueError:
+        return None
+
+
+def _num(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _drop_empty(x):
+    if isinstance(x, dict):
+        out = {k: _drop_empty(v) for k, v in x.items()}
+        return {k: v for k, v in out.items() if v not in (None, "", [], {})}
+    if isinstance(x, list):
+        return [_drop_empty(v) for v in x if v not in (None, "")]
+    return x
+
+
+def _is_ip(s) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(str(s))
+        return True
+    except ValueError:
+        return False
+
+
+def _text(kind: str, ev: dict) -> str:
+    """A short sentence for the event (ECS message, GELF short_message)."""
+    who = ev.get("user") or ev.get("computer") or ev.get("client") or ""
+    did = {"block": "blocked", "pass": "allowed", "allow": "allowed", "warn": "warned", "audit": "allowed (audit)",
+           "canary": "flagged"}.get(ev.get("action"), ev.get("action"))
+    if kind == "dns":
+        return f"Lookup {did}: {ev.get('name')} by {who}" + (f" ({ev['category']})" if ev.get("category") else "")
+    if kind == "flows":
+        to = ev.get("sni") or ev.get("server")
+        if ev.get("action") == "end":
+            return f"Connection ended: {who} to {to}:{ev.get('port')}"
+        return f"Connection {did}: {who} to {to}:{ev.get('port')}" + (f" ({ev['category']})" if ev.get("category") else "")
+    if kind == "ids":
+        a = ev.get("alert") or {}
+        return f"Intrusion alert: {a.get('signature') or 'alert'} from {ev.get('src_ip')} to {ev.get('dest_ip')}"
+    return f"Admin {ev.get('action', 'change')} by {ev.get('user') or '?'}" + (f" from {ev['ip']}" if ev.get("ip") else "")
+
+
+def _ecs(kind: str, ev: dict, sev: int, host: str) -> dict:
+    """The event with Elastic Common Schema field names; what ECS has no field for is under cynthology.*."""
+    action = ev.get("action")
+    verdict = "denied" if action in ("block", "warn") else "allowed"
+    o: dict = {
+        "@timestamp": _iso(_eve_time(ev.get("timestamp")) if kind == "ids" else ev.get("t")),
+        "ecs": {"version": ECS_VERSION},
+        "message": _text(kind, ev),
+        "observer": {"vendor": "Cynthology", "product": "Web Filter", "type": "proxy", "hostname": host},
+        "event": {"module": "cynthology_webfilter", "dataset": "cynthology_webfilter." + kind, "kind": "event",
+                  "severity": sev, "action": action},
+        "labels": {"policy_group": ev.get("group")},
+        "cynthology": {"source": kind},
+    }
+    e = o["event"]
+    who = {"name": ev.get("user"), "domain": ev.get("domain")} if kind in ("dns", "flows") else {}
+    if kind == "dns":
+        e.update(category=["network"], type=["protocol", verdict])
+        answers = [a for a in (ev.get("answers") or []) if _is_ip(a)]
+        o.update(source={"ip": ev.get("client"), "domain": ev.get("computer")}, client={"ip": ev.get("client")},
+                 user=who, network={"protocol": "dns"},
+                 dns={"type": "query", "question": {"name": ev.get("name"), "type": ev.get("type")}, "resolved_ip": answers},
+                 rule={"category": ev.get("category")},
+                 related={"ip": [x for x in [ev.get("client")] + answers if x], "hosts": [ev.get("name")],
+                          "user": [ev.get("user")]})
+        o["cynthology"].update(category=ev.get("category"), app=ev.get("app"))
+    elif kind == "flows":
+        proto = str(ev.get("proto") or "").lower()
+        e.update(category=["network"], type=["connection", "end" if action == "end" else verdict])
+        if ev.get("secs") is not None:
+            try:
+                e["duration"] = int(float(ev["secs"]) * 1e9)
+            except (TypeError, ValueError):
+                pass
+        up, down = _num(ev.get("bytes_up")), _num(ev.get("bytes_down"))
+        o.update(source={"ip": ev.get("client"), "domain": ev.get("computer"), "bytes": up},
+                 client={"ip": ev.get("client")},
+                 destination={"ip": ev.get("server"), "port": _num(ev.get("port")), "domain": ev.get("sni"), "bytes": down},
+                 user=who,
+                 network={"transport": "udp" if proto in ("quic", "udp", "dns") else "tcp", "protocol": proto or None,
+                          "application": ev.get("app"), "bytes": (up or 0) + (down or 0) if up is not None or down is not None else None},
+                 url={"domain": ev.get("sni"), "path": ev.get("path")} if ev.get("sni") else {},
+                 tls={"client": {"server_name": ev.get("sni")}} if proto in ("https", "tls", "quic") and ev.get("sni") else {},
+                 rule={"category": ev.get("category")},
+                 related={"ip": [x for x in (ev.get("client"), ev.get("server")) if x], "hosts": [ev.get("sni")],
+                          "user": [ev.get("user")]})
+        o["cynthology"].update(category=ev.get("category"), search={"terms": ev.get("search"), "engine": ev.get("engine")},
+                               app_found_by=ev.get("how"), alpn=ev.get("alpn"), ech=ev.get("ech"),
+                               file=ev.get("file") if isinstance(ev.get("file"), str) else None)
+    elif kind == "ids":
+        a = ev.get("alert") or {}
+        blocked = str(a.get("action", "")).lower() == "blocked"
+        e.update(kind="alert", category=["network", "intrusion_detection"], type=["denied" if blocked else "allowed"],
+                 action="blocked" if blocked else "alert", severity=_num(a.get("severity")) or sev)
+        o.update(source={"ip": ev.get("src_ip"), "port": _num(ev.get("src_port"))},
+                 destination={"ip": ev.get("dest_ip"), "port": _num(ev.get("dest_port"))},
+                 network={"transport": str(ev.get("proto") or "").lower() or None, "protocol": ev.get("app_proto")},
+                 rule={"id": str(a.get("signature_id")) if a.get("signature_id") is not None else None,
+                       "name": a.get("signature"), "category": a.get("category"), "ruleset": "suricata"},
+                 related={"ip": [x for x in (ev.get("src_ip"), ev.get("dest_ip")) if x]})
+        o["labels"] = {}
+    else:
+        signin = action == "sign-in"
+        e.update(category=["authentication"] if signin else ["configuration"],
+                 type=["start"] if signin else ["change"])
+        if signin and ev.get("ok") is not None:
+            e["outcome"] = "success" if ev.get("ok") else "failure"
+        details = {k: v for k, v in ev.items() if k not in ("t", "user", "ip", "action")}
+        o.update(user={"name": ev.get("user")}, source={"ip": ev.get("ip")} if _is_ip(ev.get("ip")) else {},
+                 related={"user": [ev.get("user")], "ip": [ev.get("ip")] if _is_ip(ev.get("ip")) else []})
+        o["cynthology"]["details"] = json.dumps(details, separators=(",", ":"))[:4000] if details else None
+        o["labels"] = {}
+    return _drop_empty(o)
+
+
+GELF_KEY = re.compile(r"[^\w.\-]")
+
+
+def _gelf(kind: str, ev: dict, sev: int, host: str) -> dict:
+    """GELF 1.1: the event's fields as additional fields (_name), nested ones flattened with dots."""
+    t = ev.get("t")
+    try:
+        ts = float(t) if t is not None else time.time()
+    except (TypeError, ValueError):
+        ts = time.time()
+    out = {"version": "1.1", "host": host, "short_message": _text(kind, ev), "timestamp": round(ts, 3), "level": sev,
+           "_source": kind, "_product": "Cynthology Web Filter"}
+
+    def add(prefix, v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                add(f"{prefix}.{k}" if prefix else str(k), x)
+            return
+        if v is None or v == "":
+            return
+        key = "_" + GELF_KEY.sub("_", prefix)
+        if key in ("_id", "_source", "_product") or len(out) > 120:
+            return
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        out[key] = v if isinstance(v, (int, float)) else (
+            ",".join(map(str, v)) if isinstance(v, list) else str(v))
+    for k, v in ev.items():
+        if k not in ("t", "timestamp"):
+            add(k, v)
+    return out
+
+
+def message(kind: str, raw: str, d: dict, host: str, who: "Who | None" = None) -> bytes | None:
+    """One log line -> one message (None: not sent)."""
     try:
         ev = json.loads(raw)
     except ValueError:
         return None
     if not isinstance(ev, dict) or not _keep(kind, ev, d):
         return None
+    if who is not None and kind in ("dns", "flows"):
+        ev = {**ev, **{k: v for k, v in who(ev.get("client"), ev.get("t")).items() if not ev.get(k)}}
     sev = _severity(kind, ev)
+    fmt = d["format"]
+    if fmt == "ecs":
+        return json.dumps(_ecs(kind, ev, sev, host), separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+    if fmt == "gelf":
+        g = _gelf(kind, ev, sev, host)
+        b = json.dumps(g, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        while len(b) > 8000 and len(g) > 6:   # (one UDP datagram, no chunking: the longest fields go first)
+            g.pop(max((k for k in g if k.startswith("_") and k not in ("_source", "_product")), key=lambda k: len(str(g[k]))))
+            b = json.dumps(g, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        return b
     ts = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())
     ts = ts[:-2] + ":" + ts[-2:]
-    body = _cef(kind, ev, sev) if d["format"] == "cef" else json.dumps({"source": kind, **ev}, separators=(",", ":"))
+    body = _cef(kind, ev, sev) if fmt == "cef" else json.dumps({"source": kind, **ev}, separators=(",", ":"))
     line = f"<{FACILITY * 8 + sev}>1 {ts} {host} web-filter - {kind} - {body}"
     return line.encode("utf-8", "replace")[:MAX_LINE]
 
@@ -176,7 +400,8 @@ class Sender:
                 for m in msgs:
                     self.sock.send(m[:8192])
             else:
-                self.sock.sendall(b"".join(m + b"\n" for m in msgs))
+                end = b"\0" if self.d["format"] == "gelf" else b"\n"
+                self.sock.sendall(b"".join(m + end for m in msgs))
         except OSError:
             self.close()
             raise
@@ -211,6 +436,7 @@ def pump(d: dict, sender: Sender, pos: dict) -> int:
     """Reads what is new in each source and sends it. A file is only marked read once its lines were sent."""
     host = socket.gethostname()
     sent = 0
+    who = Who() if d["dns"] != "off" or d["flows"] != "off" else None
     for kind, path in sources(d).items():
         try:
             st = os.stat(path)
@@ -231,7 +457,7 @@ def pump(d: dict, sender: Sender, pos: dict) -> int:
         used = sum(len(x) + 1 for x in lines)
         if not lines and len(rest) > MAX_LINE * 4:  # a line too long to ever finish: skip it
             used = len(rest)
-        msgs = [m for m in (message(kind, x.decode("utf-8", "replace"), d, host) for x in lines if x.strip()) if m]
+        msgs = [m for m in (message(kind, x.decode("utf-8", "replace"), d, host, who) for x in lines if x.strip()) if m]
         sender.send(msgs)
         p["pos"] += used
         sent += len(msgs)
@@ -289,7 +515,7 @@ def _clean(b: Settings) -> dict:
     d["host"] = d["host"].strip()
     if d["transport"] not in ("udp", "tcp", "tls"):
         raise HTTPException(422, "UDP, TCP or TLS.")
-    if d["format"] not in ("rfc5424", "cef"):
+    if d["format"] not in FORMATS:
         raise HTTPException(422, "Unknown format.")
     if d["dns"] not in ("off", "blocked", "all") or d["flows"] not in ("off", "blocked", "all"):
         raise HTTPException(422, "Off, blocked only or all.")
@@ -336,3 +562,11 @@ def test(user: str = Depends(current_user)):
     finally:
         s.close()
     return {"sent": True, "udp": d["transport"] == "udp"}
+
+
+@router.get("/kit/{name}")
+def kit(name: str, user: str = Depends(current_user)):
+    """The Logstash setup and the Kibana dashboard for the ECS format, to download."""
+    if name not in KIT_FILES or not os.path.isfile(os.path.join(KITS, name)):
+        raise HTTPException(404, "No such file.")
+    return FileResponse(os.path.join(KITS, name), media_type=KIT_FILES[name], filename="cynthology-webfilter-" + name)
