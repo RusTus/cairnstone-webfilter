@@ -96,6 +96,17 @@ function pill(x) {
   if (x.status === 'allowed') return `<span class="pill ok">Allowed${x.until ? ' until ' + new Date(x.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>`;
   return '<span class="pill bad">Declined</span>';
 }
+const LEVEL = { critical: 'Critical', serious: 'Serious', warning: 'Warning' };
+const ACT = { quarantine: 'Quarantine', block: 'Block site', handled: 'Handled' };
+function alertCard(a, err, admin) {
+  return `<div class="card alert lv-${esc(a.level)}" data-alert="${esc(a.id)}">
+    <div class="meta"><span class="pill lv">${esc(LEVEL[a.level] || a.level)}</span> ${esc(ago(a.last || a.first || 0))}</div>
+    <p class="atext">${esc(a.text)}</p>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    ${admin && a.actions.length ? `<div class="acts a${a.actions.length}">${a.actions.map((x) => `<button class="${x === 'handled' ? '' : 'warnbtn'}" data-act="${x}">${ACT[x]}</button>`).join('')}</div>` : ''}
+</div>`;
+}
+const LEVELS = [['off', 'Off'], ['critical', 'Critical only'], ['serious', 'Critical and serious'], ['warning', 'Warnings too']];
 function card(x, err) {
   const who = [x.who, x.device].filter(Boolean).map(esc).join(' · ');
   return `<div class="card" data-id="${esc(x.id)}">
@@ -132,11 +143,30 @@ async function draw() {
       h += '<h2>Answered</h2><div class="card">' + list.done.map((x) => `<div class="done"><div><div class="site">${esc(x.site)}</div>
         <div class="meta">${esc([x.who, x.device].filter(Boolean).join(' · '))}${x.by ? ' · ' + esc(x.by) : ''} · ${esc(ago(x.decided || x.t))}</div></div>${pill(x)}</div>`).join('') + '</div>';
     }
+    const al = list.alerts || [];
+    if (al.length) {
+      const dev = al.filter((a) => !a.box), box = al.filter((a) => a.box);
+      h += `<h2 id="alerts">Alerts (${al.length})</h2>` + dev.map((a) => alertCard(a, (list.errors || {})[a.id], list.admin !== false)).join('');
+      if (box.length) {
+        h += `<div class="card alert lv-${box.some((a) => a.level === 'critical') ? 'critical' : 'serious'}"><div class="site">The box itself</div>
+          <ul class="boxlist">${box.map((a) => `<li>${esc(a.text)}</li>`).join('')}</ul>
+          <p class="meta">These stay until they are fixed (Status page).</p></div>`;
+      }
+    }
+    h += `<h2>This phone</h2><div class="card"><label for="lvl">Alerts on this phone (requests always come)</label>
+      <select id="lvl">${LEVELS.map(([v, t]) => `<option value="${v}"${v === list.level ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      <p class="meta">The same alerts as the wall screen. Critical: malware, phishing, viruses, the box itself. Quarantine sends the device to the group new devices wait in; Block site blocks it for every group.</p></div>`;
     main.innerHTML = h;
     $('#refresh').hidden = false;
+    $('#lvl').onchange = async (ev) => {
+      try { await json(await PhoneStore.call('/api/phone/alerts', { method: 'PUT', body: JSON.stringify({ level: ev.target.value }) })); toast('Saved'); }
+      catch (e) { toast(e.message); }
+    };
+    main.querySelectorAll('.card[data-alert] button').forEach((b) => { b.onclick = () => doAct(b); });
     const pb = $('#push');
     if (pb) pb.onclick = () => turnOn(me).catch((e) => toast(e.message));
     main.querySelectorAll('.card[data-id] button').forEach((b) => { b.onclick = () => answer(b); });
+    if (location.hash === '#alerts' && $('#alerts')) { $('#alerts').scrollIntoView(); history.replaceState(null, '', '/phone/'); }
     if (location.hash.startsWith('#req=')) {
       const c = main.querySelector(`.card[data-id="${CSS.escape(location.hash.slice(5))}"]`);
       if (c) c.scrollIntoView({ block: 'center' });
@@ -157,6 +187,22 @@ async function answer(b) {
     const x = await json(await PhoneStore.call('/api/phone/requests/' + encodeURIComponent(c.dataset.id),
       { method: 'POST', body: JSON.stringify({ decision: b.dataset.d, span: b.dataset.s || '' }) }));
     toast((x.queued ? 'Sent: ' : '') + (b.dataset.d === 'allow' ? 'Allowed ' : 'Declined ') + site + (b.dataset.s === '1h' ? ' for an hour' : b.dataset.s === 'today' ? ' for today' : ''));
+    setTimeout(draw, x.queued ? 3000 : 0);
+  } catch (e) {
+    toast(e.message);
+    c.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+  }
+}
+
+async function doAct(b) {
+  const c = b.closest('.card');
+  const action = b.dataset.act;
+  if (action === 'quarantine' && !confirm('Send this device to the group new devices wait in, until you let it in?')) return;
+  if (action === 'block' && !confirm('Block this site for every group?')) return;
+  c.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  try {
+    const x = await json(await PhoneStore.call('/api/phone/act', { method: 'POST', body: JSON.stringify({ id: c.dataset.alert, action }) }));
+    toast(x.queued ? 'Sent: ' + ACT[action] : x.done);
     setTimeout(draw, x.queued ? 3000 : 0);
   } catch (e) {
     toast(e.message);

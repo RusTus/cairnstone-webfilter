@@ -1,7 +1,7 @@
 {
-  "name": "Web filter requests",
-  "short_name": "Requests",
-  "description": "Access requests from the web filter: a notification for each, answered from the phone.",
+  "name": "Web filter",
+  "short_name": "Web filter",
+  "description": "Access requests and alerts from the web filter, answered from the phone.",
   "start_url": "/phone/",
   "scope": "/phone/",
   "display": "standalone",

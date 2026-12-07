@@ -74,3 +74,19 @@ input { width: 100%; font: inherit; padding: 9px 10px; border-radius: 8px; borde
   box-shadow: 0 4px 16px rgba(0, 0, 0, .3); z-index: 5; }
 .empty { text-align: center; padding: 28px 14px; color: var(--muted); }
 .empty svg { width: 40px; height: 40px; fill: none; stroke: var(--green); stroke-width: 2; display: block; margin: 0 auto 6px; }
+.card.alert { border-left: 4px solid var(--amber); }
+.card.alert.lv-critical { border-left-color: var(--red); }
+.card.alert.lv-warning { border-left-color: var(--blue); }
+.pill.lv { color: var(--warn-ink); background: color-mix(in srgb, var(--amber) var(--tint), transparent); }
+.lv-critical .pill.lv { color: var(--bad-ink); background: color-mix(in srgb, var(--red) var(--tint), transparent); }
+.lv-warning .pill.lv { color: var(--info-ink); background: color-mix(in srgb, var(--blue) var(--tint), transparent); }
+.atext { margin: 6px 0 0; word-break: break-word; }
+.acts.a1 { grid-template-columns: 1fr; }
+.acts.a3 { grid-template-columns: 1fr 1fr 1fr; }
+button.warnbtn { color: var(--bad-ink); font-weight: 600; }
+select { width: 100%; font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--input-line);
+  background: var(--input); color: var(--ink); }
+.boxlist { margin: 8px 0 4px; padding-left: 20px; }
+.boxlist li { margin: 2px 0; }
+.acts.a3 button { padding: 9px 4px; white-space: nowrap; }
+.card > label:first-child { margin-top: 0; }

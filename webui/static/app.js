@@ -1708,6 +1708,7 @@ async function settingsPage(main) {
       (x.away_address ? '' : '<span class="bad">Needs the away address first (Settings, Browser extension).</span>') + '</p></div>';
     body.innerHTML = '<div class="grid">' + card('blue', 'phone', 'Phone app', '<div class="pad">' +
       '<p>Each new access request shows on the phone as a notification with <b>Allow</b> and <b>Decline</b>; the app lists them with Allow for an hour or for today too. ' +
+      'Alerts come too (critical ones unless the phone asks for more), with <b>Quarantine</b> (the device waits in the group new devices wait in), <b>Block site</b> (for every group) and <b>Handled</b>. ' +
       'It is this box\'s own page installed as an app: nothing from a store. The notification only says "something new" through the phone\'s push service ' +
       '(Google\'s, on Android): the site and the name come from this box.</p>' + add + '</div>', null, 'phone') +
       card('purple', 'list', 'Phones', '<div class="pad">' + list + '<h3 class="ph-h">' + icon('globe') + 'Away from the office</h3>' + away +
@@ -2389,8 +2390,9 @@ async function devicesPage(main) {
       '<label class="view-pick"><span class="muted">in</span><select id="q-group"' + (admin ? '' : ' disabled') + '>' +
       (q.group ? '' : '<option value="">Choose a group…</option>') + opts + '</select></label>' +
       '<span class="muted">' + (q.enabled ? (q.waiting.length ? esc(num(q.waiting.length)) + ' waiting' : 'Nobody waiting') +
-        ' · new since ' + esc(when(q.since)) : 'Off: new devices are filtered like any other') + '</span>' +
-      (q.enabled && q.waiting.length && admin ? '<button type="button" class="btn ghost small-btn" id="q-all">' + icon('check') +
+        ' · new since ' + esc(when(q.since)) : 'Off: new devices are filtered like any other' +
+        (q.waiting.length ? ' · ' + esc(num(q.waiting.length)) + ' quarantined by hand' : '')) + '</span>' +
+      (q.waiting.length && admin ? '<button type="button" class="btn ghost small-btn" id="q-all">' + icon('check') +
         'Let all in</button>' : '') + '<span class="form-error" id="q-err" hidden></span></div></section>';
     const err = function (m) { const e = document.getElementById('q-err'); e.textContent = m; e.hidden = !m; };
     const save = async function () {
@@ -2401,7 +2403,7 @@ async function devicesPage(main) {
     };
     if (!admin) return;
     document.getElementById('q-on').addEventListener('change', save);
-    document.getElementById('q-group').addEventListener('change', function () { if (document.getElementById('q-on').checked) save(); });
+    document.getElementById('q-group').addEventListener('change', save);   // (kept when off too: devices quarantined by hand wait there)
     const all = document.getElementById('q-all');
     if (all) all.addEventListener('click', async function () {
       if (!confirm('Let all ' + q.waiting.length + ' waiting devices in?')) return;

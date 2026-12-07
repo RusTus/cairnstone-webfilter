@@ -111,6 +111,8 @@ const HELP = {
       'on the inside of the box, on the same network. The New device alert (Wall screen) tells you when one arrives.',
       'Phones and laptops that change their MAC address per network (private Wi-Fi address) look new each time they come back ' +
       'after forgetting the network.',
+      'Quarantine (on the phone app\'s alerts) sends one device to the same group by hand, with this switch on or off: ' +
+      'choose the group here first. Let it in the same way.',
     ],
   },
   allow_only: {
@@ -628,6 +630,10 @@ const HELP = {
       'and answers requests as the administrator who made the code. Remove a lost phone here: its key stops working at once.',
       'The notification has Allow (for good) and Decline; the app also has Allow for an hour and for today. Answers show in ' +
       'Requests and the Admin log as the administrator, "(phone)".',
+      'Alerts: the wall screen\'s alerts come to the phone too, critical ones unless it asks for more (This phone, on the app). ' +
+      'Quarantine sends the device to the group new devices wait in (Devices page; it works with New devices wait off too) ' +
+      'until you let it in; Block site puts the site on every group\'s Always block list; Handled takes the alert off every ' +
+      'screen. Only administrators\' phones get these buttons.',
       'The box sends the phone\'s push service (Google\'s, on Android) an empty, signed message: the site, the name and the ' +
       'reason are never in it. The phone then asks the box what is new, so it must reach the box: the office Wi-Fi, the VPN, ' +
       'or, when ticked, the away port.',

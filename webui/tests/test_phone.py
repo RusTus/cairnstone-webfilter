@@ -202,9 +202,90 @@ check("phone paths skip the 'only some networks' setting", all(phone.open_path(p
 check("...but not Settings, Phone app", not any(phone.open_path(p) for p in (
     "/api/phone/pairs", "/api/phone/phones", "/api/phone/settings", "/api/phone/phones/x/test", "/api/phones")))
 
+# ---- alerts on the phone: the wall screen's, at the level each phone asked for, with quick actions
+from wsaweb import policy, quarantine, wall  # noqa: E402
+
+now = int(time.time())
+FEED = {"alerts": [
+    {"id": "sec|10.0.0.9|phish.example", "kind": "security", "level": "critical", "device": "10.0.0.9", "site": "phish.example",
+     "category": "phishing", "count": 2, "first": now - 60, "last": now},
+    {"id": "big|10.0.0.8", "kind": "big_upload", "level": "serious", "device": "10.0.0.8", "site": "files.example",
+     "bytes": 3e9, "first": now - 600, "last": now - 300},
+    {"id": "svc|wsa-dns", "kind": "service", "level": "critical", "box": True, "service": "wsa-dns", "state": "failed",
+     "first": now, "last": now},
+    {"id": "req|x", "kind": "request", "level": "warning", "device": "10.0.0.7", "site": "games.example", "first": now, "last": now}]}
+phone.feed = lambda: FEED
+st, me2, _ = run("POST", "/api/phone/pair", {"code": run("POST", "/api/phone/pairs")[1]["code"], "name": "Second"}, {"Origin": OFFICE})
+H2 = {"X-WSA-Phone": me2["key"]}
+run("PUT", "/api/phone/push", {"endpoint": EP}, H2)
+st, r, _ = run("GET", "/api/phone/requests", None, H2)
+check("a phone hears the critical alerts unless it asks for more", st == 200 and r["level"] == "critical"
+      and [a["id"] for a in r["alerts"]] == ["sec|10.0.0.9|phish.example", "svc|wsa-dns"], r.get("alerts"))
+a0 = r["alerts"][0]
+check("...in words, with what can be done (not Block site for one blocked already)", a0["text"].startswith("Phishing blocked: 10.0.0.9") and a0["actions"] == ["handled"]
+      and r["alerts"][1]["actions"] == [] and r["admin"] is True, r["alerts"])
+st, _, _ = run("PUT", "/api/phone/alerts", {"level": "loud"}, H2)
+st2, _, _ = run("PUT", "/api/phone/alerts", {"level": "serious"}, H2)
+st, r, _ = run("GET", "/api/phone/requests", None, H2)
+check("...more when it asks (never the access requests: they have their own list)", st2 == 200
+      and len(r["alerts"]) == 3 and all(a["kind"] != "request" for a in r["alerts"]), r.get("alerts"))
+sent.clear()
+phone._state.update(seen=None, aseen=None)
+phone.check_new()
+check("first look at the alerts: only remembered", not sent, len(sent))
+FEED["alerts"].append({"id": "look|10.0.0.9", "kind": "lookalike", "level": "serious", "device": "10.0.0.9",
+                       "site": "paypa1.example", "why": "like paypal.com", "first": now, "last": now})
+phone.check_new()
+check("a new serious alert: a push only to the phone that asked for serious ones", len(sent) == 1, len(sent))
+sent.clear()
+run("PUT", "/api/phone/alerts", {"level": "off"}, H2)
+FEED["alerts"].append({"id": "sec|10.0.0.5|bad.example", "kind": "security", "level": "critical", "device": "10.0.0.5",
+                       "site": "bad.example", "category": "malware", "first": now, "last": now})
+phone.check_new()
+check("...a phone with alerts off is not told", not sent, len(sent))
+run("PUT", "/api/phone/alerts", {"level": "warning"}, H2)
+
+st, r, _ = run("POST", "/api/phone/act", {"id": "big|10.0.0.8", "action": "quarantine"}, H2)
+check("Quarantine needs the group devices wait in first", st == 409, (st, r))
+quarantine._save({**quarantine.load(), "group": "Office"})
+st, r, _ = run("GET", "/api/phone/requests", None, H2)
+big = next(a for a in r["alerts"] if a["id"] == "big|10.0.0.8")
+check("...then offered for a device's alert", big["actions"] == ["quarantine", "block", "handled"], big)
+st, r, _ = run("POST", "/api/phone/act", {"id": "big|10.0.0.8", "action": "quarantine"}, H2)
+check("Quarantine from the phone: the device waits in that group", st == 200 and "Office" in r.get("done", "")
+      and quarantine.held().get("10.0.0.8") == "" and quarantine.assign() == {"10.0.0.8": "Office"}, (r, quarantine.load()))
+check("...with quarantining new devices still off", quarantine.load()["enabled"] is False)
+st, r, _ = run("POST", "/api/phone/act", {"id": "look|10.0.0.9", "action": "block"}, H2)
+cfg, _ = policy._read()
+check("Block site: on every group's Always block list", st == 200 and all("paypa1.example" in g.get("deny", []) for g in cfg["group"]),
+      (r, cfg))
+st, r, _ = run("POST", "/api/phone/act", {"id": "look|10.0.0.9", "action": "block"}, H2)
+check("...once", st == 200 and "already" in r.get("done", ""), r)
+st, r, _ = run("POST", "/api/phone/act", {"id": "sec|10.0.0.9|phish.example", "action": "handled"}, H2)
+check("Handled: off every screen", st == 200 and "sec|10.0.0.9|phish.example" in wall.load()["handled"], r)
+st, r, _ = run("POST", "/api/phone/act", {"id": "svc|wsa-dns", "action": "handled"}, H2)
+check("...not a problem with the box", st == 422, st)
+st, r, _ = run("POST", "/api/phone/act", {"id": "gone|1", "action": "block"}, H2)
+check("...nor an alert that is gone", st == 404, st)
+quarantine.let_in(quarantine.LetIn(ip="10.0.0.8"), user="admin")
+check("Let in (Devices page) ends it", quarantine.held() == {} and quarantine.assign() == {}, quarantine.load())
+
+# through the away port: the actions go the same way as the answers
+phone.write_view()
+st, r, _ = run("GET", "/api/phone/requests", None, {**H2, "Origin": OFFICE}, app=away.app)
+check("away: the alerts too", st == 200 and any(a["id"] == "look|10.0.0.9" for a in r.get("alerts", [])), r.get("alerts"))
+st, r, _ = run("POST", "/api/phone/act", {"id": "look|10.0.0.9", "action": "handled"}, {**H2, "Origin": OFFICE}, app=away.app)
+check("...an action is left for the main process", st == 200 and r == {"queued": True}, r)
+check("...which carries it out", phone.drain() == 1 and "look|10.0.0.9" in wall.load()["handled"], phone._errors)
+users_role = auth.role_of
+auth.role_of = phone.role_of = lambda u: "viewer"
+st, r, _ = run("POST", "/api/phone/act", {"id": "big|10.0.0.8", "action": "handled"}, H2)
+check("a viewer's phone answers requests but takes no action on alerts", st == 403, st)
+auth.role_of = phone.role_of = users_role
+
 # ---- removing a lost phone
 st, r, _ = run("GET", "/api/phone/phones")
-check("Settings lists the phones", st == 200 and [x["name"] for x in r["phones"]] == ["Pixel 8"] and r["away"] is True, r)
+check("Settings lists the phones", st == 200 and sorted(x["name"] for x in r["phones"]) == ["Pixel 8", "Second"] and r["away"] is True, r)
 st, _, _ = run("DELETE", f"/api/phone/phones/{me['id']}")
 st2, _, _ = run("GET", "/api/phone/me", None, H)
 check("a removed phone's key stops working", st == 200 and st2 == 401, (st, st2))

@@ -411,6 +411,12 @@ page installed as an app (Android, Chrome; nothing from a store):
    phone's camera, tap **Set up**, then **Turn on** notifications.
 2. In Chrome's menu, **Add to Home screen** (or **Install app**).
 
+**Alerts on the phone.** The wall screen's alerts come to the phone too: critical ones unless you choose more under
+**This phone** in the app (Off, Critical only, Critical and serious, Warnings too). Each has quick actions, on the
+notification and in the app: **Quarantine** sends the device to the group new devices wait in (Devices page, New
+devices wait; choose the group there, the switch can stay off) until you let it in; **Block site** adds the site to
+every group's Always block list; **Handled** takes the alert off every screen. Only administrators' phones get them.
+
 The phone gets its own key and answers as the administrator who made the code ("admin (phone)" in Requests and the
 Admin log). **Remove** a lost phone in the same list: its key stops working at once. **Test** sends a notification.
 The phone must trust the box's certificate for its office address (Status, Certificate).

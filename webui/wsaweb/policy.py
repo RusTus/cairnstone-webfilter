@@ -596,6 +596,30 @@ def allow_site(group: str, site: str, user: str) -> str:
     return site
 
 
+def block_site(site: str, user: str) -> tuple[str, int]:
+    """Adds a site to every group's Always block list (Block site, from the phone app's alerts). Returns the site as
+    saved and how many groups did not have it yet."""
+    site = _domain(site)
+    with _LOCK:
+        cfg, _ = _read()
+        before = [_group_out(x) for x in cfg.get("group", [])]
+        n = 0
+        for g in cfg.get("group", []):
+            if site not in g.get("deny", []):
+                g["deny"] = [*g.get("deny", []), site]
+                n += 1
+        if not n:
+            return site, 0
+        reload = _write(cfg)
+        _audit(user, before, [_group_out(x) for x in cfg["group"]])
+    from . import sync, users
+    users.write_assign()
+    sync.on_local_change(user)
+    if reload.returncode != 0:
+        raise HTTPException(500, "Saved, but the filter did not reload: " + reload.stderr.strip()[-300:])
+    return site, n
+
+
 def _undo_one(c: dict, groups: list[dict], by: dict) -> str | None:
     """Undoes one logged change on the settings in place. Returns why it could not, or None."""
     name = c.get("group", "")

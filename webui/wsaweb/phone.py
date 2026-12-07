@@ -133,7 +133,8 @@ def phone_of(request: Request) -> tuple[str, dict]:
 
 # the phone's own part (its own key, or a one-time code): open from every network, also when Settings, Web interface
 # lets only some networks open the web interface (the office Wi-Fi often is not one of them)
-OPEN_PATHS = {"/api/phone/pair", "/api/phone/me", "/api/phone/push", "/api/phone/requests"}
+OPEN_PATHS = {"/api/phone/pair", "/api/phone/me", "/api/phone/push", "/api/phone/requests", "/api/phone/act",
+              "/api/phone/alerts"}
 
 
 def open_path(path: str) -> bool:
@@ -205,7 +206,7 @@ def send(pid: str, p: dict) -> str:
     return "sent" if ok else "failed"
 
 
-def push_all() -> int:
+def push_all() -> int:  # (tests, and the Test button's neighbour)
     n = 0
     for pid, p in list(phones().items()):
         if p.get("push") and send(pid, p) == "sent":
@@ -213,17 +214,54 @@ def push_all() -> int:
     return n
 
 
+ALERT_LEVELS = ("critical", "serious", "warning")
+_feed_cache: dict = {"t": 0.0, "feed": None}
+
+
+def level_of(p: dict) -> str:
+    """Which alerts this phone hears about: off, critical, serious (and critical) or warning (and up)."""
+    lv = p.get("alerts", "critical")
+    return lv if lv in ALERT_LEVELS or lv == "off" else "critical"
+
+
+def _wants(p: dict, a: dict) -> bool:
+    lv = level_of(p)
+    return lv != "off" and a.get("level") in ALERT_LEVELS and ALERT_LEVELS.index(a["level"]) <= ALERT_LEVELS.index(lv)
+
+
+def feed() -> dict:
+    """The wall screen's alerts (what email and webhook alerts send too), at most ten seconds old."""
+    now = time.time()
+    if _feed_cache["feed"] is None or now - _feed_cache["t"] > 10:
+        from . import wall
+        _feed_cache.update(t=now, feed=wall.feed())
+    return _feed_cache["feed"]
+
+
+def _alerts() -> list[dict]:
+    """The alerts for phones (not the access requests: those have their own list)."""
+    return [a for a in feed()["alerts"] if a.get("kind") != "request" and a.get("level") in ALERT_LEVELS]
+
+
 def check_new() -> bool:
-    """New pending requests since the last look: tell the phones."""
+    """New pending requests or alerts since the last look: tell the phones that want them."""
     from .requests import collect
     pending = {x["id"] for x in collect() if x.get("status") == "pending"}
-    seen = _state["seen"]
-    _state["seen"] = pending
-    if seen is None or not (pending - seen):
-        return False   # (the first look after a start only remembers: no burst of old ones)
-    push_all()
-    _state["last_push"] = time.time()
-    return True
+    want_alerts = any(level_of(p) != "off" for p in phones().values() if p.get("push"))
+    current = {a["id"]: a for a in _alerts()} if want_alerts else {}
+    seen, aseen = _state["seen"], _state.get("aseen")
+    _state["seen"], _state["aseen"] = pending, set(current)
+    new_req = bool(seen is not None and pending - seen)
+    new_alerts = [current[i] for i in set(current) - aseen] if aseen is not None else []
+    # (the first look after a start only remembers: no burst of old ones)
+    sent = False
+    for pid, p in list(phones().items()):
+        if p.get("push") and (new_req or any(_wants(p, a) for a in new_alerts)):
+            send(pid, p)
+            sent = True
+    if sent:
+        _state["last_push"] = time.time()
+    return sent
 
 
 def write_view() -> None:
@@ -251,17 +289,20 @@ def drain() -> int:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as f:
-                a = json.loads(f.read(2048) or b"{}")
+                a = json.loads(f.read(4096) or b"{}")
             os.unlink(path)
             p = phones().get(a.get("pid", ""))
             if not p or time.time() - a.get("t", 0) > 600:   # removed since, or left there too long
                 continue
             if role_of(p["user"]) not in ("admin", "viewer"):
                 continue
-            apply(a["rid"], Answer(**{k: a.get(k, "") for k in ("decision", "span", "note")}), p)
+            if a.get("type") == "act":
+                act(Act(id=a["aid"], action=a["action"]), p)
+            else:
+                apply(a["rid"], Answer(**{k: a.get(k, "") for k in ("decision", "span", "note")}), p)
             n += 1
         except HTTPException as e:
-            _errors[str(a.get("rid", ""))[:40]] = str(e.detail)
+            _errors[str(a.get("rid") or a.get("aid") or "")[:400]] = str(e.detail)
         except (OSError, ValueError, KeyError, TypeError):
             try:
                 os.unlink(path)
@@ -345,6 +386,7 @@ def me(request: Request):
     pid, p = phone_of(request)
     from .extension import _load as ext_conf
     return {"id": pid, "user": p["user"], "name": p["name"], "vapid": vapid_public(), "push": bool(p.get("push")),
+            "alerts": level_of(p), "admin": role_of(p["user"]) == "admin",
             "away": (ext_conf().get("away") or "") if away_on() else ""}
 
 
@@ -382,16 +424,107 @@ def view() -> dict:
     items = collect()
     pending = [_row(x, names) for x in reversed(items) if x["status"] == "pending"]
     done = [_row(x, names) for x in reversed(items) if x["status"] != "pending"][:10]
-    ids = {x["id"] for x in pending}
+    try:
+        al = [_alert_row(a, names) for a in _alerts()]
+    except Exception as e:  # noqa: BLE001 (the requests still show)
+        print(f"phone: alerts: {e}", flush=True)
+        al = []
+    ids = {x["id"] for x in pending} | {a["id"] for a in al}
     for rid in [r for r in _errors if r not in ids]:
         del _errors[rid]
-    return {"pending": pending, "done": done, "errors": dict(_errors)}
+    return {"pending": pending, "done": done, "alerts": al, "errors": dict(_errors)}
+
+
+def _alert_row(a: dict, names) -> dict:
+    from .alerts import describe
+    from . import quarantine
+    acts = []
+    dev = a.get("device") if not a.get("box") else None
+    if dev and quarantine.load()["group"] and not a.get("waiting"):
+        acts.append("quarantine")
+    stopped = a.get("kind") in ("security", "adult", "bypass", "blocked", "download", "virus") and not (
+        a.get("audit") or a.get("monitored") or a.get("continued"))   # (blocked already: nothing to add)
+    if a.get("site") and not a.get("box") and not stopped and a.get("kind") not in (
+            "new_device", "first_vpn", "remote", "ids", "search"):
+        acts.append("block")
+    if not a.get("box"):
+        acts.append("handled")
+    return {"id": a["id"], "level": a["level"], "kind": a.get("kind"), "text": describe(a), "last": a.get("last"),
+            "first": a.get("first"), "device": dev, "name": names(dev) if dev else None, "site": a.get("site"),
+            "box": bool(a.get("box")), "actions": acts}
+
+
+def for_phone(v: dict, p: dict) -> dict:
+    """The list as one phone sees it: the alerts it asked for (Notifications on the phone)."""
+    return {**v, "alerts": [a for a in v.get("alerts", []) if _wants(p, a)], "level": level_of(p),
+            "admin": role_of(p["user"]) == "admin"}
 
 
 @router.get("/requests")
 def get_requests(request: Request):
-    phone_of(request)
-    return view()
+    _, p = phone_of(request)
+    return for_phone(view(), p)
+
+
+class Level(BaseModel):
+    level: str = Field(pattern="^(off|critical|serious|warning)$")
+
+
+@router.put("/alerts")
+def set_level(body: Level, request: Request):
+    pid, _ = phone_of(request)
+
+    def put(data):
+        data[pid]["alerts"] = body.level
+    _change(put)
+    return {"level": body.level}
+
+
+class Act(BaseModel):
+    id: str = Field(max_length=400)
+    action: str = Field(pattern="^(quarantine|block|handled)$")
+
+
+def act(body: Act, p: dict) -> dict:
+    """Quarantine the device, block the site for everyone, or mark the alert handled (for every screen)."""
+    if role_of(p["user"]) != "admin":
+        raise HTTPException(403, "Only administrators can do that.")
+    _feed_cache["feed"] = None
+    a = next((x for x in _alerts() if x["id"] == body.id), None)
+    if not a:
+        raise HTTPException(404, "That alert is gone (handled, or not seen again for a while).")
+    who = p["user"] + " (phone)"
+    _errors.pop(body.id, None)
+    if body.action == "quarantine":
+        if not a.get("device") or a.get("box"):
+            raise HTTPException(422, "This alert is not about one device.")
+        from . import quarantine
+        group = quarantine.hold(a["device"], who)
+        out = {"done": f"{a.get('name') or a['device']} now waits in {group} until it is let in (Devices page)."}
+    elif body.action == "block":
+        if not a.get("site") or a.get("box"):
+            raise HTTPException(422, "This alert is not about one site.")
+        from . import policy
+        site, n = policy.block_site(a["site"], who)
+        out = {"done": f"{site} is blocked for every group" if n else f"{site} was blocked for every group already"}
+    else:
+        if a.get("box"):
+            raise HTTPException(422, "Problems with the box stay until they are fixed.")
+        from . import wall
+        with wall._LOCK:
+            d = wall.load()
+            d["handled"][body.id] = int(time.time())
+            wall.save(d)
+        wall._audit(who, "alert-handled", alert=body.id)
+        out = {"done": "Marked handled"}
+    _feed_cache["feed"] = None
+    return out
+
+
+@router.post("/act")
+def post_act(body: Act, request: Request):
+    _, p = phone_of(request)
+    return act(body, p)
 
 
 class Answer(BaseModel):
@@ -415,29 +548,41 @@ def answer(rid: str, body: Answer, request: Request):
 
 # ---- through the away port (away.py, only with Settings, Phone app, "Answer away from the office" ticked) ----
 def away_requests(request: Request) -> dict:
-    phone_of(request)
+    _, p = phone_of(request)
     try:
         with open(VIEW) as f:
-            return json.load(f)
+            return for_phone(json.load(f), p)
     except (OSError, ValueError):
-        return {"pending": [], "done": [], "errors": {}}
+        return {"pending": [], "done": [], "alerts": [], "errors": {}, "level": level_of(p),
+                "admin": role_of(p["user"]) == "admin"}
 
 
 RID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+def _leave(rec: dict) -> dict:
+    os.makedirs(ANSWERS, mode=0o700, exist_ok=True)
+    if len(os.listdir(ANSWERS)) >= 200:
+        raise HTTPException(429, "Too many answers waiting, try again in a minute.")
+    fd, tmp = tempfile.mkstemp(dir=ANSWERS, prefix=".a-")
+    with os.fdopen(fd, "w") as f:
+        json.dump({**rec, "t": int(time.time())}, f)
+    os.replace(tmp, os.path.join(ANSWERS, f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"))
+    return {"queued": True}
 
 
 def away_answer(rid: str, body: Answer, request: Request) -> dict:
     pid, _ = phone_of(request)
     if not RID.fullmatch(rid):
         raise HTTPException(404, "No such request.")
-    os.makedirs(ANSWERS, mode=0o700, exist_ok=True)
-    if len(os.listdir(ANSWERS)) >= 200:
-        raise HTTPException(429, "Too many answers waiting, try again in a minute.")
-    fd, tmp = tempfile.mkstemp(dir=ANSWERS, prefix=".a-")
-    with os.fdopen(fd, "w") as f:
-        json.dump({"pid": pid, "rid": rid, "t": int(time.time()), **body.model_dump()}, f)
-    os.replace(tmp, os.path.join(ANSWERS, f"{int(time.time() * 1000)}-{secrets.token_hex(4)}.json"))
-    return {"queued": True}
+    return _leave({"pid": pid, "rid": rid, **body.model_dump()})
+
+
+def away_act(body: Act, request: Request) -> dict:
+    pid, p = phone_of(request)
+    if role_of(p["user"]) != "admin":
+        raise HTTPException(403, "Only administrators can do that.")
+    return _leave({"pid": pid, "type": "act", "aid": body.id, "action": body.action})
 
 
 def away_origins() -> set:

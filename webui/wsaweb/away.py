@@ -113,6 +113,16 @@ def phone_answer(rid: str, body: phone.Answer, request: Request):
     return phone.away_answer(rid, body, request)
 
 
+@app.put("/api/phone/alerts")
+def phone_level(body: phone.Level, request: Request):
+    return phone.set_level(body, request)
+
+
+@app.post("/api/phone/act")
+def phone_act(body: phone.Act, request: Request):
+    return phone.away_act(body, request)
+
+
 @app.get("/ext/update.xml")
 def update_xml():
     return extension.update_xml(away=True)
