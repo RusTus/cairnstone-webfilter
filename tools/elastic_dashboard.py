@@ -133,7 +133,8 @@ def objects():
     for i, (o, x, y, w, h) in enumerate(vis + [(admin, 0, 63, 48, 15)], 1):
         pid = f"p{i}"
         panels.append({"type": o["type"], "gridData": {"x": x, "y": y, "w": w, "h": h, "i": pid}, "panelIndex": pid,
-                       "embeddableConfig": {"enhancements": {}}, "panelRefName": "panel_" + pid})
+                       "embeddableConfig": {"enhancements": {}, **({"hidePanelTitles": True} if o["attributes"].get(
+                           "visualizationType") == "lnsMetric" else {})}, "panelRefName": "panel_" + pid})
         refs.append({"name": f"{pid}:panel_{pid}", "type": o["type"], "id": o["id"]})
     dash = {"id": DASH, "type": "dashboard", **VER, "typeMigrationVersion": "8.9.0",
             "attributes": {"title": "Cynthology Web Filter", "description":

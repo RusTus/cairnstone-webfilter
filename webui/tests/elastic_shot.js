@@ -22,7 +22,10 @@ const [U, out] = process.argv.slice(2);
     }, theme);
     console.log('theme', theme, set);
     await p.goto(U + '/app/dashboards#/view/cynthology-webfilter-overview?_g=(time:(from:now-48h,to:now))');
+    await p.reload();  // the theme is read when the page loads; a hash-only change keeps the old one
     await p.waitForSelector('[data-test-subj="dashboardPanel"]', { timeout: 90000 });
+    const dismiss = p.locator('[data-test-subj="dismissTelemetryOptInBanner"], button:has-text("Dismiss")');
+    if (await dismiss.count()) await dismiss.first().click().catch(() => {});
     const end = Date.now() + 90000;
     let n = 0, done = 0;
     while (Date.now() < end) {
