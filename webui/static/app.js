@@ -6363,15 +6363,15 @@ async function siemCard(root) {
     };
     function fmtHint() { $('sg-fmt-hint').textContent = HINT[$('sg-fmt').value] || ''; $('sg-kit').hidden = $('sg-fmt').value !== 'ecs'; }
     fmtHint();
-    $('sg-fmt').addEventListener('change', function () {
-      fmtHint();
-      if (this.value === 'gelf' && ['514', '6514'].indexOf($('sg-port').value) >= 0) $('sg-port').value = 12201;
-      else if (this.value !== 'gelf' && $('sg-port').value === '12201') $('sg-port').value = $('sg-tr').value === 'tls' ? 6514 : 514;
-    });
-    $('sg-tr').addEventListener('change', function () {
-      $('sg-ca-l').hidden = this.value !== 'tls';
-      if ($('sg-fmt').value !== 'gelf') $('sg-port').value = { udp: 514, tcp: 514, tls: 6514 }[this.value];
-    });
+    // the usual port for each format (unless one of your own was typed): syslog 514 / 6514 with TLS, the Logstash
+    // setup's 5514, GELF 12201
+    function usualPort() {
+      if (['514', '6514', '5514', '12201'].indexOf($('sg-port').value) < 0) return;
+      const f = $('sg-fmt').value;
+      $('sg-port').value = f === 'gelf' ? 12201 : f === 'ecs' ? 5514 : $('sg-tr').value === 'tls' ? 6514 : 514;
+    }
+    $('sg-fmt').addEventListener('change', function () { fmtHint(); usualPort(); });
+    $('sg-tr').addEventListener('change', function () { $('sg-ca-l').hidden = this.value !== 'tls'; usualPort(); });
     $('sg-save').addEventListener('click', async function () {
       try {
         s = await api('/api/siem', { method: 'PUT', body: { enabled: $('sg-on').checked, host: $('sg-host').value.trim(),
