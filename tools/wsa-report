@@ -451,7 +451,16 @@ def hardware() -> dict:
     first, _, rest = kind.partition("\n")
     return {"kind": first, "short": short, "revision": rest.strip().removeprefix("Model and revision: ") or None,
             "fingerprint": fp, "notes": notes, "board": f"{d['board_vendor']} {d['board_name']}".strip(),
-            "cpu": c["model"], "relay": (platform_of(d) or {}).get("relay")}
+            "cpu": c["model"], "relay": (platform_of(d) or {}).get("relay"), "ports_as_expected": ports_as_expected(d, ps)}
+
+
+def ports_as_expected(d: dict, ps: list[dict]) -> bool | None:
+    """Whether the platform's own network chips are all there (None: no platform, or none listed). When they are
+    not, its relay board may not be either: a bypass card fitted in their place, for one."""
+    want = (platform_of(d) or {}).get("ports") or {}
+    if not want.get("count"):
+        return None
+    return sum(p["pci"] in want.get("pci", []) for p in ps) >= want["count"]
 
 
 def main() -> int:

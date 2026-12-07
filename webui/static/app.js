@@ -4390,7 +4390,10 @@ async function bypassCard(root, given) {
   if (!v.available && !v.enabled) {
     // nothing known: offer to look for a Silicom card (only when asked: it talks to the card)
     const c = v.card;
-    root.innerHTML = card('green', 'shield', 'Hardware bypass', '<div class="card-body"><p>No bypass relays are known on this box. ' +
+    root.innerHTML = card('green', 'shield', 'Hardware bypass', '<div class="card-body">' + (v.board_relay_doubt ?
+      '<p><span class="badge b-warn">Not the usual ports</span> This box looks like <b>' + esc(v.hardware) + '</b>, which ' +
+      'normally has a bypass relay board, but its usual network ports are not here. If a bypass card was fitted instead, ' +
+      'look for it below.</p><p>' : '<p>No bypass relays are known on this box. ') +
       'A <b>Silicom bypass network card</b> (Intel 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
       'the card joins its two ports and the network keeps running.</p>' +
       (c && !c.answered ? '<p><span class="badge b-warn">Found ' + esc(c.model || 'a card') + ', but it did not answer</span> ' +
@@ -4464,6 +4467,12 @@ async function bypassCard(root, given) {
   on('bp-yes', function () { go('/api/bypass/answer', { method: 'POST', body: { worked: true } }); });
   on('bp-no', function () { go('/api/bypass/answer', { method: 'POST', body: { worked: false } }); });
   on('bp-on', function () { go('/api/bypass', { method: 'PUT', body: { enabled: true } }); });
+  on('bp-look', async function () {
+    const lb = document.getElementById('bp-look');
+    lb.disabled = true; lb.innerHTML = icon('refresh') + 'Looking\u2026';
+    try { bypassCard(root, await api('/api/bypass/detect', { method: 'POST', busy: 'Looking for a bypass card\u2026' })); }
+    catch (e) { alert(e.message); bypassCard(root); }
+  });
   on('bp-off', function () { go('/api/bypass', { method: 'PUT', body: { enabled: false } }, 'Turn off hardware bypass? The relays stay in bypass and the network no longer goes through the filter.'); });
   if (again) setTimeout(function () { bypassCard(root); }, again);
 }

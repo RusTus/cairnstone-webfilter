@@ -89,7 +89,8 @@ def suggested() -> tuple[dict | None, str]:
     hw = hardware()
     name = hw.get("short") or hw.get("kind") or ""
     r = hw.get("relay")
-    if isinstance(r, dict) and r.get("kind") == "parallel":
+    # the board's own relay board, unless its usual ports are missing (a bypass card fitted in their place, say)
+    if isinstance(r, dict) and r.get("kind") == "parallel" and hw.get("ports_as_expected") is not False:
         try:
             _relay_toml(r)
             return r, name
@@ -99,6 +100,13 @@ def suggested() -> tuple[dict | None, str]:
     if c:
         return c, f"Silicom {c.get('model', '')}".strip()
     return None, name
+
+
+def _board_relay_doubt(relay: dict | None) -> bool:
+    """This board usually has a relay board, but not its usual network ports (so maybe not the relay board either)."""
+    from .status import hardware
+    hw = hardware()
+    return relay is None and isinstance(hw.get("relay"), dict) and hw.get("ports_as_expected") is False
 
 
 def _read_conf() -> str:
@@ -237,7 +245,7 @@ def _state() -> dict:
     except (OSError, ValueError):
         pass
     return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none", "card": card,
-            "configured": configured(), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
+            "configured": configured(), "board_relay_doubt": _board_relay_doubt(relay), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
             "tested_ok": worked}
 
 

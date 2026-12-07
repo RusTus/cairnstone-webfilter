@@ -71,6 +71,17 @@ with tempfile.TemporaryDirectory() as tmp:
           and "model on the label" not in out)
 
 with tempfile.TemporaryDirectory() as tmp:
+    # The same H61 board with a Silicom bypass card in place of its two 82574L ports: its relay board is in doubt.
+    h61 = {"sys_vendor": "MSI", "product_name": "MS-7680", "board_vendor": "MSI", "board_name": "H61M-P25 (MS-7680)"}
+    box(tmp, h61, [("enp1s0f0", "8086", "10c9", "igb", "1374", "0300"), ("enp1s0f1", "8086", "10c9", "igb", "1374", "0300"),
+                   ("enp3s0", "10ec", "8168", "r8169", "1462", "7680")])
+    hw = json.loads(report(tmp, "--hardware"))
+    check("H61 with a card instead of its ports: relay board in doubt", hw["ports_as_expected"] is False
+          and hw["relay"]["kind"] == "parallel")
+    box(tmp, h61, [("enp1s0", "8086", "10d3", "e1000e"), ("enp2s0", "8086", "10d3", "e1000e")])
+    check("H61 with its own ports: as expected", json.loads(report(tmp, "--hardware"))["ports_as_expected"] is True)
+
+with tempfile.TemporaryDirectory() as tmp:
     box(tmp, {"sys_vendor": "Barracuda Networks", "product_name": "BYF-999", "board_vendor": "Other",
               "board_name": "X9000"}, APPLIANCE_NICS)
     check("unknown board, appliance maker: platform not known yet",
