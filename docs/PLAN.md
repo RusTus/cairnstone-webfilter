@@ -191,7 +191,7 @@ Differences from a NAS that the installer must handle:
    starts in phase 1, since every test box is set up with it.)
 7. Later: opt-in HTTPS inspection, malware scanning, HA pair, cloud/central management of many boxes.
 
-### Later: the filter as a VM on a NAS (home and small office)
+### Later: the filter as a VM on a NAS (the owner's own home setup; not advertised or supported for others)
 
 For a home or small office that already has a NAS (such as Cynthology, which has a Virtual Machine Manager): the
 filter runs in a VM, so the NAS's VM snapshots and backups cover it, alongside the filter's own settings backups.
