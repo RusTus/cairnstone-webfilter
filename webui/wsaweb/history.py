@@ -169,10 +169,14 @@ class Ingest:
             from . import extension
             got, mark = extension.new_searches(_meta(db, "pos:pages"))
             have = {(c, searches._norm(w)): t for t, c, _u, _s, w, _c in found}
+            if got:  # and those already kept in an earlier round (the browser reports up to a minute later)
+                for t, c, w in db.execute("SELECT t, client, term FROM searches WHERE t >= ?",
+                                          (min(b["t"] for b in got) - 120,)):
+                    have.setdefault((c, searches._norm(w)), t)
             for b in got:
                 t = have.get((b["client"], searches._norm(b["search"])))
                 if t is None or abs(t - b["t"]) > 120:
-                    found.append((b["t"], b["client"], b["user"] or _user_then(binds.get(b["client"]), b["t"]), b["site"], b["search"],
+                    found.append((b["t"], b["client"], _user_then(binds.get(b["client"]), b["t"]) or b["user"], b["site"], b["search"],
                                   searches.concern(b["search"]) or ""))
             db.execute("INSERT OR REPLACE INTO meta VALUES ('pos:pages', ?)", (mark,))
             db.executemany("INSERT INTO searches (t, client, user, site, term, concern) VALUES (?,?,?,?,?,?)", found)

@@ -55,7 +55,10 @@ def _read() -> tuple[dict, str]:
     try:
         # the mode switch (audit / warn lines) is left out of the version: a save made on a page loaded before the
         # mode changed keeps the new mode (save_policy keeps it), so it is not "changed somewhere else"
-        return tomllib.loads(raw.decode()), hashlib.sha256(_MODE_LINE.sub(b"", raw)).hexdigest()[:16]
+        # (only the box-wide lines at the top: a group's own audit line is a change like any other)
+        i = 0 if raw.startswith(b"[") else raw.find(b"\n[") + 1
+        head, rest = (raw, b"") if i == 0 and not raw.startswith(b"[") else (raw[:i], raw[i:])
+        return tomllib.loads(raw.decode()), hashlib.sha256(_MODE_LINE.sub(b"", head) + rest).hexdigest()[:16]
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise HTTPException(500, f"The filter settings file is not valid: {e}")
 

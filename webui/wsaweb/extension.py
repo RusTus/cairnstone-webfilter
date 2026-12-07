@@ -437,23 +437,42 @@ def new_searches(mark: str) -> tuple[list[dict], str]:
     return out, f"{st.st_ino}:{pos + end}"
 
 
-_SEARCH_CACHE: dict = {"key": None, "rows": []}
+_SEARCH_CACHE: dict = {"mark": None, "rows": []}
+_SEARCH_LOCK = threading.Lock()
+SEARCH_KEEP = 32 * 86400  # the Searches page goes back 31 days
 
 
 def search_events(since: float, ip: str = "") -> list:
-    """Searches the browsers reported, oldest first, shaped like the activity log's events (client, site, search)."""
-    try:
-        st = os.stat(PAGES)
-        key = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        return []
-    if _SEARCH_CACHE["key"] != key:
-        rows = [types.SimpleNamespace(t=int(e.get("t", 0)), client=e.get("ip", ""), site=host_of(e.get("url", "")),
-                                      search=e["search"], group=None, action="browser", via="browser", user=e.get("user"))
-                for e in _tail() if e.get("k") == "search" and e.get("search")]
+    """Searches the browsers reported, oldest first, shaped like the activity log's events (client, site, search).
+    Only the part of the log added since the last call is read (each PC reports every minute)."""
+    with _SEARCH_LOCK:
+        mark = _SEARCH_CACHE["mark"]
+        if mark is None:  # first call: the last READ_MAX of the log
+            try:
+                st = os.stat(PAGES)
+            except OSError:
+                return []
+            mark = f"{st.st_ino}:{max(0, st.st_size - READ_MAX)}"
+        old_ino, old_pos = (int(x) for x in mark.split(":"))
+        rows = _SEARCH_CACHE["rows"]
+        for _ in range(8):  # catch up, a READ_MAX piece at a time
+            got, mark = new_searches(mark)
+            ino, pos = (int(x) for x in mark.split(":"))
+            if ino != old_ino or pos < old_pos:  # a new log (rotated): start again
+                rows = []
+            rows += [types.SimpleNamespace(t=b["t"], client=b["client"], site=b["site"], search=b["search"], group=None,
+                                           action="browser", via="browser", user=b["user"]) for b in got]
+            moved, old_ino, old_pos = pos - old_pos, ino, pos
+            if moved < READ_MAX // 2:  # less than a whole piece read: caught up
+                break
+        cut = time.time() - SEARCH_KEEP
+        if rows and rows[0].t < cut:
+            rows = [r for r in rows if r.t >= cut]
         rows.sort(key=lambda r: r.t)
-        _SEARCH_CACHE.update(key=key, rows=rows)
-    return [r for r in _SEARCH_CACHE["rows"] if r.t >= since and (not ip or r.client == ip)]
+        _SEARCH_CACHE.update(mark=mark, rows=rows)
+    return [r for r in rows if r.t >= since and (not ip or r.client == ip)]
+
+
 @router.post("/events")
 async def events(request: Request):
     d = _load()

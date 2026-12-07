@@ -2403,7 +2403,7 @@ function searchList(rows, showWho) {
       searchChip({ search: r.search, concern: r.concern_label }) +
       (r.concern_label ? ' <span class="badge b-serious">' + esc(r.concern_label) + '</span>' : '') +
       (showWho ? ' <a class="muted" href="#/device?ip=' + encodeURIComponent(r.client) + '">' +
-        esc(r.name || r.user || r.client) + '</a>' : '') + ' <span class="muted">' + esc(r.site) + '</span>' +
+        esc(r.name || r.user || r.client) + '</a>' + (r.said_user && !r.name ? ' <span class="muted small" title="The name the PC sent, not a domain controller sign-in">(said by the PC)</span>' : '') : '') + ' <span class="muted">' + esc(r.site) + '</span>' +
       (r.via === 'browser' ? ' <span class="badge b-plain" title="Reported by the browser extension">' + icon('puzzle') + 'Browser</span>' : '') + '</li>';
   }).join('') + '</ul>';
 }

@@ -462,7 +462,11 @@ The category lists are public and sometimes wrong (a magazine listed as Adult). 
 a site, pick the right category or *No category*, and **Correct**. It counts for the site and everything under it, in
 every group, straight away, and stays through the nightly list downloads. The why-was-it-blocked steps say when a
 correction decided a category, and offer administrators a *Wrong category?* link. To let one group in without changing
-the category, use that group's Always allow list instead.
+the category, use that group's Always allow list instead. Pages under the site that a security list names (malware,
+phishing and the like) stay blocked: correcting a hosting site does not open the bad pages people put on it.
+
+**Status, Look inside the lists** searches every downloaded list for part of a name: which list names it, on which
+line, with a *Wrong category?* link beside each.
 
 ## 8. Alerts, reports and logs elsewhere
 

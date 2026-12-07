@@ -471,7 +471,12 @@ struct RedirectsInner {
     recent: HashMap<(IpAddr, String), (String, u64)>,
     /// site -> the sites it sends people to, with when last seen
     seen: HashMap<String, HashMap<String, u64>>,
+    /// When the maps were last cleaned (at most every 10 s, so a flood of redirects cannot keep rescanning them)
+    cleaned: u64,
 }
+
+/// Most (client, site) pairs and redirecting sites kept; new ones past this are not remembered until old ones end.
+const REDIRECTS_MAX: usize = 4096;
 
 /// How long "you came from" holds after a redirect, and how long a site's redirects are remembered.
 const CAME_FROM_SECS: u64 = 120;
@@ -512,22 +517,25 @@ impl Redirects {
         }
         let Ok(mut m) = self.0.lock() else { return };
         let t = now();
-        if m.recent.len() > 4096 {
+        if (m.recent.len() >= REDIRECTS_MAX || m.seen.len() >= REDIRECTS_MAX) && m.cleaned + 10 <= t
+        {
+            m.cleaned = t;
             m.recent.retain(|_, v| v.1 + CAME_FROM_SECS > t);
-        }
-        if m.seen.len() > 4096 {
             m.seen.retain(|_, v| {
                 v.retain(|_, w| *w + SEEN_SECS > t);
                 !v.is_empty()
             });
         }
-        m.recent.insert(
-            (client, tb.clone()),
-            (from.trim_end_matches('.').to_ascii_lowercase(), t),
-        );
-        let to_list = m.seen.entry(fb).or_default();
-        if to_list.len() < 20 || to_list.contains_key(&tb) {
-            to_list.insert(tb, t);
+        let key = (client, tb.clone());
+        if m.recent.len() < REDIRECTS_MAX || m.recent.contains_key(&key) {
+            m.recent
+                .insert(key, (from.trim_end_matches('.').to_ascii_lowercase(), t));
+        }
+        if m.seen.len() < REDIRECTS_MAX || m.seen.contains_key(&fb) {
+            let to_list = m.seen.entry(fb).or_default();
+            if to_list.len() < 20 || to_list.contains_key(&tb) {
+                to_list.insert(tb, t);
+            }
         }
     }
     /// Where `client` was just sent to `name` from (in the last two minutes).
@@ -674,6 +682,7 @@ impl Config {
                 .iter()
                 .map(|c| (c.site.clone(), c.category.clone()))
                 .collect::<Vec<_>>(),
+            HARD,
         );
         let groups = self
             .groups
@@ -1552,6 +1561,21 @@ mod tests {
             vec!["cards.example".to_string()]
         );
         assert!(r.targets("cards.example").is_empty());
+        // a flood of made-up redirects stays within the cap and keeps what was there
+        for i in 0..REDIRECTS_MAX + 500 {
+            r.note(
+                me,
+                &format!("r{i}.example"),
+                &format!("https://t{i}.example/"),
+            );
+        }
+        let m = r.0.lock().unwrap();
+        assert!(m.recent.len() <= REDIRECTS_MAX && m.seen.len() <= REDIRECTS_MAX);
+        drop(m);
+        assert_eq!(
+            r.targets("poker.example"),
+            vec!["cards.example".to_string()]
+        );
     }
 
     #[test]

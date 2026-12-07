@@ -112,13 +112,14 @@ def _valid(r: dict) -> dict | None:
             **({"from": frm} if SITE.match(frm) else {})}
 
 
-def redirects(site: str) -> list[str]:
-    """The other sites `site` sent people to lately (seen by the filter in inspected or proxied traffic)."""
+def redirects(site: str) -> list[str] | None:
+    """The other sites `site` sent people to lately (seen by the filter in inspected or proxied traffic); None when
+    the filter is not answering."""
     from .explain import _socket
     try:
         d = _socket(f"redirects {site}")
     except HTTPException:  # the filter is not answering: nothing to offer
-        return []
+        return None
     return [x for x in d.get("to") or [] if isinstance(x, str) and SITE.match(x)][:5]
 
 
@@ -179,12 +180,17 @@ def get_requests(user: str = Depends(current_user)):
     from .devices import Ident
     items = collect()
     ident = Ident()
-    out = []
-    for r in reversed(items):
+    out, sent = [], {}
+    for r in list(reversed(items))[:200]:
+        extra = {}
+        if r["status"] == "pending":
+            # one question per site, and none after the filter fails to answer (each can wait 3 s)
+            if r["site"] not in sent and None not in sent.values():
+                sent[r["site"]] = redirects(r["site"])
+            extra["redirects"] = sent.get(r["site"]) or []
         out.append({**r, "name": ident.admin_name(r["client"]) or ident.auto_name(r["client"]),
-                    "user": ident.user(r["client"]) if hasattr(ident, "user") else None,
-                    **({"redirects": redirects(r["site"])} if r["status"] == "pending" else {})})
-    return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out[:200]}
+                    "user": ident.user(r["client"]) if hasattr(ident, "user") else None, **extra})
+    return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out}
 
 
 @router.get("/count")
@@ -229,7 +235,7 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
         group = body.group or r["group"]
         if not group:
             raise HTTPException(422, "Choose the policy group to allow it for.")
-        seen = redirects(r["site"]) if body.also else []
+        seen = (redirects(r["site"]) or []) if body.also else []
         also = [x for x in dict.fromkeys(a.strip().lower() for a in body.also) if x in seen]
         if len(also) != len(set(body.also)):
             raise HTTPException(422, "Only the sites this one sends people to can be allowed with it.")

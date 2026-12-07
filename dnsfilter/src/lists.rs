@@ -87,8 +87,16 @@ impl DomainLists {
 
     /// An administrator's corrections, after the lists are loaded: each site (and everything under it) is in the
     /// given category instead, or in none when the category is empty. Entries for names under a corrected site are
-    /// dropped, so a list naming "www.site" separately cannot bring the old category back.
-    pub fn correct(&mut self, fixes: &[(String, String)]) {
+    /// dropped, so a list naming "www.site" separately cannot bring the old category back. Entries in a `keep`
+    /// category (the security lists) stay: correcting a hosting site must not unblock the phishing pages on it.
+    pub fn correct(&mut self, fixes: &[(String, String)], keep: &[&str]) {
+        let keep: HashSet<u16> = self
+            .categories
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| keep.contains(&c.as_str()))
+            .map(|(i, _)| i as u16)
+            .collect();
         let sites: HashMap<String, &str> = fixes
             .iter()
             .filter_map(|(s, c)| parse_line(s).map(|d| (d, c.as_str())))
@@ -96,7 +104,10 @@ impl DomainLists {
         if sites.is_empty() {
             return;
         }
-        self.map.retain(|name, _| {
+        self.map.retain(|name, id| {
+            if keep.contains(id) {
+                return true;
+            }
             let mut rest = name.as_str();
             while let Some(i) = rest.find('.') {
                 rest = &rest[i + 1..];
@@ -177,15 +188,18 @@ mod tests {
         .unwrap();
         l.add_domain("phishing", "bad.shop.example");
         l.add_domain("adult", "shop.example");
-        l.correct(&[
-            ("Magazine.example".into(), "".into()),
-            ("shop.example".into(), "shopping".into()),
-        ]);
+        l.correct(
+            &[
+                ("Magazine.example".into(), "".into()),
+                ("shop.example".into(), "shopping".into()),
+            ],
+            &["phishing"],
+        );
         assert_eq!(l.lookup("www.magazine.example"), None);
         assert_eq!(l.lookup("magazine.example"), None);
         assert!(l.lookup_entry("a.magazine.example").is_none());
         assert_eq!(l.lookup("xxx.example"), Some("adult"));
-        assert_eq!(l.lookup("bad.shop.example"), Some("shopping"));
+        assert_eq!(l.lookup("bad.shop.example"), Some("phishing"));
         assert_eq!(
             l.lookup_entry("www.shop.example"),
             Some(("shop.example".into(), "shopping"))

@@ -113,6 +113,7 @@ def add(body: Fix, user: str = Depends(admin_user)):
 @router.delete("/{site}")
 def remove(site: str, user: str = Depends(admin_user)):
     site = _site(site)
+    site = site.removeprefix("www.") if site.count(".") > 1 else site  # as when it was added
 
     def change(fixes, cfg):
         if not any(f.get("site") == site for f in fixes):

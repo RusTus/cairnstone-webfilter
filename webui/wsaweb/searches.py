@@ -162,7 +162,12 @@ def get_searches(hours: int = Query(24, ge=1, le=24 * 31), client: str = Query("
     ident = Ident()
     for r in rows:
         r["name"] = ident.admin_name(r["client"]) or ident.auto_name(r["client"])
-        r["user"] = r.pop("said_user", None) or ident.user(r["client"])
+        # the domain controller's sign-in first: a name the PC sends is only what that PC says (any user there can
+        # read the extension's settings), so it is used only when the DC knows nobody, and shown as such
+        said, dc = r.pop("said_user", None), ident.user(r["client"])
+        r["user"] = dc or said
+        if said and not dc:
+            r["said_user"] = said
     top = Counter(_norm(r["search"]) for r in rows).most_common(15)
     return {"searches": rows, "top": top, "worrying": sum(1 for r in rows if r["concern"])}
 
