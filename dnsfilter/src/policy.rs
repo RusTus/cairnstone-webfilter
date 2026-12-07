@@ -361,6 +361,8 @@ pub struct Policy {
     pub warn_secs: u64,
     /// Sites people chose to continue to from the warning page; kept across reloads.
     pub passes: Passes,
+    /// Redirects to other sites seen lately; kept across reloads.
+    pub redirects: Redirects,
     /// Address -> group name (from AD groups); wins over subnets. Kept across reloads.
     pub assign: Assign,
     /// Devices over a time or data limit today. Kept across reloads.
@@ -442,6 +444,102 @@ impl Passes {
                 _ => return false,
             }
         }
+    }
+}
+
+/// Redirects to another site seen in inspected or proxied traffic (pokerstars.com sends people to
+/// fanduel.com): the block page says where someone came from, and allowing a requested site can offer to
+/// allow where it sends people too. Kept across reloads, in memory only.
+#[derive(Clone, Default)]
+pub struct Redirects(Arc<Mutex<RedirectsInner>>);
+
+#[derive(Default)]
+struct RedirectsInner {
+    /// (client, the site it was sent to) -> (the name it came from, when): for the block page
+    recent: HashMap<(IpAddr, String), (String, u64)>,
+    /// site -> the sites it sends people to, with when last seen
+    seen: HashMap<String, HashMap<String, u64>>,
+}
+
+/// How long "you came from" holds after a redirect, and how long a site's redirects are remembered.
+const CAME_FROM_SECS: u64 = 120;
+const SEEN_SECS: u64 = 7 * 86400;
+
+/// The host of an absolute or scheme-relative Location ("https://www.x.com/a", "//x.com"); None for a path.
+pub fn location_host(loc: &str) -> Option<String> {
+    let l = loc.trim();
+    let rest = if let Some(i) = l.find("://") {
+        let scheme = &l[..i];
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            return None;
+        }
+        &l[i + 3..]
+    } else {
+        l.strip_prefix("//")?
+    };
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let host = auth.rsplit('@').next()?;
+    let host = if let Some(h) = host.strip_prefix('[') {
+        h.split(']').next()?
+    } else {
+        host.split(':').next()?
+    };
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    (!h.is_empty() && h.contains('.')).then_some(h)
+}
+
+impl Redirects {
+    /// A 3xx answer from `from` to `location`: remembered when it goes to another site.
+    pub fn note(&self, client: IpAddr, from: &str, location: &str) {
+        let Some(to) = location_host(location) else {
+            return;
+        };
+        let (fb, tb) = (base_domain(from), base_domain(&to));
+        if fb == tb {
+            return;
+        }
+        let Ok(mut m) = self.0.lock() else { return };
+        let t = now();
+        if m.recent.len() > 4096 {
+            m.recent.retain(|_, v| v.1 + CAME_FROM_SECS > t);
+        }
+        if m.seen.len() > 4096 {
+            m.seen.retain(|_, v| {
+                v.retain(|_, w| *w + SEEN_SECS > t);
+                !v.is_empty()
+            });
+        }
+        m.recent.insert(
+            (client, tb.clone()),
+            (from.trim_end_matches('.').to_ascii_lowercase(), t),
+        );
+        let to_list = m.seen.entry(fb).or_default();
+        if to_list.len() < 20 || to_list.contains_key(&tb) {
+            to_list.insert(tb, t);
+        }
+    }
+    /// Where `client` was just sent to `name` from (in the last two minutes).
+    pub fn came_from(&self, client: IpAddr, name: &str) -> Option<String> {
+        let m = self.0.lock().ok()?;
+        let (from, t) = m.recent.get(&(client, base_domain(name)))?;
+        (*t + CAME_FROM_SECS > now()).then(|| from.clone())
+    }
+    /// The other sites `name` sent people to in the last week, most recent first.
+    pub fn targets(&self, name: &str) -> Vec<String> {
+        let Ok(m) = self.0.lock() else { return vec![] };
+        let t = now();
+        let mut v: Vec<(String, u64)> = m
+            .seen
+            .get(&base_domain(name))
+            .map(|x| {
+                x.iter()
+                    .filter(|(_, w)| **w + SEEN_SECS > t)
+                    .map(|(k, w)| (k.clone(), *w))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v.into_iter().map(|x| x.0).collect()
     }
 }
 
@@ -644,6 +742,7 @@ impl Config {
             audit: self.audit,
             warn_secs: u64::from(self.warn_minutes.clamp(1, 24 * 60)) * 60,
             passes: Passes::default(),
+            redirects: Redirects::default(),
             assign: Assign::default(),
             limits: crate::limits::Limits::default(),
             apps,
@@ -1395,6 +1494,44 @@ mod tests {
             Config::parse("[[group]]\nname = \"A\"\nsubnets = [\"0.0.0.0/0\"]\n[[group]]\nname = \"B\"\nsubnets = []")
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn redirects_to_another_site() {
+        assert_eq!(
+            location_host("https://www.FanDuel.com/x?y"),
+            Some("www.fanduel.com".into())
+        );
+        assert_eq!(
+            location_host("//cdn.example.org"),
+            Some("cdn.example.org".into())
+        );
+        assert_eq!(location_host("http://u:p@[2001:db8::1]:8080/"), None); // (an address: no dot)
+        assert_eq!(
+            location_host("http://a.example:8080/"),
+            Some("a.example".into())
+        );
+        assert_eq!(location_host("/login"), None);
+        assert_eq!(location_host("javascript://x.com"), None);
+        let r = Redirects::default();
+        let me: IpAddr = "192.0.2.7".parse().unwrap();
+        let other: IpAddr = "192.0.2.8".parse().unwrap();
+        r.note(me, "www.poker.example", "https://www.cards.example/");
+        r.note(me, "poker.example", "https://www.poker.example/"); // same site: not a redirect elsewhere
+        assert_eq!(
+            r.came_from(me, "cards.example"),
+            Some("www.poker.example".into())
+        );
+        assert_eq!(
+            r.came_from(me, "www.cards.example."),
+            Some("www.poker.example".into())
+        );
+        assert_eq!(r.came_from(other, "cards.example"), None);
+        assert_eq!(
+            r.targets("poker.example"),
+            vec!["cards.example".to_string()]
+        );
+        assert!(r.targets("cards.example").is_empty());
     }
 
     #[test]

@@ -135,6 +135,12 @@ info = {"category": "gambling", "group": "Staff", "entry": "casino.example"}
 html_ = bp.page("www.casino.example", "192.0.2.5", info, "dark")
 check("the page says which entry matched", "casino.example</dd>" in html_ and ">Matched<" in html_)
 check("no admin link before an admin has signed in", "#/allow" not in html_)
+check("no Came from without a redirect", ">Came from<" not in html_)
+html_ = bp.page("www.casino.example", "192.0.2.5", dict(info, **{"from": "poker.example"}), "dark")
+check("sent here by another site: says where from", ">Came from<" in html_ and "poker.example</span>" in html_
+      and "sent you here" in html_)
+check("...also in another language", "Viene de" in bp.page("www.casino.example", "192.0.2.5",
+      dict(info, **{"from": "poker.example"}), "dark", lang="es"))
 with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
     json.dump({"enabled": False, "admin_url": "https://192.0.2.1:8443"}, f)
 html_ = bp.page("www.casino.example", "192.0.2.5", info, "dark")

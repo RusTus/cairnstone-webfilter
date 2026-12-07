@@ -167,7 +167,8 @@ fn why(policy: &Policy, ip: IpAddr, name: &str) -> String {
         }
     }
     serde_json::json!({"blocked": blocked, "warn": warn, "category": category, "group": g.name,
-        "name": name, "audit": policy.audit_for(g), "minutes": policy.warn_secs / 60, "entry": entry, "step": step})
+        "name": name, "audit": policy.audit_for(g), "minutes": policy.warn_secs / 60, "entry": entry, "step": step,
+        "from": if blocked { policy.redirects.came_from(ip, name) } else { None }})
     .to_string()
 }
 
@@ -251,6 +252,10 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
                         Err(_) => r#"{"error":"bad address"}"#.into(),
                     },
                     (["explain-all", name], Ok(p)) => p.explain_all(name).to_string(),
+                    (["redirects", name], Ok(p)) => {
+                        serde_json::json!({"name": name, "to": p.redirects.targets(name)})
+                            .to_string()
+                    }
                     (["continue", ip, name], Ok(p)) => match ip.parse() {
                         Ok(ip) => continue_to(&p, ip, name, &log_file),
                         Err(_) => r#"{"error":"bad address"}"#.into(),
@@ -481,6 +486,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                 Ok((c, mut p)) => {
                     if let Ok(mut w) = policy.write() {
                         p.passes = w.passes.clone(); // Continue choices survive a reload
+                        p.redirects = w.redirects.clone();
                         p.assign = w.assign.clone();
                         p.limits = w.limits.clone();
                         p.protected_ips = w.protected_ips.clone();

@@ -6062,7 +6062,14 @@ async function requestsPage(main) {
       (r.category ? ' <span class="badge b-info">' + esc(catName(r.category)) + '</span>' : '') + '</div>' +
       '<div class="req-who">' + (r.who ? '<b>' + esc(r.who) + '</b> · ' : '') + devLink(r.client) +
       (r.user ? ' · ' + esc(r.user) : '') + ' · <span class="muted">' + esc(ago(r.t)) + '</span></div>' +
-      '<blockquote>' + esc(r.why) + '</blockquote></div>' +
+      '<blockquote>' + esc(r.why) + '</blockquote>' +
+      (r.from ? '<p class="muted small req-from">' + icon('info') + 'Was sent here by <b>' + esc(r.from) + '</b></p>' : '') +
+      ((r.redirects || []).length ? '<div class="req-also"><span class="muted small">' + esc(r.site) + ' sends people to ' +
+        (r.redirects.length === 1 ? 'another site' : 'other sites') + '. Without ' + (r.redirects.length === 1 ? 'it' : 'them') +
+        ', the allowed site just ends on a block page:</span>' + r.redirects.map(function (x) {
+          return '<label class="check-row"><input type="checkbox" data-also="' + esc(r.id) + '" value="' + esc(x) + '" checked> Also allow <b>' +
+            esc(x) + '</b></label>';
+        }).join('') + '</div>' : '') + '</div>' +
       '<div class="req-act"><label class="muted small">Allow for<select data-group="' + esc(r.id) + '">' + gopts + '</select></label>' +
       '<label class="muted small">How long' + spanSelect('data-span="' + esc(r.id) + '"') + '</label>' +
       '<div class="btn-row"><button type="button" class="btn" data-allow="' + esc(r.id) + '">' + icon('check') + 'Allow</button>' +
@@ -6086,6 +6093,7 @@ async function requestsPage(main) {
           return '<tr><td>' + esc(when(r.t)) + '</td><td>' + esc(r.site) + '</td><td>' + devCell(r) + '</td><td class="wrap">' +
             (r.who ? '<b>' + esc(r.who) + ':</b> ' : '') + esc(r.why) + '</td><td><span class="badge ' + st[1] + '">' + st[0] +
             '</span><div class="muted small">' + esc(r.by || '') + (r.allowed_for ? ' · for ' + esc(r.allowed_for) : '') +
+            (r.also && r.also.length ? ' · also ' + esc(r.also.join(', ')) : '') +
             (r.until ? ' · ' + esc(untilText(r.until)) : '') + '</div></td></tr>';
         }).join('') + '</tbody></table></div>' : '<p class="empty">None yet.</p>') + '</div>';
     wire();
@@ -6102,9 +6110,12 @@ async function requestsPage(main) {
     err('');
     const sel = document.querySelector('[data-group="' + id + '"]');
     const sp = document.querySelector('[data-span="' + id + '"]');
+    const also = decision !== 'allow' ? [] : Array.prototype.slice.call(document.querySelectorAll('[data-also="' + id + '"]:checked'))
+      .map(function (x) { return x.value; });
     try {
       await api('/api/requests/' + encodeURIComponent(id), { method: 'POST',
-        body: { decision: decision, group: decision === 'allow' && sel ? sel.value : '', span: decision === 'allow' && sp ? sp.value : '' } });
+        body: { decision: decision, group: decision === 'allow' && sel ? sel.value : '', span: decision === 'allow' && sp ? sp.value : '',
+          also: also } });
       await load();
     } catch (e) { err(e.message); }
   }

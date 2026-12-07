@@ -1287,6 +1287,14 @@ fn http(
         );
         return;
     };
+    if status.split(' ').nth(1).is_some_and(|c| c.starts_with('3'))
+        && let Some((_, loc)) = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+        && let Ok(p) = sh.policy.read()
+    {
+        p.redirects.note(ip, &host, loc);
+    }
     if !blocked
         && let Some((o, _, file)) = download_check(
             sh,

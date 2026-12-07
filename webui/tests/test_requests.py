@@ -73,6 +73,21 @@ check("answering twice is refused", call("POST", f"/api/requests/{rid_pat}", {"d
 st, x = call("POST", f"/api/requests/{rid_mkt}", {"decision": "decline", "note": "Use the work account"})
 check("decline", st == 200 and x["status"] == "declined", x)
 check("nothing left waiting", call("GET", "/api/requests/count")[1]["pending"] == 0)
+# a site that sends people elsewhere (seen by the filter): offered with the request, allowed with it on request
+drop("6", {"t": now, "client": "192.0.2.13", "site": "www.poker.example", "category": "gambling", "group": group,
+           "who": "", "why": "Client site", "from": "ads.example"})
+r = call("GET", "/api/requests")[1]
+x = next(i for i in r["items"] if i["site"] == "www.poker.example")
+check("a request says where it sends people, and where it came from", x["redirects"] == ["cards.example"]
+      and x["from"] == "ads.example", x)
+check("only the sites it sends people to can be allowed with it",
+      call("POST", f"/api/requests/{x['id']}", {"decision": "allow", "also": ["other.example"]})[0] == 422)
+st, y = call("POST", f"/api/requests/{x['id']}", {"decision": "allow", "span": "1h", "also": ["cards.example"]})
+allow = next(g for g in tomllib.load(open(filt, "rb"))["group"] if g["name"] == group)["allow"]
+check("...allowed together, for the same time", st == 200 and y["also"] == ["cards.example"] and y["until"]
+      and "poker.example" in allow and "cards.example" in allow, (st, y, allow))
+for site in ("poker.example", "cards.example"):  # (leave the for-a-while list as the next tests expect it)
+    check(f"...ending {site} works", call("POST", "/api/allow-temp", {"group": group, "site": site, "action": "end"})[0] == 200)
 check("...or on the wall screen", not [a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "request"])
 st, x = call("PUT", "/api/requests/settings", {"enabled": False})
 conf = tmp + "/requests.json"

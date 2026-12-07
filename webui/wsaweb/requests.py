@@ -105,9 +105,21 @@ def _valid(r: dict) -> dict | None:
     site = str(r.get("site") or "").lower()
     if not SITE.match(site):
         return None
+    frm = str(r.get("from") or "").lower()
     return {"id": secrets.token_hex(6), "t": t, "client": str(r["client"]), "site": site,
             "category": _text(r.get("category"), 40) or None, "group": _text(r.get("group"), 64) or None,
-            "who": _text(r.get("who"), 80), "why": _text(r.get("why"), 500), "status": "pending"}
+            "who": _text(r.get("who"), 80), "why": _text(r.get("why"), 500), "status": "pending",
+            **({"from": frm} if SITE.match(frm) else {})}
+
+
+def redirects(site: str) -> list[str]:
+    """The other sites `site` sent people to lately (seen by the filter in inspected or proxied traffic)."""
+    from .explain import _socket
+    try:
+        d = _socket(f"redirects {site}")
+    except HTTPException:  # the filter is not answering: nothing to offer
+        return []
+    return [x for x in d.get("to") or [] if isinstance(x, str) and SITE.match(x)][:5]
 
 
 def collect() -> list[dict]:
@@ -170,7 +182,8 @@ def get_requests(user: str = Depends(current_user)):
     out = []
     for r in reversed(items):
         out.append({**r, "name": ident.admin_name(r["client"]) or ident.auto_name(r["client"]),
-                    "user": ident.user(r["client"]) if hasattr(ident, "user") else None})
+                    "user": ident.user(r["client"]) if hasattr(ident, "user") else None,
+                    **({"redirects": redirects(r["site"])} if r["status"] == "pending" else {})})
     return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out[:200]}
 
 
@@ -197,6 +210,7 @@ class Decision(BaseModel):
     group: str = Field(default="", max_length=64)  # allow: for this policy group (default: the person's)
     note: str = Field(default="", max_length=300)
     span: str = Field(default="", max_length=8)  # allow: "" for good, or 1h / today / week
+    also: list[str] = Field(default=[], max_length=5)  # allow: also the sites it sends people to (see redirects)
 
 
 @router.post("/{rid}")
@@ -215,8 +229,16 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
         group = body.group or r["group"]
         if not group:
             raise HTTPException(422, "Choose the policy group to allow it for.")
+        seen = redirects(r["site"]) if body.also else []
+        also = [x for x in dict.fromkeys(a.strip().lower() for a in body.also) if x in seen]
+        if len(also) != len(set(body.also)):
+            raise HTTPException(422, "Only the sites this one sends people to can be allowed with it.")
         r["until"] = tempallow.allow(group, r["site"], body.span, user)["until"]
+        for x in also:
+            tempallow.allow(group, x, body.span, user)
         r["allowed_for"] = group
+        if also:
+            r["also"] = also
     with _LOCK:
         items = _load()
         for x in items:
@@ -224,8 +246,10 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
                 x.update({"status": "allowed" if body.decision == "allow" else "declined", "by": user,
                           "decided": int(time.time()), "note": _text(body.note, 300),
                           **({"allowed_for": r["allowed_for"]} if "allowed_for" in r else {}),
+                          **({"also": r["also"]} if r.get("also") else {}),
                           **({"until": r["until"]} if r.get("until") else {})})
                 r = x
         _save(items)
-    _audit(user, what=body.decision, site=r["site"], device=r["client"], group=r.get("allowed_for"))
+    _audit(user, what=body.decision, site=r["site"], device=r["client"], group=r.get("allowed_for"),
+           **({"also": r["also"]} if r.get("also") else {}))
     return r

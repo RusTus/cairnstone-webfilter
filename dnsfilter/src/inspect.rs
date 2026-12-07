@@ -820,6 +820,14 @@ fn forward(
             .nth(1)
             .and_then(|c| c.parse().ok())
             .unwrap_or(0);
+        if (300..400).contains(&code)
+            && let Some((_, loc)) = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+            && let Ok(p) = who.sh.policy.read()
+        {
+            p.redirects.note(who.ip, site, loc);
+        }
         let resp_close = headers.iter().any(|(k, v)| {
             k.eq_ignore_ascii_case("connection")
                 && v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close"))

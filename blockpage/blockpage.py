@@ -281,7 +281,7 @@ h1{margin:0;font-size:14px;font-weight:700;text-transform:uppercase;letter-spaci
 .site{margin:2px 0 0;font-size:20px;font-weight:600;word-break:break-all}
 .body{padding:20px 24px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0 0 18px}
-dt{color:var(--muted)}dd{margin:0;word-break:break-all}
+dt{color:var(--muted)}.muted{color:var(--muted)}dd{margin:0;word-break:break-all}
 .cat{display:inline-block;padding:1px 10px;border-radius:999px;font-weight:600;color:var(--bad-ink);
 background:color-mix(in srgb,var(--red) var(--tint),var(--card))}
 p{margin:0;color:var(--muted)}p+p{margin-top:10px}
@@ -394,6 +394,11 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
     # what matched: the entry on the list that blocked it ("casino.example" on the gambling list)
     ent = info.get("entry")
     matched = f'<dt>{e(t["matched"])}</dt><dd class="file">{e(ent)}</dd>\n' if isinstance(ent, str) and ent and not file else ""
+    # sent here by another site (pokerstars.com redirects to fanduel.com): say so, or the allow they got looks broken
+    frm = info.get("from")
+    if isinstance(frm, str) and frm and not file:
+        matched += (f'<dt>{e(t["came_from"])}</dt><dd><span class="file">{e(frm)}</span> '
+                    f'<span class="muted">{e(t["came_from_note"])}</span></dd>\n')
     return f"""<!doctype html><html lang="{e(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>{e(t["page_blocked"])}</title><style>{css(theme)}</style></head><body>
@@ -775,7 +780,8 @@ class Handler(BaseHTTPRequestHandler):
             mine.append((now, site))
             _asked[who_key] = mine
         rec = {"t": int(now), "client": client, "site": site, "category": info.get("category"),
-               "group": info.get("group"), "who": who, "why": reason}
+               "group": info.get("group"), "who": who, "why": reason,
+               **({"from": info["from"]} if isinstance(info.get("from"), str) else {})}
         try:
             name = f"{int(now)}-{os.urandom(6).hex()}.json"
             tmp = os.path.join(REQUESTS_DIR, "." + name)

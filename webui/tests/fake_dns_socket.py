@@ -28,6 +28,9 @@ def answer(line: str) -> str:
         return json.dumps({"name": parts[1], "audit": False, "groups": [
             {"group": "Everyone", "kind": "", "verdict": "block", "category": "malware", "audited": False,
              "steps": [{"step": "categories", "entry": "malware-1.example", "category": "malware", "result": "stop"}]}]})
+    if len(parts) == 2 and parts[0] == "redirects":
+        # (a test site that sends people elsewhere, as the filter would have seen it)
+        return json.dumps({"name": parts[1], "to": ["cards.example"] if parts[1].endswith("poker.example") else []})
     if len(parts) != 3 or parts[0] != "explain":
         return json.dumps({"error": "usage"})
     _, ip, name = parts

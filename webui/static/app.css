@@ -600,6 +600,9 @@ td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-e
 .req-site { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .req-who { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .req blockquote { margin: 8px 0 0; padding: 6px 12px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.req-from { margin: 8px 0 0; display: flex; gap: 6px; align-items: center; }
+.req-from .icon { width: 14px; height: 14px; }
+.req-also { margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--amber) 12%, transparent); display: grid; gap: 4px; }
 .req-act { display: grid; gap: 8px; flex: none; }
 .req-act label { display: grid; gap: 4px; }
 .switch-row.inline { display: flex; align-items: center; gap: 10px; margin: 0; }
