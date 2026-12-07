@@ -553,7 +553,15 @@ All on the **Alerts** page.
   managers: visits checked and stopped, dangerous sites stopped and the devices that tried most, viruses and risky
   downloads caught, the most blocked kinds of site, staff requests and whether the filter is working.
 - **Syslog / SIEM**: each event as it happens (blocked or all lookups and connections, intrusion alerts, the admin
-  log), as syslog with JSON or as CEF, over UDP, TCP or TLS.
+  log), over UDP, TCP or TLS, in one of four formats: syslog with JSON, CEF (ArcSight, QRadar and most SIEMs),
+  **ECS JSON** (Elastic Common Schema field names, for Elasticsearch, OpenSearch and Logstash), or **GELF**
+  (Graylog). Each event names the person, their domain and the computer where the box knows them.
+- **Elastic kit**: with ECS chosen, the card offers two downloads. `logstash.conf` listens on port 5514 and writes
+  to the data stream `logs-cynthology_webfilter-default` (set `ES_HOSTS`, `ES_USER`, `ES_PASSWORD` and `ES_CA` for
+  Logstash). `kibana-dashboard.ndjson` is imported in Kibana under Stack Management, Saved objects, Import; it adds
+  a data view, a saved search for the admin log and the **Cynthology Web Filter** dashboard (blocked
+  lookups and connections, intrusion alerts, failed sign-ins, blocks over time, top categories, sites, people,
+  devices, data used and apps).
 
 ## 8a. Branding
 
