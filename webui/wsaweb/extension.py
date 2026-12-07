@@ -133,6 +133,8 @@ def _files(box: str, version: str) -> dict[str, bytes]:
     out = {}
     for root, _, names in os.walk(SRC):
         for n in names:
+            if n.endswith(".md"):  # (the README is for people, not for the browser)
+                continue
             full = os.path.join(root, n)
             rel = os.path.relpath(full, SRC).replace(os.sep, "/")
             with open(full, "rb") as f:

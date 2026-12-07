@@ -424,6 +424,9 @@ a wall-screen and email alert at the level set under Alerts (self-harm is Critic
 that a worrying search happened and on which device, but never the words unless the viewer is signed in. A match is a
 reason to look, not proof.
 
+The browser extension (section 7c) adds searches from Chrome and Edge on the PCs that have it, also where HTTPS
+inspection does not reach. They are marked *Browser*; a search seen both ways counts once.
+
 ## 7b. Threat detection
 
 **Wall screen** page, "Threat detection" card, and the "Threat detection" levels under What raises an alert. Seven
@@ -445,6 +448,21 @@ checks over the last day of traffic; none of them blocks anything:
   the server as a PC, or the device is not what it seems. Server: Warning by default; IoT: Info.
 
 A handled detection stays quiet for a day. The checks run every few minutes.
+
+## 7c. Browser extension
+
+An extension for Chrome and Edge, built and signed by the box and put on the PCs by Group Policy (**Settings, Browser
+extension**). It reports the pages people open, how they opened them, how long each was in front, the words they search
+for, and (with two Group Policy preferences) the Windows user and computer names. It never sends what is on a page or
+anything typed into one. Setup steps, every field it sends and what the box keeps: `webui/extension/README.md`.
+
+## 7d. Category corrections
+
+The category lists are public and sometimes wrong (a magazine listed as Adult). **Status, Category corrections**: check
+a site, pick the right category or *No category*, and **Correct**. It counts for the site and everything under it, in
+every group, straight away, and stays through the nightly list downloads. The why-was-it-blocked steps say when a
+correction decided a category, and offer administrators a *Wrong category?* link. To let one group in without changing
+the category, use that group's Always allow list instead.
 
 ## 8. Alerts, reports and logs elsewhere
 
