@@ -1209,3 +1209,6 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .ex-hours[hidden] { display: none; }
 .ex-days { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .ex-hours input[type=time] { width: 120px; }
+
+/* Wall screen settings: how long alerts stay up */
+#wall-keep { display: inline-flex; flex-wrap: wrap; }

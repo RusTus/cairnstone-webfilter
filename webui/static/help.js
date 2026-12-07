@@ -607,6 +607,18 @@ const HELP = {
       'People should know: tell staff in writing that browsing on work computers is recorded (in many places the law requires it).',
     ],
   },
+  wall_keep: {
+    title: 'How long alerts stay up',
+    short: 'An alert goes by itself when it has not happened again for this long',
+    body: [
+      'Each alert counts every time it happens. When it has not happened again for the time chosen here, it leaves the wall ' +
+      'by itself; if it keeps happening it stays, with its count. Shorter keeps the wall to what is going on now; 24 hours ' +
+      'shows the whole day.',
+      'Marking an alert handled hides it at once; it only comes back if it happens again. Mark all handled clears the list.',
+      'Email and webhook alerts follow the same list: an alert that went and comes back later is sent again.',
+      'Problems with the box itself (a service down, lists out of date) stay up until they are fixed, whatever is chosen here.',
+    ],
+  },
   away: {
     title: 'Away from the office',
     short: 'Laptops report to the box from anywhere, through one port on the firewall',

@@ -5203,6 +5203,9 @@ async function wallPage(main) {
       '<div class="field-label">Who can see it</div><div class="seg text" id="wall-mode">' + WALL_MODES.map(function (m) {
         return '<button type="button" data-mode="' + m[0] + '" class="' + (m[0] === set.mode ? 'on' : '') + '">' + esc(m[1]) + '</button>';
       }).join('') + '</div><p class="hint">' + esc(mode[2]) + '</p>' +
+      '<div class="field-label">Keep an alert up for' + helpTip('wall_keep') + '</div><div class="seg text" id="wall-keep">' + set.keep_choices.map(function (h) {
+        return '<button type="button" data-h="' + h + '" class="' + (h === set.keep_hours ? 'on' : '') + '">' + (h === 1 ? '1 hour' : h + ' hours') + '</button>';
+      }).join('') + '</div><p class="hint">After it was last seen. One that keeps happening stays; one that stopped goes by itself. Problems with the box stay until fixed.</p>' +
       (set.mode === 'off' ? '' : '<div class="field-label">Link for the wall screen</div><div class="link-row">' +
         '<input readonly class="mono" id="wall-link" value="' + esc(link) + '">' +
         '<button type="button" class="btn ghost" id="wall-copy">' + icon('copy') + 'Copy</button>' +
@@ -5211,6 +5214,12 @@ async function wallPage(main) {
           'Make a new key</button>' : '') +
         '<p class="hint">For a light screen add <span class="mono">' + (set.mode === 'key' ? '&amp;' : '#') +
         'theme=light</span> to the end of the link. On the kiosk, press F11 or the full-screen button.</p>') + '</div>';
+    document.querySelectorAll('#wall-keep [data-h]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/wall/keep', { method: 'PUT', body: { hours: Number(b.dataset.h) } }); } catch (e) { alert(e.message); }
+        drawSettings();
+      });
+    });
     document.querySelectorAll('#wall-mode [data-mode]').forEach(function (b) {
       b.addEventListener('click', async function () {
         if (b.dataset.mode === 'open' && !confirm('Anyone who can reach this web interface will see device names and ' +

@@ -39,6 +39,7 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "virus": "critical"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
+KEEP_HOURS = (1, 2, 4, 8, 12, 24)  # how long an alert stays up after it was last seen (the admin's choice)
 
 router = APIRouter(prefix="/api/wall")
 _LOCK = threading.Lock()
@@ -58,6 +59,8 @@ def load() -> dict:
     if not isinstance(d.get("handled"), dict):
         d["handled"] = {}
     d["handled_all"] = int(d.get("handled_all") or 0)
+    if d.get("keep_hours") not in KEEP_HOURS:
+        d["keep_hours"] = 24
     lv = d.get("levels") if isinstance(d.get("levels"), dict) else {}
     d["levels"] = {**DEFAULT_LEVELS, **{k: v for k, v in lv.items() if isinstance(k, str) and CAT_RE.match(k)
                                         and (v in LEVELS or v == "off")}}
@@ -293,13 +296,16 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
              + detect.wall_groups(events, now, d["levels"], d["handled"]))
     al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
     from . import scan, health
+    # an alert not seen again for the chosen hours goes by itself (problems with the box stay until fixed)
+    keep = d["keep_hours"] * 3600
+    al = [a for a in al if a.get("box") or now - int(a.get("last") or now) <= keep]
     al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
     names = {}
     for r in s["recent"]:
         names[r["device"]] = ident.admin_name(r["device"]) or ident.auto_name(r["device"])
     level = min((LEVELS[a["level"]] for a in al), default=9)
-    return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v},
+    return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v}, "keep_hours": d["keep_hours"],
             "state": "critical" if level <= 1 else "warning" if level == 2 else "ok",
             "filtering": (box.get("guard") or {}).get("mode", "unknown"), "mode": box.get("mode", "block"),
             "services_ok": all(v == "active" for v in (box.get("services") or {}).values())}
@@ -339,7 +345,8 @@ class Settings(BaseModel):
 def _out(d: dict) -> dict:
     cats = [x["category"] for x in status.lists()]
     known = list(dict.fromkeys([*DEFAULT_LEVELS, *cats, "deny-list"]))
-    return {"mode": d["mode"], "key": d["key"], "levels": {c: d["levels"].get(c, "off") for c in known}}
+    return {"mode": d["mode"], "key": d["key"], "keep_hours": d["keep_hours"], "keep_choices": list(KEEP_HOURS),
+            "levels": {c: d["levels"].get(c, "off") for c in known}}
 
 
 @router.get("/settings")
@@ -381,6 +388,25 @@ def put_settings(body: Settings, user: str = Depends(current_user)):
         save(d)
     if old != body.mode:
         _audit(user, "wall-screen", **{"from": old, "to": body.mode})
+    return _out(d)
+
+
+class Keep(BaseModel):
+    hours: int
+
+
+@router.put("/keep")
+def put_keep(body: Keep, user: str = Depends(admin_user)):
+    """How long an alert stays on the wall (and in email alerts' view) after it was last seen."""
+    if body.hours not in KEEP_HOURS:
+        raise HTTPException(422, "Choose 1, 2, 4, 8, 12 or 24 hours.")
+    with _LOCK:
+        d = load()
+        old = d["keep_hours"]
+        d["keep_hours"] = body.hours
+        save(d)
+    if old != body.hours:
+        _audit(user, "wall-keep", **{"from": old, "to": body.hours})
     return _out(d)
 
 

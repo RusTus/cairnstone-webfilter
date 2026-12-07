@@ -184,11 +184,11 @@ function draw(f) {
   const more = f.alerts.length - shown.length;
   const list = f.alerts.length ? '<ul class="alerts">' + shown.map(function (a) { return alertHtml(a, f.names, now); }).join('') +
     '</ul>' + (more > 0 ? '<p class="more">and ' + more + ' more - open the web interface to see them all.</p>' : '')
-    : '<div class="calm">' + icon('check') + '<p>No alerts in the last 24 hours.</p><p class="muted">Blocked threats, adult sites, ' +
+    : '<div class="calm">' + icon('check') + '<p>No alerts in the last ' + (f.keep_hours === 1 ? 'hour' : esc(String(f.keep_hours || 24)) + ' hours') + '.</p><p class="muted">Blocked threats, adult sites, ' +
       'VPN attempts, new devices and problems with the box show up here.</p></div>';
   const s = f.stats;
   main.innerHTML = banner(f) + '<div class="wall-grid"><section class="card ' + (f.alerts.length ? 'accent-red' : 'accent-green') + ' attn"><div class="card-head">' + icon('alert') +
-    '<h2>Needs attention</h2><span class="right">Last 24 hours</span></div>' + list + '</section><div class="side">' +
+    '<h2>Needs attention</h2><span class="right">Seen in the last ' + (f.keep_hours === 1 ? 'hour' : esc(String(f.keep_hours || 24)) + ' hours') + '</span></div>' + list + '</section><div class="side">' +
     '<div class="tiles">' + tile('blue', 'globe', num(s.lookups), 'Lookups') + tile('red', 'shieldx', num(s.blocks), 'Blocked') +
     tile('green', 'monitor', num(s.devices), 'Devices') + tile('amber', 'data', bytes(s.data), 'Data') + '</div>' +
     '<section class="card accent-blue"><div class="card-head">' + icon('activity') + '<h2>Activity</h2><span class="right">Last 24 hours</span></div>' +
