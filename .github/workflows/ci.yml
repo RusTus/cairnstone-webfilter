@@ -44,6 +44,8 @@ jobs:
         run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-venv curl openssl
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
+      - name: Extension blocking logic (Node; reads the away filter dnsfilter writes)
+        run: apt-get install -y -q nodejs && node webui/tests/test_rules.js
       - name: API smoke test
         run: bash tests/test_webui.sh
       - name: Sites sync (three boxes)

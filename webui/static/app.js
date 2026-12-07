@@ -1588,9 +1588,15 @@ async function settingsPage(main) {
         '<p class="hint">Changed a tick above? Save, then download the policy again and update the GPO: the ticks are part of the file.</p>';
       const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
       on += '<div class="ex-away"><h3>' + icon('globe') + 'Away from the office' + helpTip('away') + '</h3>' +
-        '<p>Laptops report from anywhere to the box\'s public name. Inside, that name leads to this box; outside, the firewall forwards one port ' +
+        '<p>Laptops block and report from anywhere. Reports go to the box\'s public name: inside, that name leads to this box; outside, the firewall forwards one port ' +
         'to this box\'s port <b>' + esc(String(x.away_port)) + '</b>, where only the extension is answered (never this web interface).</p>' +
-        '<div class="ex-form"><label>Away address <span class="muted small">(empty: not used)</span><input id="ex-away" value="' + esc(x.away || '') + '" placeholder="https://filter.example.com:' + esc(String(x.away_port)) + '"></label>' +
+        '<div class="ex-form"><label class="check"><input type="checkbox" id="ex-block"' + (x.away_block ? ' checked' : '') + '> Block while away: ' +
+          'the extension blocks what the laptop\'s policy group blocks, with this box\'s block page <span class="muted small">(in the office it does nothing: the box filters)</span></label>' +
+          (x.away_block && x.away_filter ? '<p class="muted small ex-filter">' + (x.away_filter.filter_error ? '<span class="bad">' + esc(x.away_filter.filter_error) + '</span>'
+            : x.away_filter.filter_t ? 'Copy of the category lists for laptops: ' + esc(num(x.away_filter.filter_names)) + ' sites, ' + esc(bytes(x.away_filter.filter_bytes)) +
+              ', made ' + esc(ago(x.away_filter.filter_t)) + '. Laptops fetch it again only when it changes.'
+            : 'Making the copy of the category lists for laptops (a few minutes)...') + '</p>' : '') +
+        '<label>Away address <span class="muted small">(empty: not used)</span><input id="ex-away" value="' + esc(x.away || '') + '" placeholder="https://filter.example.com:' + esc(String(x.away_port)) + '"></label>' +
         '<label>Reports while away<select id="ex-ar"><option value="always">All the time</option><option value="work">Only in working hours</option>' +
         '<option value="off">Never (keep them on the laptop until it is back)</option></select></label>' +
         '<div class="ex-hours" id="ex-hours"><span class="ex-days">' + DAYS.map(function (n, i) {
@@ -1643,7 +1649,8 @@ async function settingsPage(main) {
       try { await api('/api/ext/settings', { method: 'PUT', body: { enabled: enabled, box: document.getElementById('ex-box').value.trim(), send_query: document.getElementById('ex-q').checked,
         send_searches: document.getElementById('ex-s').checked, doh_off: document.getElementById('ex-doh').checked, private_off: document.getElementById('ex-priv').checked,
         away: v('ex-away', x.away || ''), away_report: v('ex-ar', x.away_report), work_days: body.querySelector('[data-day]') ? days : x.work_days,
-        work_from: v('ex-from', x.work_from), work_to: v('ex-to', x.work_to) } }); }
+        work_from: v('ex-from', x.work_from), work_to: v('ex-to', x.work_to),
+        away_block: document.getElementById('ex-block') ? document.getElementById('ex-block').checked : x.away_block } }); }
       catch (e) { err(e.message); return false; }
       drawExtension(body); return true;
     };

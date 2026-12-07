@@ -147,6 +147,10 @@ evs = [{"k": "nav", "t": now - 300, "url": "https://docs.example.com/report", "t
        {"k": "search", "t": now - 90, "url": "https://www.bing.com/search", "search": "how to make a bomb"},
        {"k": "search", "t": now - 80, "url": "https://www.bing.com/search", "search": ""}]
 body = {"v": 1, "install": "pc-1", "browser": "Edge", "version": "1.0.1", "events": evs, "user": "pat", "computer": "PC-0042"}
+st, r = call(plain, "GET", "/api/ext/here")
+check("the office address answers 'here' (the extension is in the office)", st == 200 and r == {"here": True}, (st, r))
+st, r = call(plain, "GET", "/api/ext/rules", headers={"X-WSA-Ext": token})
+check("blocking while away is off unless turned on", st == 200 and r.get("block") is False, (st, r))
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": "wrong"})
 check("reports with the wrong key are refused", st == 403, (st, r))
 st, r = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": token})

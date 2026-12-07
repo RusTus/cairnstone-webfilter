@@ -634,6 +634,13 @@ const HELP = {
       'is not stored. Reporting while away: always, only in working hours (the box\'s time zone), or never.',
       'When neither address answers, the browser keeps its reports (up to 20,000, about two weeks) and sends them when it can. ' +
       'The box takes reports up to 14 days old and keeps them 30 days.',
+      'Block while away (off unless ticked): when the office address does not answer, the extension blocks what the ' +
+      'laptop\'s policy group blocks (its group when last seen in the office), with this box\'s block page, Warn, and ' +
+      'Request access. It works without an away address too, from the rules it got in the office. The box makes a compact ' +
+      'copy of the category lists for it (about 2.5 bytes a site: a few MB, about 11 MB with the adult list), only when ' +
+      'the lists change; laptops fetch it only then. Off: away laptops only report, like Monitor.',
+      'Covers Edge and Chrome with the extension, not other apps. About once in 2,000 unknown sites the copy matches by ' +
+      'chance: the block page then asks the box and opens the site if the box says so.',
     ],
   },
   terminal: {

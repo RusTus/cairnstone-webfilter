@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "__NAME__ activity",
-  "description": "Reports the pages opened in this browser, how long each was in use, and searches made, to this network's web filter.",
+  "description": "Reports the pages opened in this browser, how long each was in use, and searches made, to this network's web filter; away from the office, blocks what the filter would block.",
   "version": "__VERSION__",
   "minimum_chrome_version": "110",
   "background": { "service_worker": "background.js" },
-  "permissions": ["webNavigation", "tabs", "idle", "storage", "alarms"],
+  "permissions": ["webNavigation", "tabs", "idle", "storage", "alarms", "unlimitedStorage"],
   "host_permissions": ["__BOX__/*", "__AWAY_HOST__"],
   "storage": { "managed_schema": "schema.json" },
   "incognito": "spanning",

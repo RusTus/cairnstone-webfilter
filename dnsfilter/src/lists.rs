@@ -143,6 +143,17 @@ impl DomainLists {
         self.map.len()
     }
 
+    /// Every listed name: (name, its category, "" for none; whether an administrator's correction put it there).
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        self.map.iter().map(|(n, &id)| {
+            (
+                n.as_str(),
+                self.categories[id as usize].as_str(),
+                self.corrected.contains(n),
+            )
+        })
+    }
+
     /// Like `lookup`, also giving the listed entry that matched (the name itself or a parent domain).
     pub fn lookup_entry(&self, name: &str) -> Option<(String, &str)> {
         let name = name.trim_end_matches('.').to_ascii_lowercase();

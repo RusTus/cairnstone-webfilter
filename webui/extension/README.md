@@ -66,7 +66,8 @@ The ticks are written into the policy file: after changing one, download the fil
 | `idle` | Whether someone is at the keyboard (no keyboard or mouse for 60 seconds counts as away) |
 | `storage` | To keep reports until the box has them, and to read its Group Policy settings |
 | `alarms` | To send once a minute |
-| Host: the box's address only | To send the reports. It cannot read or change any other site |
+| `unlimitedStorage` | To keep the away copy of the category lists (only when blocking while away is on) |
+| Host: the box's addresses only | To send the reports. It cannot read or change any other site |
 
 It has no permission to read what is on a page.
 
@@ -171,7 +172,33 @@ Never the web interface or its sign-in. It turns away more than 120 requests a m
   days (fewer if one day's reports pass 200 MB).
 - **Updates** come from the away address once one is set (download the policy again), so a laptop that stays away
   keeps getting new versions.
-- **Not yet**: blocking while away (the next step), and Firefox.
+- **Block while away** (off unless ticked; below).
+- **Not yet**: Firefox.
+
+### Blocking while away
+
+Off unless **Block while away** is ticked; then, when the office address does not answer (`GET /api/ext/here`
+answers only there), the extension blocks in the browser what the laptop's policy group blocks. In the office it does
+nothing: the box filters. It needs no away address: the rules it got in the office keep working (an away address
+keeps them up to date, and lets the block page check with the box and send Request access).
+
+- **The rules** (`GET /api/ext/rules`): the group the laptop was last seen in, in the office (by address or signed-in
+  user; a laptop never seen there gets the security categories only): Always allow / Always block (with paths),
+  blocked categories with their schedules (the laptop's clock), Block / Warn / Monitor, Lockdown, Audit only,
+  SafeSearch (Google, Bing, DuckDuckGo), and the block page's texts (Branding, Language). Fetched every 6 hours in the
+  office, every 15 minutes away (2 minutes for half an hour after asking for access).
+- **The away filter** (`GET /api/ext/filter`): a compact copy of the category lists, made by the box's filter
+  (`wsa-dns away-filter`, `dnsfilter/src/awayfilter.rs`) when the lists, the corrections or the blocked categories
+  change: an xor filter that stores each site's category, about 2.5 bytes a site name (a few MB; about 11 MB with the
+  adult list). Fetched only when it changed (its version is in the rules). The lookup is in `rules.js`.
+- **By chance**, about once in 2,000 unknown site names the copy matches. Such a page is blocked first; the block page
+  then asks the box (`GET /api/ext/check?site=`, its group's real answer, kept a day) and opens the site when the box
+  says so. With no answer from the box it stays blocked and says so.
+- **The block page** is the extension's own (`block.html`), in the box's look, texts and branding: Continue for a Warn
+  category (for the box's warning time), Request access (`POST /api/ext/request`: on the Requests page, marked away,
+  under the laptop's office address; kept in the browser until the box can be reached).
+- Only main pages are checked (not images or scripts), so pages stay fast. A blocked page may start loading for a
+  moment before the block page replaces it.
 
 ## Where it shows
 
@@ -189,8 +216,9 @@ because anyone with the key could claim any name.
 - Chrome and Edge on Windows (and other Chromium browsers that take the same policies). Not Firefox, and not phones or
   tablets: Chrome and Edge on iOS and Android do not run extensions like this.
 - Only the browser. Apps like Teams, Steam or Discord are seen by the box on the network, not by the extension.
-- Away from the office it reports to the away address, when there is one (above). It does not filter while away
-  yet.
+- Away from the office it reports to the away address, when there is one, and blocks only when Block while away is
+  ticked (above): in Edge and Chrome only, not other apps. A local administrator on the laptop can get around any
+  browser extension.
 
 ## Box endpoints
 
@@ -201,6 +229,11 @@ because anyone with the key could claim any name.
 | `POST /api/ext/events` | browsers: their own key (`X-WSA-Install`, `X-WSA-Key`), or the Group Policy key from inside | Reports |
 | `POST /api/ext/enrol` | browsers, the Group Policy key | A browser's own key, and its settings |
 | `GET /api/ext/config` | browsers, their own key | When to report while away |
+| `GET /api/ext/here` | anyone, office address only | "In the office" (the away port does not answer it) |
+| `GET /api/ext/rules` | browsers, their own key | Blocking while away: the group's rules and the block page's texts |
+| `GET /api/ext/filter` | browsers, their own key | The away filter (ETag: fetched only when it changed) |
+| `GET /api/ext/check?site=` | browsers, their own key | The box's answer for a site the away filter matched |
+| `POST /api/ext/request` | browsers, their own key | Request access from the extension's block page |
 | `PUT /api/ext/installs/{install}` | administrators | Turn one browser's key off or on |
 | `GET /api/ext` | administrators | Settings, ID, version, key, PCs reporting |
 | `PUT /api/ext/settings` | administrators | On/off, address, ticks |

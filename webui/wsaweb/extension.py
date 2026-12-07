@@ -240,7 +240,9 @@ def _public(d: dict, admin: bool) -> dict:
         out.update(build())
         out["update_url"] = update_url(d)
         if admin:
+            from . import awayblock
             out["token"] = d.get("token", "")
+            out["away_filter"] = awayblock.status()
     cur = certs.describe() or {}
     out["cert"] = {"self_signed": bool(cur.get("self_signed", True)), "names": cur.get("names", []), "issuer": cur.get("issuer", "")}
     since = time.time() - 7 * 86400
@@ -297,6 +299,7 @@ class Setting(BaseModel):
     work_days: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], max_length=7)
     work_from: str = Field("07:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     work_to: str = Field("18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    away_block: bool = False   # block in the browser while away (awayblock.py; off: away laptops only report)
 
 
 @router.put("/settings")
@@ -315,13 +318,15 @@ def put_settings(body: Setting, user: str = Depends(admin_user)):
         d.update(enabled=body.enabled, send_query=body.send_query, send_searches=body.send_searches, doh_off=body.doh_off,
                  private_off=body.private_off, away=away, away_report=body.away_report,
                  work_days=sorted(set(body.work_days)), work_from=body.work_from, work_to=body.work_to,
-                 by=user, t=int(time.time()))
+                 away_block=body.away_block, by=user, t=int(time.time()))
         _save(d)
     if bool(away and body.enabled) != bool(was_away and d.get("enabled")) or away != was_away:
         _away_service(bool(away and body.enabled))
     audit(user, "extension-on" if body.enabled else "extension-off", box=d.get("box"), send_query=body.send_query,
           send_searches=body.send_searches, doh_off=body.doh_off, private_off=body.private_off, away=away,
-          away_report=body.away_report)
+          away_report=body.away_report, away_block=body.away_block)
+    from . import awayblock
+    awayblock.refresh()  # (in the background: the extension asks for it when it changed)
     return _public(_load(), True)
 
 
@@ -534,7 +539,7 @@ def update_url(d: dict) -> str:
 def away_settings(d: dict) -> dict:
     return {"away": d.get("away", ""), "away_report": d.get("away_report", "always"),
             "work_days": d.get("work_days", [0, 1, 2, 3, 4]), "work_from": d.get("work_from", "07:00"),
-            "work_to": d.get("work_to", "18:00")}
+            "work_to": d.get("work_to", "18:00"), "away_block": d.get("away_block") is True}
 
 
 def installs() -> dict:
@@ -676,7 +681,7 @@ def enrol(request: Request, body: Enrol) -> dict:
 def _config(d: dict) -> dict:
     a = away_settings(d)
     return {"away_report": a["away_report"], "work_days": a["work_days"], "work_from": a["work_from"],
-            "work_to": a["work_to"]}
+            "work_to": a["work_to"], "away_block": a["away_block"]}
 
 
 def config(request: Request) -> dict:

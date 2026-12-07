@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import dnsvia, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
+from . import awayblock, dnsvia, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import connection  # noqa: F401 (router)
 from . import activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
 
@@ -64,6 +64,7 @@ app.include_router(update.router)
 app.include_router(terminal.router)
 app.include_router(extension.router)
 app.include_router(extension.public)
+app.include_router(awayblock.router)
 history.start()
 sync.start()
 alerts.start()
@@ -75,12 +76,18 @@ limits.start()
 tempallow.start()
 staffstatus.start()
 update.start()
+awayblock.start()
+
+
+# what the extension calls (with its own key or the shared one): not the web interface
+EXT_PATHS = {"/api/ext/events", "/api/ext/enrol", "/api/ext/config", "/api/ext/here", "/api/ext/rules", "/api/ext/filter",
+             "/api/ext/check", "/api/ext/request"}
 
 
 @app.middleware("http")
 async def security_headers(request, call_next):
     # the browser extension's download and reports come from every PC, also when only some networks may open the UI
-    ext = request.url.path.startswith("/ext/") or request.url.path == "/api/ext/events"
+    ext = request.url.path.startswith("/ext/") or request.url.path in EXT_PATHS
     if not ext and not webconf.allowed(request.client.host if request.client else ""):
         # Settings, Web interface: only some networks may open it
         response = PlainTextResponse("This address may not open the web interface of this box.", status_code=403)

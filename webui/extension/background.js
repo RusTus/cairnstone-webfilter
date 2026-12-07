@@ -12,13 +12,19 @@
 // key (asked for once with the key from Group Policy). When neither answers, reports wait here and go when one does.
 // Away (only the away address answers), reports are kept back when the administrator says so (never, or only in
 // working hours); the box checks that too.
+// Blocking while away (unless the administrator turns it off): when the office address does not answer, pages are
+// checked here against the rules of the laptop's policy group and the away filter (a compact copy of the category
+// lists, rules.js), and blocked ones show this extension's own block page. In the office it does nothing: the box
+// filters.
 'use strict';
+importScripts('rules.js');
 const BOX = '__BOX__';
 const AWAY = '__AWAY__';
 const FLUSH_MINUTES = 1;
 const IDLE_SECONDS = 60;
 const SEGMENT_SECONDS = 300;   // a page in front for a long time is reported in 5-minute pieces (the live view)
 const MAX_QUEUE = 20000;   // about two weeks of a busy browser, when the box cannot be reached
+const FILTER_KEY = 'https://away-filter.invalid/filter';   // where the away filter is kept (the extension's cache)
 
 const now = () => Math.floor(Date.now() / 1000);
 const local = (k, d) => chrome.storage.local.get(k).then((o) => (o[k] === undefined ? d : o[k]));
@@ -225,14 +231,14 @@ async function flush() {
   const batch = q.slice(0, 500);
   const body = { v: 1, install: await installId(), version: chrome.runtime.getManifest().version, ...names(m),
     browser: /Edge/.test(brands) ? 'Edge' : /Chrome/.test(brands) ? 'Chrome' : 'Chromium', events: batch };
-  let sent = null;
-  for (const where of AWAY && AWAY !== BOX ? [BOX, AWAY] : [BOX]) {
-    sent = await sendTo(where, m, body);
-    if (sent === null) continue;  // not reachable from here: the next address
-    await chrome.storage.session.set({ where: where === BOX ? 'office' : 'away' });
-    await refreshConfig(where);
-    break;
-  }
+  const here = await locate();
+  const where = here === 'office' ? BOX : (AWAY && AWAY !== BOX ? AWAY : '');
+  if (!where) return;  // away, and no away address: kept until back in the office
+  const sent = await sendTo(where, m, body);
+  if (sent === null) return;
+  await refreshConfig(where);
+  await fetchRules(false);
+  await sendAsks(where, m);
   if (!sent || !batch.length) return;  // kept for the next try
   chain = chain.then(async () => {
     const rest = (await local('queue', [])).slice(batch.length);
@@ -241,7 +247,181 @@ async function flush() {
   await chain;
 }
 
+// ---- where it is: the office address answers only in the office (or on its VPN) ----
+async function locate() {
+  let here = false;
+  if (BOX) {
+    try {
+      const r = await fetch(BOX + '/api/ext/here', { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      here = r.ok && (await r.json()).here === true;
+    } catch (e) { /* not reachable: away */ }
+  }
+  const where = here ? 'office' : 'away';
+  await chrome.storage.session.set({ where });
+  return where;
+}
+
+// ---- blocking while away ----
+let mem = null;   // {rules, filter}, until the worker stops or new rules come
+async function loadRules() {
+  if (mem) return mem;
+  const rules = await local('rules', null);
+  let filter = null;
+  try {
+    const r = await (await caches.open('wsa')).match(FILTER_KEY);
+    if (r) filter = parseFilter(await r.arrayBuffer());
+  } catch (e) { /* none yet: the lists typed by the administrator still work */ }
+  mem = { rules, filter };
+  return mem;
+}
+
+async function keyHeaders(where, m) {
+  const key = await ownKey(where, m);
+  return key ? { 'X-WSA-Install': await installId(), 'X-WSA-Key': key } : null;
+}
+
+// The rules: every 6 hours in the office (ready for when the laptop leaves), every 15 minutes away (2 minutes for
+// half an hour after asking for access). The away filter only when it changed.
+async function fetchRules(force) {
+  const m = await managed();
+  if (!m.token || !BOX) return;
+  const where = (await session('where', 'away')) === 'office' ? BOX : (AWAY && AWAY !== BOX ? AWAY : '');
+  if (!where) return;
+  const asked = await session('asked', 0);
+  const every = where === BOX ? 6 * 3600 : (now() - asked < 1800 ? 120 : 900);
+  if (!force && now() - (await local('rules_t', 0)) < every) return;
+  const h = await keyHeaders(where, m);
+  if (!h) return;
+  let r;
+  try { r = await fetch(where + '/api/ext/rules', { headers: h, credentials: 'omit', cache: 'no-store' }); } catch (e) { return; }
+  if (r.status === 401) { await chrome.storage.local.remove('key'); return; }
+  if (!r.ok) return;
+  const rules = await r.json();
+  await chrome.storage.local.set({ rules, rules_t: now() });
+  if (rules.block && rules.filter && rules.filter.version) {
+    try {
+      const c = await caches.open('wsa');
+      const old = await c.match(FILTER_KEY);
+      if (!old || old.headers.get('X-Version') !== rules.filter.version) {
+        const f = await fetch(where + '/api/ext/filter', { headers: h, credentials: 'omit', cache: 'no-store' });
+        if (f.ok) {
+          const buf = await f.arrayBuffer();
+          parseFilter(buf);  // (a whole one)
+          await c.put(FILTER_KEY, new Response(buf, { headers: { 'X-Version': rules.filter.version } }));
+        }
+      }
+    } catch (e) { /* the next time */ }
+  }
+  mem = null;
+}
+
+async function verdictFor(url) {
+  if ((await session('where', 'away')) === 'office') return null;
+  if ((BOX && url.startsWith(BOX + '/')) || (AWAY && url.startsWith(AWAY + '/'))) return null;
+  let x;
+  try { x = new URL(url); } catch (e) { return null; }
+  if (x.protocol !== 'http:' && x.protocol !== 'https:') return null;
+  const { rules, filter } = await loadRules();
+  const v = decide(rules, filter, x.hostname, x.pathname, new Date());
+  if (!v) return null;
+  if (v.check) {  // the box's own answer for this site, when it gave one today
+    const c = (await local('checked', {}))[v.site];
+    if (c && now() - c.t < 86400) {
+      if (!c.block && !c.warn) return null;
+      Object.assign(v, { action: c.warn ? 'warn' : 'block', category: c.category || v.category, check: false });
+    }
+  }
+  if (v.action === 'warn' && ((await session('passes', {}))[v.site] || 0) > now()) return null;
+  return { ...v, url: url.slice(0, 2000), t: now() };
+}
+
+chrome.webNavigation.onBeforeNavigate.addListener(async (d) => {
+  if (d.frameId !== 0 || d.tabId < 0) return;
+  const v = await verdictFor(d.url);
+  if (v) {
+    chrome.tabs.update(d.tabId, { url: chrome.runtime.getURL('block.html') + '#' + encodeURIComponent(JSON.stringify(v)) })
+      .catch(() => {});
+    return;
+  }
+  if ((await session('where', 'away')) !== 'office') {
+    const { rules } = await loadRules();
+    const safe = rules && rules.block && !rules.audit && rules.safe_search ? safeUrl(d.url) : null;
+    if (safe) chrome.tabs.update(d.tabId, { url: safe }).catch(() => {});
+  }
+});
+
+// Request access from away: sent now, or kept until the box can be reached.
+async function sendAsks(where, m) {
+  const asks = await local('asks', []);
+  if (!asks.length) return;
+  const h = await keyHeaders(where, m);
+  if (!h) return;
+  const left = [];
+  for (const a of asks) {
+    try {
+      const r = await post(where + '/api/ext/request', h, a);
+      if (!r.ok && r.status >= 500) left.push(a);
+    } catch (e) { left.push(a); }
+  }
+  await chrome.storage.local.set({ asks: left });
+}
+
+async function checkSite(site) {
+  const m = await managed();
+  const here = await session('where', 'away');
+  const where = here === 'office' ? BOX : (AWAY && AWAY !== BOX ? AWAY : '');
+  if (!where || !m.token) return { ok: false };
+  try {
+    const h = await keyHeaders(where, m);
+    if (!h) return { ok: false };
+    const r = await fetch(where + '/api/ext/check?site=' + encodeURIComponent(site),
+      { headers: h, credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return { ok: false };
+    const c = await r.json();
+    const checked = await local('checked', {});
+    checked[site] = { block: !!c.block, warn: !!c.warn, category: c.category || null, t: now() };
+    const keys = Object.keys(checked);
+    if (keys.length > 500) keys.sort((a, b) => checked[a].t - checked[b].t).slice(0, keys.length - 500).forEach((k) => delete checked[k]);
+    await chrome.storage.local.set({ checked });
+    return { ok: true, ...checked[site] };
+  } catch (e) { return { ok: false }; }
+}
+
+// The extension's block page asks for: its texts, the box's answer, Continue (a Warn site), Request access.
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (!sender.url || !sender.url.startsWith(chrome.runtime.getURL('block.html'))) return false;
+  (async () => {
+    if (msg.cmd === 'texts') {
+      const { rules } = await loadRules();
+      const r = rules || {};
+      return { texts: r.texts || {}, name: r.name, contact: r.contact, theme: r.theme, group: r.group,
+        warn_minutes: r.warn_minutes, requests: !!r.requests };
+    }
+    if (msg.cmd === 'check') return checkSite(String(msg.site || '').slice(0, 253));
+    if (msg.cmd === 'continue') {
+      const passes = await session('passes', {});
+      passes[String(msg.site).slice(0, 253)] = now() + 60 * Math.min(1440, Math.max(1, Number(msg.minutes) || 10));
+      await chrome.storage.session.set({ passes });
+      return { ok: true };
+    }
+    if (msg.cmd === 'ask') {
+      const asks = await local('asks', []);
+      asks.push({ site: String(msg.site || '').slice(0, 253), who: String(msg.who || '').slice(0, 80),
+        why: String(msg.why || '').slice(0, 500), category: String(msg.category || '').slice(0, 40), t: now() });
+      await chrome.storage.local.set({ asks: asks.slice(-50) });
+      await chrome.storage.session.set({ asked: now() });
+      const m = await managed();
+      const here = await session('where', 'away');
+      const where = here === 'office' ? BOX : (AWAY && AWAY !== BOX ? AWAY : '');
+      if (where && m.token) await sendAsks(where, m);
+      return { ok: true };
+    }
+    return null;
+  })().then(reply, () => reply(null));
+  return true;
+});
+
 chrome.alarms.create('flush', { periodInMinutes: FLUSH_MINUTES });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'flush') flush(); });
-chrome.runtime.onStartup.addListener(() => refocus());
+chrome.runtime.onStartup.addListener(async () => { refocus(); await locate(); fetchRules(false); });
 chrome.runtime.onInstalled.addListener(() => { installId(); refocus(); });

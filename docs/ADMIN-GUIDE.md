@@ -461,7 +461,9 @@ anything typed into one. Setup steps, every field it sends and what the box keep
 off. Only the extension is answered there. Laptops then report from anywhere, each with its own key (one can be
 turned off in the list); reports from away are marked *Away* and kept under the laptop's office address. Choose
 whether they report while away all the time, only in working hours, or never. When the box cannot be reached the
-browser keeps up to about two weeks of reports and sends them later. Details: `webui/extension/README.md`.
+browser keeps up to about two weeks of reports and sends them later. **Block while away** (off unless ticked) makes
+the extension block, away from the office, what the laptop's group blocks, with the box's block page, Warn and Request
+access; off, away laptops only report, like Monitor. Details: `webui/extension/README.md`.
 
 ## 7d. Category corrections
 

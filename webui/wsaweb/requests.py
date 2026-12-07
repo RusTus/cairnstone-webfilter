@@ -109,7 +109,7 @@ def _valid(r: dict) -> dict | None:
     return {"id": secrets.token_hex(6), "t": t, "client": str(r["client"]), "site": site,
             "category": _text(r.get("category"), 40) or None, "group": _text(r.get("group"), 64) or None,
             "who": _text(r.get("who"), 80), "why": _text(r.get("why"), 500), "status": "pending",
-            **({"from": frm} if SITE.match(frm) else {})}
+            **({"from": frm} if SITE.match(frm) else {}), **({"away": True} if r.get("away") is True else {})}
 
 
 def redirects(site: str) -> list[str] | None:
@@ -127,13 +127,16 @@ def collect() -> list[dict]:
     """Picks up new requests from the block page; returns all of them, oldest first."""
     with _LOCK:
         items = _load()
-        try:
-            names = sorted(n for n in os.listdir(SPOOL) if n.endswith(".json") and not n.startswith("."))
-        except OSError:
-            names = []
+        from .awayblock import SPOOL as EXT_SPOOL  # Request access from the extension's block page, away
+        paths = []
+        for spool in (SPOOL, EXT_SPOOL):
+            try:
+                paths += [os.path.join(spool, n) for n in sorted(os.listdir(spool))
+                          if n.endswith(".json") and not n.startswith(".")]
+            except OSError:
+                pass
         changed = False
-        for n in names:
-            path = os.path.join(SPOOL, n)
+        for path in paths:
             try:
                 # written by the block page's own user: never follow a link or block on a pipe it left here
                 fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

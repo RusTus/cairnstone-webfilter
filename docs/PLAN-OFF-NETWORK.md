@@ -1,8 +1,13 @@
 # Plan: filtering laptops off the network (#38)
 
-Status: steps 1 and 3 built (the away listener, each browser's own key, reports while away with the owner's choice of
-all the time / working hours / never). Step 2 (blocking while away) is next. Owner's choices: open a port; reporting while
-away is a setting.
+Status: all three steps built. Step 1 (the away listener, each browser's own key), step 3 (reports while away: all the
+time / working hours / never) and step 2 (blocking while away, off unless the administrator ticks Block while away:
+rules, away filter, the extension's block page, Request access from away). Owner's choices: open a port; reporting
+while away is a setting; blocking while away is a setting too (owner not sure it is needed, so off by default).
+Built differently from below: the filter is one xor filter that stores each name's category (16-bit slots, about
+1 in 2,000 chance matches) instead of one per category; pages are checked by `webNavigation.onBeforeNavigate` and the
+tab sent to the block page (no blocking web requests needed). Not covered away: time/data limits, app rules, download
+type rules.
 
 ## The problem
 

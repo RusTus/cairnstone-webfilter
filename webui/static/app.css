@@ -1085,7 +1085,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .ex-what ul { margin: 0 0 10px; padding-left: 20px; font-size: 13.5px; } .ex-what li { margin: 3px 0; }
 .ex-form { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin: 6px 0 12px; }
 .ex-form > .btn { margin-top: 4px; }
-.ex-form > label:first-child { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.ex-form > label:first-child:not(.check) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .ex-form input#ex-box { width: 320px; }
 .ex-form label.check { display: inline-flex; gap: 8px; align-items: baseline; font-size: 13px; }
 .ex-kv { margin-bottom: 10px; } .ex-token { filter: blur(4px); transition: filter .2s; cursor: default; } .ex-token:hover { filter: none; }

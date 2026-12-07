@@ -9,6 +9,7 @@
 //!   TCP reset. Every connection is logged. Together: the raw material of the activity timeline.
 
 mod apps;
+mod awayfilter;
 mod conntrack;
 mod divert;
 mod dnsrw;
@@ -131,13 +132,37 @@ fn main() -> ExitCode {
             }
             Err(_) => ExitCode::from(2),
         },
+        ["away-filter", out] => match awayfilter::for_policy(&policy) {
+            Ok(f) => {
+                let bytes = f.to_bytes();
+                let tmp = format!("{out}.tmp");
+                match fs::write(&tmp, &bytes).and_then(|_| fs::rename(&tmp, out)) {
+                    Ok(()) => {
+                        println!(
+                            "{}",
+                            serde_json::json!({"names": f.names, "bytes": bytes.len(),
+                                "categories": f.categories})
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("wsa-dns: {out}: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("wsa-dns: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["explain-all", name] => {
             println!("{}", policy.explain_all(name));
             ExitCode::SUCCESS
         }
         _ => {
             eprintln!(
-                "usage: wsa-dns [--config FILE] [check | why | explain CLIENT-IP NAME | explain-all NAME]"
+                "usage: wsa-dns [--config FILE] [check | why | explain CLIENT-IP NAME | explain-all NAME | away-filter FILE]"
             );
             ExitCode::from(2)
         }

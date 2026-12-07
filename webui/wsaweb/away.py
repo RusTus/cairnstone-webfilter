@@ -1,16 +1,16 @@
 """The away listener (wsa-away.service, its own port): the only part of the box the internet may reach, for the
-browser extension on laptops away from the office. It answers the extension's reports, its own key, its settings
-and its updates; everything else is "not here". Never the web interface or its sign-in.
+browser extension on laptops away from the office. It answers the extension's reports, its own key, its settings,
+its rules for blocking while away (awayblock.py) and its updates; everything else is "not here". Never the web interface or its sign-in.
 
 Run: uvicorn wsaweb.away:app --port 8444 --ssl-certfile /etc/wsa/web.pem (the box's certificate: laptops check it
 against the box's public name, so it must be one a browser trusts, e.g. Let's Encrypt from the Status page).
 """
 import time
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from . import extension
+from . import awayblock, extension
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 _HITS: dict = {}
@@ -52,6 +52,26 @@ def enrol(request: Request, body: extension.Enrol):
 @app.get("/api/ext/config")
 def config(request: Request):
     return extension.config(request)
+
+
+@app.get("/api/ext/rules")
+def rules(request: Request):
+    return awayblock.rules(request, True)
+
+
+@app.get("/api/ext/filter")
+def filter_file(request: Request):
+    return awayblock.filter_file(request, True)
+
+
+@app.get("/api/ext/check")
+def check(request: Request, site: str = Query(..., max_length=253)):
+    return awayblock.check(request, site, True)
+
+
+@app.post("/api/ext/request")
+def ask(request: Request, body: awayblock.Ask):
+    return awayblock.ask(request, body, True)
 
 
 @app.get("/ext/update.xml")
