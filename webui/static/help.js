@@ -688,6 +688,9 @@ const HELP = {
       'and answers requests as the administrator who made the code. Remove a lost phone here: its key stops working at once.',
       'The notification has Allow (for good) and Decline; the app also has Allow for an hour and for today. Answers show in ' +
       'Requests and the Admin log as the administrator, "(phone)".',
+      'Assistant (off unless ticked): the app gets Ask the Assistant, for any question the Assistant page takes, and Ask about ' +
+      'this on each request and alert, which starts the question with who, the device, the site and their reason. Asked as the ' +
+      'phone\'s administrator, in the Admin log with the phone\'s name; on the office Wi-Fi or the VPN only, never the away port.',
       'Alerts: the wall screen\'s alerts come to the phone too, critical ones unless it asks for more (This phone, on the app). ' +
       'Quarantine sends the device to the group new devices wait in (Devices page; it works with New devices wait off too) ' +
       'until you let it in; Block site puts the site on every group\'s Always block list; Handled takes the alert off every ' +

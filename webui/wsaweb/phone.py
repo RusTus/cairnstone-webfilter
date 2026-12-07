@@ -66,6 +66,11 @@ def conf() -> dict:
         return {}
 
 
+def assistant_on() -> bool:
+    """Phones may ask the Assistant (Settings, Phone app; off unless ticked). Never through the away port."""
+    return conf().get("assistant") is True
+
+
 def away_on() -> bool:
     """Phones may also answer through the away port (away.py)."""
     return conf().get("away") is True
@@ -134,12 +139,13 @@ def phone_of(request: Request) -> tuple[str, dict]:
 # the phone's own part (its own key, or a one-time code): open from every network, also when Settings, Web interface
 # lets only some networks open the web interface (the office Wi-Fi often is not one of them)
 OPEN_PATHS = {"/api/phone/pair", "/api/phone/me", "/api/phone/push", "/api/phone/requests", "/api/phone/act",
-              "/api/phone/alerts"}
+              "/api/phone/alerts", "/api/phone/ask"}
 
 
 def open_path(path: str) -> bool:
     return (path == "/phone" or path.startswith("/phone/") or path in OPEN_PATHS
-            or (path.startswith("/api/phone/requests/") and path.count("/") == 4))
+            or (path.startswith("/api/phone/requests/") and path.count("/") == 4)
+            or (path.startswith("/api/phone/ask/") and path.count("/") == 4))
 
 
 # ---- the push key (VAPID) and sending ----
@@ -386,7 +392,7 @@ def me(request: Request):
     pid, p = phone_of(request)
     from .extension import _load as ext_conf
     return {"id": pid, "user": p["user"], "name": p["name"], "vapid": vapid_public(), "push": bool(p.get("push")),
-            "alerts": level_of(p), "admin": role_of(p["user"]) == "admin",
+            "alerts": level_of(p), "admin": role_of(p["user"]) == "admin", "assistant": assistant_on(),
             "away": (ext_conf().get("away") or "") if away_on() else ""}
 
 
@@ -546,6 +552,32 @@ def answer(rid: str, body: Answer, request: Request):
     return apply(rid, body, p)
 
 
+# ---- the Assistant (assistant.py), on the office network or the VPN only: the away listener has no such path ----
+def _assistant(request: Request) -> tuple[str, dict]:
+    pid, p = phone_of(request)
+    if not assistant_on():
+        raise HTTPException(403, "Asking the Assistant from a phone is turned off (Settings, Phone app).")
+    return pid, p
+
+
+@router.post("/ask")
+def phone_ask(request: Request, body: dict):
+    from . import assistant
+    _, p = _assistant(request)
+    try:
+        q = assistant.Ask.model_validate(body)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(422, "Ask a question (up to 2,000 characters).")
+    return assistant.start(q, p["user"], via="phone: " + str(p.get("name") or "")[:60])
+
+
+@router.get("/ask/{jid}")
+def phone_job(jid: str, request: Request):
+    from . import assistant
+    _, p = _assistant(request)
+    return assistant.job_for(jid, p["user"])
+
+
 # ---- through the away port (away.py, only with Settings, Phone app, "Answer away from the office" ticked) ----
 def away_requests(request: Request) -> dict:
     _, p = phone_of(request)
@@ -600,7 +632,7 @@ def list_phones(user: str = Depends(admin_user)):
     out = [{"id": i, "name": p.get("name"), "user": p.get("user"), "created": p.get("created"), "last": p.get("last"),
             "push": bool(p.get("push"))} for i, p in phones().items()]
     from .extension import _load as ext_conf
-    return {"phones": sorted(out, key=lambda x: -(x["last"] or 0)), "away": away_on(),
+    return {"phones": sorted(out, key=lambda x: -(x["last"] or 0)), "away": away_on(), "assistant": assistant_on(),
             "away_address": ext_conf().get("away", ""), "box": ext_conf().get("box", "")}
 
 
@@ -626,16 +658,30 @@ def test_push(pid: str, user: str = Depends(admin_user)):
 
 
 class Settings(BaseModel):
-    away: bool
+    away: bool | None = None
+    assistant: bool | None = None
 
 
 @router.put("/settings")
 def put_settings(body: Settings, user: str = Depends(admin_user)):
     d = conf()
+    if body.assistant is not None and body.assistant != (d.get("assistant") is True):
+        d["assistant"] = body.assistant
+        audit(user, "phone-assistant-on" if body.assistant else "phone-assistant-off")
+    if body.away is None:
+        _write_conf(d)
+        return {"away": d.get("away") is True, "assistant": d.get("assistant") is True}
     d["away"] = body.away
     fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".phone-")
     with os.fdopen(fd, "w") as f:
         json.dump(d, f)
     os.replace(tmp, CONF)
     audit(user, "phone-away-on" if body.away else "phone-away-off")
-    return {"away": body.away}
+    return {"away": body.away, "assistant": d.get("assistant") is True}
+
+
+def _write_conf(d: dict) -> None:
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".phone-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, CONF)

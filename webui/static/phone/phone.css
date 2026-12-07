@@ -90,3 +90,24 @@ select { width: 100%; font: inherit; padding: 9px 10px; border-radius: 8px; bord
 .boxlist li { margin: 2px 0; }
 .acts.a3 button { padding: 9px 4px; white-space: nowrap; }
 .card > label:first-child { margin-top: 0; }
+.askrow { margin: 4px 0 0; }
+button.ask { display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--info-ink); font-weight: 600; }
+button.ask svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+button.askbtn { width: 100%; margin-top: 8px; }
+.backrow { margin-top: 0; }
+.backrow > button { flex: none; }
+.backrow > #new { margin-left: auto; }
+textarea { width: 100%; font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--input-line);
+  background: var(--input); color: var(--ink); resize: vertical; }
+.qa .q { font-weight: 600; white-space: pre-wrap; word-break: break-word; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.qa .steps { margin-top: 6px; }
+.qa .a { margin-top: 8px; word-break: break-word; }
+.qa .a p { margin: 8px 0; }
+.qa .a p.h { font-weight: 600; margin-top: 12px; }
+.qa .a ul, .qa .a ol { margin: 6px 0; padding-left: 20px; }
+.qa .a code { font-size: 13px; padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--blue) var(--tint), transparent); }
+.qa .tbl { overflow-x: auto; margin: 8px 0; }
+.qa table { border-collapse: collapse; font-size: 13px; }
+.qa th, .qa td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.thinking { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }

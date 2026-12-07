@@ -196,6 +196,37 @@ for path in ("/api/phone/phones", "/api/phone/pairs", "/api/phone/settings"):
     st, _, _ = run("GET" if path.endswith("phones") else "POST", path, None, AH, app=away.app)
     check(f"...never the administrator's part ({path})", st in (404, 405), st)
 
+# ---- the Assistant from the phone: off unless ticked, office network only, as the phone's administrator
+from wsaweb import assistant  # noqa: E402
+
+st, r, _ = run("POST", "/api/phone/ask", {"question": "Intrusion attempts this month?"}, H)
+check("Assistant from the phone: off unless ticked", st == 403 and not phone.assistant_on(), (st, r))
+was_away = phone.away_on()
+st, r, _ = run("PUT", "/api/phone/settings", {"assistant": True})
+check("...ticked in Settings (the away setting left as it was)", st == 200 and phone.assistant_on() and r["assistant"] is True
+      and phone.away_on() == was_away, r)
+st, r, _ = run("POST", "/api/phone/ask", {"question": "Intrusion attempts this month?"}, H)
+check("...the Assistant's own rules still apply (turned off there)", st == 409 and "turned off" in r.get("detail", ""), (st, r))
+seen = {}
+real_start, real_job = assistant.start, assistant.job_for
+assistant.start = lambda body, user, via="": seen.update(q=body.question, hist=len(body.history), user=user, via=via) or {"id": "j1", "status": "running"}
+assistant.job_for = lambda jid, user: seen.update(jid=jid, juser=user) or {"id": jid, "status": "done", "answer": "Three."}
+st, r, _ = run("POST", "/api/phone/ask", {"question": "Intrusion attempts this month?", "history": [{"q": "a", "a": "b"}]}, H)
+check("...asked as the phone's administrator, marked as from this phone", st == 200 and r["id"] == "j1" and seen.get("user") == "admin"
+      and seen.get("via") == "phone: Pixel 8" and seen.get("hist") == 1, seen)
+st, r, _ = run("GET", "/api/phone/ask/j1", None, H)
+check("...and the answer fetched the same way", st == 200 and r.get("answer") == "Three." and seen.get("juser") == "admin", r)
+check("...not without the phone's key", run("POST", "/api/phone/ask", {"question": "x"}, {"X-WSA-Phone": "nope.nope"})[0] == 401)
+check("...an empty question refused", run("POST", "/api/phone/ask", {"question": ""}, H)[0] == 422)
+st, _, _ = run("POST", "/api/phone/ask", {"question": "x"}, {**H, "Origin": OFFICE}, app=away.app,
+               base="https://filter.example.com:8444")
+check("...never through the away port", st in (404, 405), st)
+check("...open from any network like the phone's other paths", phone.open_path("/api/phone/ask")
+      and phone.open_path("/api/phone/ask/abc") and not phone.open_path("/api/phone/ask/a/b"))
+assistant.start, assistant.job_for = real_start, real_job
+st, r, _ = run("PUT", "/api/phone/settings", {"assistant": False})
+check("...and off again", st == 200 and not phone.assistant_on())
+
 # ---- the main web interface lets phones in from any network, only to their own part
 check("phone paths skip the 'only some networks' setting", all(phone.open_path(p) for p in (
     "/phone/", "/phone/sw.js", "/api/phone/pair", "/api/phone/me", "/api/phone/requests", "/api/phone/requests/abc")))

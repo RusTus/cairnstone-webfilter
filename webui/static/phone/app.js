@@ -104,6 +104,7 @@ function alertCard(a, err, admin) {
     <p class="atext">${esc(a.text)}</p>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     ${admin && a.actions.length ? `<div class="acts a${a.actions.length}">${a.actions.map((x) => `<button class="${x === 'handled' ? '' : 'warnbtn'}" data-act="${x}">${ACT[x]}</button>`).join('')}</div>` : ''}
+    ${askBtn('a', a.id)}
 </div>`;
 }
 const LEVELS = [['off', 'Off'], ['critical', 'Critical only'], ['serious', 'Critical and serious'], ['warning', 'Warnings too']];
@@ -120,10 +121,10 @@ function card(x, err) {
       <button class="decline" data-d="decline">Decline</button>
       <button data-d="allow" data-s="1h">Allow 1 hour</button>
       <button data-d="allow" data-s="today">Allow today</button>
-    </div></div>`;
+    </div>${askBtn('r', x.id)}</div>`;
 }
 async function draw() {
-  if (busy) return;
+  if (busy || view !== 'list') return;
   busy = true;
   try {
     const [list, push] = await Promise.all([PhoneStore.call('/api/phone/requests').then(json), pushState()]);
@@ -136,6 +137,8 @@ async function draw() {
           : `<div class="card note"><div class="site">Turn on notifications</div><p class="meta">To hear about each new request as it comes in.</p>
              <div class="row"><button class="primary" id="push">Turn on</button></div></div>`;
     }
+    lastList = list;
+    if (me.assistant) h += `<div class="row askrow"><button class="ask" data-ask="">${ASK_ICON}Ask the Assistant</button></div>`;
     h += `<h2>Waiting${list.pending.length ? ' (' + list.pending.length + ')' : ''}</h2>`;
     h += list.pending.length ? list.pending.map((x) => card(x, (list.errors || {})[x.id])).join('')
       : `<div class="card empty"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Nothing waiting.</div>`;
@@ -162,10 +165,11 @@ async function draw() {
       try { await json(await PhoneStore.call('/api/phone/alerts', { method: 'PUT', body: JSON.stringify({ level: ev.target.value }) })); toast('Saved'); }
       catch (e) { toast(e.message); }
     };
-    main.querySelectorAll('.card[data-alert] button').forEach((b) => { b.onclick = () => doAct(b); });
+    main.querySelectorAll('.card[data-alert] .acts button').forEach((b) => { b.onclick = () => doAct(b); });
     const pb = $('#push');
     if (pb) pb.onclick = () => turnOn(me).catch((e) => toast(e.message));
-    main.querySelectorAll('.card[data-id] button').forEach((b) => { b.onclick = () => answer(b); });
+    main.querySelectorAll('.card[data-id] .acts button').forEach((b) => { b.onclick = () => answer(b); });
+    main.querySelectorAll('button[data-ask]').forEach((b) => { b.onclick = () => openAsk(b.dataset.ask); });
     if (location.hash === '#alerts' && $('#alerts')) { $('#alerts').scrollIntoView(); history.replaceState(null, '', '/phone/'); }
     if (location.hash.startsWith('#req=')) {
       const c = main.querySelector(`.card[data-id="${CSS.escape(location.hash.slice(5))}"]`);
@@ -210,6 +214,113 @@ async function doAct(b) {
   }
 }
 
+// ---- the Assistant (Settings, Phone app; on the office Wi-Fi or the VPN only) ----
+let view = 'list';
+let lastList = null;
+let chat = [];       // [{q, a, steps, error}]
+let asking = null;   // the job being answered
+const ASK_ICON = '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
+function askBtn(kind, id) {
+  return me && me.assistant ? `<button class="ask askbtn" data-ask="${kind}:${esc(id)}">${ASK_ICON}Ask about this</button>` : '';
+}
+// The question a request or alert starts with (edited before it is sent)
+function starter(ref) {
+  const [kind, id] = [ref.slice(0, 1), ref.slice(2)];
+  const l = lastList || {};
+  if (kind === 'r') {
+    const x = [...(l.pending || []), ...(l.done || [])].find((y) => y.id === id);
+    if (!x) return '';
+    return `${x.who || 'Someone'}${x.device ? ' on ' + x.device : ''} asked for access to ${x.site}` +
+      `${x.category ? ' (' + x.category + ')' : ''}${x.group ? ', policy group ' + x.group : ''}` +
+      `${x.why ? '. Their reason: "' + x.why + '"' : ''}. What has this person and device been doing on the network ` +
+      'recently, has this site or anything like it been asked for or blocked before, and is there anything that ' +
+      'should make me decline?';
+  }
+  const a = (l.alerts || []).find((y) => y.id === id);
+  if (!a) return '';
+  return `About this alert: "${a.text}"${a.device ? ' (device ' + (a.name && a.name !== a.device ? a.name + ', ' : '') + a.device + ')' : ''}. ` +
+    'What else has this device and the person using it been doing recently, and how worried should I be?';
+}
+// The answer's Markdown, made safe: escaped first, then bold, code, lists, headings and tables
+function md(text) {
+  const inline = (t) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const out = [];
+  let list = null, table = null, para = [];
+  const flush = () => {
+    if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; }
+    if (list) { out.push(`<${list.tag}>` + list.items.map((i) => '<li>' + inline(i) + '</li>').join('') + `</${list.tag}>`); list = null; }
+    if (table) {
+      const rows = table.filter((r) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(r)).map((r) => r.trim().replace(/^\||\|$/g, '').split('|'));
+      out.push('<div class="tbl"><table>' + rows.map((c, i) => '<tr>' + c.map((x) => (i ? '<td>' : '<th>') + inline(x.trim()) + (i ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table></div>');
+      table = null;
+    }
+  };
+  for (const line of String(text || '').split('\n')) {
+    let m;
+    if (/^\s*\|.*\|\s*$/.test(line)) { if (!table) { flush(); table = []; } table.push(line); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
+      const tag = /^\s*\d/.test(line) ? 'ol' : 'ul';
+      if (!list || list.tag !== tag) { flush(); list = { tag, items: [] }; }
+      list.items.push(m[1]); continue;
+    }
+    if ((m = line.match(/^\s*#{1,6}\s+(.*)/))) { flush(); out.push('<p class="h">' + inline(m[1]) + '</p>'); continue; }
+    if (!line.trim()) { flush(); continue; }
+    if (list || table) flush();
+    para.push(line);
+  }
+  flush();
+  return out.join('');
+}
+function openAsk(ref) {
+  view = 'ask';
+  drawAsk(ref ? starter(ref) : '');
+  window.scrollTo(0, 0);
+}
+function drawAsk(prefill) {
+  const draft = prefill != null ? prefill : (($('#q') || {}).value || '');
+  let h = `<div class="row backrow"><button id="back">‹ Requests and alerts</button>${chat.length ? '<button id="new">New question</button>' : ''}</div>
+    <h2>Ask the Assistant</h2>`;
+  if (!chat.length) h += `<div class="card note"><p class="meta">Ask about anyone or anything on the network: what a person or device has been doing, why a site was blocked, what an alert means. It looks things up on the box, then answers. Every question goes in the Admin log.</p></div>`;
+  for (const t of chat) {
+    h += `<div class="card qa"><div class="q">${esc(t.q)}</div>` +
+      (t.steps && t.steps.length ? `<div class="meta steps">Looked up: ${esc([...new Set(t.steps.map((s) => s.label))].join(', '))}</div>` : '') +
+      (t.error ? `<p class="err">${esc(t.error)}</p>` : t.a ? `<div class="a">${md(t.a)}</div>` : '<p class="meta thinking">Looking things up and thinking…</p>') + '</div>';
+  }
+  h += `<div class="card"><label for="q">${chat.length ? 'Ask more about it' : 'Your question'}</label>
+    <textarea id="q" rows="5" maxlength="2000" placeholder="For example: what has Pat been doing this week?">${esc(draft)}</textarea>
+    <div class="row"><button class="primary" id="send"${asking ? ' disabled' : ''}>Ask</button></div></div>`;
+  main.innerHTML = h;
+  $('#back').onclick = () => { view = 'list'; draw(); };
+  const n = $('#new'); if (n) n.onclick = () => { if (!asking) { chat = []; drawAsk(''); } };
+  $('#send').onclick = send;
+  const last = main.querySelector('.card.qa:last-of-type');
+  if (last && prefill == null) last.scrollIntoView({ block: 'start' });
+}
+async function send() {
+  const q = $('#q').value.trim();
+  if (!q || asking) return;
+  const history = chat.filter((t) => t.a && !t.error).slice(-6).map((t) => ({ q: t.q, a: t.a.slice(0, 20000) }));
+  const turn = { q, a: '', steps: [], error: '' };
+  chat.push(turn);
+  try {
+    asking = await json(await PhoneStore.call('/api/phone/ask', { method: 'POST', office: true, body: JSON.stringify({ question: q, history }) }));
+  } catch (e) {
+    turn.error = e.message === 'The box cannot be reached: connect to the office Wi-Fi or the VPN.' || e.name === 'TypeError'
+      ? 'The Assistant answers on the office Wi-Fi or the VPN only.' : e.message;
+    asking = null; drawAsk(q); return;
+  }
+  drawAsk('');
+  while (asking) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    try {
+      const j = await json(await PhoneStore.call('/api/phone/ask/' + encodeURIComponent(asking.id), { office: true }));
+      turn.steps = j.steps || [];
+      if (j.status !== 'running') { turn.a = j.answer || ''; turn.error = j.answer ? '' : (j.error || 'No answer came back.'); asking = null; }
+    } catch (e) { turn.error = e.message; asking = null; }
+    if (view === 'ask') drawAsk();
+  }
+}
+
 async function start() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/phone/sw.js', { scope: '/phone/' }).catch(() => {});
   if (!(await PhoneStore.get('key'))) return drawNotSetUp();
@@ -223,7 +334,7 @@ async function start() {
   draw();
 }
 
-$('#refresh').onclick = draw;
+$('#refresh').onclick = () => (view === 'list' ? draw() : drawAsk());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me) draw(); });
 setInterval(() => { if (!document.hidden && me) draw(); }, 30000);
 const pairCode = (location.hash.match(/^#pair=([A-Za-z0-9_-]{8,64})$/) || [])[1];

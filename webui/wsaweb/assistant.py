@@ -546,7 +546,8 @@ def _run(job: dict, cfg: dict, question: str, history: list, user: str) -> None:
     job["cost"] = cost(job["usage"], cfg)
     _add_spend(job["usage"])
     _audit(user, {"what": "question", "question": question[:500], "lookups": lookups, "model": job.get("model"),
-                  "tokens": job["usage"], "hidden": cfg["mask"], "error": job.get("error")})
+                  "tokens": job["usage"], "hidden": cfg["mask"], "error": job.get("error"),
+                  **({"via": job["via"]} if job.get("via") else {})})
 
 
 def _rows(out) -> int | None:
@@ -648,6 +649,11 @@ def _expire() -> None:
 
 @router.post("/ask")
 def ask(body: Ask, user: str = Depends(current_user)):
+    return start(body, user)
+
+
+def start(body: Ask, user: str, via: str = "") -> dict:
+    """A question, answered in the background: the Assistant page, or (via "phone: <name>") the phone app."""
     cfg = _load()
     if not cfg["enabled"]:
         raise HTTPException(409, "The assistant is turned off. Turn it on under Settings.")
@@ -663,7 +669,8 @@ def ask(body: Ask, user: str = Depends(current_user)):
         jid = secrets.token_urlsafe(12)
         job = _JOBS[jid] = {"id": jid, "user": user, "t": int(time.time()), "status": "running", "question":
                             body.question.strip(), "steps": [], "answer": "", "error": None,
-                            "usage": {"input": 0, "cached": 0, "output": 0}, "model": cfg["model"], "hidden": cfg["mask"]}
+                            "usage": {"input": 0, "cached": 0, "output": 0}, "model": cfg["model"], "hidden": cfg["mask"],
+                            "via": via}
     threading.Thread(target=_run, args=(job, cfg, body.question.strip(), [t.model_dump() for t in body.history],
                                         user), daemon=True).start()
     return _out(job)
@@ -675,6 +682,10 @@ def _out(job: dict) -> dict:
 
 @router.get("/jobs/{jid}")
 def get_job(jid: str, user: str = Depends(current_user)):
+    return job_for(jid, user)
+
+
+def job_for(jid: str, user: str) -> dict:
     j = _JOBS.get(jid)
     if not j or j["user"] != user:
         raise HTTPException(404, "No such question (answers are kept for an hour).")

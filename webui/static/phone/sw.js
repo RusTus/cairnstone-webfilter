@@ -7,7 +7,7 @@ const ACT = { quarantine: 'Quarantine', block: 'Block site', handled: 'Handled' 
 const SHELL = ['/phone/', '/phone/app.js', '/phone/store.js', '/phone/phone.css', '/phone/manifest.webmanifest', '/phone/icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open('phone-v2').then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open('phone-v3').then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
@@ -16,7 +16,7 @@ self.addEventListener('fetch', (e) => {
   // the page from the box when it answers (always the newest), else the copy kept here
   e.respondWith(fetch(e.request, { signal: AbortSignal.timeout(4000) }).then((r) => {
     const copy = r.clone();
-    caches.open('phone-v2').then((c) => c.put(e.request, copy));
+    caches.open('phone-v3').then((c) => c.put(e.request, copy));
     return r;
   }).catch(() => caches.match(e.request)));
 });

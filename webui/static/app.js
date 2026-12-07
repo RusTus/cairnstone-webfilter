@@ -1751,12 +1751,19 @@ async function settingsPage(main) {
       '<p class="muted small">Off: phones answer only on the office Wi-Fi or the VPN, and the away port refuses them even when the firewall forwards it. ' +
       'On: a phone with its own key may also see the waiting requests and answer them there (nothing else of this web interface). ' +
       (x.away_address ? '' : '<span class="bad">Needs the away address first (Settings, Browser extension).</span>') + '</p></div>';
+    const assist = '<div class="ex-form"><label class="check"><input type="checkbox" id="ph-assist"' + (x.assistant ? ' checked' : '') +
+      '> Ask the Assistant from the phone</label>' +
+      '<p class="muted small">Adds <b>Ask the Assistant</b> to the app, and <b>Ask about this</b> on each request and alert, to look into a person, ' +
+      'a device or anything else on the network before deciding. Questions are asked as the phone\u2019s administrator and go in the Admin log, ' +
+      'marked with the phone\u2019s name. Only on the office Wi-Fi or the VPN: never through the away port. Uses the ' +
+      '<a href="#/assistant">Assistant</a>\u2019s own settings (it must be on).</p></div>';
     body.innerHTML = '<div class="grid">' + card('blue', 'phone', 'Phone app', '<div class="pad">' +
       '<p>Each new access request shows on the phone as a notification with <b>Allow</b> and <b>Decline</b>; the app lists them with Allow for an hour or for today too. ' +
       'Alerts come too (critical ones unless the phone asks for more), with <b>Quarantine</b> (the device waits in the group new devices wait in), <b>Block site</b> (for every group) and <b>Handled</b>. ' +
       'It is this box\'s own page installed as an app: nothing from a store. The notification only says "something new" through the phone\'s push service ' +
       '(Google\'s, on Android): the site and the name come from this box.</p>' + add + '</div>', null, 'phone') +
       card('purple', 'list', 'Phones', '<div class="pad">' + list + '<h3 class="ph-h">' + icon('globe') + 'Away from the office</h3>' + away +
+        '<h3 class="ph-h">' + icon('message') + 'Assistant</h3>' + assist +
         '<p class="form-error" id="ph-err" hidden></p></div>') + '</div>';
     const err = function (m) { const e = document.getElementById('ph-err'); e.textContent = m || ''; e.hidden = !m; };
     const a = document.getElementById('ph-add');
@@ -1766,6 +1773,10 @@ async function settingsPage(main) {
     const d = document.getElementById('ph-done'); if (d) d.addEventListener('click', function () { drawPhone(body); });
     document.getElementById('ph-away').addEventListener('change', async function (ev) {
       try { await api('/api/phone/settings', { method: 'PUT', body: { away: ev.target.checked } }); } catch (e) { ev.target.checked = !ev.target.checked; err(e.message); return; }
+      drawPhone(body);
+    });
+    document.getElementById('ph-assist').addEventListener('change', async function (ev) {
+      try { await api('/api/phone/settings', { method: 'PUT', body: { assistant: ev.target.checked } }); } catch (e) { ev.target.checked = !ev.target.checked; err(e.message); return; }
       drawPhone(body);
     });
     body.querySelectorAll('[data-ph-test]').forEach(function (b) {

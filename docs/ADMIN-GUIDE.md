@@ -439,6 +439,13 @@ page installed as an app (Android, Chrome; nothing from a store):
    phone's camera, tap **Set up**, then **Turn on** notifications.
 2. In Chrome's menu, **Add to Home screen** (or **Install app**).
 
+**The Assistant on the phone.** Tick **Ask the Assistant from the phone** (Settings, Phone app; off unless ticked, and
+the Assistant must be on). The app then has **Ask the Assistant**, for any question the Assistant page takes ("all
+the intrusion attempts this month", "what has Pat been doing this week"), and **Ask about this** on each request and
+alert, which starts the question with who, which device, the site and their reason, so you can look into it before
+answering. Follow-up questions carry on from the answer. Questions are asked as the phone's administrator and go in the
+Admin log marked with the phone's name. It works on the office Wi-Fi or the VPN only, never through the away port.
+
 **Alerts on the phone.** The wall screen's alerts come to the phone too: critical ones unless you choose more under
 **This phone** in the app (Off, Critical only, Critical and serious, Warnings too). Each has quick actions, on the
 notification and in the app: **Quarantine** sends the device to the group new devices wait in (Devices page, New

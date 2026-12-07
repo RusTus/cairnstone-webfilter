@@ -21,15 +21,17 @@ const PhoneStore = (function () {
     const away = await get('away');
     const last = await get('base');
     const init = Object.assign({ credentials: 'omit', cache: 'no-store' }, opts || {});
+    delete init.office;
     init.headers = Object.assign({ 'X-WSA-Phone': key || '', 'X-WSA': '1' }, (opts && opts.body) ? { 'Content-Type': 'application/json' } : {});
-    let bases = away ? [location.origin, away] : [location.origin];
+    // (office: the office address only: the Assistant is never asked through the away port)
+    let bases = away && !(opts && opts.office) ? [location.origin, away] : [location.origin];
     if (last && bases.indexOf(last) > 0) bases = [last].concat(bases.filter((b) => b !== last));
     let err;
     for (const base of bases) {
       try {
         const r = await fetch(base + path, Object.assign({}, init, { signal: AbortSignal.timeout(6000) }));
         if (r.status === 404 && base === away) { err = new Error('Answering away from the office is turned off on the box.'); continue; }
-        if (base !== last) await set('base', base);
+        if (base !== last && !(opts && opts.office)) await set('base', base);
         return r;
       } catch (e) { err = e; }
     }
