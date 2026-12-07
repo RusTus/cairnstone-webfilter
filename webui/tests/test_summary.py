@@ -56,6 +56,19 @@ check("saved", st == 200 and s["enabled"] and s["next"] > time.time(), (st, s))
 st, p = call("GET", "/api/summary/preview")
 check("preview", st == 200 and "Weekly summary" in p["text"] and "Lookups:" in p["text"] and "blocked" in p["subject"], p)
 check("preview counts the logged traffic", "No traffic" not in p["text"], p["text"])
+check("...what changed: the settings changed by whom", "What changed" in p["text"] and "Settings changed" in p["text"]
+      and "  admin: " in p["text"], p["text"])
+check("...not the sign-ins", "admin: Sign in" not in p["text"], p["text"])
+
+
+class FakeIdent:
+    sense = {"02:00:00:00:00:01": {"first": int(wed) - 3600, "ips": {"10.0.0.9": 5}, "maker": "Example Corp", "kind": "Phone"},
+             "02:00:00:00:00:02": {"first": int(wed) - 30 * 86400, "ips": {"10.0.0.8": 5}}}
+
+
+got_new = summary._new_devices(FakeIdent(), int(wed) - 7 * 86400, int(wed))
+check("new devices: first seen in the period only", len(got_new) == 1 and "10.0.0.9" in got_new[0]
+      and "Example Corp · Phone" in got_new[0], got_new)
 before = sum(1 for _ in open(tmp + "/got.jsonl")) if os.path.exists(tmp + "/got.jsonl") else 0
 st, r = call("POST", "/api/summary/send")
 check("send now", st == 200, (st, r))

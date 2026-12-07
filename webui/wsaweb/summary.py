@@ -101,6 +101,79 @@ def _sign_in_failures(since: int, until: int) -> int:
     return n
 
 
+# Admin log lines that change nothing (sign-ins, downloads, views): left out of What changed.
+QUIET = {"sign-in", "sign-out", "device-sign-in", "device-sign-out", "download", "test", "run", "report", "terminal-open",
+         "terminal-close", "terminal-refused", "extension-policy-download", "alert-handled", "wall-keep", "phone-act"}
+
+
+def _changes(since: int, until: int) -> list[str]:
+    """Settings changed by administrators in the period, one line per person and area (Admin log page)."""
+    from . import adminlog
+    seen: dict[tuple[str, str], dict] = {}
+    for r in adminlog._tail():
+        if not since <= r["t"] <= until or r.get("action") in QUIET:
+            continue
+        act = str(r.get("action") or "")
+        if not act:
+            continue
+        k = (str(r.get("user") or "?"), act)
+        x = seen.setdefault(k, {"n": 0, "groups": set()})
+        x["n"] += 1
+        for c in r.get("changes") or []:
+            if isinstance(c, dict) and c.get("group"):
+                x["groups"].add(str(c["group"]))
+    out = []
+    for (user, act), x in sorted(seen.items(), key=lambda kv: -kv[1]["n"]):
+        what = "Policy" if act == "policy" else act.replace("-", " ").capitalize()
+        if x["groups"]:
+            what += " (" + ", ".join(sorted(x["groups"])[:4]) + (", ..." if len(x["groups"]) > 4 else "") + ")"
+        out.append(f"  {user}: {what}" + (f", {x['n']} times" if x["n"] > 1 else ""))
+    return out
+
+
+def _new_apps(db, since: int, until: int) -> list[str]:
+    """Apps first seen in the period (only once the history reaches back before it, so a new box lists none)."""
+    from . import apps
+    try:
+        oldest = db.execute("SELECT MIN(hour) FROM apps_seen").fetchone()[0]
+        if oldest is None or oldest >= since:
+            return []
+        rows = db.execute("SELECT app, MIN(hour) AS first, COUNT(DISTINCT client) FROM apps_seen GROUP BY app "
+                          "HAVING first >= ? AND first < ? ORDER BY 3 DESC", (since, until)).fetchall()
+        names = {a["id"]: a["name"] for a in apps.load()["apps"]}
+    except Exception:  # noqa: BLE001 (the report goes out without it)
+        return []
+    return [f"  {names.get(a, a)}: {n} device{'s' if n != 1 else ''}" for a, _, n in rows]
+
+
+def _new_devices(ident, since: int, until: int) -> list[str]:
+    from . import language
+    new = []
+    for mac, rec in (getattr(ident, "sense", None) or {}).items():
+        first = int(rec.get("first") or 0)
+        if since <= first < until:
+            ips = sorted((rec.get("ips") or {}).items(), key=lambda x: -x[1])
+            ip = ips[0][0] if ips else "-"
+            what = " · ".join(x for x in (rec.get("maker"), rec.get("kind"), rec.get("os")) if x) or "unknown maker"
+            new.append((first, f"  {ip:<15}  {what}, first seen {language.day(first)}"))
+    return [x for _, x in sorted(new)]
+
+
+def what_changed(db, ident, since: int, until: int) -> list[str]:
+    """The What changed part of the report: new devices, apps seen for the first time, settings changed."""
+    out = []
+    devs = _new_devices(ident, since, until)
+    if devs:
+        out += [f"New devices ({len(devs)}):"] + devs[:10] + (["  ... (Devices page)"] if len(devs) > 10 else []) + [""]
+    apps = _new_apps(db, since, until)
+    if apps:
+        out += [f"Apps seen for the first time ({len(apps)}):"] + apps[:10] + [""]
+    ch = _changes(since, until)
+    if ch:
+        out += ["Settings changed (Admin log page):"] + ch[:12] + [""]
+    return (["What changed", "------------"] + out) if out else ["What changed: no new devices or apps, no settings changed.", ""]
+
+
 def build(d: dict, until: float) -> tuple[str, str]:
     """The subject and text of the report for the period that ends at `until`."""
     from . import history, requests, status
@@ -112,10 +185,11 @@ def build(d: dict, until: float) -> tuple[str, str]:
         try:
             r = history.report(db, since, until, top=10)
             prev = history.report(db, since - span, since, top=1)["totals"]
+            from .devices import Ident
+            ident = Ident()
+            changed = what_changed(db, ident, since, until)
         finally:
             db.close()
-    from .devices import Ident
-    ident = Ident()
     t = r["totals"]
     host = socket.gethostname()
     label = "Weekly" if d["every"] == "weekly" else "Daily"
@@ -142,6 +216,7 @@ def build(d: dict, until: float) -> tuple[str, str]:
         lines.append("")
     if not t["lookups"]:
         lines += ["No traffic was recorded in this period. If that is unexpected, check the bridge on the Status page.", ""]
+    lines += changed
     notes = []
     pending = sum(x["status"] == "pending" for x in requests.collect())
     if pending:

@@ -525,7 +525,8 @@ All on the **Alerts** page.
   certificate is always checked) and/or to a chat through a webhook (Slack, Mattermost, Discord, or JSON). At most 12
   messages an hour. Box problems (a service stopped, filtering off, low memory) also say when they are fixed.
 - **Summary report by email**: a daily or weekly digest (lookups, blocks, top categories, sites and devices, failed
-  sign-ins, waiting requests, anything not running). Uses the same mail server. **Preview** shows it now.
+  sign-ins, waiting requests, anything not running), and **What changed**: new devices, apps seen for the first time,
+  and settings changed, by whom (from the Admin log). Uses the same mail server. **Preview** shows it now.
 - **Monthly summary for managers**: one email a month in plain words about the month before, for owners and
   managers: visits checked and stopped, dangerous sites stopped and the devices that tried most, viruses and risky
   downloads caught, the most blocked kinds of site, staff requests and whether the filter is working.

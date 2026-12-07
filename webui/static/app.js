@@ -6271,7 +6271,8 @@ async function summaryCard(root) {
         hour: '2-digit', minute: '2-digit' }))) + '</span>';
     root.innerHTML = card('teal', 'chart', 'Summary report by email', '<div class="card-body form-grid">' +
       '<p>A short digest of what the filter did: lookups and blocks compared with the period before, the most blocked ' +
-      'categories, sites and devices, failed sign-ins, waiting access requests and anything not running.</p>' +
+      'categories, sites and devices, what changed (new devices, apps seen for the first time, settings changed and by whom), ' +
+      'failed sign-ins, waiting access requests and anything not running.</p>' +
       (s.mail_ready ? '' : '<p class="form-error">Set up the mail server under Email above first.</p>') +
       '<label class="switch-row"><span><b>Send a summary report</b></span><input type="checkbox" class="switch" id="sm-on"' +
         (s.enabled ? ' checked' : '') + '></label>' +

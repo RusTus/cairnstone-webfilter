@@ -519,6 +519,8 @@ const HELP = {
       'At the chosen time the box emails a short plain-text report of the past day or week: lookups and blocks ' +
       '(with the change from the period before), the most blocked categories, sites and devices, and anything worth ' +
       'a look: failed sign-ins, waiting access requests, services that are not running.',
+      'What changed: devices first seen in the period, apps seen for the first time (once the history reaches back ' +
+      'before the period), and settings changed, by whom (from the Admin log; sign-ins and downloads left out).',
       'It goes through the mail server set up for alerts, to the alert recipients unless you give other addresses. ' +
       'Preview shows the report for the period up to now; Send one now emails it.',
     ],
