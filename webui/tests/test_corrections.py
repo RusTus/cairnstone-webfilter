@@ -77,7 +77,30 @@ check("removed", st == 200 and [i["site"] for i in x["items"]] == ["dating-1.exa
 check("removing one that is not there", call(ad, "DELETE", "/api/corrections/games-1.example")[0] == 404)
 call(ad, "DELETE", "/api/corrections/dating-1.example")
 check("none left: no tables", tables() == [], tables())
+# move all: every site in one list holding a name, as one batch
+with open(f"{lists_dir}/games.txt", "a") as f:
+    f.write("a-paypay.example\n0.0.0.0 b-paypay.example\nc-paypay.example # again: c-paypay.example\nc-paypay.example\n")
+with open(f"{lists_dir}/phishing.txt", "a") as f:
+    f.write("b-paypay.example\n")
+check("move all: the help desk cannot", call(hd, "POST", "/api/corrections/bulk", {"q": "paypay", "from_category": "games", "category": "phishing"})[0] == 403)
+check("...not out of a security list", call(ad, "POST", "/api/corrections/bulk", {"q": "paypay", "from_category": "phishing", "category": ""})[0] == 422)
+check("...not a list that is not there", call(ad, "POST", "/api/corrections/bulk", {"q": "paypay", "from_category": "nope", "category": ""})[0] == 404)
+check("...only the box's categories", call(ad, "POST", "/api/corrections/bulk", {"q": "paypay", "from_category": "games", "category": "nonsense"})[0] == 422)
+st, x = call(ad, "POST", "/api/corrections/bulk", {"q": "PayPay", "from_category": "games", "category": "phishing", "note": "Fakes"})
+sites = sorted(t["site"] for t in tables())
+check("...each site once; one a security list names stays put", st == 200 and x["moved"] == 2 and x["guarded"] == 1
+      and sites == ["a-paypay.example", "c-paypay.example"] and all(t["category"] == "phishing" for t in tables()), (st, x, tables()))
+check("...one batch, with what it was", all(i.get("batch") == x["batch"] and i["batch_q"] == "paypay" and i["batch_from"] == "games"
+      and i["note"] == "Fakes" for i in x["items"]), x["items"])
+st, r = call(hd, "GET", "/api/lists/search?q=a-paypay")
+check("...look inside says so", r["results"][0]["corrected"] == {"site": "a-paypay.example", "category": "phishing"}, r)
+check("...nothing to move", call(ad, "POST", "/api/corrections/bulk", {"q": "b-paypay", "from_category": "games", "category": ""})[0] == 422)
+call(ad, "POST", "/api/corrections", {"site": "dating-1.example", "category": ""})
+st, x = call(ad, "DELETE", "/api/corrections/batch/" + x["batch"])
+check("removed together, the others kept", st == 200 and x["removed"] == 2 and tables() == [{"site": "dating-1.example", "category": ""}], (st, x, tables()))
+check("...a batch that is not there", call(ad, "DELETE", "/api/corrections/batch/nope")[0] == 404)
+call(ad, "DELETE", "/api/corrections/dating-1.example")
 with open(f"{logs}/admin.jsonl") as f:
     acts = [json.loads(ln)["action"] for ln in f if "category-correction" in ln]
-check("admin log", "category-correction" in acts and "category-correction-removed" in acts, acts)
+check("admin log", {"category-correction", "category-correction-removed", "category-correction-bulk", "category-correction-bulk-removed"} <= set(acts), acts)
 sys.exit(1 if fails else 0)

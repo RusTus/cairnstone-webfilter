@@ -126,6 +126,25 @@ def _entry(line: str) -> str:
     return e.removeprefix("||").removesuffix("^").rstrip(".").lower()
 
 
+def matching(q: str, category: str, cap: int) -> list[str] | None:
+    """Every site in one downloaded list whose name holds Q (at most CAP; None when there are more)."""
+    path = os.path.join(LISTS_DIR, category + ".txt")
+    pat = "^[^#!]*" + q.replace(".", "[.]")
+    try:
+        r = subprocess.run(["grep", "-E", "-i", "--", pat, path], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out, seen = [], set()
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        e = _entry(line)
+        if e and q in e and e not in seen:
+            if len(out) >= cap:
+                return None
+            seen.add(e)
+            out.append(e)
+    return out
+
+
 @router.get("/search")
 def search(q: str, category: str = "", user: str = Depends(current_user)):
     """Look inside the downloaded lists: lines holding Q (part of a site name), with their line numbers, in one

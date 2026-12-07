@@ -3935,11 +3935,12 @@ async function lookCard(wrap) {
     '<option value="">All lists</option>' + have.map(function (c) {
       return '<option value="' + esc(c.category) + '">' + esc(catName(c.category)) + ' (' + esc(num(c.domains)) + ')</option>';
     }).join('') + '</select></label><button type="submit" class="btn ghost">' + icon('search') + 'Look</button></form>' +
-    '<p class="form-error" id="look-err" hidden></p><div id="look-out"></div></div>', null, 'lookinside');
+    '<p class="form-error" id="look-err" hidden></p><p class="form-ok" id="look-ok" hidden></p><div id="look-out"></div></div>', null, 'lookinside');
   const out = document.getElementById('look-out');
   document.getElementById('look-form').addEventListener('submit', async function (ev) {
     ev.preventDefault();
     const err = document.getElementById('look-err'); err.hidden = true;
+    if (!ev.keepOk) document.getElementById('look-ok').hidden = true;
     const q = document.getElementById('look-q').value.trim();
     out.innerHTML = '<p class="muted">Looking…</p>';
     let r;
@@ -3959,6 +3960,45 @@ async function lookCard(wrap) {
           '</td><td class="mono">' + mark(x.entry) + '</td><td class="num">' + (fixed || (admin && !sec ? '<button type="button" class="link-btn" data-look-fix="' +
           esc(x.entry) + '">Wrong category?</button>' : '')) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
+    const movable = Object.keys(r.counts).filter(function (c) { return SECURITY_CATS.indexOf(c) < 0; });
+    if (admin && movable.length) {
+      let cats = [];
+      try { cats = (await api('/api/corrections')).categories; } catch (e) { /* (then no bar) */ }
+      if (cats.length) {
+        out.insertAdjacentHTML('afterbegin', '<div class="look-bulk"><p class="small"><b>Move them all at once.</b> Every site in the list ' +
+          'whose name holds <span class="mono">' + esc(r.q) + '</span> goes to the category you choose (not only the ' + (r.more ? 'first ' +
+          esc(num(r.results.length)) + ' shown' : 'ones shown') + '). Sites a security list names too stay where they are. Names like ' +
+          '<span class="mono">login-' + esc(r.q) + '</span> are often fakes: if so, Phishing is a better home than No category. ' +
+          'One click in Category corrections undoes the lot.</p><form class="fix-form" id="look-bulk"><label>From<select id="lb-from">' +
+          movable.map(function (c) { return '<option value="' + esc(c) + '">' + esc(catName(c)) + ' (' + esc(num(r.counts[c])) + ')</option>'; }).join('') +
+          '</select></label><label>To<select id="lb-to" required><option value="" disabled selected>Choose…</option><option value="-">No category</option>' +
+          cats.map(function (c) { return '<option value="' + esc(c) + '">' + esc(catName(c)) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="grow">Why (optional)<input id="lb-note" maxlength="200" placeholder="Fake PayPal sites, not adult ones"></label>' +
+          '<button type="submit" class="btn" id="lb-go">' + icon('check') + 'Move all</button></form><p class="form-error" id="lb-err" hidden></p>' +
+          '<p class="small" id="lb-done" hidden></p></div>');
+        document.getElementById('look-bulk').addEventListener('submit', async function (ev) {
+          ev.preventDefault();
+          const e = document.getElementById('lb-err'); e.hidden = true;
+          const from = document.getElementById('lb-from').value, to = document.getElementById('lb-to').value;
+          if (!to) return;
+          const toName = to === '-' ? 'no category' : catName(to);
+          if (!confirm('Move every site in ' + catName(from) + ' whose name holds "' + r.q + '" (' + num(r.counts[from]) + ' lines) to ' + toName + '?')) return;
+          const go = document.getElementById('lb-go'); go.disabled = true;
+          let x;
+          try {
+            x = await api('/api/corrections/bulk', { method: 'POST', body: { q: r.q, from_category: from, category: to === '-' ? '' : to,
+              note: document.getElementById('lb-note').value.trim() } });
+          } catch (er) { e.textContent = er.message; e.hidden = false; go.disabled = false; return; }
+          correctionsCard(document.getElementById('fix-wrap'));
+          const ok = document.getElementById('look-ok');
+          ok.textContent = 'Moved ' + num(x.moved) + (x.moved === 1 ? ' site' : ' sites') + ' from ' + catName(from) + ' to ' + toName +
+            (x.guarded ? '. ' + num(x.guarded) + ' stayed: a security list names them too.' : '.') + ' The filter uses the change now.';
+          ok.hidden = false;
+          const again = new Event('submit', { cancelable: true }); again.keepOk = true;
+          document.getElementById('look-form').dispatchEvent(again);
+        });
+      }
+    }
     out.querySelectorAll('[data-look-fix]').forEach(function (b) {
       b.addEventListener('click', function () {
         const site = document.getElementById('fix-site');
@@ -3982,8 +4022,22 @@ async function correctionsCard(wrap, site) {
       return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(catName(c)) + '</option>';
     }).join('');
   };
+  // (a move-all is one row: its sites together, removed together)
+  const shown = [], batches = {};
+  x.items.forEach(function (c) {
+    if (!c.batch) { shown.push(c); return; }
+    if (!batches[c.batch]) { batches[c.batch] = Object.assign({}, c, { n: 0 }); shown.push(batches[c.batch]); }
+    batches[c.batch].n++;
+  });
   const rows = x.items.length ? '<div class="table-wrap"><table><thead><tr><th>Site</th><th>Now in</th><th>Why</th><th>By</th>' + (admin ? '<th></th>' : '') +
-    '</tr></thead><tbody>' + x.items.map(function (c) {
+    '</tr></thead><tbody>' + shown.map(function (c) {
+      if (c.batch) {
+        return '<tr><td><b>' + esc(num(c.n)) + (c.n === 1 ? ' site' : ' sites') + '</b> holding <span class="mono">' + esc(c.batch_q) + '</span> <span class="muted small">' +
+          'from ' + esc(catName(c.batch_from)) + '</span></td><td>' + (c.category ? '<span class="badge b-info">' + esc(catName(c.category)) + '</span>' :
+          '<span class="badge b-plain">No category</span>') + '</td><td>' + esc(c.note || '') + '</td><td class="muted small">' + esc(c.by || '') +
+          (c.t ? ' · ' + esc(ago(c.t)) : '') + '</td>' + (admin ? '<td class="num"><button type="button" class="link-btn" data-fix-batch="' + esc(c.batch) +
+          '" data-n="' + esc(String(c.n)) + '">Remove all</button></td>' : '') + '</tr>';
+      }
       return '<tr><td class="mono">' + esc(c.site) + '</td><td>' + (c.category ? '<span class="badge b-info">' + esc(catName(c.category)) + '</span>' :
         '<span class="badge b-plain">No category</span>') + '</td><td>' + esc(c.note || '') + '</td><td class="muted small">' + esc(c.by || '') +
         (c.t ? ' · ' + esc(ago(c.t)) : '') + '</td>' + (admin ? '<td class="num"><button type="button" class="link-btn" data-fix-del="' + esc(c.site) +
@@ -4025,6 +4079,13 @@ async function correctionsCard(wrap, site) {
         category: document.getElementById('fix-cat').value, note: document.getElementById('fix-note').value.trim() } });
     } catch (e) { err(e.message); ev.target.disabled = false; return; }
     correctionsCard(wrap);
+  });
+  wrap.querySelectorAll('[data-fix-batch]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      if (!confirm('Remove these ' + b.dataset.n + ' corrections? The lists\' category counts again for every one.')) return;
+      try { await api('/api/corrections/batch/' + encodeURIComponent(b.dataset.fixBatch), { method: 'DELETE' }); } catch (e) { err(e.message); return; }
+      correctionsCard(wrap);
+    });
   });
   wrap.querySelectorAll('[data-fix-del]').forEach(function (b) {
     b.addEventListener('click', async function () {
