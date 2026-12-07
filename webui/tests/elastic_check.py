@@ -143,7 +143,7 @@ def verify(pw, out):
     check(f"GELF: every message read by a GELF input ({gn} of {sent['gelf']})", gn == sent["gelf"], gn)
     g = es("/gelf-check/_search", {"size": 1, "query": {"term": {"source.keyword": "dns"}}})["hits"]["hits"]
     g = g[0]["_source"] if g else {}
-    check("GELF: the fields arrive by name", g.get("name") and g.get("action") == "block" and g.get("short_message"), g)
+    check("GELF: the fields arrive by name", g.get("name") and g.get("action") == "block" and g.get("user") and g.get("message"), g)
 
 
 if mode == "send":
