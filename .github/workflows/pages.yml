@@ -1,0 +1,48 @@
+# The project's website (site/): published with GitHub Pages when it changes on main.
+name: website
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the page is built from its source
+        run: |
+          node site/src/build.js
+          git diff --exit-code -- site/index.html site/favicon.svg
+      - name: Is GitHub Pages switched on? (Settings, Pages, Source "GitHub Actions")
+        id: on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null | grep -qx workflow; then
+            echo "on=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::GitHub Pages is not switched on for this repository (Settings, Pages, Source: GitHub Actions): the site was checked but not published."
+          fi
+      - name: Only the page itself is published
+        if: steps.on.outputs.on == 'yes'
+        run: mkdir -p _site && cp -r site/index.html site/favicon.svg site/shots _site/
+      - if: steps.on.outputs.on == 'yes'
+        uses: actions/configure-pages@v5
+      - if: steps.on.outputs.on == 'yes'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        if: steps.on.outputs.on == 'yes'
+        uses: actions/deploy-pages@v4

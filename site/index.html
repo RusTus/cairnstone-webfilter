@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cynthology Web Filter</title>
+<meta name="description" content="Cynthology Web Filter: an open-source web filter you run yourself, in line on your own network, on second-hand appliance hardware or any PC with two Intel network ports.">
+<link rel="icon" href="favicon.svg">
+<style>
+:root, [data-theme="dark"] {
+  --bg: #12171d; --card: #1b222b; --chrome: #171d24; --hover: #232c36; --stripe: #1f2730; --line: #2c3540;
+  --ink: #e6e9ee; --muted: #9aa5b1; --link: #79aedb; --link-hover: #a3c8e8;
+  --blue: #5b97cc; --green: #3cc98d; --amber: #f7b545; --red: #ff7a68; --purple: #a184e6; --teal: #2fb6c9;
+  --warn-ink: #f7b545; --shadow: 0 1px 3px rgba(0, 0, 0, .35); --tint: 18%; color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f4f6f9; --card: #ffffff; --chrome: #ffffff; --hover: #f4f6f9; --stripe: #fafbfc; --line: #e6e9ee;
+  --ink: #1f2933; --muted: #6b7785; --link: #447fb3; --link-hover: #3a6d9a;
+  --blue: #447fb3; --green: #2db87d; --amber: #f5a623; --red: #ff6854; --purple: #8e6bd8; --teal: #1fa2b5;
+  --warn-ink: #a86b00; --shadow: 0 1px 3px rgba(20, 30, 40, .08); --tint: 13%; color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  [data-theme="auto"] {
+    --bg: #f4f6f9; --card: #ffffff; --chrome: #ffffff; --hover: #f4f6f9; --stripe: #fafbfc; --line: #e6e9ee;
+    --ink: #1f2933; --muted: #6b7785; --link: #447fb3; --link-hover: #3a6d9a;
+    --blue: #447fb3; --green: #2db87d; --amber: #f5a623; --red: #ff6854; --purple: #8e6bd8; --teal: #1fa2b5;
+    --warn-ink: #a86b00; --shadow: 0 1px 3px rgba(20, 30, 40, .08); --tint: 13%; color-scheme: light;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-hover); }
+.i { width: 1em; height: 1em; vertical-align: -.15em; flex: none; }
+.mono, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+.wrap { max-width: 1140px; margin: 0 auto; padding: 0 16px; }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 5; background: var(--chrome); border-bottom: 1px solid var(--line); box-shadow: var(--shadow); }
+.top .wrap { display: flex; align-items: center; gap: 20px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 700; font-size: 17px; white-space: nowrap; }
+.brand img { width: 32px; height: 32px; }
+.brand:hover { color: var(--ink); }
+.nav { display: flex; gap: 18px; margin-left: auto; }
+.nav a { color: var(--muted); font-size: 15px; }
+.nav a:hover { color: var(--ink); }
+.themes { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.themes button { background: none; border: 0; color: var(--muted); padding: 6px 9px; cursor: pointer; font-size: 16px; line-height: 1; }
+.themes button[aria-pressed="true"] { color: var(--blue); background: color-mix(in srgb, var(--blue) var(--tint), var(--chrome)); }
+@media (max-width: 760px) { .nav { display: none; } .themes { margin-left: auto; } }
+
+/* hero */
+.hero { padding: 64px 0 40px; }
+.hero h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; margin: 0 0 16px; letter-spacing: -.01em; }
+.hero p.lead { font-size: clamp(17px, 2.2vw, 19px); color: var(--muted); max-width: 720px; margin: 0 0 26px; }
+.btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 4px; font-weight: 600; font-size: 15px;
+  background: var(--blue); color: #fff; border: 1px solid color-mix(in srgb, var(--blue) 80%, #000); }
+.btn:hover { color: #fff; filter: brightness(1.08); }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn.ghost:hover { color: var(--ink); background: var(--hover); }
+.status { margin-top: 28px; display: inline-flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 6px; font-size: 14px;
+  background: color-mix(in srgb, var(--amber) var(--tint), var(--card)); color: var(--ink); max-width: 760px; }
+.status .i { color: var(--warn-ink); margin-top: 4px; }
+
+/* sections */
+section { padding: 44px 0; }
+h2 { font-size: 26px; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 26px; max-width: 760px; }
+.grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.card { background: var(--card); border-radius: 6px; box-shadow: var(--shadow); border-top: 4px solid var(--blue); padding: 18px 20px 20px; }
+.card h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; }
+.card h3 .i { width: 20px; height: 20px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+.c-blue { border-top-color: var(--blue); } .c-blue h3 .i { color: var(--blue); }
+.c-green { border-top-color: var(--green); } .c-green h3 .i { color: var(--green); }
+.c-amber { border-top-color: var(--amber); } .c-amber h3 .i { color: var(--amber); }
+.c-purple { border-top-color: var(--purple); } .c-purple h3 .i { color: var(--purple); }
+.c-teal { border-top-color: var(--teal); } .c-teal h3 .i { color: var(--teal); }
+.c-red { border-top-color: var(--red); } .c-red h3 .i { color: var(--red); }
+
+/* screenshots */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.tabs button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 4px; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: pointer; }
+.tabs button[aria-selected="true"] { color: #fff; background: var(--blue); border-color: var(--blue); }
+.shot { margin: 0; background: var(--card); border-radius: 6px; box-shadow: var(--shadow); padding: 8px; }
+.shot img { display: block; width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--line); }
+.shot figcaption { color: var(--muted); font-size: 14px; padding: 10px 6px 2px; }
+.shot .light { display: none; }
+[data-theme="light"] .shot .dark { display: none; } [data-theme="light"] .shot .light { display: block; }
+@media (prefers-color-scheme: light) { [data-theme="auto"] .shot .dark { display: none; } [data-theme="auto"] .shot .light { display: block; } }
+
+/* lists, install */
+.two { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+ul.ticks { list-style: none; padding: 0; margin: 0; }
+ul.ticks li { display: flex; gap: 10px; padding: 5px 0; color: var(--ink); font-size: 15px; }
+ul.ticks li .i { color: var(--green); margin-top: 5px; }
+.cmd { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; margin: 12px 0; }
+.cmd code { flex: 1; overflow-x: auto; white-space: nowrap; }
+.cmd button { font: inherit; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; background: none; color: var(--link); border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; cursor: pointer; }
+ol.steps { margin: 0; padding-left: 20px; color: var(--ink); }
+ol.steps li { padding: 4px 0; font-size: 15px; }
+.muted { color: var(--muted); }
+footer { border-top: 1px solid var(--line); background: var(--chrome); padding: 26px 0; margin-top: 30px; font-size: 14px; color: var(--muted); }
+footer p { margin: 4px 0; }
+</style>
+<script>
+(function () { var t = 'dark'; try { t = localStorage.getItem('site-theme') || 'dark'; } catch (e) {} document.documentElement.dataset.theme = t; })();
+</script>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#"><img src="favicon.svg" alt="">Cynthology Web Filter</a>
+  <nav class="nav"><a href="#features">Features</a><a href="#screens">Screenshots</a><a href="#hardware">Hardware</a><a href="#install">Install</a><a href="https://github.com/RusTus/cynthology-wsa">GitHub</a></nav>
+  <div class="themes" role="group" aria-label="Theme">
+    <button type="button" data-t="dark" title="Dark"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button><button type="button" data-t="light" title="Light"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button><button type="button" data-t="auto" title="Auto: follow this computer"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></button>
+  </div>
+</div></header>
+
+<main>
+<div class="hero"><div class="wrap">
+  <h1>A web filter you run yourself.</h1>
+  <p class="lead">Cynthology Web Filter sits in line on your network and decides what gets through: by category, by person and by time of day.
+    It knows who is who from Active Directory, watches for intrusions and odd traffic, and tells you in plain words what it did and why.
+    It runs on second-hand web filter appliances or any PC with two Intel network ports, and it is open source.</p>
+  <div class="btns"><a class="btn" href="#install"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Install it</a><a class="btn ghost" href="https://github.com/RusTus/cynthology-wsa"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"/></svg>Source on GitHub</a></div>
+  <p class="status"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>In development.</b> Everything below is written and tested automatically, including a full install on Debian 13,
+    and is running on a test network. It has not yet run on the appliance hardware. Not for production use yet.</span></p>
+</div></div>
+
+<section id="features"><div class="wrap">
+  <h2>What it does</h2>
+  <p class="sub">One box, one web page to run it. Every screen explains itself, in Dark or Light.</p>
+  <div class="grid">
+    <div class="card c-blue"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>Filtering by category</h3><p>Block, warn or just watch each category, per group. Correct a site in the wrong category, or a thousand at once. Allow a site for an hour, a day or a week.</p></div>
+    <div class="card c-green"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Knows who is who</h3><p>People from Active Directory logons, devices by name, maker and what they are. Rules by group, by device and by time of day. Lansweeper details on each device.</p></div>
+    <div class="card c-red"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3 3 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/></svg>Intrusions and odd traffic</h3><p>Intrusion detection, plus alerts for DNS tunnelling, beaconing, look-alike sites, big uploads and a first VPN or Tor connection.</p></div>
+    <div class="card c-amber"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>Requests, not tickets</h3><p>The block page says why, in the reader's language, and lets them ask for access. You answer from the web page, by email or from your phone.</p></div>
+    <div class="card c-purple"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ask it questions</h3><p>An assistant that answers from the box's own records: "what did this person try to reach today?" or "how many intrusion attempts this month?"</p></div>
+    <div class="card c-teal"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M11 16V8"/><path d="M15 16v-6"/><path d="M19 16V5"/></svg>Reports that get read</h3><p>A dashboard, a wall screen, per-person usage for managers, and weekly and monthly summaries by email.</p></div>
+    <div class="card c-blue"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>HTTPS, when you want it</h3><p>Filtering works from names alone. Turn on HTTPS inspection for chosen groups to see searches and scan downloads for viruses.</p></div>
+    <div class="card c-green"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>Phone app</h3><p>Get requests and alerts on your phone and answer them there. Off the office network it only works if you open a port for it.</p></div>
+    <div class="card c-amber"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>Fails open</h3><p>On hardware with bypass ports, traffic keeps flowing if the box stops. Plus a watchdog, backups, and updates that roll back on their own if one fails.</p></div>
+  </div>
+</div></section>
+
+<section id="screens"><div class="wrap">
+  <h2>Screenshots</h2>
+  <p class="sub">From a test box with sample data. The theme buttons at the top switch these between Dark and Light.</p>
+  <div class="tabs" role="tablist"><button type="button" role="tab" data-shot="s-dashboard" aria-selected="true">Dashboard</button><button type="button" role="tab" data-shot="s-activity" aria-selected="false">Activity</button><button type="button" role="tab" data-shot="s-reports" aria-selected="false">Reports</button><button type="button" role="tab" data-shot="s-devices" aria-selected="false">Devices</button><button type="button" role="tab" data-shot="s-policy" aria-selected="false">Policy</button><button type="button" role="tab" data-shot="s-intrusions" aria-selected="false">Intrusions</button></div>
+  <figure class="shot" id="s-dashboard"><img class="dark" src="shots/dashboard-dark.jpg" width="1440" height="900" alt="Dashboard page, dark theme" loading="eager"><img class="light" src="shots/dashboard-light.jpg" width="1440" height="900" alt="Dashboard page, light theme" loading="lazy"><figcaption>The dashboard: what was looked up, blocked and sent in the last day, and what needs attention.</figcaption></figure>
+  <figure class="shot" id="s-activity" hidden><img class="dark" src="shots/activity-dark.jpg" width="1440" height="900" alt="Activity page, dark theme" loading="lazy"><img class="light" src="shots/activity-light.jpg" width="1440" height="900" alt="Activity page, light theme" loading="lazy"><figcaption>Activity: every lookup and connection, with who, where and why it was allowed or blocked.</figcaption></figure>
+  <figure class="shot" id="s-reports" hidden><img class="dark" src="shots/reports-dark.jpg" width="1440" height="900" alt="Reports page, dark theme" loading="lazy"><img class="light" src="shots/reports-light.jpg" width="1440" height="900" alt="Reports page, light theme" loading="lazy"><figcaption>Reports for any period, by person, device, site or category.</figcaption></figure>
+  <figure class="shot" id="s-devices" hidden><img class="dark" src="shots/devices-dark.jpg" width="1440" height="900" alt="Devices page, dark theme" loading="lazy"><img class="light" src="shots/devices-light.jpg" width="1440" height="900" alt="Devices page, light theme" loading="lazy"><figcaption>Devices: names, makers and what each one is, found on their own.</figcaption></figure>
+  <figure class="shot" id="s-policy" hidden><img class="dark" src="shots/policy-dark.jpg" width="1440" height="900" alt="Policy page, dark theme" loading="lazy"><img class="light" src="shots/policy-light.jpg" width="1440" height="900" alt="Policy page, light theme" loading="lazy"><figcaption>Policy: groups, categories with Block, Warn or Monitor, and schedules.</figcaption></figure>
+  <figure class="shot" id="s-intrusions" hidden><img class="dark" src="shots/intrusions-dark.jpg" width="1440" height="900" alt="Intrusions page, dark theme" loading="lazy"><img class="light" src="shots/intrusions-light.jpg" width="1440" height="900" alt="Intrusions page, light theme" loading="lazy"><figcaption>Intrusions: what the detector caught, with a plain explanation of each rule.</figcaption></figure>
+</div></section>
+
+<section id="hardware"><div class="wrap">
+  <h2>Hardware</h2>
+  <p class="sub">Bring your own box. Second-hand web filter appliances are cheap, and many can no longer be activated with their maker. This gives them a second life.</p>
+  <div class="two">
+    <div class="card c-teal"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>Runs on</h3><ul class="ticks">
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>Barracuda Web Filter / Web Security Gateway 310, 410 and 610 units (used only to name compatible hardware; no Barracuda software is used or needed)</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>Any 64-bit PC or small server with two or more Intel network ports</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>Bypass network cards (Silicom and others) for fail-open</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span>A virtual machine, for trying it out</span></li></ul></div>
+    <div class="card c-purple"><h3><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></svg>Fits your network</h3><ul class="ticks">
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>In line</b>, as an invisible bridge between your firewall and your switch</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>Gateway on a stick</b>, on one port</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>DNS server</b>, filtering by name only</span></li>
+      <li><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><span><b>Watch only</b>, from a mirror port, to see before you block</span></li></ul></div>
+  </div>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Install</h2>
+  <p class="sub">Start from a minimal Debian 13 (trixie) install, then run one command as root. The web page takes you through the rest.</p>
+  <div class="cmd"><code id="cmd">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash</code><button type="button" id="copy"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy</button></div>
+  <ol class="steps">
+    <li>Install Debian 13 with nothing extra (SSH server only).</li>
+    <li>Run the command above as root, or with <code>| sudo bash</code>.</li>
+    <li>Open the address it prints and follow Getting started.</li>
+  </ol>
+  <p class="muted">Hardware checks only run when you ask for them. Updates come from this project's releases, from the Updates page.
+    <a href="https://github.com/RusTus/cynthology-wsa/blob/main/docs/ADMIN-GUIDE.md">Administrator's guide</a> · <a href="https://github.com/RusTus/cynthology-wsa/blob/main/docs/VM-TESTING.md">Trying it in a VM</a></p>
+</div></section>
+
+<section id="made"><div class="wrap">
+  <h2>How it's made</h2>
+  <p class="sub">Designed, directed and tested by the project's owner. Most of the code, tests and documentation are written by Claude,
+    Anthropic's AI model, through Claude Code, working from the owner's plans and rules. Commits it wrote say so. Every change runs through the
+    automated tests before release. <a href="https://github.com/RusTus/cynthology-wsa">The source is on GitHub.</a></p>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p>Cynthology Web Filter is part of the Cynthology family. Licence: to be decided.</p>
+  <p>Not affiliated with or endorsed by Barracuda Networks or any other maker. It contains none of their software, data or branding; their product names are used only to identify compatible hardware.</p>
+</div></footer>
+
+<script>
+(function () {
+  var root = document.documentElement, btns = document.querySelectorAll('.themes button');
+  function mark() { btns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.t === root.dataset.theme)); }); }
+  btns.forEach(function (b) { b.addEventListener('click', function () { root.dataset.theme = b.dataset.t; try { localStorage.setItem('site-theme', b.dataset.t); } catch (e) {} mark(); }); });
+  mark();
+  var tabs = document.querySelectorAll('.tabs button'), shots = document.querySelectorAll('.shot');
+  tabs.forEach(function (t) { t.addEventListener('click', function () {
+    tabs.forEach(function (x) { x.setAttribute('aria-selected', String(x === t)); });
+    shots.forEach(function (s) { s.hidden = s.id !== t.dataset.shot; });
+  }); });
+  var copy = document.getElementById('copy');
+  copy.addEventListener('click', function () {
+    var text = document.getElementById('cmd').textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { copy.lastChild.textContent = 'Copied'; },
+      function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('cmd')); getSelection().removeAllRanges(); getSelection().addRange(r); });
+  });
+})();
+</script>
+</body>
+</html>
