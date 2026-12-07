@@ -975,6 +975,9 @@ async function settingsPage(main) {
       '<div class="ex-form"><label class="check"><input type="checkbox" id="si-on"' + (x.enabled ? ' checked' : '') + (x.directory ? '' : ' disabled') + '> Offer the sign-in page</label>' +
       '<label>Signed in for<select id="si-hours">' + hours + '</select></label></div>' +
       (x.directory ? '' : '<p class="form-warn">' + icon('alert') + '<span>Set up the directory above first: passwords are checked there.</span></p>') +
+      '<p>' + ((x.captive || []).length ? 'Devices open it by themselves on: <b>' + esc(x.captive.join(', ')) + '</b>' :
+        'No group asks devices to open it by themselves yet.') + ' <span class="muted">(Policy, a group\'s <a href="#/policy">Ask devices to sign in</a>: ' +
+        'for guest and Wi-Fi networks.)</span></p>' +
       '<p class="muted small">The password is checked by the directory and never kept. Only that device (its address and, when known, its network card), until the time runs out, ' +
       'Sign out, or someone signs in to the domain there. Five wrong tries for an account, or ten from a device, wait 15 minutes (well under the domain\'s lockout).</p>' +
       '<h3 class="sub-head">Signed in now (' + esc(num(x.count)) + ')</h3>' + list + '<p class="form-error" id="si-err" hidden></p></div>', null, 'signin_page') + '</div>';
@@ -2012,6 +2015,9 @@ function whyHtml(d, then) {
           ? whyStep('stop', title, where + ' ' + grp + ' blocks ' + esc(catName(st.category)) + ': blocked.' + schedNote)
           : whyStep('pass', title, where + ' ' + grp + ' does not block ' + esc(catName(st.category)) + '.' + schedNote));
       }
+    } else if (st.step === 'captive') {
+      out.push(whyStep('stop', 'Ask devices to sign in', site + ' is a phone or computer\'s online check, and ' + grp +
+        ' asks devices to sign in: it goes to the block page, which sends a device nobody is signed in on to the sign-in page.'));
     } else if (st.step === 'allow_only') {
       out.push(st.local ? whyStep('pass', 'Allow list only', site + ' is a name on your own network: not blocked.')
         : whyStep('stop', 'Allow list only', grp + ' allows only the sites on its Always allow list, and ' + site + ' is not on it: blocked.'));
@@ -2102,6 +2108,7 @@ function siteCheckReason(g, name) {
       esc(APP_NAMES[st.app] || st.app);
     if (st.step === 'categories') return 'Listed in <b>' + esc(catName(st.category)) + '</b>' + at(st) + line(st);
     if (st.step === 'allow_only') return 'Allow list only, and it is not on the list';
+    if (st.step === 'captive') return 'An online check on a sign-in network';
   }
   const c = (g.steps || []).find(function (x) { return x.step === 'categories' && x.category; });
   if (c) return 'Listed in ' + esc(catName(c.category)) + at(c) + ', which this group does not block';
@@ -3134,7 +3141,10 @@ async function policyPage(main) {
       const on = s[0] === 'quic' ? g.quic === 'block' : !!g[s[0]];
       return '<label class="switch-row"><span><b>' + esc(s[1]) + helpTip(s[0]) + '</b><small class="muted">' + esc(s[2]) +
         '</small></span><input type="checkbox" class="switch" data-sw="' + s[0] + '"' + (on ? ' checked' : '') + '></label>';
-    }).join('') + '</div>';
+    }).join('') + '<label class="switch-row"><span><b>Ask devices to sign in' + helpTip('captive') + '</b><small class="muted">' +
+      'For a guest or Wi-Fi network: a phone or laptop nobody is signed in on opens the sign-in page by itself when it joins ' +
+      '(Settings, Directory, Sign-in page).</small></span><input type="checkbox" class="switch" data-sw="captive"' +
+      (g.captive ? ' checked' : '') + '></label></div>';
     const allow = '<div class="card-body"><label class="switch-row"><span><b>Allow list only' + helpTip('allow_only') + '</b><small class="muted">' +
       'Lockdown (exams, kiosks): every site not on this list is blocked. Computer names on your network still work.</small></span>' +
       '<input type="checkbox" class="switch" data-sw="allow_only"' + (g.allow_only ? ' checked' : '') + '></label>' +

@@ -297,6 +297,11 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
     hardware address changes. Domain PCs, servers and domain controllers are refused (their logon decides).
     Wrong passwords are limited (5 per account and 10 per device in 15 minutes). The card lists who is signed in
     where, with **Sign out**. Guest networks must be able to reach the box's web port for this.
+    To have phones and laptops open the page by themselves when they join a guest or Wi-Fi network, turn on
+    **Ask devices to sign in** on that network's group (Policy). Their "am I online?" checks (captive.apple.com,
+    connectivitycheck.gstatic.com, www.msftconnecttest.com and a few others) then go to the block page, which sends
+    a device nobody is signed in on to the sign-in page, so the phone shows its "Sign in to network" sheet. Once
+    signed in, the checks get the usual answer. A device that does not sign in still browses with the group's policy.
 - **Lansweeper**: look devices and people up in your Lansweeper Cloud inventory (Pro or Enterprise plan). Make a
   personal access token in Lansweeper Cloud (profile picture, Account settings, Developer tools, API clients, Create API
   client, Personal Access Token; tick the site), paste it, **Find my sites**, choose the site, **Save**, **Test

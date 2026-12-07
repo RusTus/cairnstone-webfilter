@@ -160,6 +160,7 @@ def sign_in(body: SignIn, request: Request):
     users.bind_signin(ip, {"user": who["uid"], "domain": who["domain"], "name": who["name"], "t": int(now),
                            "until": until, "groups": who["groups"][:300], "mac": mac})
     _log(who["uid"], "device-sign-in", ip=ip, mac=mac, until=until)
+    _refresh()
     return me_for(ip)
 
 
@@ -170,7 +171,18 @@ def sign_out(request: Request):
     b = users.bindings().get(ip)
     if users.unbind_signin(ip):
         _log((b or {}).get("user", ""), "device-sign-out", ip=ip)
+        _refresh()
     return me_for(ip)
+
+
+def _refresh() -> None:
+    """The block page's list of signed-in devices, now: a phone's sign-in sheet closes when its next check says
+    online (captive networks)."""
+    from . import staffstatus
+    try:
+        staffstatus.write()
+    except Exception as e:  # noqa: BLE001 (the sign-in itself is done; the loop writes it soon)
+        print(f"signin: {e}", flush=True)
 
 
 def _log(user: str, action: str, **what) -> None:
@@ -193,7 +205,13 @@ def get_settings(request: Request, user: str = Depends(admin_user)):
     from . import extension
     host = request.headers.get("host") or ""
     url = (extension._load().get("box") or f"https://{host}").rstrip("/") + "/signin"
-    return {**conf(), "directory": directory.configured(), "signed_in": signed[:200], "count": len(signed), "url": url}
+    from . import policy
+    try:
+        captive = [g["name"] for g in policy._read()[0].get("group", []) if g.get("captive")]
+    except Exception:  # noqa: BLE001 (the card still works without it)
+        captive = []
+    return {**conf(), "directory": directory.configured(), "signed_in": signed[:200], "count": len(signed), "url": url,
+            "captive": captive}
 
 
 class Settings(BaseModel):
@@ -238,4 +256,5 @@ def end_one(body: Out, user: str = Depends(admin_user)):
     if not users.unbind_signin(body.ip):
         raise HTTPException(404, "That device is not signed in through the sign-in page.")
     audit(user, "device-signed-out", ip=body.ip)
+    _refresh()
     return {"ok": True}

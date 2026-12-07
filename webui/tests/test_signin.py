@@ -16,7 +16,7 @@ for d in ("state", "logs", "spool"):
     os.makedirs(os.path.join(tmp, d))
 with open(tmp + "/filter.toml", "w") as f:
     f.write('[[group]]\nname = "Students"\nsubnets = ["10.0.0.0/8"]\nad_groups = ["Students"]\nblock_categories = ["games"]\n'
-            '[[group]]\nname = "Guests"\nsubnets = ["10.0.0.0/8"]\nblock_categories = ["games", "social_networks"]\n')
+            '[[group]]\nname = "Guests"\nsubnets = ["10.0.0.0/8"]\ncaptive = true\nblock_categories = ["games", "social_networks"]\n')
 with open(tmp + "/directory.json", "w") as f:
     json.dump({"kind": "ad", "servers": ["dc1.school.local"], "security": "ldaps", "base": "DC=school,DC=local",
                "bind_user": "cn=svc-filter,ou=Service,dc=school,dc=local", "bind_password": "svc-pass"}, f)
@@ -99,6 +99,8 @@ check("...the device gets their policy group", assigned().get(PHONE) == "Student
 check("...never the password", "sam-pass" not in open(users.USERS_FILE).read())
 check("...listed in Settings", run("10.0.0.1", "GET", "/api/signin/settings")[1]["count"] == 1)
 check("...and no longer offered the link", PHONE in staffstatus.build()["named"])
+with open(staffstatus.path()) as f:
+    check("...the block page knows at once (a phone's sign-in sheet closes on its next check)", PHONE in json.load(f)["named"])
 
 MACS[PHONE] = "02:00:00:00:00:99"
 users.write_assign()
@@ -140,6 +142,10 @@ with open(os.path.join(tmp, "logs", "admin.jsonl")) as f:
     acts = [json.loads(x).get("action") for x in f]
 check("the Admin log has the sign-ins", acts.count("device-sign-in") == 3 and "device-sign-out" in acts
       and "signin-page-on" in acts, acts)
+check("Settings says which groups ask devices to sign in", run("10.0.0.1", "GET", "/api/signin/settings")[1]["captive"] == ["Guests"])
+from wsaweb import policy  # noqa: E402
+g = {x["name"]: x for x in policy.get_policy("admin")["groups"]}
+check("...the group setting is kept by the Policy page", g["Guests"]["captive"] is True and g["Students"]["captive"] is False, g)
 check("the open paths: only the sign-in page's own", "/api/signin/settings" not in signin.OPEN_PATHS
       and "/api/signin" in signin.OPEN_PATHS)
 

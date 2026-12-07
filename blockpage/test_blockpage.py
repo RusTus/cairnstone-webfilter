@@ -162,6 +162,30 @@ check("sign-in link for a device nobody is signed in on",
 check("...not for a device someone is signed in on",
       "/signin" not in bp.page("www.casino.example", "192.0.2.6", info, "dark"))
 check("...in another language too", "/signin" in bp.page("www.casino.example", "192.0.2.5", info, "dark", lang="de"))
+
+def probe(host, path, client):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("GET", path, headers={"Host": host, "X-WSA-Client": client})
+    r = c.getresponse()
+    return r.status, dict(r.getheaders()), r.read().decode()
+
+
+# sign-in networks: the online checks of phones and computers
+st, h, text = probe("captive.apple.com", "/hotspot-detect.html", "192.0.2.5")
+check("online check of a device nobody is signed in on: to the sign-in page",
+      st == 302 and h.get("Location") == "https://filter.example.com:8443/signin", (st, h))
+st, h, text = probe("connectivitycheck.gstatic.com", "/generate_204", "192.0.2.6")
+check("...a signed-in device gets the usual answer (Android)", st == 204 and text == "", (st, text))
+st, h, text = probe("captive.apple.com", "/hotspot-detect.html", "192.0.2.6")
+check("...(Apple)", st == 200 and "<BODY>Success</BODY>" in text, (st, text))
+st, h, text = probe("www.msftconnecttest.com", "/connecttest.txt", "192.0.2.6")
+check("...(Windows)", st == 200 and text == "Microsoft Connect Test", (st, text))
+st, h, text = probe("nmcheck.gnome.org", "/check_network_status.txt", "192.0.2.6")
+check("...(Linux)", st == 200 and h.get("X-NetworkManager-Status") == "online", (st, h))
+with open(bp.STAFF, "w") as f:
+    json.dump({"named": []}, f)
+st, h, text = probe("captive.apple.com", "/hotspot-detect.html", "192.0.2.5")
+check("sign-in page off: every device gets the usual answer", st == 200 and "Success" in text, (st, h))
 os.unlink(bp.STAFF)
 
 # branding

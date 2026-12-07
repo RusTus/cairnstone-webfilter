@@ -639,6 +639,22 @@ const HELP = {
       'sign-in and sign-out is in the Admin log under the person\'s name.',
       'Guest networks: the page is on this web interface\'s address and port, so they must be able to reach it (it is open ' +
       'from every network even when Settings, Web interface lets only some open the rest).',
+      'To have devices open the page by themselves, turn on Ask devices to sign in on the guest network\'s group (Policy).',
+    ],
+  },
+  captive: {
+    title: 'Ask devices to sign in',
+    short: 'A sign-in network: phones and laptops open the sign-in page by themselves when they join',
+    body: [
+      'When a phone, tablet or computer joins a network it fetches a known page (captive.apple.com, ' +
+      'connectivitycheck.gstatic.com, www.msftconnecttest.com and a few others) to see whether the network wants a sign-in first.',
+      'On a group with this on, those checks come to the box. A device nobody is signed in on is sent to the sign-in page, ' +
+      'so the phone opens its "Sign in to network" sheet (a laptop opens the browser or shows a notice). Once the person has ' +
+      'signed in, the checks get the usual answer and the sheet closes; the device has their policy group from then on.',
+      'Nothing else is stopped: a device that does not sign in still browses with this group\'s policy. The sign-in page ' +
+      'must be on (Settings, Directory). Use it for guest and Wi-Fi networks, not for domain PCs (their logon already names ' +
+      'their person, so their checks get the usual answer).',
+      'Audit only does not change it: the checks are not blocks.',
     ],
   },
   phone: {

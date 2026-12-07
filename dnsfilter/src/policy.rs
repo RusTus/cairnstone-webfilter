@@ -182,6 +182,37 @@ pub struct GroupCfg {
     /// Config::audit does the same for every group.
     #[serde(default)]
     pub audit: bool,
+    /// Sign-in network: the "am I online?" checks of phones and computers (`CAPTIVE_PROBES`) go to the block page,
+    /// which sends devices nobody is signed in on to the web interface's sign-in page.
+    #[serde(default)]
+    pub captive: bool,
+}
+
+/// The names phones, tablets and computers fetch to see whether a network wants a sign-in first (exact names
+/// only). On a `GroupCfg::captive` group they get the block page's address; the block page answers each as its
+/// owner's server would once the device is signed in.
+pub const CAPTIVE_PROBES: &[&str] = &[
+    "captive.apple.com",
+    "www.appleiphonecell.com",
+    "www.itools.info",
+    "www.ibook.info",
+    "www.airport.us",
+    "www.thinkdifferent.us",
+    "connectivitycheck.gstatic.com",
+    "connectivitycheck.android.com",
+    "clients3.google.com",
+    "www.msftconnecttest.com",
+    "ipv6.msftconnecttest.com",
+    "www.msftncsi.com",
+    "detectportal.firefox.com",
+    "nmcheck.gnome.org",
+    "connectivity-check.ubuntu.com",
+];
+
+/// Whether `name` is one of `CAPTIVE_PROBES`.
+pub fn is_captive_probe(name: &str) -> bool {
+    let n = name.trim_end_matches('.').to_ascii_lowercase();
+    CAPTIVE_PROBES.contains(&n.as_str())
 }
 
 /// Names that never leave the network: no dot (a computer's own name), reverse lookups, and the usual
@@ -335,6 +366,8 @@ pub struct Group {
     pub allow_only: bool,
     /// GroupCfg::audit.
     pub audit: bool,
+    /// GroupCfg::captive.
+    pub captive: bool,
 }
 
 /// A category's own action in a group.
@@ -708,6 +741,7 @@ impl Config {
                     kind: g.kind.clone(),
                     allow_only: g.allow_only,
                     audit: g.audit,
+                    captive: g.captive,
                     subnets: g.subnets.clone(),
                     by_members: !g.ad_groups.is_empty() || !g.device_names.is_empty(),
                     block: crate::schedule::Blocks::new(
@@ -912,6 +946,10 @@ impl Policy {
         let name = name.to_string();
         let mut steps = Vec::new();
         let mut verdict: Option<(&'static str, String)> = None;
+        if g.captive && is_captive_probe(&name) {
+            steps.push(json!({"step": "captive", "result": "stop"}));
+            return ("block", Some("captive".into()), false, steps);
+        }
         let allow = g.allow.lookup_entry(&name);
         steps.push(
             json!({"step": "allow", "entry": allow.as_ref().map(|e| &e.0),
@@ -1089,7 +1127,7 @@ impl Policy {
     /// categories always block. In Audit only a warning is not shown either: it says Block, and the caller
     /// only logs it (see `audits`). Monitor stays Monitor.
     pub fn act_for(&self, group: &Group, category: &str) -> Act {
-        if HARD.contains(&category) || category == "allow-only" {
+        if HARD.contains(&category) || category == "allow-only" || category == "captive" {
             return Act::Block;
         }
         match group.actions.get(category).copied() {
@@ -1100,8 +1138,8 @@ impl Policy {
     }
 
     /// Whether a block in `group` is only logged ("would block"): Audit only, for the box or the group.
-    pub fn audits(&self, group: &Group, _category: &str) -> bool {
-        self.audit_for(group)
+    pub fn audits(&self, group: &Group, category: &str) -> bool {
+        category != "captive" && self.audit_for(group)
     }
 
     /// `decide`, then the category's action for this client: Block, Warn (or Passed when they chose to
@@ -1126,6 +1164,11 @@ impl Policy {
     }
 
     pub fn decide(&self, group: &Group, name: &str) -> Verdict {
+        if group.captive && is_captive_probe(name) {
+            return Verdict::Block {
+                category: "captive".into(),
+            };
+        }
         if group.allow.lookup(name).is_some() {
             return Verdict::AllowListed;
         }
@@ -1344,6 +1387,50 @@ mod tests {
         assert_eq!(gs[0]["category"], "games");
         assert_eq!(gs[1]["group"], "Guests");
         assert_eq!(gs[1]["verdict"], "allowlisted");
+    }
+
+    #[test]
+    fn captive_probes_on_a_sign_in_network() {
+        let c = Config::parse(
+            r#"
+            block_ipv4 = "192.0.2.10"
+            audit = true
+            [[group]]
+            name = "Staff"
+            subnets = ["10.1.0.0/16"]
+            [[group]]
+            name = "Guests"
+            subnets = ["0.0.0.0/0"]
+            captive = true
+        "#,
+        )
+        .unwrap();
+        let p = c.build(&mut |_| {});
+        let guest: IpAddr = "10.9.0.5".parse().unwrap();
+        let staff: IpAddr = "10.1.0.5".parse().unwrap();
+        let captive = Verdict::Block {
+            category: "captive".into(),
+        };
+        let g = p.group_for(guest).unwrap();
+        for n in [
+            "captive.apple.com.",
+            "connectivitycheck.gstatic.com",
+            "WWW.MSFTCONNECTTEST.COM",
+        ] {
+            assert_eq!(p.decide_for(g, guest, n), captive, "{n}");
+        }
+        // exact names only, and even in Audit only (it is not a block, the sign-in needs it)
+        assert_eq!(p.decide_for(g, guest, "apple.com"), Verdict::Allow);
+        assert_eq!(
+            p.decide_for(g, guest, "x.captive.apple.com"),
+            Verdict::Allow
+        );
+        assert!(!p.audits(g, "captive"));
+        assert!(p.audits(g, "games"));
+        assert_eq!(p.explain(guest, "captive.apple.com")["category"], "captive");
+        // a group that is not a sign-in network: the checks resolve as usual
+        let s = p.group_for(staff).unwrap();
+        assert_eq!(p.decide_for(s, staff, "captive.apple.com"), Verdict::Allow);
     }
 
     #[test]

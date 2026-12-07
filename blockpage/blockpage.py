@@ -625,6 +625,48 @@ def download_of(peer: str, header: str | None) -> dict | None:
     return out
 
 
+# The "am I online?" checks of phones, tablets and computers (the filter's policy::CAPTIVE_PROBES). On a sign-in
+# network (a group with Ask devices to sign in) they come here: a device nobody is signed in on is sent to the sign-in
+# page (the phone opens its sign-in sheet), any other gets the answer the check's own server gives.
+APPLE_OK = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
+PROBES = {
+    "captive.apple.com": "apple", "www.appleiphonecell.com": "apple", "www.itools.info": "apple",
+    "www.ibook.info": "apple", "www.airport.us": "apple", "www.thinkdifferent.us": "apple",
+    "connectivitycheck.gstatic.com": "204", "connectivitycheck.android.com": "204", "clients3.google.com": "204",
+    "www.msftconnecttest.com": "msft", "ipv6.msftconnecttest.com": "msft", "www.msftncsi.com": "ncsi",
+    "detectportal.firefox.com": "firefox", "nmcheck.gnome.org": "gnome", "connectivity-check.ubuntu.com": "ubuntu",
+}
+
+
+def probe_answer(kind: str, path: str) -> tuple[int, dict, bytes]:
+    """What the check's own server answers when the network is open: (status, headers, body)."""
+    if kind == "apple":
+        return 200, {"Content-Type": "text/html"}, APPLE_OK
+    if kind == "msft":
+        if path.startswith("/redirect"):   # (Windows opens this in the browser: say it is done)
+            return 200, {"Content-Type": "text/plain"}, b"You are online. You can close this window."
+        return 200, {"Content-Type": "text/plain"}, b"Microsoft Connect Test"
+    if kind == "ncsi":
+        return 200, {"Content-Type": "text/plain"}, b"Microsoft NCSI"
+    if kind == "firefox":
+        return 200, {"Content-Type": "text/plain"}, b"success\n"
+    if kind == "gnome":
+        return 200, {"Content-Type": "text/plain", "X-NetworkManager-Status": "online"}, b"NetworkManager is online\n"
+    if kind == "ubuntu":
+        return 204, {"X-NetworkManager-Status": "online"}, b""
+    return 204, {}, b""
+
+
+def captive_target(client_ip: str, data: dict | None = None) -> str:
+    """Where a device's online check is sent: the sign-in page when it is on and nobody is signed in on the device,
+    else "" (answer as the open internet would)."""
+    data = staff_data() if data is None else data
+    u = signin_url()
+    if not u or not data.get("signin") or client_ip in set(data.get("named") or []):
+        return ""
+    return u + "/signin"
+
+
 def is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host.strip("[]"))
@@ -653,6 +695,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_logo()
         if self.path.split("?")[0] in ("/wpad.dat", "/proxy.pac") and self.command in ("GET", "HEAD") and self.send_pac():
             return
+        if site.rstrip(".") in PROBES and self.command in ("GET", "HEAD"):
+            return self.send_probe(PROBES[site.rstrip(".")], client)
         theme = brand()["theme"] or THEME
         if "theme=light" in self.path:
             theme = "light"
@@ -688,6 +732,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_POST = do_HEAD = do_GET
+
+    def send_probe(self, kind: str, client: str):
+        target = captive_target(client)
+        if target:
+            body = f'<!doctype html><title>Sign in</title><a href="{html.escape(target)}">Sign in</a>'.encode()
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+        else:
+            status, headers, body = probe_answer(kind, self.path)
+            self.send_response(status)
+            for k, v in headers.items():
+                self.send_header(k, v)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(body)
 
     def send_pac(self) -> bool:
         try:
