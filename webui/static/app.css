@@ -469,6 +469,8 @@ tr.dim td { color: var(--muted); }
   font-size: 12px; overflow-wrap: anywhere; }
 .btn-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .dc-list .badge { white-space: nowrap; flex: none; }
+.dc-list .dc-late { display: flex; gap: 6px; align-items: flex-start; margin-top: 2px; font-size: 12.5px; color: var(--warn-ink); }
+.dc-list .dc-late svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 
 /* ---- enforce / audit only ---- */
 .mode-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px;

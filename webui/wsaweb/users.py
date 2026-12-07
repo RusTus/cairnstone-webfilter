@@ -167,6 +167,41 @@ def snapshot() -> tuple[dict, dict, dict]:
         return dict(d["bindings"]), service, _dc_addrs(d)
 
 
+LATE_LAG = 600          # sign-ins arriving more than 10 minutes after they happened
+QUIET = 4 * 3600        # no sign-ins for 4 hours while another domain controller had some in the last hour
+
+
+def dc_state(v: dict, dcs: dict, now: int) -> dict:
+    """{"late": why or None} for a domain controller that reports (Connected) but whose sign-ins are late or missing,
+    so PCs would soon lose their person (Users page badge, summary email)."""
+    if now - v.get("last", 0) >= 180:
+        return {"late": None}
+    if v.get("ahead"):
+        return {"late": "Its clock is ahead of this box's: sign-ins dated in the future are skipped. Check the time on both."}
+    if v.get("lag", 0) > LATE_LAG and now - v.get("on_time", 0) > 1800:   # (one batch of old ones is not late)
+        return {"late": f"Sign-ins arrive {v['lag'] // 60} minutes after they happen (busy, or its clock is behind)."}
+    others = [x for x in dcs.values() if x is not v and now - x.get("last_event", 0) < 3600]
+    since = v.get("last_event") or v.get("first", now)
+    if others and now - since > QUIET:
+        return {"late": f"No sign-ins for {(now - since) // 3600} hours while other domain controllers have them: "
+                        "is its audit policy (logon events) still on?"}
+    return {"late": None}
+
+
+def dc_problems(now: int | None = None) -> list[str]:
+    """Domain controllers not reporting or late, one line each (summary email)."""
+    now = now or int(time.time())
+    with _LOCK:
+        dcs = json.loads(json.dumps(_load()["dcs"]))
+    out = []
+    for k, v in sorted(dcs.items()):
+        if now - v.get("last", 0) >= 180:
+            out.append(f"Domain controller {k} is not reporting sign-ins (Users page).")
+        elif (why := dc_state(v, dcs, now)["late"]):
+            out.append(f"Domain controller {k} is late: {why}")
+    return out
+
+
 def computer_names(now: int | None = None) -> dict[str, tuple[str, int]]:
     """Address -> (the computer's name in the domain, when it last signed in): the newest computer sign-in
     there, within PC_TTL. A renamed computer signs in under its new name, which then replaces the old one."""
@@ -534,6 +569,14 @@ def report(body: Report, request: Request):
         dc = d["dcs"].setdefault(body.dc, {"first": now, "events": 0})
         dc["last"] = now
         dc["events"] += used
+        # how late its sign-ins arrive, and whether its clock is ahead (those are skipped above): see dc_state
+        newest = max((e.t for e in body.events if e.t <= now + 300), default=None)
+        if newest is not None:
+            dc["lag"] = max(0, now - newest)
+            dc["last_event"] = now
+            if dc["lag"] <= LATE_LAG:
+                dc["on_time"] = now
+        dc["ahead"] = sum(e.t > now + 300 for e in body.events)
         dc["address"] = request.client.host.removeprefix("::ffff:") if request.client else None
         if len(d["bindings"]) > 20000:  # keep the newest
             d["bindings"] = dict(sorted(d["bindings"].items(), key=lambda kv: -kv[1]["t"])[:20000])
@@ -628,7 +671,8 @@ def get_users(user: str = Depends(current_user)):
         extra += [{"ip": ip, **lst[0], "also": lst[1:] + list(d["service"].get(ip, [])), "server": True,
                    "current": now - lst[0]["t"] <= USER_TTL} for ip, lst in d["shared"].items() if lst and ip not in dca]
         servers = list(d["servers"])
-        dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180} for k, v in sorted(d["dcs"].items())]
+        dcs = [{"name": k, **v, "ok": now - v.get("last", 0) < 180, **dc_state(v, d["dcs"], now)}
+               for k, v in sorted(d["dcs"].items())]
         ignore = list(d["ignore"])
     for r in rows + extra:  # another site's people: shown on request (their traffic only passes through here)
         r["site"] = sites.at_other_site(r["ip"], others, own)

@@ -5774,10 +5774,12 @@ async function usersPage(main) {
           '<span class="muted">Default</span>') + '</td></tr>';
     }).join('');
     const dcs = d.dcs.length ? '<ul class="dc-list">' + d.dcs.map(function (c) {
-      return '<li><span class="badge ' + (c.ok ? 'b-ok' : 'b-bad') + '">' + (c.ok ? 'Connected' : 'Not reporting') + '</span>' +
+      return '<li><span class="badge ' + (!c.ok ? 'b-bad' : c.late ? 'b-warn' : 'b-ok') + '"' + (c.late ? ' title="' + esc(c.late) + '"' : '') + '>' +
+        (!c.ok ? 'Not reporting' : c.late ? 'Late' : 'Connected') + '</span>' +
         '<span class="dc-info"><b>' + esc(c.name) + '</b> <span class="muted small">' + esc(c.address || '') +
         ' · last report ' + esc(ago(c.last).toLowerCase()) + ' · ' + esc(num(c.events)) + (c.events === 1 ? ' sign-in' : ' sign-ins') +
-        '</span></span>' +
+        (c.last_event ? ' · sign-ins last received ' + esc(ago(c.last_event).toLowerCase()) : '') +
+        '</span>' + (c.late ? '<span class="dc-late">' + icon('alert') + esc(c.late) + '</span>' : '') + '</span>' +
         '<button type="button" class="icon-btn small" data-forget="' + esc(c.name) + '" title="Forget this domain controller">' +
         icon('x') + '</button></li>';
     }).join('') + '</ul>' : '<p class="muted">None yet.</p>';

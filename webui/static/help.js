@@ -289,6 +289,10 @@ const HELP = {
       'Nothing is installed on the PCs and no domain password is kept on this box. A sign-in counts as current for ' +
       '12 hours, or until someone else signs in at the same address. Computer accounts (names ending in $) and ' +
       'system accounts are left out; add service and admin accounts that sign in everywhere (LDAP binds, backups) to Service accounts: they are shown under the person at that device instead of replacing them.',
+      'Each domain controller shows Connected, Not reporting (no report for 3 minutes), or Late: it reports, but its ' +
+      'sign-ins arrive more than 10 minutes after they happen, its clock is ahead of this box\'s (those sign-ins are ' +
+      'skipped), or it has had none for 4 hours while another one has (its audit policy may be off). Late soon means ' +
+      'PCs lose their person and fall back to their network\'s policy. The summary email lists it too.',
       'This page only shows who is logged on where; nobody is added or removed here. To choose who can manage this box, ' +
       'see Admin accounts.',
     ],

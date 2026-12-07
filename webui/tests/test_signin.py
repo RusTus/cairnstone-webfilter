@@ -146,6 +146,14 @@ check("Settings says which groups ask devices to sign in", run("10.0.0.1", "GET"
 from wsaweb import policy  # noqa: E402
 g = {x["name"]: x for x in policy.get_policy("admin")["groups"]}
 check("...the group setting is kept by the Policy page", g["Guests"]["captive"] is True and g["Students"]["captive"] is False, g)
+now = int(time.time())
+quiet = {"last": now - 30, "first": now - 86400, "last_event": now - 5 * 3600}
+busy = {"last": now - 30, "first": now - 86400, "last_event": now - 60}
+check("a domain controller with no sign-ins for hours while another has them: Late",
+      "No sign-ins for 5 hours" in (users.dc_state(quiet, {"A": quiet, "B": busy}, now)["late"] or ""))
+check("...not when it is the only one (a quiet weekend)", users.dc_state(quiet, {"A": quiet}, now)["late"] is None)
+check("...not when it is not reporting at all (that has its own badge)",
+      users.dc_state(dict(quiet, last=now - 600), {"A": quiet, "B": busy}, now)["late"] is None)
 check("the open paths: only the sign-in page's own", "/api/signin/settings" not in signin.OPEN_PATHS
       and "/api/signin" in signin.OPEN_PATHS)
 

@@ -224,6 +224,8 @@ def build(d: dict, until: float) -> tuple[str, str]:
     fails = _sign_in_failures(since, until)
     if fails:
         notes.append(f"{fails} failed sign-in(s) to the web interface (Admin log page).")
+    from . import users
+    notes += users.dc_problems()
     down = [k for k, v in status.services().items() if v not in ("active", "unknown")]
     if down:
         notes.append("Not running now: " + ", ".join(down) + " (Status page).")

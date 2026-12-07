@@ -367,6 +367,10 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
   list a server never takes the last person's policy: their sign-ins are shown beside it, and it is filtered with the
   default policy (or a policy group by its device name). One per line: an address, a subnet or a name (`EXCH*`).
 
+**Domain controllers** (Logged-on users page) show *Connected*, *Not reporting*, or *Late*: still reporting, but
+its sign-ins arrive more than 10 minutes late, its clock is ahead of this box's, or it has had none for 4 hours while
+another has (check its audit policy). The summary email lists those too.
+
 ## 6. Watching
 
 - **Dashboard**: today at a glance, and what needs attention.
