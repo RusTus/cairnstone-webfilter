@@ -7,12 +7,13 @@ from fastapi.staticfiles import StaticFiles
 
 from . import awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import connection  # noqa: F401 (router)
-from . import activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
+from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
 app = FastAPI(title="Web filter", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
+app.include_router(person.router)
 app.include_router(directory.router)
 app.include_router(language.router)
 app.include_router(proxy.router)

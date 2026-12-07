@@ -651,6 +651,19 @@ const HELP = {
       'To have devices open the page by themselves, turn on Ask devices to sign in on the guest network\'s group (Policy).',
     ],
   },
+  person: {
+    title: 'Usage for a person',
+    short: 'One person\'s web use over 7, 30 or 90 days, for their manager; each view needs a reason',
+    body: [
+      'Pick a signed-in person (from the domain controllers\' logons or the sign-in page), a period, and say why you are ' +
+      'looking. The page shows the sites they used most, by category and by day, what was blocked or warned about (and ' +
+      'whether they went on), and the devices they used. Print or save as PDF to hand it on.',
+      'Time is counted in hours with some use: the history is kept by the hour, so "3 h" means use in three different ' +
+      'hours, not three hours of use. Only devices where they were signed in count.',
+      'Each view goes in the Admin log with who looked, at whom, for how long and why. Looking at one person is not ' +
+      'routine: follow your organisation\'s policy on monitoring staff.',
+    ],
+  },
   captive: {
     title: 'Ask devices to sign in',
     short: 'A sign-in network: phones and laptops open the sign-in page by themselves when they join',

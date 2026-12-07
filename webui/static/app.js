@@ -219,7 +219,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, review: reviewPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage, allow: allowPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage, allow: allowPage, person: personPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -5918,6 +5918,7 @@ async function reportsPage(main) {
     };
     const pair = function (list, field) { return list.map(function (x) { return [x.key, x[field]]; }).filter(function (x) { return x[1] > 0; }); };
     main.innerHTML = '<div class="page-head"><h1>Reports' + helpTip('reports') + '</h1><div class="head-actions">' + range +
+      '<a class="btn ghost" href="#/person">' + icon('user') + 'Usage for a person</a>' +
       '<a class="btn ghost" id="r-csv" href="/api/history/csv?' + esc(query()) + '" download>' + icon('download') +
       'Export CSV</a></div></div>' + filters +
       '<div class="grid stats">' +
@@ -6553,6 +6554,68 @@ async function requestsPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Requests' + helpTip('requests') + '</h1></div><div id="rq-root"><p class="muted">Loading…</p></div>';
   await load();
+}
+
+// ---- one person's web use, for their manager: a reason for each view, which goes in the Admin log ----
+async function personPage(main) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  main.innerHTML = '<div class="page-head"><h1>Usage for a person' + helpTip('person') + '</h1><div class="head-actions">' +
+    '<button type="button" class="btn ghost" id="pu-print" hidden>' + icon('download') + 'Print or save as PDF</button></div></div>' +
+    '<div class="stack"><div id="pu-form"></div><div id="pu-out"></div></div>';
+  let list = [];
+  try { list = (await api('/api/person/people')).people; } catch (e) { /* typed by hand then */ }
+  document.getElementById('pu-form').innerHTML = card('purple', 'user', 'Who, and why', '<form class="card-body form-grid pu-form" id="pu-f">' +
+    '<label>Person<input name="person" list="pu-people" required value="' + esc(q.get('user') || '') + '" placeholder="DOMAIN\\name" autocomplete="off">' +
+    '<datalist id="pu-people">' + list.map(function (p) { return '<option value="' + esc(p.user) + '">'; }).join('') + '</datalist></label>' +
+    '<label>Period<select name="days"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>' +
+    '<label class="wide">Why you are looking<input name="reason" required minlength="10" maxlength="300" placeholder="For example: their manager asked, ticket 1234"></label>' +
+    '<div class="btn-row wide"><button class="btn" type="submit">' + icon('search') + 'Show</button></div>' +
+    '<p class="muted small wide">Each view goes in the Admin log with your name, the person and the reason. Time is counted in hours with some ' +
+    'use: "3 h" means use in three different hours, not three hours of use.</p><p class="form-error wide" id="pu-err" hidden></p></form>', null, 'person');
+  const f = document.getElementById('pu-f');
+  f.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    const e = document.getElementById('pu-err'); e.hidden = true;
+    let r;
+    try {
+      r = await api('/api/person/usage?' + new URLSearchParams({ person: f.person.value.trim(), days: f.days.value, reason: f.reason.value }).toString());
+    } catch (x) { e.textContent = x.message; e.hidden = false; return; }
+    draw(r);
+  });
+  function hrs(n) { return num(n) + ' h'; }
+  function draw(r) {
+    const t = r.totals;
+    const out = document.getElementById('pu-out');
+    document.getElementById('pu-print').hidden = false;
+    if (!t.lookups) { out.innerHTML = '<p class="empty">No use recorded for ' + esc(r.user) + ' in this period.</p>'; return; }
+    const table = function (head, rows) {
+      return rows.length ? '<div class="table-wrap"><table><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' : '<p class="empty">None.</p>';
+    };
+    const dt = function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ year: 'numeric', month: 'short', day: 'numeric' })); };
+    out.innerHTML = '<div class="pu-head"><h2>' + esc(r.user) + '</h2><p class="muted">' + esc(dt(r.since)) + ' to ' + esc(dt(r.until)) +
+      ' · looked at by ' + esc(r.viewed_by) + ': ' + esc(r.reason) + '</p></div>' +
+      '<div class="grid stats">' + statCard('blue', 'clock', hrs(t.hours), 'Hours with some use') + statCard('teal', 'globe', num(t.sites), 'Sites') +
+      statCard('red', 'shieldx', num(t.blocks), 'Blocked or warned') + statCard('purple', 'monitor', num(t.devices), t.devices === 1 ? 'Device' : 'Devices') + '</div>' +
+      '<div class="grid two">' +
+      card('blue', 'chart', 'By day', '<div class="card-body">' + bars(r.days.map(function (d) { return [d.t, d.hours]; }), hrs,
+        function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); }) + '</div>') +
+      card('teal', 'list', 'By category', '<div class="card-body">' + bars(r.categories.map(function (c) { return [c.category, c.hours]; }), hrs,
+        function (x) { return x ? catName(x) : 'Not in a category'; }) + '</div>') + '</div>' +
+      card('green', 'globe', 'Sites used most', table(['Site', 'Category', 'Hours', 'Lookups'], r.sites.map(function (x) {
+        return '<tr><td>' + esc(x.site) + '</td><td>' + (x.category ? esc(catName(x.category)) : '<span class="muted">-</span>') + '</td><td>' +
+          esc(hrs(x.hours)) + '</td><td>' + esc(num(x.lookups)) + '</td></tr>';
+      }))) +
+      card('red', 'shieldx', 'Blocked or warned', table(['Site', 'Category', 'Attempts', 'Went on (warned)'], r.blocked.map(function (x) {
+        return '<tr><td>' + esc(x.site) + '</td><td>' + (x.category ? esc(catName(x.category)) : '-') + '</td><td>' + esc(num(x.attempts)) +
+          '</td><td>' + esc(num(x.continued)) + '</td></tr>';
+      }))) +
+      card('purple', 'monitor', 'Devices', table(['Device', 'Hours'], r.devices.map(function (x) {
+        return '<tr><td>' + devLink(x.ip) + (x.name ? ' <span class="muted small">' + esc(x.name) + '</span>' : '') + '</td><td>' + esc(hrs(x.hours)) + '</td></tr>';
+      })));
+  }
+  document.getElementById('pu-print').addEventListener('click', function () { window.print(); });
+  if (q.get('user')) f.reason.focus(); else f.person.focus();
 }
 
 // ---- sign-in: two-step sign-in for your own account; who can sign in (administrators) ----

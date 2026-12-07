@@ -392,6 +392,11 @@ another has (check its audit policy). The summary email lists those too.
   what that change did (for lists, only the entries it added or took off) and keeps anything changed since. A removed group
   comes back with its settings; the undo is logged too.
 
+**Usage for a person** (Reports, top right): one signed-in person's use over 7, 30 or 90 days, for their manager:
+the sites used most, by category and by day, what was blocked or warned about, and their devices. You must say why you
+are looking; each view goes in the Admin log with your name, the person and the reason. Time is counted in hours with
+some use (the history is kept by the hour). **Print or save as PDF** to hand it on.
+
 ## 7. Access requests
 
 When a site is blocked, the block page offers a short form: the person says why they need it (not offered for
