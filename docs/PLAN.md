@@ -202,6 +202,9 @@ filter runs in a VM, so the NAS's VM snapshots and backups cover it, alongside t
   from the VM, for example over a virtio serial port). VM frozen, crashed or shut down -> the heartbeat stops -> the
   card fails open. NAS power lost -> the relay fails open by itself. The NAS can also put the card in bypass on purpose
   while it restarts the VM.
+- **Live snapshots and backups while it runs** (the reason for all this: with PCI passthrough a VM must be shut
+  down to be backed up). A snapshot can pause the VM for a moment: the helper knows when the NAS is taking one and
+  waits, instead of failing open on every backup; a real hang still fails open.
 - **In the filter: a "bypass run by the host" mode** that sends the heartbeat and shows the host's bypass state on
   the Ports card, instead of driving a card itself. Never pretend a virtual card is a bypass card: the page would
   claim fail-open that does not exist.
