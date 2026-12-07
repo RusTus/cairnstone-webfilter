@@ -112,6 +112,76 @@ def get_lists(user: str = Depends(current_user)):
     return {"categories": out, "running": running()}
 
 
+SEARCH_MAX = 200
+SEARCH_RE = re.compile(r"[a-z0-9._-]{2,100}")
+SKIP = ("0.0.0.0", "127.0.0.1", "::", "::1")
+
+
+def _entry(line: str) -> str:
+    """The site a list line names (plain, hosts-file and adblock lines, as the filter reads them)."""
+    line = re.split(r"[#!]", line, maxsplit=1)[0].split()
+    if not line:
+        return ""
+    e = line[1] if line[0] in SKIP and len(line) > 1 else line[0]
+    return e.removeprefix("||").removesuffix("^").rstrip(".").lower()
+
+
+@router.get("/search")
+def search(q: str, category: str = "", user: str = Depends(current_user)):
+    """Look inside the downloaded lists: lines holding Q (part of a site name), with their line numbers, in one
+    list or all; and whether a category correction covers the site."""
+    from . import corrections, policy
+    q = q.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+    if not SEARCH_RE.fullmatch(q):
+        raise HTTPException(422, "Type part of a site name (letters, digits, dots and dashes; at least 2).")
+    have = [x["category"] for x in downloaded_lists()]
+    if category and category not in have:
+        raise HTTPException(404, "That list is not downloaded.")
+    try:
+        cfg, _ = policy._read()
+        fixes = {c.get("site", ""): c.get("category", "") for c in cfg.get("correction") or []}
+    except HTTPException:
+        fixes = {}
+
+    def corrected(site: str):
+        name = site
+        while True:
+            if name in fixes:
+                return {"site": name, "category": fixes[name]}
+            if "." not in name:
+                return None
+            name = name.split(".", 1)[1]
+
+    results, counts, more = [], {}, False
+    for cat in ([category] if category else have):
+        path = os.path.join(LISTS_DIR, cat + ".txt")
+        try:
+            # (only before a comment: "# from example.com" is not an entry; Q is letters, digits, dots and dashes)
+            pat = "^[^#!]*" + q.replace(".", "[.]")
+            r = subprocess.run(["grep", "-n", "-E", "-i", "-m", str(SEARCH_MAX + 1), "--", pat, path],
+                               capture_output=True, timeout=30)
+            n = subprocess.run(["grep", "-c", "-E", "-i", "--", pat, path], capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        try:
+            counts[cat] = int(n.stdout.strip() or 0)
+        except ValueError:
+            counts[cat] = 0
+        for raw in r.stdout.decode("utf-8", "replace").splitlines():
+            num, _, line = raw.partition(":")
+            e = _entry(line)
+            if not e or q not in e:
+                continue
+            if len(results) >= SEARCH_MAX:
+                more = True
+                break
+            results.append({"category": cat, "line": int(num), "entry": e, "corrected": corrected(e)})
+    # exact and shortest names first: the site itself before everything that only contains its name
+    results.sort(key=lambda x: (x["entry"] != q and not x["entry"].endswith("." + q), len(x["entry"])))
+    return {"q": q, "results": results, "counts": {c: n for c, n in counts.items() if n}, "more": more or any(
+        n > SEARCH_MAX for n in counts.values())}
+
+
 class Switch(BaseModel):
     enabled: bool
     force: bool = False  # turn a large list on although the box seems short of memory

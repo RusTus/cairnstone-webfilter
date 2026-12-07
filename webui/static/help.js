@@ -1330,6 +1330,18 @@ const HELP = {
       'board itself cannot be detected, so the test shows it is there and works before you turn it on.',
     ],
   },
+  lookinside: {
+    title: 'Look inside the lists',
+    short: 'Which category lists name a site, and on which line',
+    body: [
+      'The category lists are kept on this box, so anything in them can be looked up. Type a site, or part of a name, ' +
+      'and choose one list or all. Each line found shows the list, its line number and the site it names; the site ' +
+      'itself comes first, then everything else with those letters in its name.',
+      'A site you think is in the wrong list: Wrong category? puts it in Category corrections, below, to put right. ' +
+      'Sites already corrected say so.',
+      'At most 200 lines are shown; the counts say how many each list has in all.',
+    ],
+  },
   corrections: {
     title: 'Category corrections',
     short: 'Put a site the lists got wrong in the right category',

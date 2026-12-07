@@ -1515,8 +1515,6 @@ async function settingsPage(main) {
     let x, pg;
     try { x = await api('/api/ext'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
     try { pg = x.enabled ? await api('/api/ext/pages?hours=24') : null; } catch (e) { pg = null; }
-    const HOWC = { 'Clicked a link': 'b-info', 'Typed the address': 'b-purple', 'Bookmark': 'b-teal', 'Searched from the address bar': 'b-warn',
-      'Sent a form': 'b-info', 'Back or forward': 'b-plain' };
     const hero = '<div class="ex-hero"><div class="ex-browser"><div class="ex-tabs"><span class="ex-dot"></span><span class="ex-dot"></span><span class="ex-dot"></span>' +
       '<span class="ex-tab on">Quarterly report</span><span class="ex-tab">Supplier portal</span></div><div class="ex-bar">' + icon('lock') + '<span>example.com/reports/q3</span></div>' +
       '<div class="ex-page"><span class="ex-line w60"></span><span class="ex-line w80"></span><span class="ex-line w40"></span><span class="ex-click"></span></div></div>' +
@@ -1558,24 +1556,7 @@ async function settingsPage(main) {
           '</td><td>' + esc(d.said_user || d.user || '–') + (d.said_user ? '' : (d.user ? ' <span class="muted small" title="From the domain controller sign-ins">(DC)</span>' : '')) + '</td><td>' + esc(d.browser || '') + ' <span class="muted small">' + esc(d.version || '') + '</span></td><td>' + esc(ago(d.last)) +
           '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(num(d.searches || 0)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : (x.enabled ? '<p class="muted pad">No browser has reported yet.</p>' : '');
-    let pages = '';
-    if (pg) {
-      const max = pg.front.length ? pg.front[0].secs : 1;
-      const top = pg.front.map(function (f) {
-        return '<div class="ex-site"><span class="ex-host">' + esc(f.host) + '</span><span class="ex-barw"><span data-w="' + Math.max(3, Math.round(f.secs / max * 100)) +
-          '"></span></span><span class="ex-secs">' + esc(duration(f.secs)) + '</span></div>';
-      }).join('');
-      const rows = pg.pages.filter(function (p) { return p.person; }).slice(0, 60).map(function (p) {
-        return '<li><span class="ex-time">' + esc(timeShort(p.t)) + '</span><span class="ex-i ' + (HOWC[p.how] || 'b-plain') + '"></span><div><b>' + esc(p.title || p.host) +
-          '</b><span class="muted small">' + esc(p.host) + ' · ' + esc(p.computer || p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') + '</span></div><span class="badge ' +
-          (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') + '</li>';
-      }).join('');
-      pages = card('blue', 'clock', 'Pages opened, last 24 hours', '<div class="card-body"><div class="ex-stats"><div><span class="ex-big">' + esc(num(pg.count)) +
-        '</span><span>pages opened</span></div><div><span class="ex-big">' + esc(num(pg.by_person)) + '</span><span>by a person (clicked, typed, bookmark…)</span></div>' +
-        '<div><span class="ex-big">' + esc(duration(pg.front_secs)) + '</span><span>in front, someone at the keyboard</span></div></div>' +
-        (top ? '<h3 class="tm-h">Most time in front</h3>' + top : '') + (rows ? '<h3 class="tm-h">Opened by a person</h3><ul class="ex-feed">' + rows + '</ul>' :
-          '<p class="muted">Nothing yet.</p>') + '</div>', null, null);
-    }
+    const pages = pg ? extPagesCard(pg, true, 'Pages opened, last 24 hours') : '';
     body.innerHTML = '<div class="stack">' + card('teal', 'puzzle', 'Browser extension', '<div class="card-body">' + hero +
       '<p>An extension for Chrome and Edge, put on the PCs by Group Policy. The network only sees site names and a lot of background traffic; the browser ' +
       'knows which pages a person actually opened, how, and how long they looked at them.</p>' + sends +
@@ -1589,7 +1570,7 @@ async function settingsPage(main) {
         '<span class="muted small">(Incognito, InPrivate: the extension does not run there)</span></label>' +
       (x.enabled ? '<button type="button" class="btn ghost" id="ex-save">Save</button>' : '') + '</div>' + (x.enabled ? on : cert) +
       '<p class="form-error" id="ex-err" hidden></p>' + devs + '</div>', null, 'extension') + pages + '</div>';
-    body.querySelectorAll('.ex-barw [data-w]').forEach(function (b) { b.style.width = b.dataset.w + '%'; });  // (no inline styles: CSP)
+    sizeExtBars(body);
     const err = function (m) { const e = document.getElementById('ex-err'); e.textContent = m || ''; e.hidden = !m; };
     const save = async function (enabled) {
       err('');
@@ -2501,6 +2482,7 @@ async function devicePage(main) {
         'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why') +
       ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
         '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
+      '<div id="ext-slot"></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body">' + timelineHtml(d.timeline, shown) + '</div>',
         esc(num(d.timeline.length)) + ' visits' + (d.timeline.length >= 400 ? ' (newest 400)' : ''), 'timeline');
 
@@ -2510,6 +2492,7 @@ async function devicePage(main) {
         '&site=' + encodeURIComponent(b.dataset.site); });
     });
     lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '');
+    deviceExtCard(document.getElementById('ext-slot'), d.ip, hours);
     document.getElementById('why-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       const v = ev.target.site.value.trim().replace(/^https?:\/\//, '').split('/')[0];
@@ -3654,6 +3637,88 @@ function groupOf(groups, ip) {
   });
   return best;
 }
+// Pages opened in the browser (the extension's reports): for all PCs (Settings) or one (device page).
+const EXT_HOW = { 'Clicked a link': 'b-info', 'Typed the address': 'b-purple', 'Bookmark': 'b-teal', 'Searched from the address bar': 'b-warn',
+  'Sent a form': 'b-info', 'Back or forward': 'b-plain' };
+function extPagesCard(pg, showWho, title) {
+  const HOWC = EXT_HOW;
+  const max = pg.front.length ? pg.front[0].secs : 1;
+  const top = pg.front.map(function (f) {
+    return '<div class="ex-site"><span class="ex-host">' + esc(f.host) + '</span><span class="ex-barw"><span data-w="' + Math.max(3, Math.round(f.secs / max * 100)) +
+      '"></span></span><span class="ex-secs">' + esc(duration(f.secs)) + '</span></div>';
+  }).join('');
+  const rows = pg.pages.filter(function (p) { return p.person; }).slice(0, 60).map(function (p) {
+    return '<li><span class="ex-time">' + esc(timeShort(p.t)) + '</span><span class="ex-i ' + (HOWC[p.how] || 'b-plain') + '"></span><div><b>' + esc(p.title || p.host) +
+      '</b><span class="muted small">' + esc(p.host) + (showWho ? ' · ' + esc(p.computer || p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') : '') + '</span></div><span class="badge ' +
+      (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') + '</li>';
+  }).join('');
+  return card('blue', 'clock', title, '<div class="card-body"><div class="ex-stats"><div><span class="ex-big">' + esc(num(pg.count)) +
+    '</span><span>pages opened</span></div><div><span class="ex-big">' + esc(num(pg.by_person)) + '</span><span>by a person (clicked, typed, bookmark…)</span></div>' +
+    '<div><span class="ex-big">' + esc(duration(pg.front_secs)) + '</span><span>in front, someone at the keyboard</span></div></div>' +
+    (top ? '<h3 class="tm-h">Most time in front</h3>' + top : '') + (rows ? '<h3 class="tm-h">Opened by a person</h3><ul class="ex-feed">' + rows + '</ul>' :
+      '<p class="muted">Nothing yet.</p>') + '</div>', null, 'extension');
+}
+function sizeExtBars(root) { root.querySelectorAll('.ex-barw [data-w]').forEach(function (b) { b.style.width = b.dataset.w + '%'; }); }  // (no inline styles: CSP)
+// On a device's page: only when its browser reports (else nothing).
+async function deviceExtCard(slot, ip, hours) {
+  if (!slot) return;
+  let pg;
+  try { pg = await api('/api/ext/pages?hours=' + Math.min(720, hours) + '&ip=' + encodeURIComponent(ip)); } catch (e) { return; }
+  if (!pg.count && !pg.front_secs) { slot.innerHTML = ''; return; }
+  slot.innerHTML = extPagesCard(pg, false, 'Pages opened in the browser, last ' + (hours <= 24 ? hours + ' hours' : Math.round(hours / 24) + ' days'));
+  sizeExtBars(slot);
+}
+
+// Look inside the category lists (lists.py search): which lists name a site, on which line.
+async function lookCard(wrap) {
+  if (!wrap) return;
+  let L;
+  try { L = await api('/api/lists'); } catch (e) { return; }
+  const have = L.categories.filter(function (c) { return c.downloaded; });
+  const admin = ME.role === 'admin';
+  wrap.innerHTML = card('purple', 'search', 'Look inside the lists', '<div class="card-body"><p class="muted">Every site in the downloaded category ' +
+    'lists can be looked up: which lists name it, and on which line. Type part of a name: <span class="mono">cosmopolitan</span> finds ' +
+    '<span class="mono">cosmopolitan.com</span> and everything else with that in its name.</p><form class="fix-form" id="look-form"><label>Site or part of a name' +
+    '<input id="look-q" name="q" placeholder="cosmopolitan" autocomplete="off" required minlength="2" maxlength="100"></label><label>In<select id="look-cat">' +
+    '<option value="">All lists</option>' + have.map(function (c) {
+      return '<option value="' + esc(c.category) + '">' + esc(catName(c.category)) + ' (' + esc(num(c.domains)) + ')</option>';
+    }).join('') + '</select></label><button type="submit" class="btn ghost">' + icon('search') + 'Look</button></form>' +
+    '<p class="form-error" id="look-err" hidden></p><div id="look-out"></div></div>', null, 'lookinside');
+  const out = document.getElementById('look-out');
+  document.getElementById('look-form').addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    const err = document.getElementById('look-err'); err.hidden = true;
+    const q = document.getElementById('look-q').value.trim();
+    out.innerHTML = '<p class="muted">Looking…</p>';
+    let r;
+    try { r = await api('/api/lists/search?q=' + encodeURIComponent(q) + '&category=' + encodeURIComponent(document.getElementById('look-cat').value)); }
+    catch (e) { out.innerHTML = ''; err.textContent = e.message; err.hidden = false; return; }
+    const counts = Object.keys(r.counts).map(function (c) { return esc(catName(c)) + ' <b>' + esc(num(r.counts[c])) + '</b>'; }).join(' · ');
+    if (!r.results.length) { out.innerHTML = '<p class="muted">No list names <span class="mono">' + esc(r.q) + '</span>.</p>'; return; }
+    const mark = function (e) {
+      const i = e.indexOf(r.q);
+      return i < 0 ? esc(e) : esc(e.slice(0, i)) + '<mark>' + esc(r.q) + '</mark>' + esc(e.slice(i + r.q.length));
+    };
+    out.innerHTML = '<p class="small muted look-counts">Lines found: ' + counts + (r.more ? ' · showing the first ' + r.results.length : '') + '</p>' +
+      '<div class="table-wrap"><table><thead><tr><th>List</th><th class="num">Line</th><th>Site</th><th></th></tr></thead><tbody>' + r.results.map(function (x) {
+        const sec = SECURITY_CATS.indexOf(x.category) >= 0;
+        const fixed = x.corrected ? '<span class="badge b-info">Corrected: ' + esc(x.corrected.category ? catName(x.corrected.category) : 'no category') + '</span>' : '';
+        return '<tr><td><span class="badge ' + (sec ? 'b-bad' : 'b-plain') + '">' + esc(catName(x.category)) + '</span></td><td class="num mono">' + esc(num(x.line)) +
+          '</td><td class="mono">' + mark(x.entry) + '</td><td class="num">' + (fixed || (admin && !sec ? '<button type="button" class="link-btn" data-look-fix="' +
+          esc(x.entry) + '">Wrong category?</button>' : '')) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    out.querySelectorAll('[data-look-fix]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        const site = document.getElementById('fix-site');
+        if (!site) return;
+        site.value = b.dataset.lookFix;
+        document.getElementById('fix-check').click();
+        site.closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  });
+}
+
 // Category corrections (corrections.py): a site the lists put in the wrong category, put right for every group.
 async function correctionsCard(wrap, site) {
   if (!wrap) return;
@@ -3764,11 +3829,12 @@ async function statusPage(main) {
   }
   main.innerHTML = '<div class="page-head"><h1>Status</h1></div><div class="grid one" id="ports-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="bp-wrap"></div><div class="grid one" id="wd-wrap"></div>' : '') +
-    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="fix-wrap"></div><div class="grid one" id="health-wrap"></div>' +
+    '<div id="st-body"><p class="muted">Loading…</p></div><div class="grid one" id="look-wrap"></div><div class="grid one" id="fix-wrap"></div><div class="grid one" id="health-wrap"></div>' +
     (ME.role === 'admin' ? '<div class="grid one" id="rp-wrap"></div>' : '') +
     (ME.role === 'admin' ? '<p class="hint"><a href="#/setup" id="st-setup">Show the getting-started checklist</a></p>' : '');
   portsCard(document.getElementById('ports-wrap'));
   healthCard(document.getElementById('health-wrap'));
+  lookCard(document.getElementById('look-wrap'));
   correctionsCard(document.getElementById('fix-wrap'), new URLSearchParams(location.hash.split('?')[1] || '').get('fix') || '');
   await draw();
   if (ME.role === 'admin') { reportCard(document.getElementById('rp-wrap')); bypassCard(document.getElementById('bp-wrap')); watchdogCard(document.getElementById('wd-wrap')); }

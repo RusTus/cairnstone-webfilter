@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Category corrections: an administrator puts a site in another category (or none), written to the filter's
 settings as [[correction]] tables. Against a running dev server (tests/test_webui.sh).
-Usage: test_corrections.py URL FILTER_TOML LOG_DIR"""
+Usage: test_corrections.py URL FILTER_TOML LOG_DIR LISTS_DIR"""
 import http.cookiejar
 import json
 import sys
@@ -9,7 +9,7 @@ import tomllib
 import urllib.error
 import urllib.request
 
-base, filt, logs = sys.argv[1:4]
+base, filt, logs, lists_dir = sys.argv[1:5]
 fails = 0
 
 
@@ -50,6 +50,22 @@ st, x = call(ad, "POST", "/api/corrections", {"site": "https://www.Games-1.examp
 check("a site out of its category (address tidied, www. left off)", st == 200 and x["items"][0]["site"] == "games-1.example"
       and x["items"][0]["category"] == "" and x["items"][0]["by"] == "admin" and x["items"][0]["note"] == "A shop, not a game", (st, x))
 check("...written for the filter", tables() == [{"site": "games-1.example", "category": ""}], tables())
+# look inside the lists (each test list holds <category>-1.example and <category>-2.example; earlier tests may have
+# turned some off, which removes their files)
+for c in ("malware", "phishing", "cryptojacking", "gambling", "games", "dating", "social_networks", "warez", "filehosting", "vpn", "doh"):
+    with open(f"{lists_dir}/{c}.txt", "w") as f:
+        f.write(f"# {c} list (games-2 in a comment)\n{c}-1.example\n0.0.0.0 {c}-2.example\n")
+st, r = call(hd, "GET", "/api/lists/search?q=GAMES-2")
+check("look inside: the list, the line, the site", st == 200 and r["results"] == [{"category": "games", "line": 3, "entry": "games-2.example",
+      "corrected": None}] and r["counts"] == {"games": 1}, (st, r))
+st, r = call(hd, "GET", "/api/lists/search?q=games-1")
+check("...says when a correction covers it", st == 200 and r["results"][0]["corrected"] == {"site": "games-1.example", "category": ""}, r)
+st, r = call(hd, "GET", "/api/lists/search?q=-1.example&category=phishing")
+check("...in one list", st == 200 and [x["entry"] for x in r["results"]] == ["phishing-1.example"], r)
+st, r = call(hd, "GET", "/api/lists/search?q=-1.example")
+check("...or all", st == 200 and len(r["results"]) >= 10 and len(r["counts"]) >= 10, r)
+check("...not a name", call(hd, "GET", "/api/lists/search?q=a%20b")[0] == 422 and call(hd, "GET", "/api/lists/search?q=x")[0] == 422)
+check("...an unknown list", call(hd, "GET", "/api/lists/search?q=abc&category=nope")[0] == 404)
 st, x = call(ad, "POST", "/api/corrections", {"site": "games-1.example", "category": "gambling"})
 check("corrected again: one entry, the new category", st == 200 and len(x["items"]) == 1 and tables() == [{"site": "games-1.example", "category": "gambling"}], x)
 check("only the box's categories", call(ad, "POST", "/api/corrections", {"site": "x.example", "category": "nonsense"})[0] == 422)

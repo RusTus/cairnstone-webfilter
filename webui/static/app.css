@@ -1194,3 +1194,5 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .fix-form > label.grow { flex: 1 1 260px; }
 .fix-form #fix-site { width: 260px; max-width: 100%; }
 .fix-now { padding-bottom: 8px; font-size: 13px; }
+.look-counts { margin: 12px 0 6px; }
+#look-out mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
