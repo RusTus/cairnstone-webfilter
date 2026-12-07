@@ -501,7 +501,9 @@ turned off in the list); reports from away are marked *Away* and kept under the 
 whether they report while away all the time, only in working hours, or never. When the box cannot be reached the
 browser keeps up to about two weeks of reports and sends them later. **Block while away** (off unless ticked) makes
 the extension block, away from the office, what the laptop's group blocks, with the box's block page, Warn and Request
-access; off, away laptops only report, like Monitor. Details: `webui/extension/README.md`.
+access; off, away laptops only report, like Monitor. **What it blocks away** can be *Only security threats*
+(malware, phishing, cryptojacking; the group's Always allow list still counts): home use is left alone, and the
+laptop is still protected. Details: `webui/extension/README.md`.
 
 ## 7d. Category corrections
 

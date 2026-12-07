@@ -200,15 +200,24 @@ def _texts() -> dict:
     return {"name": b.get("name", ""), "contact": b.get("contact", ""), "theme": b.get("theme", ""), "texts": out}
 
 
-def rules_for(group: str | None) -> dict:
+SECURITY_ONLY = ["malware", "phishing", "cryptojacking", "threats"]   # (policy.HARD without deny-list and doh)
+
+
+def rules_for(group: str | None, scope: str = "group") -> dict:
+    """The rules for a laptop in `group` while away. scope "security" (Settings, Browser extension: Only security
+    threats): the security categories only, plus the group's Always allow list (so a site let through in the office
+    is let through away too); everything else is left alone off the network."""
     from .policy import HARD
     cfg = _cfg()
     g = next((x for x in cfg.get("group", []) if x.get("name") == group), None) if group else None
     m = meta()
-    out = {"block": True, "group": g.get("name") if g else None, "hard": list(HARD),
+    out = {"block": True, "group": g.get("name") if g else None, "hard": list(HARD), "scope": scope,
            "audit": bool(cfg.get("audit") or (g or {}).get("audit")), "warn_minutes": int(cfg.get("warn_minutes", 10)),
            "filter": {"version": m.get("version"), "bytes": m.get("bytes")} if m else None}
-    if g:
+    if g and scope == "security":
+        out.update(allow=g.get("allow", []), deny=[], base=list(SECURITY_ONLY), schedules=[], actions={},
+                   allow_only=False, safe_search=False)
+    elif g:
         schedules = []
         for s in g.get("schedule", []) or []:
             try:
@@ -227,7 +236,7 @@ def rules_for(group: str | None) -> dict:
                    schedules=schedules, actions=actions, allow_only=bool(g.get("allow_only")),
                    safe_search=bool(g.get("safe_search")))
     else:  # a laptop the box never saw in the office: the security categories only
-        out.update(allow=[], deny=[], base=[c for c in HARD if c not in ("deny-list", "doh")], schedules=[], actions={},
+        out.update(allow=[], deny=[], base=list(SECURITY_ONLY), schedules=[], actions={},
                    allow_only=False, safe_search=False)
     from .requests import enabled as requests_on
     out.update(_texts(), requests=requests_on())
@@ -240,7 +249,7 @@ def rules(request: Request, listener_away: bool) -> dict:
     inst, away = ext._who(request, d, listener_away)
     if not on(d):
         return {"block": False, "v": "off"}
-    return rules_for(group_for(request, inst, away))
+    return rules_for(group_for(request, inst, away), "security" if d.get("away_scope") == "security" else "group")
 
 
 def filter_file(request: Request, listener_away: bool):
@@ -269,6 +278,8 @@ def check(request: Request, site: str, listener_away: bool) -> dict:
     for g in ans.get("groups", []) if isinstance(ans, dict) else []:
         if g.get("group") == group:
             v = g.get("verdict")
+            if d.get("away_scope") == "security" and g.get("category") not in SECURITY_ONLY:
+                break   # (only security threats while away)
             return {"site": site, "block": v == "block" and not g.get("audited"), "warn": v == "warn",
                     "category": g.get("category")}
     return {"site": site, "block": False, "warn": False, "category": None}

@@ -300,6 +300,7 @@ class Setting(BaseModel):
     work_from: str = Field("07:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     work_to: str = Field("18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     away_block: bool = False   # block in the browser while away (awayblock.py; off: away laptops only report)
+    away_scope: str = Field("group", pattern="^(group|security)$")   # what: the group's policy, or security threats only
 
 
 @router.put("/settings")
@@ -318,13 +319,13 @@ def put_settings(body: Setting, user: str = Depends(admin_user)):
         d.update(enabled=body.enabled, send_query=body.send_query, send_searches=body.send_searches, doh_off=body.doh_off,
                  private_off=body.private_off, away=away, away_report=body.away_report,
                  work_days=sorted(set(body.work_days)), work_from=body.work_from, work_to=body.work_to,
-                 away_block=body.away_block, by=user, t=int(time.time()))
+                 away_block=body.away_block, away_scope=body.away_scope, by=user, t=int(time.time()))
         _save(d)
     if bool(away and body.enabled) != bool(was_away and d.get("enabled")) or away != was_away:
         _away_service(bool(away and body.enabled))
     audit(user, "extension-on" if body.enabled else "extension-off", box=d.get("box"), send_query=body.send_query,
           send_searches=body.send_searches, doh_off=body.doh_off, private_off=body.private_off, away=away,
-          away_report=body.away_report, away_block=body.away_block)
+          away_report=body.away_report, away_block=body.away_block, away_scope=body.away_scope)
     from . import awayblock
     awayblock.refresh()  # (in the background: the extension asks for it when it changed)
     return _public(_load(), True)
@@ -539,7 +540,8 @@ def update_url(d: dict) -> str:
 def away_settings(d: dict) -> dict:
     return {"away": d.get("away", ""), "away_report": d.get("away_report", "always"),
             "work_days": d.get("work_days", [0, 1, 2, 3, 4]), "work_from": d.get("work_from", "07:00"),
-            "work_to": d.get("work_to", "18:00"), "away_block": d.get("away_block") is True}
+            "work_to": d.get("work_to", "18:00"), "away_block": d.get("away_block") is True,
+            "away_scope": "security" if d.get("away_scope") == "security" else "group"}
 
 
 def installs() -> dict:

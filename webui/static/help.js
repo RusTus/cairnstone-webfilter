@@ -700,6 +700,8 @@ const HELP = {
       'Request access. It works without an away address too, from the rules it got in the office. The box makes a compact ' +
       'copy of the category lists for it (about 2.5 bytes a site: a few MB, about 11 MB with the adult list), only when ' +
       'the lists change; laptops fetch it only then. Off: away laptops only report, like Monitor.',
+      'What it blocks away: everything the laptop\'s group blocks, or Only security threats (malware, phishing, ' +
+      'cryptojacking, with the group\'s Always allow list): home use is left alone and the laptop is still protected.',
       'Covers Edge and Chrome with the extension, not other apps. About once in 2,000 unknown sites the copy matches by ' +
       'chance: the block page then asks the box and opens the site if the box says so.',
     ],

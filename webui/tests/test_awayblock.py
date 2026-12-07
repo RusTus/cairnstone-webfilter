@@ -160,6 +160,19 @@ check("...on the Requests page, under the laptop's office address and group, mar
 st, _, _ = run(OUT, "POST", "/api/ext/request", {"site": "not a site", "why": "x"}, H)
 check("...a bad site name is refused", st == 422, st)
 
+# only security threats while away (Settings, Browser extension)
+conf.update(away_scope="security")
+extension._save(conf)
+st, r, _ = run(OUT, "GET", "/api/ext/rules", None, H)
+check("security threats only: the security categories, the group's Always allow list kept", st == 200
+      and r.get("scope") == "security" and r["base"] == ["malware", "phishing", "cryptojacking", "threats"]
+      and r["allow"] == ["casino.example/lessons", "news.example"] and r["deny"] == [] and r["actions"] == {}
+      and r["schedules"] == [] and r["safe_search"] is False, r)
+st, r, _ = run(OUT, "GET", "/api/ext/check?site=site6.example", None, H)
+check("...the box's check: a site its group warns about is open away", st == 200 and r["block"] is False and r["warn"] is False, r)
+conf.update(away_scope="group")
+extension._save(conf)
+
 # turned off by the administrator
 conf.update(away_block=False)
 extension._save(conf)
