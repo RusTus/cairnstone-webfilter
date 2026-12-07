@@ -456,6 +456,13 @@ extension**). It reports the pages people open, how they opened them, how long e
 for, and (with two Group Policy preferences) the Windows user and computer names. It never sends what is on a page or
 anything typed into one. Setup steps, every field it sends and what the box keeps: `webui/extension/README.md`.
 
+**Away from the office**: set an away address (the box's public name, for example
+`https://filter.example.com:8444`) and forward that port on the firewall to the box's port 8444, with source NAT
+off. Only the extension is answered there. Laptops then report from anywhere, each with its own key (one can be
+turned off in the list); reports from away are marked *Away* and kept under the laptop's office address. Choose
+whether they report while away all the time, only in working hours, or never. When the box cannot be reached the
+browser keeps up to about two weeks of reports and sends them later. Details: `webui/extension/README.md`.
+
 ## 7d. Category corrections
 
 The category lists are public and sometimes wrong (a magazine listed as Adult). **Status, Category corrections**: check

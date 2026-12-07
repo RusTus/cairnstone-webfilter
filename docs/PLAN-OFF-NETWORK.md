@@ -1,6 +1,8 @@
 # Plan: filtering laptops off the network (#38)
 
-Status: plan only, nothing built yet. For the owner to read, change and approve before any code.
+Status: steps 1 and 3 built (the away listener, each browser's own key, reports while away with the owner's choice of
+all the time / working hours / never). Step 2 (blocking while away) is next. Owner's choices: open a port; reporting while
+away is a setting.
 
 ## The problem
 

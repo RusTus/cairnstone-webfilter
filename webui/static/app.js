@@ -402,6 +402,10 @@ function actUser(e) {
 }
 
 // Page buttons under a long table: Newest (back to the live first page), Newer, Older. `go(n)` shows page n (0 = newest).
+// The host and outside port of an away address (https://name:port)
+function awayHost(u) { try { return new URL(u).hostname; } catch (e) { return u; } }
+function awayPort(u) { try { return new URL(u).port || '443'; } catch (e) { return '443'; } }
+
 function pager(page, more, go) {
   const d = document.createElement('div');
   d.className = 'pager';
@@ -1582,13 +1586,39 @@ async function settingsPage(main) {
         '<button type="button" class="link-btn" id="ex-newkey">New key</button></dd></dl>' + cert +
         '<ol class="ex-steps">' + steps.map(function (s, i) { return '<li><span class="ex-n">' + (i + 1) + '</span><div><b>' + s[0] + '</b><p>' + s[1] + '</p></div></li>'; }).join('') + '</ol>' +
         '<p class="hint">Changed a tick above? Save, then download the policy again and update the GPO: the ticks are part of the file.</p>';
+      const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      on += '<div class="ex-away"><h3>' + icon('globe') + 'Away from the office' + helpTip('away') + '</h3>' +
+        '<p>Laptops report from anywhere to the box\'s public name. Inside, that name leads to this box; outside, the firewall forwards one port ' +
+        'to this box\'s port <b>' + esc(String(x.away_port)) + '</b>, where only the extension is answered (never this web interface).</p>' +
+        '<div class="ex-form"><label>Away address <span class="muted small">(empty: not used)</span><input id="ex-away" value="' + esc(x.away || '') + '" placeholder="https://filter.example.com:' + esc(String(x.away_port)) + '"></label>' +
+        '<label>Reports while away<select id="ex-ar"><option value="always">All the time</option><option value="work">Only in working hours</option>' +
+        '<option value="off">Never (keep them on the laptop until it is back)</option></select></label>' +
+        '<div class="ex-hours" id="ex-hours"><span class="ex-days">' + DAYS.map(function (n, i) {
+          return '<label class="check"><input type="checkbox" data-day="' + i + '"' + (x.work_days.indexOf(i) >= 0 ? ' checked' : '') + '> ' + n + '</label>';
+        }).join('') + '</span><label>From<input type="time" id="ex-from" value="' + esc(x.work_from) + '"></label><label>To<input type="time" id="ex-to" value="' + esc(x.work_to) + '"></label>' +
+        '<span class="muted small">the box\'s time zone</span></div>' +
+        '<button type="button" class="btn ghost" id="ex-save2">Save</button></div>' +
+        (x.away ? '<ol class="ex-steps"><li><span class="ex-n">1</span><div><b>Firewall</b><p>Forward TCP <span class="mono">' + esc(awayPort(x.away)) +
+          '</span> from the internet to this box\'s port <span class="mono">' + esc(String(x.away_port)) + '</span>, with source NAT off, so the box sees where reports come from.</p></div></li>' +
+          '<li><span class="ex-n">2</span><div><b>Name and certificate</b><p>Public DNS for <span class="mono">' + esc(awayHost(x.away)) + '</span> points to the firewall, inside DNS to this box; ' +
+          'the box\'s certificate must cover that name (Status, Certificate).</p></div></li>' +
+          '<li><span class="ex-n">3</span><div><b>Policy</b><p>Download the policy again and update the GPO: browsers now fetch updates from the away address, ' +
+          'so a laptop that stays away keeps getting new versions. Each laptop picks it up the next time it is in the office or on the VPN; ' +
+          'one that never comes back cannot be reached until it does.</p></div></li></ol>' : '') + '</div>';
     }
+    const admin = ME.role === 'admin';
     const devs = x.devices.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Signed in</th><th>Browser</th><th>Last report</th>' +
-      '<th class="num">Pages</th><th class="num">Searches</th><th class="num">In front</th></tr></thead><tbody>' + x.devices.map(function (d) {
+      '<th>Away</th><th class="num">Pages</th><th class="num">Searches</th><th class="num">In front</th>' + (admin ? '<th></th>' : '') + '</tr></thead><tbody>' + x.devices.map(function (d) {
         const nm = d.computer || d.name;
-        return '<tr><td><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(nm || d.ip) + '</a>' + (nm ? ' <span class="muted small mono">' + esc(d.ip) + '</span>' : '') +
+        const away = d.off ? '<span class="badge b-bad" title="Its key is turned off: nothing it sends is taken">Turned off</span>'
+          : d.away_last ? '<span class="badge b-info" title="Last report from outside the office">' + icon('globe') + esc(ago(d.away_last)) + '</span>' : '<span class="muted">–</span>';
+        const btn = !admin || !d.install || !(d.keyed || d.off) ? '' : '<button type="button" class="btn ghost small-btn" data-ex-off="' + esc(d.install) + '" data-off="' + (d.off ? '0' : '1') + '"' +
+          ' data-name="' + esc(nm || d.ip || 'this browser') + '">' + (d.off ? 'Turn on' : 'Turn off') + '</button>';
+        return '<tr><td>' + (d.ip ? '<a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(nm || d.ip) + '</a>' : esc(nm || 'Not seen in the office yet')) +
+          (nm && d.ip ? ' <span class="muted small mono">' + esc(d.ip) + '</span>' : '') +
           '</td><td>' + esc(d.said_user || d.user || '–') + (d.said_user ? '' : (d.user ? ' <span class="muted small" title="From the domain controller sign-ins">(DC)</span>' : '')) + '</td><td>' + esc(d.browser || '') + ' <span class="muted small">' + esc(d.version || '') + '</span></td><td>' + esc(ago(d.last)) +
-          '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(num(d.searches || 0)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td></tr>';
+          '</td><td>' + away + '</td><td class="num">' + esc(num(d.pages)) + '</td><td class="num">' + esc(num(d.searches || 0)) + '</td><td class="num">' + esc(duration(d.secs)) + '</td>' +
+          (admin ? '<td class="actions">' + btn + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div>' : (x.enabled ? '<p class="muted pad">No browser has reported yet.</p>' : '');
     const pages = pg ? extPagesCard(pg, true, 'Pages opened, last 24 hours') : '';
     body.innerHTML = '<div class="stack">' + card('teal', 'puzzle', 'Browser extension', '<div class="card-body">' + hero +
@@ -1608,8 +1638,12 @@ async function settingsPage(main) {
     const err = function (m) { const e = document.getElementById('ex-err'); e.textContent = m || ''; e.hidden = !m; };
     const save = async function (enabled) {
       err('');
+      const v = function (id, d) { const e = document.getElementById(id); return e ? e.value.trim() : d; };
+      const days = Array.prototype.map.call(body.querySelectorAll('[data-day]:checked'), function (c) { return Number(c.dataset.day); });
       try { await api('/api/ext/settings', { method: 'PUT', body: { enabled: enabled, box: document.getElementById('ex-box').value.trim(), send_query: document.getElementById('ex-q').checked,
-        send_searches: document.getElementById('ex-s').checked, doh_off: document.getElementById('ex-doh').checked, private_off: document.getElementById('ex-priv').checked } }); }
+        send_searches: document.getElementById('ex-s').checked, doh_off: document.getElementById('ex-doh').checked, private_off: document.getElementById('ex-priv').checked,
+        away: v('ex-away', x.away || ''), away_report: v('ex-ar', x.away_report), work_days: body.querySelector('[data-day]') ? days : x.work_days,
+        work_from: v('ex-from', x.work_from), work_to: v('ex-to', x.work_to) } }); }
       catch (e) { err(e.message); return false; }
       drawExtension(body); return true;
     };
@@ -1618,6 +1652,21 @@ async function settingsPage(main) {
       if (!(await save(ev.target.checked))) ev.target.checked = !ev.target.checked;
     });
     const sv = document.getElementById('ex-save'); if (sv) sv.addEventListener('click', function () { save(true); });
+    const sv2 = document.getElementById('ex-save2'); if (sv2) sv2.addEventListener('click', function () { save(true); });
+    const ar = document.getElementById('ex-ar');
+    if (ar) {
+      ar.value = x.away_report;
+      const hrs = function () { document.getElementById('ex-hours').hidden = ar.value !== 'work'; };
+      ar.addEventListener('change', hrs); hrs();
+    }
+    body.querySelectorAll('[data-ex-off]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        const off = b.dataset.off === '1';
+        if (off && !confirm('Turn off ' + b.dataset.name + '? Nothing it sends is taken any more, in the office or away. (Turn it on again here.)')) return;
+        try { await api('/api/ext/installs/' + encodeURIComponent(b.dataset.exOff), { method: 'PUT', body: { off: off } }); } catch (e) { err(e.message); return; }
+        drawExtension(body);
+      });
+    });
     const nk = document.getElementById('ex-newkey');
     if (nk) nk.addEventListener('click', async function () {
       if (!confirm('Make a new key? Browsers stop reporting until the PCs get the updated policy (download it again).')) return;
@@ -3688,7 +3737,8 @@ function extPagesCard(pg, showWho, title) {
   const rows = pg.pages.filter(function (p) { return p.person; }).slice(0, 60).map(function (p) {
     return '<li><span class="ex-time">' + esc(timeShort(p.t)) + '</span><span class="ex-i ' + (HOWC[p.how] || 'b-plain') + '"></span><div><b>' + esc(p.title || p.host) +
       '</b><span class="muted small">' + esc(p.host) + (showWho ? ' · ' + esc(p.computer || p.name || p.ip) + (p.user ? ' · ' + esc(p.user) : '') : '') + '</span></div><span class="badge ' +
-      (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') + '</li>';
+      (HOWC[p.how] || 'b-plain') + '">' + esc(p.how) + '</span>' + (p.incognito ? '<span class="badge b-plain">Private</span>' : '') +
+      (p.away ? '<span class="badge b-info" title="Opened away from the office">' + icon('globe') + 'Away</span>' : '') + '</li>';
   }).join('');
   return card('blue', 'clock', title, '<div class="card-body"><div class="ex-stats"><div><span class="ex-big">' + esc(num(pg.count)) +
     '</span><span>pages opened</span></div><div><span class="ex-big">' + esc(num(pg.by_person)) + '</span><span>by a person (clicked, typed, bookmark…)</span></div>' +

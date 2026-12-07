@@ -143,12 +143,35 @@ loading a new one, like YouTube's, are caught too.
 | `how`, `q`, `incog` | `nav` events | |
 | `secs` | `active` events | 0 to 3,600 |
 | `search` | `search` events | At most 200 characters, control characters removed |
-| `ip` | the connection | The PC's address, as the box saw it |
+| `ip` | the connection | The PC's address, as the box saw it. Away: the laptop's last office address instead (where it is is not stored) |
+| `away` | the connection | `true` when the report came from a public address (away from the office) |
 | `install`, `browser`, `version` | report | |
 | `user`, `computer` | report | Only when they look like names. A value left as `%LogonUser%` (policy imported as text) is dropped |
 
 The box refuses a report without the right key, over 1 MB, or with more than 1,000 events. It drops events it does
 not know, events with non-web addresses, and events more than 14 days old or more than 5 minutes in the future.
+
+## Away from the office
+
+Set an **away address** (Settings → Browser extension): the box's public name and a port, for example
+`https://filter.example.com:8444`. Inside, that name should lead to the box (inside DNS); outside, to the firewall,
+which forwards the port to the box's port **8444** with source NAT off. Port 8444 is a separate listener
+(`wsa-away.service`, `webui/wsaweb/away.py`) that answers only the extension: reports, keys, settings and updates.
+Never the web interface or its sign-in. It turns away more than 120 requests a minute from one address.
+
+- **Its own key.** Each browser first asks for its own key (`POST /api/ext/enrol` with the key from Group Policy)
+  and reports with it (`X-WSA-Install`, `X-WSA-Key`). The box keeps only a SHA-256 of it. Away, the Group Policy key
+  alone is not accepted. One laptop's key can be turned off in the list (a lost laptop), without touching the others.
+- **Away or in the office** is decided by the box from where the report comes from: a public address is away; an
+  office or VPN (private) address is not.
+- **Reports while away**: all the time, only in working hours (days and times, the box's time zone), or never. The
+  extension holds back reports outside them, and the box drops any that still arrive.
+- **When neither address answers**, reports wait in the browser (up to 20,000, about two weeks of busy browsing; the
+  oldest go first after that) and go as soon as one answers. The box takes them up to 14 days old and keeps them 30
+  days (fewer if one day's reports pass 200 MB).
+- **Updates** come from the away address once one is set (download the policy again), so a laptop that stays away
+  keeps getting new versions.
+- **Not yet**: blocking while away (the next step), and Firefox.
 
 ## Where it shows
 
@@ -166,8 +189,8 @@ because anyone with the key could claim any name.
 - Chrome and Edge on Windows (and other Chromium browsers that take the same policies). Not Firefox, and not phones or
   tablets: Chrome and Edge on iOS and Android do not run extensions like this.
 - Only the browser. Apps like Teams, Steam or Discord are seen by the box on the network, not by the extension.
-- Away from the office it keeps reports until it can reach the box again (VPN, or back on site). It does not filter
-  while away.
+- Away from the office it reports to the away address, when there is one (above). It does not filter while away
+  yet.
 
 ## Box endpoints
 
@@ -175,14 +198,18 @@ because anyone with the key could claim any name.
 |---|---|---|
 | `GET /ext/update.xml` | browsers, no sign-in | Update manifest: ID, version, where to download |
 | `GET /ext/filter.crx` | browsers, no sign-in | The signed package |
-| `POST /api/ext/events` | browsers, `X-WSA-Ext` key | Reports |
+| `POST /api/ext/events` | browsers: their own key (`X-WSA-Install`, `X-WSA-Key`), or the Group Policy key from inside | Reports |
+| `POST /api/ext/enrol` | browsers, the Group Policy key | A browser's own key, and its settings |
+| `GET /api/ext/config` | browsers, their own key | When to report while away |
+| `PUT /api/ext/installs/{install}` | administrators | Turn one browser's key off or on |
 | `GET /api/ext` | administrators | Settings, ID, version, key, PCs reporting |
 | `PUT /api/ext/settings` | administrators | On/off, address, ticks |
 | `POST /api/ext/token` | administrators | A new key (the old one stops working; update the GPO) |
 | `GET /api/ext/policy.reg?browser=both\|chrome\|edge` | administrators | The policy file |
 | `GET /api/ext/pages?hours=24&ip=` | signed-in staff | Pages and time in front |
 
-Both endpoints that browsers use are off (404) while the extension is turned off.
+The endpoints that browsers use are off while the extension is turned off. The away port (8444) answers only the
+browser rows of this table.
 
 ## Telling staff
 

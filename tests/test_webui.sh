@@ -181,6 +181,8 @@ echo "--- web terminal"
 python3 webui/tests/test_terminal.py "$u" "$tmp/logs" || fail=1
 echo "--- browser extension"
 python3 webui/tests/test_extension.py "$u" "$tmp" || fail=1
+echo "--- extension away from the office (the away listener)"
+python3 webui/tests/test_away.py || fail=1
 echo "--- category corrections"
 python3 webui/tests/test_corrections.py "$u" "$tmp/filter.toml" "$tmp/logs" "$tmp/lists" || fail=1
 echo "--- sign out"

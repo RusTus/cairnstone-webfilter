@@ -8,12 +8,17 @@
 //   - the Windows user and computer names, when Group Policy gives them (user, computer: %LogonUser%, %ComputerName%)
 // Not sent: what is on the page, anything typed into it, cookies, passwords. The part of the address after '?' only
 // when the administrator turns that on (Group Policy: send_query).
+// Where to: the box's office address first, then its away address (the box's public name), with this browser's own
+// key (asked for once with the key from Group Policy). When neither answers, reports wait here and go when one does.
+// Away (only the away address answers), reports are kept back when the administrator says so (never, or only in
+// working hours); the box checks that too.
 'use strict';
 const BOX = '__BOX__';
+const AWAY = '__AWAY__';
 const FLUSH_MINUTES = 1;
 const IDLE_SECONDS = 60;
 const SEGMENT_SECONDS = 300;   // a page in front for a long time is reported in 5-minute pieces (the live view)
-const MAX_QUEUE = 5000;
+const MAX_QUEUE = 20000;   // about two weeks of a busy browser, when the box cannot be reached
 
 const now = () => Math.floor(Date.now() / 1000);
 const local = (k, d) => chrome.storage.local.get(k).then((o) => (o[k] === undefined ? d : o[k]));
@@ -64,6 +69,7 @@ function searchOf(u) {
 let chain = Promise.resolve();
 function queue(ev) {
   chain = chain.then(async () => {
+    if (!(await mayKeep(ev.t))) return;
     const q = await local('queue', []);
     q.push(ev);
     if (q.length > MAX_QUEUE) q.splice(0, q.length - MAX_QUEUE);
@@ -156,7 +162,58 @@ chrome.windows.onFocusChanged.addListener(() => refocus());
 chrome.idle.setDetectionInterval(IDLE_SECONDS);
 chrome.idle.onStateChanged.addListener(async (s) => { await chrome.storage.session.set({ idle: s }); refocus(); });
 
+// ---- away from the office: what the administrator lets it report ----
+async function mayKeep(t) {
+  if (await session('where', 'office') !== 'away') return true;
+  const c = await local('config', null);
+  if (!c || c.away_report === 'always') return true;
+  if (c.away_report === 'off') return false;
+  const d = new Date(t * 1000);
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return (c.work_days || []).indexOf((d.getDay() + 6) % 7) >= 0 && hm >= c.work_from && hm < c.work_to;
+}
+
 // ---- sending ----
+const names = (m) => ({ user: typeof m.user === 'string' ? m.user.slice(0, 64) : '',
+  computer: typeof m.computer === 'string' ? m.computer.slice(0, 64) : '' });
+const post = (url, headers, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+  body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
+
+// This browser's own key, asked for with the key from Group Policy ('' when the box does not answer).
+async function ownKey(where, m) {
+  let k = await local('key', '');
+  if (k) return k;
+  try {
+    const r = await post(where + '/api/ext/enrol', { 'X-WSA-Ext': m.token }, { install: await installId(), ...names(m) });
+    if (!r.ok) return '';
+    const x = await r.json();
+    await chrome.storage.local.set({ key: x.key, config: { away_report: x.away_report, work_days: x.work_days,
+      work_from: x.work_from, work_to: x.work_to, t: now() } });
+    return x.key;
+  } catch (e) { return ''; }
+}
+
+// Send to one address: true when the box took them; null when it could not be reached.
+async function sendTo(where, m, body) {
+  const key = await ownKey(where, m);
+  const headers = key ? { 'X-WSA-Install': await installId(), 'X-WSA-Key': key } : { 'X-WSA-Ext': m.token };
+  let r;
+  try { r = await post(where + '/api/ext/events', headers, body); } catch (e) { return null; }
+  if (r.status === 401 && key) await chrome.storage.local.remove('key');  // the box forgot it: ask again next time
+  return r.ok;
+}
+
+async function refreshConfig(where) {
+  const c = await local('config', null);
+  const key = await local('key', '');
+  if (!key || (c && now() - c.t < 3600)) return;
+  try {
+    const r = await fetch(where + '/api/ext/config', { headers: { 'X-WSA-Install': await installId(), 'X-WSA-Key': key },
+      credentials: 'omit', cache: 'no-store' });
+    if (r.ok) await chrome.storage.local.set({ config: { ...(await r.json()), t: now() } });
+  } catch (e) { /* next hour */ }
+}
+
 async function flush() {
   const m = await managed();
   if (!m.token || !BOX) return;
@@ -164,17 +221,19 @@ async function flush() {
   if (front && now() - front.start >= SEGMENT_SECONDS) await refocus(true);
   await chain;
   const q = await local('queue', []);
-  if (!q.length) return;
-  const batch = q.slice(0, 500);
   const brands = (navigator.userAgentData && navigator.userAgentData.brands || []).map((b) => b.brand).join(' ');
-  const body = { v: 1, install: await installId(), version: chrome.runtime.getManifest().version,
-    user: typeof m.user === 'string' ? m.user.slice(0, 64) : '', computer: typeof m.computer === 'string' ? m.computer.slice(0, 64) : '',
+  const batch = q.slice(0, 500);
+  const body = { v: 1, install: await installId(), version: chrome.runtime.getManifest().version, ...names(m),
     browser: /Edge/.test(brands) ? 'Edge' : /Chrome/.test(brands) ? 'Chrome' : 'Chromium', events: batch };
-  try {
-    const r = await fetch(BOX + '/api/ext/events', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WSA-Ext': m.token },
-      body: JSON.stringify(body), credentials: 'omit', cache: 'no-store' });
-    if (!r.ok) return;  // kept for the next try
-  } catch (e) { return; }
+  let sent = null;
+  for (const where of AWAY && AWAY !== BOX ? [BOX, AWAY] : [BOX]) {
+    sent = await sendTo(where, m, body);
+    if (sent === null) continue;  // not reachable from here: the next address
+    await chrome.storage.session.set({ where: where === BOX ? 'office' : 'away' });
+    await refreshConfig(where);
+    break;
+  }
+  if (!sent || !batch.length) return;  // kept for the next try
   chain = chain.then(async () => {
     const rest = (await local('queue', [])).slice(batch.length);
     await chrome.storage.local.set({ queue: rest });

@@ -596,11 +596,32 @@ const HELP = {
       '(ids, form values) only when you turn that on.',
       'The policy file can also turn off the browsers\' own DNS over HTTPS and Encrypted Client Hello, which hide sites from ' +
       'this box, and private windows, where the extension does not run.',
-      'Away from the office it keeps its reports (up to 5,000) and sends them when the PC can reach this box again.',
+      'Away from the office it reports to the away address (see Away from the office) when you set one. When it cannot reach ' +
+      'this box at all, it keeps its reports and sends them as soon as it can again, in the office or away.',
+      'How far back: the browser keeps up to 20,000 reports while it cannot reach the box (about two weeks of a busy day\'s ' +
+      'browsing; the oldest go first after that). The box takes reports up to 14 days old, and keeps them 30 days ' +
+      '(fewer if one day\'s reports pass 200 MB).',
       'The box builds and signs the extension itself, with its own key, and offers it at its own address. Group Policy puts ' +
       'it on the PCs (force-installed, so people cannot remove it) and gives it the key for its reports. Browsers only fetch it ' +
       'from a box whose certificate the PCs trust: Let\'s Encrypt, or a certificate from your own certificate authority.',
       'People should know: tell staff in writing that browsing on work computers is recorded (in many places the law requires it).',
+    ],
+  },
+  away: {
+    title: 'Away from the office',
+    short: 'Laptops report to the box from anywhere, through one port on the firewall',
+    body: [
+      'Give the box\'s full name with the port people reach it on from outside, for example https://filter.example.com:8444. ' +
+      'Inside, that name should lead to the box; outside, to the firewall, which forwards the port to this box\'s port 8444. ' +
+      'Only the extension\'s reports, keys, settings and updates answer there: never this web interface or its sign-in.',
+      'The certificate must be one browsers trust for that name (Let\'s Encrypt on the Status page). Turn off source NAT on ' +
+      'the port forward, so the box sees the laptop\'s own public address: that is how it knows the laptop is away.',
+      'Each browser first asks for its own key (with the key from Group Policy) and reports with it. Away, only those keys are ' +
+      'taken, and you can turn off one laptop\'s key in the list below without touching the others.',
+      'Reports from away are marked Away and kept under the laptop\'s last office address; where it is (its home address) ' +
+      'is not stored. Reporting while away: always, only in working hours (the box\'s time zone), or never.',
+      'When neither address answers, the browser keeps its reports (up to 20,000, about two weeks) and sends them when it can. ' +
+      'The box takes reports up to 14 days old and keeps them 30 days.',
     ],
   },
   terminal: {

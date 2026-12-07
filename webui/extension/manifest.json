@@ -6,7 +6,7 @@
   "minimum_chrome_version": "110",
   "background": { "service_worker": "background.js" },
   "permissions": ["webNavigation", "tabs", "idle", "storage", "alarms"],
-  "host_permissions": ["__BOX__/*"],
+  "host_permissions": ["__BOX__/*", "__AWAY_HOST__"],
   "storage": { "managed_schema": "schema.json" },
   "incognito": "spanning",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }

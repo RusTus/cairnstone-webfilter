@@ -183,6 +183,38 @@ call(plain, "POST", "/api/ext/events", body2, headers={"X-WSA-Ext": token})
 _, x = call(ad, "GET", "/api/ext")
 d2 = next((d for d in x["devices"] if d["install"] == "pc-2"), {})
 check("a name left as %LogonUser% (policy put in as plain text) or too long is not a name", d2 and not d2.get("said_user") and not d2.get("computer"), d2)
+# each browser's own key
+INST = "0b6c2a10-1111-4222-8333-000000000042"
+st, r = call(plain, "POST", "/api/ext/enrol", {"install": INST, "computer": "LAPTOP-42"}, headers={"X-WSA-Ext": token})
+key = r.get("key", "")
+check("a browser asks for its own key with the shared one", st == 200 and key, (st, r))
+hk = {"X-WSA-Install": INST, "X-WSA-Key": key}
+st, r = call(plain, "POST", "/api/ext/events", dict(body, install=INST, events=[{"k": "nav", "t": now, "url": "https://b.example/", "how": "link"}]), headers=hk)
+check("...and reports with it", st == 200 and r["kept"] == 1, (st, r))
+st, x = call(ad, "PUT", "/api/ext/settings", {"enabled": True, "box": x["box"], "away": "https://filter.example.org:8444", "away_report": "work",
+                                              "work_days": [0, 1, 2, 3, 4], "work_from": "08:00", "work_to": "17:30"})
+check("away address and working hours saved", st == 200 and x["away"] == "https://filter.example.org:8444" and x["away_report"] == "work"
+      and x["work_to"] == "17:30", (st, x))
+check("...the away listener started", "enable --now -q wsa-away.service" in open(f"{tmp}/syscmds").read() if os.path.exists(f"{tmp}/syscmds") else False)
+reg2 = call(ad, "GET", "/api/ext/policy.reg?browser=edge", raw=True)[1].decode("utf-16")
+check("...updates now come from the away address (a laptop that stays away keeps getting them)",
+      ";https://filter.example.org:8444/ext/update.xml" in reg2, reg2[:300])
+st, _ = call(ad, "PUT", "/api/ext/settings", {"enabled": True, "box": x["box"], "away": "ftp://nope", "away_report": "work"})
+check("a bad away address is refused", st == 422, st)
+st, _ = call(ad, "PUT", "/api/ext/settings", {"enabled": True, "box": x["box"], "away_report": "work", "work_days": [], "work_from": "08:00", "work_to": "17:00"})
+check("working hours need a day", st == 422, st)
+crx = call(plain, "GET", "/ext/filter.crx", raw=True)[1]
+man = json.loads(zipfile.ZipFile(io.BytesIO(crx[12 + struct.unpack("<I", crx[8:12])[0]:])).read("manifest.json"))
+check("the extension may reach the away address", "https://filter.example.org:8444/*" in man["host_permissions"], man["host_permissions"])
+dl = next((d for d in x["devices"] if d["install"] == INST), {})
+check("the laptop is listed with its own key", dl.get("keyed") is True and dl.get("off") is False, dl)
+st, _ = call(hd, "PUT", f"/api/ext/installs/{INST}", {"off": True})
+check("the help desk cannot turn a laptop off", st == 403, st)
+call(ad, "PUT", f"/api/ext/installs/{INST}", {"off": True})
+st, _ = call(plain, "POST", "/api/ext/events", dict(body, install=INST, events=[]), headers=hk)
+check("one laptop turned off: its reports are refused", st in (401, 403), st)
+st, _ = call(plain, "POST", "/api/ext/events", dict(body, events=[]), headers={"X-WSA-Ext": token})
+check("...the others still report", st == 200, st)
 _, x = call(ad, "POST", "/api/ext/token")
 st, _ = call(plain, "POST", "/api/ext/events", body, headers={"X-WSA-Ext": token})
 check("a new key: the old one no longer works", st == 403 and x["token"] != token)
@@ -190,5 +222,5 @@ call(ad, "PUT", "/api/ext/settings", {"enabled": False})
 check("off: nothing offered", call(plain, "GET", "/ext/filter.crx", raw=True)[0] == 404)
 with open(f"{tmp}/logs/admin.jsonl") as f:
     acts = {json.loads(x)["action"] for x in f if '"extension' in x}
-check("admin log", {"extension-on", "extension-off", "extension-new-key", "extension-policy-download"} <= acts, acts)
+check("admin log", {"extension-on", "extension-off", "extension-new-key", "extension-policy-download", "extension-browser-off"} <= acts, acts)
 sys.exit(1 if fails else 0)

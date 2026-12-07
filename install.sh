@@ -64,6 +64,8 @@ install -d -m 755 /usr/local/lib/wsa/web/extension/icons
 install -m 644 "$SRC"/webui/extension/*.js* /usr/local/lib/wsa/web/extension/
 install -m 644 "$SRC"/webui/extension/icons/*.png /usr/local/lib/wsa/web/extension/icons/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
+# the extension's away listener (only where an administrator turned it on: Settings, Browser extension)
+install -m 644 "$SRC/systemd/wsa-away.service" /etc/systemd/system/wsa-away.service
 ui_step "Setting up the assistant's Python library"
 # The web UI runs in its own Python environment that still uses Debian's packages; it adds only the assistant's
 # client library (pinned in webui/requirements-assistant.txt). Without it everything works except the assistant.
@@ -228,6 +230,8 @@ systemctl enable --now wsa-lists.timer wsa-backup.timer wsa-netcheck.timer >/dev
 if [ -e /etc/wsa/gateway.nft ]; then
   /usr/local/sbin/wsa-system gateway on >/dev/null 2>&1 || echo "Warning: could not reload the gateway rules." >&2
 fi
+# (restarted on the new code only when it is on)
+systemctl try-restart wsa-away.service >/dev/null 2>&1 || true
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
 failed=""
 for u in $SERVICES; do

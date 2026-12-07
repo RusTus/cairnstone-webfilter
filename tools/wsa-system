@@ -13,6 +13,7 @@ it also works by hand.
   wsa-system net-check       compare the management port with its saved settings; set it up again if wrong twice
   wsa-system net-check-set on|off
   wsa-system watchdog status|on|off   the hardware watchdog (restart the box if it freezes; opt-in)
+  wsa-system away status|on|off       the browser extension's away listener (wsa-away.service, port 8444)
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -590,6 +591,20 @@ def gateway_status() -> dict:
     return {"on": on, "forwarding": fwd}
 
 
+AWAY_UNIT = "wsa-away.service"
+
+
+def away_status() -> dict:
+    r = subprocess.run(["systemctl", "is-active", "-q", AWAY_UNIT], check=False) if not FAKE else None
+    return {"on": bool(r and r.returncode == 0)}
+
+
+def away_set(on: bool) -> dict:
+    """The extension's away listener: started now and at boot, or stopped."""
+    run(["systemctl", "enable" if on else "disable", "--now", "-q", AWAY_UNIT], check=not on)
+    return away_status()
+
+
 def gateway_set(on: bool) -> dict:
     if on:
         if os.path.isdir(os.path.join(SYS_NET, "br0", "bridge")):
@@ -702,6 +717,8 @@ def main() -> int:
     sub.add_parser("net-revert")
     gw = sub.add_parser("gateway")
     gw.add_argument("what", choices=["status", "on", "off"])
+    aw = sub.add_parser("away")
+    aw.add_argument("what", choices=["status", "on", "off"])
     a = ap.parse_args()
     if not ROOT and os.geteuid() != 0:
         print("Error: run as root", file=sys.stderr)
@@ -734,6 +751,8 @@ def main() -> int:
             net_revert()
         elif a.cmd == "gateway":
             print(json.dumps(gateway_status() if a.what == "status" else gateway_set(a.what == "on")))
+        elif a.cmd == "away":
+            print(json.dumps(away_status() if a.what == "status" else away_set(a.what == "on")))
     except Refused as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
