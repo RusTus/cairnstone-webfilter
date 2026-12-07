@@ -72,6 +72,7 @@ check("Update now starts", st == 200 and r.get("started"), (st, r))
 _, u = call("GET", "/api/update")
 check("updated: the new version is installed, the result and log shown",
       u["build"]["commit"] == B and u["last"] and u["last"]["ok"] and "Installed." in u["log"], u)
+check("...and no longer says Update ready, without checking again", u["state"] == "up_to_date" and not u["running"], u)
 _, u = call("POST", "/api/update/check")
 check("then up to date", u["state"] == "up_to_date", u)
 st, r = call("POST", "/api/update/run", {"commit": B})

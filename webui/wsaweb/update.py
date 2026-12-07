@@ -234,8 +234,13 @@ def after_start() -> None:
         now = build().get("commit")
         if now == p["commit"]:
             s["last"] = {"t": int(time.time()), "ok": True, "text": "Updated."}
-        elif running():
+            # what was ready is now installed: up to date (until the next check says otherwise)
+            s["result"] = {"state": "up_to_date", "latest": {"commit": now, "t": p.get("t")}}
+            s.pop("pending", None)
+            _save(s)
             return
+        elif running() or time.time() - p.get("t", 0) < 60:
+            return  # still going, or just started (its unit may not be active yet)
         else:
             s["last"] = {"t": int(time.time()), "ok": False,
                          "text": "The update did not finish; the installed version is unchanged (see the log below)."}
@@ -268,9 +273,15 @@ def _log_tail() -> str:
 # ---- web ----
 def _public(s: dict, admin: bool) -> dict:
     r = s.get("result") or {}
-    out = {"build": build(), "check": s.get("check", True), "auto": bool(s.get("auto")), "night": list(NIGHT),
-           "checked": s.get("checked"), "state": r.get("state", "unknown"),
-           "latest": r.get("latest"), "error": r.get("error"), "running": running(), "last": s.get("last")}
+    b = build()
+    state = r.get("state", "unknown")
+    if state == "available" and b.get("commit") and (r.get("latest") or {}).get("commit") == b.get("commit"):
+        state = "up_to_date"  # (installed since that check)
+    # just started: the updater's unit may not be active yet
+    starting = bool(s.get("pending")) and time.time() - s["pending"].get("t", 0) < 60
+    out = {"build": b, "check": s.get("check", True), "auto": bool(s.get("auto")), "night": list(NIGHT),
+           "checked": s.get("checked"), "state": state,
+           "latest": r.get("latest"), "error": r.get("error"), "running": running() or starting, "last": s.get("last")}
     if admin:
         out["log"] = _log_tail() if out["running"] or s.get("pending") or s.get("last") else ""
     return out

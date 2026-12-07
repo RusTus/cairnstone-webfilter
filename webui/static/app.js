@@ -937,6 +937,9 @@ async function settingsPage(main) {
       '<span>18</span><span>24</span></div><p class="hint">Only versions whose checks passed. Each one is tried once; if it ' +
       'does not start, the box goes back and an administrator decides.</p></div>';
   }
+  const UPD_RUNNING = '<p><span class="badge b-info">Updating…</span> The box is installing the new version: the log below ' +
+    'follows it. Filtering pauses for a few seconds while the services restart, and this page reloads by itself when the ' +
+    'new version answers.</p>';
   async function drawUpdates(body) {
     clearTimeout(updTimer);
     let u, bk;
@@ -951,8 +954,7 @@ async function settingsPage(main) {
     const L = u.latest || {};
     let status;
     if (u.running) {
-      status = '<p><span class="badge b-info">Updating…</span> The box is installing the new version. Filtering pauses for a few ' +
-        'seconds while the services restart, and this page reconnects by itself.</p>';
+      status = UPD_RUNNING;
     } else if (u.state === 'available') {
       const notes = (L.notes || []).map(function (n) { return '<li>' + esc(n.text) + '</li>'; }).join('');
       status = '<p><span class="badge b-info">Update ready</span> A new version' + (L.t ? ' from ' + esc(when(L.t)) : '') + ' ' +
@@ -985,7 +987,7 @@ async function settingsPage(main) {
       card('amber', 'download', 'Updates', '<div class="card-body"><dl class="kv"><dt>Installed</dt><dd>' + installed + '</dd>' +
         '<dt>Last checked</dt><dd>' + (u.checked ? esc(ago(u.checked)) : '<span class="muted">Never</span>') +
         (admin && !u.running ? ' <button type="button" class="link-btn" id="upd-check">Check now</button>' : '') + '</dd></dl>' +
-        status + (u.error ? '<p class="form-error">' + esc(u.error) + '</p>' : '') + last + log +
+        '<div id="upd-status">' + status + '</div>' + (u.error ? '<p class="form-error">' + esc(u.error) + '</p>' : '') + last + log +
         '<p class="form-error" id="upd-err" hidden></p>' +
         (admin ? '<label class="id-switch"><span>Check for updates every 6 hours and tell me</span><input type="checkbox" ' +
           'class="switch" id="upd-check-on"' + (u.check ? ' checked' : '') + (u.auto ? ' disabled' : '') + '></label><p class="hint">Told ' +
@@ -1023,6 +1025,7 @@ async function settingsPage(main) {
       ev.target.disabled = true;
       try { await api('/api/update/run', { method: 'POST', body: { commit: ev.target.dataset.commit } }); }
       catch (e) { ev.target.disabled = false; err('upd-err', e.message); return; }
+      showRunning(body, '');
       follow(body);
     });
     document.querySelectorAll('[data-rollback]').forEach(function (bt) {
@@ -1037,22 +1040,48 @@ async function settingsPage(main) {
         } catch (e) { err('upd-v-err', e.message); }
       });
     });
-    if (u.running) follow(body);
+    if (u.running) { showRunning(body, u.log || ''); follow(body); }
+  }
+  // the update is running: say so in place and show its log (no full redraw: the box is busy and a request can hang)
+  function showRunning(body, log) {
+    const st = document.getElementById('upd-status');
+    if (st && !st.dataset.running) { st.innerHTML = UPD_RUNNING; st.dataset.running = '1'; }
+    const ck = document.getElementById('upd-check');
+    if (ck) ck.remove();
+    let pre = document.getElementById('upd-log');
+    if (!pre && st) {
+      st.insertAdjacentHTML('afterend', '<details open><summary>Log of this update</summary><pre class="mono code upd-log" id="upd-log">' +
+        '</pre></details>');
+      pre = document.getElementById('upd-log');
+    }
+    if (pre) {
+      pre.closest('details').open = true;
+      if (log) pre.textContent = log;
+      pre.scrollTop = pre.scrollHeight;
+    }
   }
   // while the update runs: show its log; the web interface restarts near the end, so keep asking until it answers again
   function follow(body) {
-    let gone = false;
+    let gone = 0;
     async function tick() {
       if (!document.body.contains(body)) return;
       let u;
       // a request caught by the restart can hang for good: give up on it after 8 seconds and ask again
       const ac = new AbortController(), cut = setTimeout(function () { ac.abort(); }, 8000);
       try { u = await fetch('/api/update', { credentials: 'same-origin', headers: { 'X-WSA': '1' }, signal: ac.signal }).then(function (r) {
-        if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) { gone = true; updTimer = setTimeout(tick, 3000); return; }
+        if (!r.ok) throw new Error(r.status); return r.json(); }); } catch (e) {
+        // the services are restarting: say so with a timer, then load the page again (the sign-in page, if the session went)
+        gone = gone || Date.now();
+        const secs = Math.round((Date.now() - gone) / 1000);
+        const st = document.getElementById('upd-status');
+        if (st) st.innerHTML = '<p><span class="badge b-info">Restarting…</span> The services are restarting with the new version (' +
+          secs + ' s). This page loads again by itself when the box answers; you may need to sign in again.</p>';
+        if (secs > 180) { location.reload(); return; }
+        updTimer = setTimeout(tick, 2000); return;
+      }
       finally { clearTimeout(cut); }
       if (u.running) {
-        const pre = document.getElementById('upd-log');
-        if (pre) { pre.textContent = u.log || ''; pre.scrollTop = pre.scrollHeight; } else drawUpdates(body);
+        showRunning(body, u.log || '');
         updTimer = setTimeout(tick, 2000);
       } else if (gone) location.reload();  // a new version is running: load its page
       else drawUpdates(body);
