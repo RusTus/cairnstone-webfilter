@@ -399,6 +399,11 @@ security categories). Requests appear on the **Requests** page (with a count in 
 alerts. **Allow** adds the site to the Always allow list of the person's group (or another you choose); **Decline**
 just records it. The form can be turned off on the Requests page.
 
+Several at once: tick the requests (or **Select all**), then **Allow selected** (each for its own group, for the time
+chosen) or **Decline selected**. **Also the other waiting requests for these sites** takes in the rest for the same
+sites. **Always decline new requests for these sites** declines future requests for them at once, and the block page
+stops offering the form there; the **Always declined** card lists them, with Remove.
+
 **What is blocked for me.** People can see their own status: open the filter's address in a browser (or the link
 **What is blocked for me?** at the bottom of any block page). It shows their device's policy group, the categories it
 blocks and warns about, its daily limits and SafeSearch, and that device's access requests of the last 30 days

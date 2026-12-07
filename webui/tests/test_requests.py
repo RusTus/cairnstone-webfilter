@@ -89,6 +89,32 @@ check("...allowed together, for the same time", st == 200 and y["also"] == ["car
 for site in ("poker.example", "cards.example"):  # (leave the for-a-while list as the next tests expect it)
     check(f"...ending {site} works", call("POST", "/api/allow-temp", {"group": group, "site": site, "action": "end"})[0] == 200)
 check("...or on the wall screen", not [a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "request"])
+# several at once, and always decline
+now = int(time.time())
+for i, (ip, site) in enumerate([("192.0.2.21", "quiz-a.example"), ("192.0.2.22", "quiz-a.example"),
+                                ("192.0.2.23", "quiz-b.example"), ("192.0.2.24", "chat-c.example"),
+                                ("192.0.2.25", "chat-c.example")]):
+    drop(f"b{i}", {"t": now - i, "client": ip, "site": site, "category": "games", "group": group, "who": "", "why": "x"})
+items = call("GET", "/api/requests")[1]["items"]
+pend = {(x["client"], x["site"]): x["id"] for x in items if x["status"] == "pending"}
+st, r = call("POST", "/api/requests/bulk", {"ids": [pend[("192.0.2.21", "quiz-a.example")], pend[("192.0.2.23", "quiz-b.example")]],
+                                            "decision": "allow", "span": "1h", "same_site": True})
+allow = next(g for g in tomllib.load(open(filt, "rb"))["group"] if g["name"] == group)["allow"]
+check("several allowed at once, with the other waiting requests for those sites", st == 200 and r["answered"] == 3
+      and r["sites"] == ["quiz-a.example", "quiz-b.example"] and "quiz-a.example" in allow and "quiz-b.example" in allow, (st, r))
+st, r = call("POST", "/api/requests/bulk", {"ids": [pend[("192.0.2.24", "chat-c.example")]], "decision": "decline",
+                                            "same_site": True, "remember": True})
+check("declined, and declined from now on", st == 200 and r["answered"] == 2
+      and call("GET", "/api/requests")[1]["auto_decline"] == ["chat-c.example"], (st, r))
+check("...the block page is told (no form for it)", json.load(open(tmp + "/requests.json")).get("auto_decline") == ["chat-c.example"])
+drop("b9", {"t": now, "client": "192.0.2.26", "site": "chat-c.example", "category": "games", "group": group, "who": "", "why": "x"})
+x = next(i for i in call("GET", "/api/requests")[1]["items"] if i["client"] == "192.0.2.26")
+check("...a new request for it is declined at once", x["status"] == "declined" and x["by"] == "Always decline", x)
+check("answered ones cannot be answered again", call("POST", "/api/requests/bulk", {"ids": [x["id"]], "decision": "allow"})[0] == 409)
+for site in ("quiz-a.example", "quiz-b.example"):
+    call("POST", "/api/allow-temp", {"group": group, "site": site, "action": "end"})
+st, r = call("PUT", "/api/requests/auto-decline", {"sites": []})
+check("removed from Always decline", st == 200 and r["auto_decline"] == [], r)
 st, x = call("PUT", "/api/requests/settings", {"enabled": False})
 conf = tmp + "/requests.json"
 cj = json.load(open(conf))

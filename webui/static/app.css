@@ -599,6 +599,13 @@ td.actions { text-align: right; display: flex; gap: 6px; justify-content: flex-e
 .req-list { list-style: none; margin: 0; padding: 0; }
 .req { display: flex; gap: 18px; padding: 14px 18px; border-bottom: 1px solid var(--line); align-items: flex-start; }
 .req:last-child { border-bottom: 0; }
+.req-pick { margin-top: 5px; flex: none; width: 16px; height: 16px; }
+.req-bulk { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line);
+  background: var(--hover); }
+.req-bulk-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+.req-bulk-act label { display: flex; gap: 6px; align-items: center; }
+.req-bulk-opts { display: flex; flex-wrap: wrap; gap: 4px 16px; width: 100%; }
+.req-bulk-note { margin: 0; width: 100%; }
 .req-main { flex: 1; min-width: 0; }
 .req-site { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .req-who { color: var(--muted); font-size: 13px; margin-top: 2px; }
@@ -1221,3 +1228,4 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .si-form { display: grid; gap: 14px; }
 .si-form label { display: grid; gap: 6px; color: var(--muted); }
 .si-ok { margin: 0 0 10px; font-size: 16px; color: var(--ok-ink); }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

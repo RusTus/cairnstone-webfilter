@@ -6411,7 +6411,7 @@ function setRequestCount(n) {
   el.hidden = !n;
 }
 async function requestsPage(main) {
-  let s, groups = [];
+  let s, groups = [], okNote = '';
   const STATUS = { allowed: ['Allowed', 'b-ok'], declined: ['Declined', 'b-bad'], pending: ['Waiting', 'b-warn'] };
   function devCell(r) {
     return devLink(r.client) + (r.user ? '<div class="muted small">' + esc(r.user) + '</div>' : '');
@@ -6420,7 +6420,8 @@ async function requestsPage(main) {
     const gopts = groups.map(function (g) {
       return '<option' + (g === r.group ? ' selected' : '') + '>' + esc(g) + '</option>';
     }).join('');
-    return '<li class="req"><div class="req-main"><div class="req-site">' + esc(r.site) +
+    return '<li class="req"><input type="checkbox" class="req-pick" data-pick="' + esc(r.id) + '" aria-label="Select ' + esc(r.site) + '">' +
+      '<div class="req-main"><div class="req-site">' + esc(r.site) +
       (r.category ? ' <span class="badge b-info">' + esc(catName(r.category)) + '</span>' : '') + '</div>' +
       '<div class="req-who">' + (r.who ? '<b>' + esc(r.who) + '</b> · ' : '') + devLink(r.client) +
       (r.user ? ' · ' + esc(r.user) : '') + ' · <span class="muted">' + esc(ago(r.t)) + '</span></div>' +
@@ -6437,6 +6438,25 @@ async function requestsPage(main) {
       '<div class="btn-row"><button type="button" class="btn" data-allow="' + esc(r.id) + '">' + icon('check') + 'Allow</button>' +
       '<button type="button" class="btn ghost" data-decline="' + esc(r.id) + '">' + icon('x') + 'Decline</button></div></div></li>';
   }
+  function bulkBar(pend) {
+    if (pend.length < 2) return '';
+    return '<div class="req-bulk"><label class="check"><input type="checkbox" id="rq-all"> <span id="rq-n">Select all</span></label>' +
+      '<span class="req-bulk-act"><label class="muted small">How long' + spanSelect('id="rq-span"') + '</label>' +
+      '<button type="button" class="btn small-btn" id="rq-ballow" disabled>' + icon('check') + 'Allow selected</button>' +
+      '<button type="button" class="btn ghost small-btn" id="rq-bdecline" disabled>' + icon('x') + 'Decline selected</button></span>' +
+      '<span class="req-bulk-opts"><label class="check muted small"><input type="checkbox" id="rq-same"> Also the other waiting requests for these sites</label>' +
+      '<label class="check muted small"><input type="checkbox" id="rq-remember"> When declining: always decline new requests for these sites</label></span>' +
+      '<p class="muted small req-bulk-note">Each is allowed for its own policy group.</p></div>';
+  }
+  function autoCard() {
+    const a = s.auto_decline || [];
+    if (!a.length) return '';
+    return card('red', 'x', 'Always declined', '<div class="pad"><p class="muted small">New requests for these sites are declined at once, ' +
+      'and the block page offers no form for them.</p><ul class="chips">' + a.map(function (x) {
+        return '<li class="chip">' + esc(x) + '<button type="button" class="icon-btn small" data-unauto="' + esc(x) + '" title="Remove" aria-label="Remove ' +
+          esc(x) + '">' + icon('x') + '</button></li>';
+      }).join('') + '</ul></div>', null, 'requests');
+  }
   function draw() {
     const root = document.getElementById('rq-root');
     if (!root) return;
@@ -6444,9 +6464,9 @@ async function requestsPage(main) {
     const done = s.items.filter(function (r) { return r.status !== 'pending'; });
     setRequestCount(pend.length);
     root.innerHTML = '<div class="stack">' +
-      card('blue', 'inbox', 'Waiting for an answer', (pend.length ? '<ul class="req-list">' + pend.map(pendingCard).join('') + '</ul>'
+      card('blue', 'inbox', 'Waiting for an answer', (pend.length ? bulkBar(pend) + '<ul class="req-list">' + pend.map(pendingCard).join('') + '</ul>'
         : '<p class="empty">Nothing waiting. When someone asks for a blocked site from the block page, it shows up here.</p>') +
-        '<p class="form-error pad" id="rq-err" hidden></p>',
+        '<p class="form-error pad" id="rq-err" hidden></p>' + (okNote ? '<p class="form-ok pad">' + icon('check') + esc(okNote) + '</p>' : ''),
         '<label class="switch-row inline"><span class="muted small">Offer the form on the block page</span><input type="checkbox" ' +
         'class="switch" id="rq-on"' + (s.enabled ? ' checked' : '') + '></label>', 'requests') +
       card('green', 'list', 'Answered', done.length ? '<div class="table-wrap"><table><thead><tr><th>Asked</th><th>Site</th><th>Device</th>' +
@@ -6457,7 +6477,8 @@ async function requestsPage(main) {
             '</span><div class="muted small">' + esc(r.by || '') + (r.allowed_for ? ' · for ' + esc(r.allowed_for) : '') +
             (r.also && r.also.length ? ' · also ' + esc(r.also.join(', ')) : '') +
             (r.until ? ' · ' + esc(untilText(r.until)) : '') + '</div></td></tr>';
-        }).join('') + '</tbody></table></div>' : '<p class="empty">None yet.</p>') + '</div>';
+        }).join('') + '</tbody></table></div>' : '<p class="empty">None yet.</p>') + autoCard() + '</div>';
+    okNote = '';
     wire();
   }
   async function load() {
@@ -6481,7 +6502,43 @@ async function requestsPage(main) {
       await load();
     } catch (e) { err(e.message); }
   }
+  // (a note from the last bulk answer shows once)
+  function picked() {
+    return Array.prototype.map.call(document.querySelectorAll('[data-pick]:checked'), function (x) { return x.dataset.pick; });
+  }
+  function count() {
+    const n = picked().length, all = document.querySelectorAll('[data-pick]').length;
+    const lab = document.getElementById('rq-n'); if (!lab) return;
+    lab.textContent = n ? n + ' selected' : 'Select all';
+    document.getElementById('rq-all').checked = n === all; document.getElementById('rq-all').indeterminate = n > 0 && n < all;
+    document.getElementById('rq-ballow').disabled = document.getElementById('rq-bdecline').disabled = !n;
+  }
+  async function bulk(decision) {
+    err('');
+    const ids = picked(), same = document.getElementById('rq-same').checked, remember = document.getElementById('rq-remember').checked;
+    if (decision === 'decline' && remember && !confirm('Decline these, and every new request for the same sites from now on?')) return;
+    try {
+      const r = await api('/api/requests/bulk', { method: 'POST', body: { ids: ids, decision: decision, span: document.getElementById('rq-span').value,
+        same_site: same, remember: decision === 'decline' && remember } });
+      okNote = (decision === 'allow' ? 'Allowed ' : 'Declined ') + r.answered + (r.answered === 1 ? ' request' : ' requests') +
+        ' (' + r.sites.join(', ') + ').';
+      await load();
+    } catch (e) { err(e.message); }
+  }
   function wire() {
+    document.querySelectorAll('[data-pick]').forEach(function (c) { c.addEventListener('change', count); });
+    const all = document.getElementById('rq-all');
+    if (all) {
+      all.addEventListener('change', function () { document.querySelectorAll('[data-pick]').forEach(function (c) { c.checked = all.checked; }); count(); });
+      document.getElementById('rq-ballow').addEventListener('click', function () { bulk('allow'); });
+      document.getElementById('rq-bdecline').addEventListener('click', function () { bulk('decline'); });
+    }
+    document.querySelectorAll('[data-unauto]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { s.auto_decline = (await api('/api/requests/auto-decline', { method: 'PUT', body: { sites: (s.auto_decline || []).filter(function (x) { return x !== b.dataset.unauto; }) } })).auto_decline; draw(); }
+        catch (e) { err(e.message); }
+      });
+    });
     document.querySelectorAll('[data-allow]').forEach(function (b) {
       b.addEventListener('click', function () { b.disabled = true; decide(b.dataset.allow, 'allow'); });
     });

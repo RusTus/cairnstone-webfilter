@@ -375,8 +375,18 @@ def signin_link(client_ip: str, t: dict, data: dict | None = None) -> str:
     return f'<p class="admin"><a href="{html.escape(u + "/signin")}" rel="noopener">{html.escape(t["signin_link"])}</a></p>'
 
 
+def always_declined(site: str) -> bool:
+    """A site whose requests are declined at once (Requests page, Always decline): no form for it."""
+    try:
+        with open(REQUESTS_CONF) as f:
+            x = json.load(f).get("auto_decline") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(x, list) and site.lower().rstrip(".") in x
+
+
 def request_form(site: str, client_ip: str, info: dict, t: dict | None = None) -> str:
-    if not requests_on() or info.get("category") in NO_REQUEST or is_ip(site) or site == "this site":
+    if not requests_on() or info.get("category") in NO_REQUEST or is_ip(site) or site == "this site" or always_declined(site):
         return ""
     tx = t or T("en")
     t = int(time.time())

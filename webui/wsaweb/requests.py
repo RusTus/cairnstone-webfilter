@@ -136,6 +136,7 @@ def collect() -> list[dict]:
             except OSError:
                 pass
         changed = False
+        auto = set(auto_declined()) if paths else set()
         for path in paths:
             try:
                 # written by the block page's own user: never follow a link or block on a pipe it left here
@@ -145,6 +146,8 @@ def collect() -> list[dict]:
                     data = f.read(4097) if stat.S_ISREG(st.st_mode) else b""
                 if 0 < len(data) <= 4096:
                     r = _valid(json.loads(data))
+                    if r and r["site"] in auto:
+                        r.update(status="declined", by="Always decline", decided=int(time.time()))
                     if r and not any(x["status"] == "pending" and x["client"] == r["client"] and x["site"] == r["site"]
                                      for x in items):
                         items.append(r)
@@ -193,7 +196,8 @@ def get_requests(user: str = Depends(current_user)):
             extra["redirects"] = sent.get(r["site"]) or []
         out.append({**r, "name": ident.admin_name(r["client"]) or ident.auto_name(r["client"]),
                     "user": ident.user(r["client"]) if hasattr(ident, "user") else None, **extra})
-    return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out}
+    return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out,
+            "auto_decline": auto_declined()}
 
 
 @router.get("/count")
@@ -220,6 +224,113 @@ class Decision(BaseModel):
     note: str = Field(default="", max_length=300)
     span: str = Field(default="", max_length=8)  # allow: "" for good, or 1h / today / week
     also: list[str] = Field(default=[], max_length=5)  # allow: also the sites it sends people to (see redirects)
+    remember: bool = False   # decline: decline new requests for this site from now on (auto_decline)
+
+
+AUTO_MAX = 500
+
+
+def auto_declined() -> list[str]:
+    """Sites whose new requests are declined at once (Requests, Always decline). Also read by the block page, which
+    then offers no form for them."""
+    x = _conf().get("auto_decline")
+    return [s for s in x if isinstance(s, str) and SITE.match(s)] if isinstance(x, list) else []
+
+
+def _remember(sites: list[str], user: str) -> None:
+    d = _conf()
+    old = auto_declined()
+    new = list(dict.fromkeys(old + sites))[-AUTO_MAX:]
+    if new != old:
+        d["auto_decline"] = new
+        _write_conf(d)
+        _audit(user, what="always-decline", sites=[s for s in sites if s not in old])
+
+
+def _apply(answers: dict[str, dict]) -> list[dict]:
+    """Writes the answers (request id -> fields) to the requests file; returns the answered requests."""
+    out = []
+    with _LOCK:
+        items = _load()
+        for x in items:
+            if x["id"] in answers and x["status"] == "pending":
+                x.update(answers[x["id"]])
+                out.append(x)
+        _save(items)
+    return out
+
+
+def _allow(r: dict, group: str, span: str, also: list[str], user: str, done: dict | None = None) -> dict:
+    """Allows a request's site for `group` (once per group and site when `done` is given); the request's new fields."""
+    from . import tempallow
+    key = (group, r["site"])
+    if done is not None and key in done:
+        until = done[key]
+    else:
+        until = tempallow.allow(group, r["site"], span, user)["until"]
+        for x in also:
+            tempallow.allow(group, x, span, user)
+        if done is not None:
+            done[key] = until
+    return {"status": "allowed", "allowed_for": group, **({"also": also} if also else {}), **({"until": until} if until else {})}
+
+
+class Bulk(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    decision: str
+    span: str = Field(default="", max_length=8)
+    note: str = Field(default="", max_length=300)
+    same_site: bool = False
+    remember: bool = False
+
+
+@router.post("/bulk")
+def decide_many(body: Bulk, user: str = Depends(current_user)):
+    """Answers several waiting requests at once (Requests page, ticked rows): each allowed for its own group, or
+    declined; same_site takes in the other waiting requests for the same sites."""
+    if body.decision not in ("allow", "decline"):
+        raise HTTPException(422, "Allow or decline.")
+    from . import tempallow
+    if body.decision == "allow":
+        tempallow.until_of(body.span)
+    items = [x for x in collect() if x["status"] == "pending"]
+    chosen = [x for x in items if x["id"] in set(body.ids)]
+    if not chosen:
+        raise HTTPException(409, "None of these is waiting any more.")
+    if body.same_site:
+        sites = {x["site"] for x in chosen}
+        chosen = [x for x in items if x["site"] in sites]
+    if body.decision == "allow" and any(not x["group"] for x in chosen):
+        raise HTTPException(422, "Some of these have no policy group: answer those one at a time.")
+    now = int(time.time())
+    answers, done = {}, {}
+    for r in chosen:
+        base = {"by": user, "decided": now, "note": _text(body.note, 300)}
+        if body.decision == "allow":
+            answers[r["id"]] = {**base, **_allow(r, r["group"], body.span, [], user, done)}
+        else:
+            answers[r["id"]] = {**base, "status": "declined"}
+    out = _apply(answers)
+    sites = sorted({r["site"] for r in out})
+    if body.decision == "decline" and body.remember:
+        _remember(sites, user)
+    _audit(user, what=body.decision, sites=sites, n=len(out))
+    return {"answered": len(out), "sites": sites}
+
+
+class Forget(BaseModel):
+    sites: list[str] = Field(default=[], max_length=AUTO_MAX)
+
+
+@router.put("/auto-decline")
+def put_auto_decline(body: Forget, user: str = Depends(current_user)):
+    """The Always decline list, as kept (Requests page: Remove)."""
+    d = _conf()
+    keep = [s for s in auto_declined() if s in set(body.sites)]
+    d["auto_decline"] = keep
+    _write_conf(d)
+    _audit(user, what="always-decline-list", sites=keep)
+    return {"auto_decline": keep}
 
 
 @router.post("/{rid}")
@@ -232,6 +343,7 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
         raise HTTPException(404, "No such request.")
     if r["status"] != "pending":
         raise HTTPException(409, "This request was already answered.")
+    fields = {"status": "declined"}
     if body.decision == "allow":
         from . import tempallow
         tempallow.until_of(body.span)
@@ -242,23 +354,13 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
         also = [x for x in dict.fromkeys(a.strip().lower() for a in body.also) if x in seen]
         if len(also) != len(set(body.also)):
             raise HTTPException(422, "Only the sites this one sends people to can be allowed with it.")
-        r["until"] = tempallow.allow(group, r["site"], body.span, user)["until"]
-        for x in also:
-            tempallow.allow(group, x, body.span, user)
-        r["allowed_for"] = group
-        if also:
-            r["also"] = also
-    with _LOCK:
-        items = _load()
-        for x in items:
-            if x["id"] == rid:
-                x.update({"status": "allowed" if body.decision == "allow" else "declined", "by": user,
-                          "decided": int(time.time()), "note": _text(body.note, 300),
-                          **({"allowed_for": r["allowed_for"]} if "allowed_for" in r else {}),
-                          **({"also": r["also"]} if r.get("also") else {}),
-                          **({"until": r["until"]} if r.get("until") else {})})
-                r = x
-        _save(items)
+        fields = _allow(r, group, body.span, also, user)
+    got = _apply({rid: {**fields, "by": user, "decided": int(time.time()), "note": _text(body.note, 300)}})
+    if not got:
+        raise HTTPException(409, "This request was already answered.")
+    r = got[0]
+    if body.decision == "decline" and body.remember:
+        _remember([r["site"]], user)
     _audit(user, what=body.decision, site=r["site"], device=r["client"], group=r.get("allowed_for"),
            **({"also": r["also"]} if r.get("also") else {}))
     return r

@@ -129,6 +129,12 @@ check("at most 5 requests an hour from a device", st == 429, st)
 with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
     json.dump({"enabled": False}, f)
 check("no form when requests are turned off", 'action="/__request"' not in req("GET", "games.example")[1])
+with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
+    json.dump({"enabled": True, "auto_decline": ["games.example"]}, f)
+check("no form for a site the administrators always decline", 'action="/__request"' not in req("GET", "games.example")[1]
+      and 'action="/__request"' in req("GET", "other.games.example")[1])
+with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
+    json.dump({"enabled": False}, f)
 
 # what matched, and the administrator's link (written by the web interface at an admin's sign-in)
 info = {"category": "gambling", "group": "Staff", "entry": "casino.example"}

@@ -555,6 +555,9 @@ const HELP = {
       'without copying anything. In Activity, the green tick on a blocked row and the Allow button in "Why?" do the same.',
       'Allow puts the site on the Always allow list of a policy group (the person\'s own, unless you pick another) and ' +
       'the site opens within a minute or two. Decline just records it. Either way it is in the admin log.',
+      'Several at once: tick them (or Select all) and Allow selected (each for its own group) or Decline selected. You can ' +
+      'take in the other waiting requests for the same sites, and when declining, always decline new requests for those ' +
+      'sites: they are then declined at once and the block page offers no form for them (Always declined card, Remove).',
       'The form is not offered for malware, phishing and other security categories. A device can send at most 5 ' +
       'requests an hour, and one per site. People are not told the answer; they find out when they try the site again.',
     ],
