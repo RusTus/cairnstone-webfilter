@@ -408,7 +408,7 @@ def run_tool(name: str, inp: dict, user: str) -> tuple[object, str]:
                                    user=user), "#/devices"
     if name == "device_detail":
         dev = _s(inp.get("device"), 64)
-        return devices.get_device(addr=dev, hours=_int(inp.get("hours"), 1, 744, 24), user=user), \
+        return devices.get_device(addr=dev, hours=_int(inp.get("hours"), 1, 744, 24), tl_page=0, tl_until=0, user=user), \
             "#/device?" + _q(ip=dev)
     if name == "history_report":
         d = _int(inp.get("days"), 1, 3660, 7)
