@@ -191,6 +191,26 @@ Differences from a NAS that the installer must handle:
    starts in phase 1, since every test box is set up with it.)
 7. Later: opt-in HTTPS inspection, malware scanning, HA pair, cloud/central management of many boxes.
 
+### Later: the filter as a VM on a NAS (home and small office)
+
+For a home or small office that already has a NAS (such as Cynthology, which has a Virtual Machine Manager): the
+filter runs in a VM, so the NAS's VM snapshots and backups cover it, alongside the filter's own settings backups.
+
+- **The NAS keeps the bypass card** (a Silicom or similar, in the NAS) and gives its two ports to the VM as two virtual
+  network cards. No PCI passthrough needed.
+- **A small helper on the NAS runs the card's watchdog** only while the VM reports itself healthy (a heartbeat
+  from the VM, for example over a virtio serial port). VM frozen, crashed or shut down -> the heartbeat stops -> the
+  card fails open. NAS power lost -> the relay fails open by itself. The NAS can also put the card in bypass on purpose
+  while it restarts the VM.
+- **In the filter: a "bypass run by the host" mode** that sends the heartbeat and shows the host's bypass state on
+  the Ports card, instead of driving a card itself. Never pretend a virtual card is a bypass card: the page would
+  claim fail-open that does not exist.
+- A ready-made VM image, and a guide page. The NAS side (helper, one-click VM) is Cynthology's work, in its own
+  repository.
+- Limits: a NAS restart means unfiltered (bypassed) time; virtual networking costs some CPU (fine for a home or
+  small office, not for hundreds of users); moving the running VM to another host only works if that host is in
+  line on the same wires.
+
 ## Open questions
 
 - Which models do we have, and how many of each? (Survey every model at least once.)
