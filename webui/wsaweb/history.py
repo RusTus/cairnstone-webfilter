@@ -83,7 +83,7 @@ def _user_then(b: dict | None, t: int) -> str:
     if not b:
         return ""
     for x in (b, b.get("before")):
-        if x and x["t"] <= t <= x["t"] + USER_TTL:
+        if x and x["t"] <= t <= x["t"] + USER_TTL and (not x.get("until") or t < x["until"]):
             return f"{x['domain']}\\{x['user']}" if x.get("domain") else x["user"]
     return ""
 

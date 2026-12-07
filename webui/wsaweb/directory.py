@@ -342,6 +342,32 @@ def sign_in(name: str, password: str) -> tuple[str, str] | None:
     return f"{u['uid']}@{dom}".lower(), role
 
 
+def check_person(name: str, password: str) -> dict | None:
+    """Any directory account with its own password (the sign-in page for devices the domain does not know):
+    {uid, name, domain, groups}, or None when the name or password is wrong. Problem when the directory is not set
+    up or does not answer."""
+    d = load()
+    if not configured(d):
+        raise Problem("The directory is not set up (Settings, Directory).")
+    if not password or len(password) > 256:
+        return None
+    c, base = service(d)
+    try:
+        u = find_user(c, base, d, name)
+        if not u:
+            return None
+        server = c.server.host if not MOCK else d["servers"][0]
+        try:
+            connect(d, server, u["dn"], password).unbind()  # the person's own password, checked by the directory
+        except Problem:
+            return None
+        gs = groups_of(c, base, u["dn"], u["uid"])
+    finally:
+        c.unbind()
+    dom = (domain_of(base) or "").split(".")[0].upper()
+    return {"uid": u["uid"], "name": u["name"], "domain": dom, "groups": gs}
+
+
 def role_for(d: dict, names: set[str], dns: set[str]) -> str | None:
     """The role a person's groups give. A group given by its full name (CN=Box admins,OU=IT,DC=...) means exactly
     that group; a short name means any group called that under the base, which anyone allowed to create groups

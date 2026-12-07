@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import awayblock, dnsvia, phone, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
+from . import awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import connection  # noqa: F401 (router)
 from . import activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
 
@@ -66,6 +66,7 @@ app.include_router(extension.router)
 app.include_router(extension.public)
 app.include_router(awayblock.router)
 app.include_router(phone.router)
+app.include_router(signin.router)
 history.start()
 sync.start()
 alerts.start()
@@ -89,7 +90,8 @@ EXT_PATHS = {"/api/ext/events", "/api/ext/enrol", "/api/ext/config", "/api/ext/h
 @app.middleware("http")
 async def security_headers(request, call_next):
     # the browser extension's download and reports come from every PC, also when only some networks may open the UI
-    ext = request.url.path.startswith("/ext/") or request.url.path in EXT_PATHS or phone.open_path(request.url.path)
+    path = request.url.path
+    ext = path.startswith("/ext/") or path in EXT_PATHS or phone.open_path(path) or path in signin.OPEN_PATHS
     if not ext and not webconf.allowed(request.client.host if request.client else ""):
         # Settings, Web interface: only some networks may open it
         response = PlainTextResponse("This address may not open the web interface of this box.", status_code=403)
@@ -154,6 +156,12 @@ PHONE_FILES = {"": ("index.html", "text/html"), "app.js": ("app.js", "text/javas
                "phone.css": ("phone.css", "text/css"), "manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
                "icon-192.png": ("icon-192.png", "image/png"), "icon-512.png": ("icon-512.png", "image/png"),
                "badge.png": ("badge.png", "image/png")}
+
+
+@app.get("/signin")
+def signin_page():
+    """The sign-in page for devices the domain does not know (signin.py): any network may open it."""
+    return FileResponse(os.path.join(STATIC, "signin.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/phone")

@@ -39,7 +39,13 @@ def build(now: int | None = None) -> dict:
         if r.get("t", 0) < now - DAYS * 86400:
             continue
         mine.setdefault(r["client"], []).append({k: r[k] for k in ("site", "t", "status", "until") if r.get(k)})
-    return {"groups": groups, "requests": {c: v[-20:] for c, v in mine.items()}}
+    from . import signin, users
+    out = {"groups": groups, "requests": {c: v[-20:] for c, v in mine.items()}}
+    if signin.conf()["enabled"]:
+        # the block page offers the sign-in page to devices with nobody signed in
+        out["signin"] = True
+        out["named"] = sorted(ip for ip, b in users.bindings().items() if users.is_current(b, now))
+    return out
 
 
 _last = {"text": None}

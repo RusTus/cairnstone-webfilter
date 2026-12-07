@@ -621,6 +621,26 @@ const HELP = {
       'Problems with the box itself (a service down, lists out of date) stay up until they are fixed, whatever is chosen here.',
     ],
   },
+  signin_page: {
+    title: 'Sign-in page for other devices',
+    short: 'Phones, guest and personal laptops get their person\'s policy group after signing in',
+    body: [
+      'PCs in the domain tell the box who is signed in (the domain controllers\' logon events). Phones, guest laptops and ' +
+      'personal devices do not, so they get the policy of their network (by address). With the sign-in page on, a person ' +
+      'opens the address shown and signs in with their directory account: that device then gets their policy group.',
+      'The block page offers the link on devices with nobody signed in, and so does What is blocked for me.',
+      'The password goes to the box over HTTPS, is checked by the directory server (Settings, Directory) and is never kept. ' +
+      'It holds for the hours chosen here, Sign out, or until the domain reports someone signing in at that address. It is ' +
+      'tied to the device\'s network card when the device detector knows it, so the next device to get that address is not ' +
+      'taken for them.',
+      'Five wrong passwords for one account, or ten from one device, in 15 minutes: that account or device waits 15 minutes. ' +
+      'So the page cannot be used to lock accounts in the domain (lockout is usually after more tries).',
+      'Not offered to a PC signed in to the domain (it has its person already), to servers, or to the box itself. Each ' +
+      'sign-in and sign-out is in the Admin log under the person\'s name.',
+      'Guest networks: the page is on this web interface\'s address and port, so they must be able to reach it (it is open ' +
+      'from every network even when Settings, Web interface lets only some open the rest).',
+    ],
+  },
   phone: {
     title: 'Phone app',
     short: 'A notification on an administrator\'s phone for each new access request, answered there',

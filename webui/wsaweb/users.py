@@ -205,7 +205,7 @@ def who_at(ip: str, t: int, binds: dict, service: dict, dcs: dict | None = None)
     out: dict = {}
     b = binds.get(ip)
     for c in (b, (b or {}).get("before")):
-        if c and c["t"] <= t + 60 and t - c["t"] <= USER_TTL:
+        if c and c["t"] <= t + 60 and t - c["t"] <= USER_TTL and (not c.get("until") or t < c["until"]):
             out = {"user": c["user"], "domain": c.get("domain", ""), "dc": c.get("dc") or (b or {}).get("dc")}
             break
     also = [{"user": x["user"], "dc": x.get("dc")} for x in service.get(ip, []) if -60 <= t - x["t"] <= SERVICE_NEAR]
@@ -298,7 +298,15 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
         from .devices import Ident  # (devices imports this module)
         names = device_names(Ident())
     names = names or {}
-    users = {ip: {x.lower() for x in b.get("groups") or []} for ip, b in binds.items() if now - b["t"] <= USER_TTL}
+    users = {ip: {x.lower() for x in b.get("groups") or []} for ip, b in binds.items() if is_current(b, now)}
+    # the sign-in page: only for the device that signed in (its network card), not whoever gets its address next
+    held = {ip: b["mac"] for ip, b in binds.items() if ip in users and b.get("how") == "signin" and b.get("mac")}
+    if held:
+        from .devices import Ident  # (devices imports this module)
+        mac_of = Ident().mac_of
+        for ip, mac in held.items():
+            if mac_of.get(ip) and mac_of[ip] != mac:
+                users.pop(ip, None)
     for ip in set(users) | set(names):
         if ip in iot:
             continue
@@ -318,7 +326,7 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
     now = now or int(time.time())
     with _LOCK:
         b = dict(_load()["bindings"]).get(ip)
-    current = b if b and now - b["t"] <= USER_TTL else None
+    current = b if is_current(b, now) else None
     mine = {x.lower() for x in (current or {}).get("groups") or []}
     mynames = sorted(device_names(Ident()).get(ip, set()))
     groups, chosen = [], None
@@ -383,9 +391,15 @@ def start() -> None:
         threading.Thread(target=_assign_loop, daemon=True, name="assign").start()
 
 
+def is_current(b: dict | None, now: float | None = None) -> bool:
+    """A binding still in force: a logon in the last USER_TTL; one from the sign-in page until its own end."""
+    now = now or time.time()
+    return bool(b) and now - b["t"] <= USER_TTL and (not b.get("until") or now < b["until"])
+
+
 def user_at(b: dict | None, now: int | None = None) -> str | None:
     """'DOMAIN\\user' when the binding is current, else None."""
-    if not b or (now or time.time()) - b["t"] > USER_TTL:
+    if not is_current(b, now):
         return None
     return f"{b['domain']}\\{b['user']}" if b.get("domain") else b["user"]
 
@@ -537,6 +551,32 @@ def report(body: Report, request: Request):
     return {"ok": True, "used": used, "service": seen, "computers": pcs}
 
 
+def bind_signin(ip: str, rec: dict) -> None:
+    """The sign-in page: this person is at this address (until rec["until"]), like a logon from a domain controller."""
+    with _LOCK:
+        d = _load()
+        old = d["bindings"].get(ip)
+        new = {**rec, "how": "signin", "dc": "Sign-in page"}
+        if old and old["user"].lower() != rec["user"].lower():
+            new["before"] = {k: old[k] for k in ("user", "domain", "t", "groups") if k in old}
+        d["bindings"][ip] = new
+        _save()
+    write_assign()
+
+
+def unbind_signin(ip: str) -> bool:
+    """Sign out (the sign-in page): only a binding the sign-in page made."""
+    with _LOCK:
+        d = _load()
+        b = d["bindings"].get(ip)
+        if not b or b.get("how") != "signin":
+            return False
+        b["until"] = int(time.time())
+        _save()
+    write_assign()
+    return True
+
+
 def _fill_groups_later(ips: list[str]) -> None:
     """Settings, Directory: look up the groups the domain controller script did not send (older scripts), in the
     background so the script's request is answered at once."""
@@ -578,7 +618,7 @@ def get_users(user: str = Depends(current_user)):
     with _LOCK:
         d = _load()
         dca = _dc_addrs(d)
-        rows = [{"ip": ip, **b, "current": now - b["t"] <= USER_TTL, "also": list(d["service"].get(ip, []))}
+        rows = [{"ip": ip, **b, "current": is_current(b, now), "also": list(d["service"].get(ip, []))}
                 for ip, b in d["bindings"].items() if ip not in dca]
         # addresses where only service accounts signed in: listed too, but they never choose a policy
         extra = [{"ip": ip, **lst[0], "also": lst[1:], "service": True, "current": now - lst[0]["t"] <= USER_TTL}

@@ -896,7 +896,9 @@ async function settingsPage(main) {
       (c.servers.length && c.has_password ? '<div class="grid one">' + card('blue', 'search', 'Check a person', '<div class="card-body">' +
         '<form id="st-dir-who" class="st-who-form"><input name="who" placeholder="User name, like ateacher" spellcheck="false" autocomplete="off">' +
         '<button class="btn" type="submit">Check</button></form><div id="st-dir-who-out"></div>' +
-        '<p class="hint">Their groups, and what directory sign-in would give them. Uses the saved settings.</p></div>', null, 'directory_check') + '</div>' : '');
+        '<p class="hint">Their groups, and what directory sign-in would give them. Uses the saved settings.</p></div>', null, 'directory_check') + '</div>' : '') +
+      (admin ? '<div id="st-signin"></div>' : '');
+    if (admin) drawSignin(document.getElementById('st-signin'));
     const f = document.getElementById('st-dir');
     const form = function () {
       const ls = function (v) { return v.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean); };
@@ -954,6 +956,39 @@ async function settingsPage(main) {
           '<dt>Web interface</dt><dd>' + (r.role ? '<span class="badge b-info">' + ROLE[r.role] + '</span> as <span class="mono">' + esc(r.signs_in_as) + '</span>'
             : '<span class="muted">' + (c.signin ? 'Cannot sign in (not in the administrators or help desk groups)' : 'Directory sign-in is off') + '</span>') + '</dd></dl>';
       } catch (e) { out.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+    });
+  }
+  // Sign-in page for devices the domain does not know (signin.py): phones, guest and personal laptops
+  async function drawSignin(el) {
+    let x;
+    try { x = await api('/api/signin/settings'); } catch (e) { el.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const hours = [1, 2, 4, 8, 10, 12].map(function (h) { return '<option value="' + h + '"' + (h === x.hours ? ' selected' : '') + '>' + h + ' hour' + (h > 1 ? 's' : '') + '</option>'; }).join('');
+    const list = x.signed_in.length ? '<div class="table-wrap"><table><thead><tr><th>Signed in</th><th>Device</th><th>Since</th><th>Until</th><th></th></tr></thead><tbody>' +
+      x.signed_in.map(function (r) {
+        return '<tr><td>' + esc(r.name || r.user) + ' <span class="muted small">' + esc(r.user) + '</span></td><td class="mono"><a href="#/device/' + encodeURIComponent(r.ip) + '">' + esc(r.ip) + '</a></td><td>' +
+          esc(ago(r.t)) + '</td><td>' + esc(when(r.until)) + '</td><td class="actions"><button type="button" class="btn ghost small-btn" data-si-out="' + esc(r.ip) + '">' + icon('x') + 'Sign out</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">Nobody signed in through it now.</p>';
+    el.innerHTML = '<div class="grid one">' + card('purple', 'user', 'Sign-in page for other devices', '<div class="card-body">' +
+      '<p>Phones, guest laptops and personal devices are not signed in to the domain, so they get the policy of their network. With this on, a person can sign in at ' +
+      '<a class="mono" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.url) + '</a> with their directory account, and that device gets their policy group ' +
+      '(as a PC does from its domain logon). The block page offers the link on devices with nobody signed in.</p>' +
+      '<div class="ex-form"><label class="check"><input type="checkbox" id="si-on"' + (x.enabled ? ' checked' : '') + (x.directory ? '' : ' disabled') + '> Offer the sign-in page</label>' +
+      '<label>Signed in for<select id="si-hours">' + hours + '</select></label></div>' +
+      (x.directory ? '' : '<p class="form-warn">' + icon('alert') + '<span>Set up the directory above first: passwords are checked there.</span></p>') +
+      '<p class="muted small">The password is checked by the directory and never kept. Only that device (its address and, when known, its network card), until the time runs out, ' +
+      'Sign out, or someone signs in to the domain there. Five wrong tries for an account, or ten from a device, wait 15 minutes (well under the domain\'s lockout).</p>' +
+      '<h3 class="sub-head">Signed in now (' + esc(num(x.count)) + ')</h3>' + list + '<p class="form-error" id="si-err" hidden></p></div>', null, 'signin_page') + '</div>';
+    const err = function (m) { const e = document.getElementById('si-err'); e.textContent = m || ''; e.hidden = !m; };
+    const save = async function () {
+      try { await api('/api/signin/settings', { method: 'PUT', body: { enabled: document.getElementById('si-on').checked, hours: Number(document.getElementById('si-hours').value) } }); drawSignin(el); }
+      catch (e) { err(e.message); }
+    };
+    document.getElementById('si-on').addEventListener('change', save);
+    document.getElementById('si-hours').addEventListener('change', save);
+    el.querySelectorAll('[data-si-out]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/signin/settings/out', { method: 'POST', body: { ip: b.dataset.siOut } }); drawSignin(el); } catch (e) { err(e.message); }
+      });
     });
   }
   // Sites: this box's site (from Active Directory's Sites and Subnets) and what only passes through

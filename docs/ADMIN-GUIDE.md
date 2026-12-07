@@ -289,6 +289,14 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   - **Look up groups** of signed-in people when the domain controller script did not send them (older copies).
   - The Policy page's AD groups field gets **Find a group in the directory**.
   - **Check a person** shows someone's groups and what directory sign-in would give them.
+  - **Sign-in page for other devices**: for phones, Macs, tablets and other devices that are not on the domain
+    (so no logon event names their user). Turn on **Offer the sign-in page**; people then open
+    `https://<this box>:<web port>/signin` (the block page and the staff status page link to it on devices nobody
+    is signed in on) and sign in with their directory name and password. The device then counts as theirs, with
+    their groups' policy, for the hours you choose (1 to 12, default 8), until they sign out, or until the device's
+    hardware address changes. Domain PCs, servers and domain controllers are refused (their logon decides).
+    Wrong passwords are limited (5 per account and 10 per device in 15 minutes). The card lists who is signed in
+    where, with **Sign out**. Guest networks must be able to reach the box's web port for this.
 - **Lansweeper**: look devices and people up in your Lansweeper Cloud inventory (Pro or Enterprise plan). Make a
   personal access token in Lansweeper Cloud (profile picture, Account settings, Developer tools, API clients, Create API
   client, Personal Access Token; tick the site), paste it, **Find my sites**, choose the site, **Save**, **Test

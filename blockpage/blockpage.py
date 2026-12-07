@@ -345,6 +345,16 @@ def admin_url() -> str:
     return u if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.:\[\]-]{1,260}", u) else ""
 
 
+def signin_url() -> str:
+    """Where the sign-in page is (written by the web interface when it is turned on), else the admins' address."""
+    try:
+        with open(REQUESTS_CONF) as f:
+            u = json.load(f).get("signin_url") or ""
+    except (OSError, ValueError, AttributeError):
+        u = ""
+    return u if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.:\[\]-]{1,260}", u) else admin_url()
+
+
 def admin_link(site: str, info: dict, t: dict) -> str:
     """'Administrator: allow this site': opens the web interface on a confirm box (an admin signs in there first).
     Not for security categories or bare addresses."""
@@ -353,6 +363,16 @@ def admin_link(site: str, info: dict, t: dict) -> str:
         return ""
     q = urllib.parse.urlencode({"site": site, "group": info.get("group") or "", "category": info.get("category") or ""})
     return f'<p class="admin"><a href="{html.escape(u + "/#/allow?" + q)}" rel="noopener">{html.escape(t["admin_allow"])}</a></p>'
+
+
+def signin_link(client_ip: str, t: dict, data: dict | None = None) -> str:
+    """The sign-in page (Settings, Directory, Sign-in page) for a device with nobody signed in: a phone or a personal
+    laptop gets its person's access there. On the web interface's address (where passwords are typed over HTTPS)."""
+    data = staff_data() if data is None else data
+    u = signin_url()
+    if not u or not data.get("signin") or client_ip in set(data.get("named") or []):
+        return ""
+    return f'<p class="admin"><a href="{html.escape(u + "/signin")}" rel="noopener">{html.escape(t["signin_link"])}</a></p>'
 
 
 def request_form(site: str, client_ip: str, info: dict, t: dict | None = None) -> str:
@@ -411,7 +431,7 @@ def page(site: str, client_ip: str, info: dict, theme: str, logo_url: str = "/__
 <dt>{e(t["device"])}</dt><dd>{e(client_ip)}</dd>
 <dt>{e(t["time"])}</dt><dd>{e(when_text())}</dd>
 </dl><div class="text">{text}</div>{ask_text(site, client_ip, info, b, form, t)}{admin_link(site, info, t) if form else ""}
-<p class="me"><a href="/__me">{e(t["me_link"])}</a></p></div></main></body></html>"""
+{signin_link(client_ip, t)}<p class="me"><a href="/__me">{e(t["me_link"])}</a></p></div></main></body></html>"""
 
 
 def fill_line(template: str, v: dict) -> str:
@@ -571,7 +591,7 @@ def status_page(client_ip: str, info: dict, theme: str, lang: str = "en") -> str
 <main class="card info">{org_bar(brand(), "/__logo")}<div class="head"><div class="icon">{SHIELD_OK}</div><div>
 <h1>{e(t["filter"])}</h1><div class="site">{e(t["me_title"])}</div></div></div>
 <div class="body"><dl>{"".join(rows)}</dl>
-<h2>{e(t["me_requests"])}</h2>{req_html}<p class="note">{e(t["me_note"])}</p></div></main></body></html>"""
+<h2>{e(t["me_requests"])}</h2>{req_html}<p class="note">{e(t["me_note"])}</p>{signin_link(client_ip, t, data)}</div></main></body></html>"""
 
 
 def client_of(peer: str, forwarded: str | None) -> str:

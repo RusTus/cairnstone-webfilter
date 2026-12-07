@@ -151,6 +151,18 @@ check("no admin link for a security category",
 with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
     json.dump({"enabled": False, "admin_url": "javascript:alert(1)"}, f)
 check("a bad admin address is not linked", "#/allow" not in bp.page("www.casino.example", "192.0.2.5", info, "dark"))
+# the sign-in page for devices nobody is signed in on (written by the web interface)
+with open(os.environ["WSA_REQUESTS_CONF"], "w") as f:
+    json.dump({"enabled": False, "signin_url": "https://filter.example.com:8443"}, f)
+check("no sign-in link while the page is off", "/signin" not in bp.page("www.casino.example", "192.0.2.5", info, "dark"))
+with open(bp.STAFF, "w") as f:
+    json.dump({"signin": True, "named": ["192.0.2.6"]}, f)
+check("sign-in link for a device nobody is signed in on",
+      'href="https://filter.example.com:8443/signin"' in bp.page("www.casino.example", "192.0.2.5", info, "dark"))
+check("...not for a device someone is signed in on",
+      "/signin" not in bp.page("www.casino.example", "192.0.2.6", info, "dark"))
+check("...in another language too", "/signin" in bp.page("www.casino.example", "192.0.2.5", info, "dark", lang="de"))
+os.unlink(bp.STAFF)
 
 # branding
 st, text = req("GET", "evil.example")
