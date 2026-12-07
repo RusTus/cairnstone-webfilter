@@ -2,7 +2,7 @@
 date and time formats of the web interface, the wall screen, the block page and the emails.
 
 CONF (JSON, mode 644: the block page runs as its own user and reads it):
-  people    a language from the block page's texts (blockpage/texts.json), or "auto" (each visitor's browser)
+  people    a language from the block page's texts (blockpage/texts.json), or "auto" (each visitor's browser; the default)
   fallback  for "auto" when none of the browser's languages is there
   region    "" (each browser's own formats) or an English-speaking region: the order of day and month, the clock
   clock     "" (as the region), "12" or "24"
@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from .auth import admin_user, any_user, audit
 
 CONF = os.environ.get("WSA_LANGUAGE", "/etc/wsa/language.json")
-DEFAULTS = {"people": "en", "fallback": "en", "region": "", "clock": ""}
+DEFAULTS = {"people": "auto", "fallback": "en", "region": "", "clock": ""}
 REGIONS = [("", "Each browser's own"), ("en-US", "United States"), ("en-GB", "United Kingdom"), ("en-IE", "Ireland"),
            ("en-CA", "Canada"), ("en-AU", "Australia"), ("en-NZ", "New Zealand"), ("en-ZA", "South Africa"),
            ("en-IN", "India")]

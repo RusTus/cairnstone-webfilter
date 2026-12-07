@@ -979,7 +979,8 @@ const HELP = {
     short: 'The language of the block page, the warning page and the request form',
     body: [
       'Built in: English, Español, Français, Deutsch, Nederlands, Português and Italiano. "Each visitor\'s own" follows ' +
-      'the language set in each person\'s browser, so a mixed school or office gets the right one for everyone.',
+      'the language set in each person\'s browser, so a mixed school or office gets the right one for everyone. It is the ' +
+      'default, and the browser extension\'s block page (laptops away from the office) follows it too.',
       'Texts you wrote yourself on the Branding page are shown as written, whatever the language: to use the translated ' +
       'standard texts, leave those boxes empty there. Categories, buttons and messages are always translated.',
       'The translations are short and plain; tell us if one reads oddly in your language.',

@@ -311,8 +311,9 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   stays on the box (never shown again) and the box needs HTTPS to api.lansweeper.com. A field Lansweeper does not know
   is left out and named on the tab.
 - **Language**: what people on the network see (the block page, the warning page and the access request form) in
-  English, Español, Français, Deutsch, Nederlands, Português or Italiano, or in each visitor's own browser language
-  (with a fallback). Texts you wrote on the Branding page are shown as written. **Dates and times**: each browser's
+  each visitor's own browser language (the default, with English or another fallback when theirs is not built in),
+  or in one of English, Español, Français, Deutsch, Nederlands, Português or Italiano for everyone. The browser
+  extension's block page (laptops away from the office) follows the same setting. Texts you wrote on the Branding page are shown as written. **Dates and times**: each browser's
   own formats, or one region's (day/month order) and a 12- or 24-hour clock, for the web interface, the wall
   screen, the block page and the summary emails. The web interface itself stays in English.
 - **Proxy**: proxy mode, for networks that set browsers to use a proxy (Group Policy, a setup file, WPAD) - where

@@ -81,7 +81,7 @@ def language() -> dict:
     key = _mtime(LANGUAGE)
     with _brand_lock:
         if key != _lang["key"]:
-            d = {"people": "en", "fallback": "en", "region": "", "clock": ""}
+            d = {"people": "auto", "fallback": "en", "region": "", "clock": ""}  # (auto: each visitor's browser)
             try:
                 with open(LANGUAGE) as f:
                     got = json.load(f)

@@ -2,6 +2,8 @@
  "_about": "The texts people on the network see (block page, warning page, access requests), per language. Settings, Language chooses one, or follows each visitor's browser. Custom texts from Branding win over these. {name} parts are filled in.",
  "en": {
   "language": "English",
+  "away_blocked": "Blocked by this browser (away from the office)",
+  "away_unreached": "The filter box could not be reached to confirm this, so the site stays blocked for now.",
   "block_title": "This site is blocked",
   "block_text": "This network filters websites.",
   "warn_title": "This site may not be appropriate here",
@@ -62,6 +64,8 @@
  },
  "es": {
   "language": "Español",
+  "away_blocked": "Bloqueado por este navegador (fuera de la oficina)",
+  "away_unreached": "No se ha podido contactar con el filtro para confirmarlo, así que el sitio sigue bloqueado por ahora.",
   "block_title": "Este sitio está bloqueado",
   "block_text": "Esta red filtra los sitios web.",
   "warn_title": "Puede que este sitio no sea adecuado aquí",
@@ -122,6 +126,8 @@
  },
  "fr": {
   "language": "Français",
+  "away_blocked": "Bloqué par ce navigateur (hors du bureau)",
+  "away_unreached": "Le filtre n'a pas pu être joint pour le confirmer : le site reste bloqué pour l'instant.",
   "block_title": "Ce site est bloqué",
   "block_text": "Ce réseau filtre les sites web.",
   "warn_title": "Ce site n'est peut-être pas approprié ici",
@@ -182,6 +188,8 @@
  },
  "de": {
   "language": "Deutsch",
+  "away_blocked": "Von diesem Browser gesperrt (außerhalb des Büros)",
+  "away_unreached": "Der Filter war nicht erreichbar, um das zu bestätigen. Die Website bleibt vorerst gesperrt.",
   "block_title": "Diese Website ist gesperrt",
   "block_text": "Dieses Netzwerk filtert Websites.",
   "warn_title": "Diese Website ist hier möglicherweise nicht angebracht",
@@ -242,6 +250,8 @@
  },
  "nl": {
   "language": "Nederlands",
+  "away_blocked": "Geblokkeerd door deze browser (buiten kantoor)",
+  "away_unreached": "Het filter was niet bereikbaar om dit te bevestigen, dus de site blijft voorlopig geblokkeerd.",
   "block_title": "Deze site is geblokkeerd",
   "block_text": "Dit netwerk filtert websites.",
   "warn_title": "Deze site is hier misschien niet gepast",
@@ -302,6 +312,8 @@
  },
  "pt": {
   "language": "Português",
+  "away_blocked": "Bloqueado por este navegador (fora do escritório)",
+  "away_unreached": "Não foi possível contactar o filtro para o confirmar, por isso o site continua bloqueado por agora.",
   "block_title": "Este site está bloqueado",
   "block_text": "Esta rede filtra sites.",
   "warn_title": "Este site pode não ser adequado aqui",
@@ -362,6 +374,8 @@
  },
  "it": {
   "language": "Italiano",
+  "away_blocked": "Bloccato da questo browser (fuori ufficio)",
+  "away_unreached": "Non è stato possibile raggiungere il filtro per confermarlo, quindi per ora il sito resta bloccato.",
   "block_title": "Questo sito è bloccato",
   "block_text": "Questa rete filtra i siti web.",
   "warn_title": "Questo sito potrebbe non essere adatto qui",

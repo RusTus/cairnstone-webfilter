@@ -187,17 +187,29 @@ def _hm(s: str) -> int:
     return int(h) * 60 + int(m)
 
 
+KEYS = ("category", "policy", "time", "ask_intro", "ask_contact", "your_name", "why_need", "ask_button", "continue",
+        "opens_for", "page_blocked", "page_sure", "sent", "sent_text", "say_why", "away_blocked", "away_unreached")
+
+
 def _texts() -> dict:
+    """Branding and the texts for the extension's block page. With Settings, Language on "Each visitor's own" (auto),
+    every language too, for the page to pick from the browser's own languages as the box's block page does."""
     from . import branding
     bp = branding.blockpage()
     b = bp.brand()
-    t = bp.T(bp.pick_language(""))
-    x = bp.texts(b, t)
-    keys = ("category", "policy", "time", "ask_intro", "ask_contact", "your_name", "why_need", "ask_button", "continue",
-            "opens_for", "page_blocked", "page_sure", "sent", "sent_text", "say_why")
-    out = {**x, **{k: t.get(k, "") for k in keys}}
-    out["cats"] = {c: bp.label_of(c, t) for c in t.get("cats", {})}
-    return {"name": b.get("name", ""), "contact": b.get("contact", ""), "theme": b.get("theme", ""), "texts": out}
+
+    def one(lang: str) -> dict:
+        t = bp.T(lang)
+        out = {**bp.texts(b, t), **{k: t.get(k, "") for k in KEYS}}
+        out["cats"] = {c: bp.label_of(c, t) for c in t.get("cats", {})}
+        return out
+
+    main = bp.pick_language("")  # (auto: the fallback)
+    d = {"name": b.get("name", ""), "contact": b.get("contact", ""), "theme": b.get("theme", ""), "texts": one(main),
+         "lang": main}
+    if bp.language()["people"] == "auto":
+        d["langs"] = {code: one(code) for code in bp.TEXT}
+    return d
 
 
 SECURITY_ONLY = ["malware", "phishing", "cryptojacking", "threats"]   # (policy.HARD without deny-list and doh)

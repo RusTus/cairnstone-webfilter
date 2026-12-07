@@ -47,7 +47,7 @@ anon, ad, hd = opener(), session("admin", "admin"), session("helpdesk", "helpdes
 st, f = call(anon, "GET", "/api/format")
 check("formats without sign-in (wall screen): the browser's own", st == 200 and f == {"region": "", "clock": ""}, f)
 st, L = call(hd, "GET", "/api/settings/language")
-check("languages from the block page's texts", st == 200 and L["people"] == "en"
+check("languages from the block page's texts; each visitor's own by default", st == 200 and L["people"] == "auto"
       and {x["code"] for x in L["languages"]} >= {"en", "es", "fr", "de", "nl", "pt", "it"}
       and any(x["name"] == "Deutsch" for x in L["languages"]) and L["regions"][0]["code"] == "", L)
 new = {"people": "auto", "fallback": "es", "region": "en-GB", "clock": "24"}
@@ -55,6 +55,7 @@ check("help desk cannot change it", call(hd, "PUT", "/api/settings/language", ne
 check("unknown language refused", call(ad, "PUT", "/api/settings/language", {**new, "people": "xx"})[0] == 422)
 check("unknown region refused", call(ad, "PUT", "/api/settings/language", {**new, "region": "fr-FR"})[0] == 422)
 check("odd clock refused", call(ad, "PUT", "/api/settings/language", {**new, "clock": "13"})[0] == 422)
+call(ad, "PUT", "/api/settings/language", {"people": "en", "fallback": "en", "region": "", "clock": ""})
 st, L = call(ad, "PUT", "/api/settings/language", new)
 check("saved", st == 200 and L["people"] == "auto" and L["fallback"] == "es" and L["region"] == "en-GB", L)
 check("saved for the block page to read (everyone may read it)", oct(os.stat(f"{tmp}/language.json").st_mode & 0o777) == "0o644"

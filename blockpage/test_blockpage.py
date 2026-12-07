@@ -239,7 +239,11 @@ def lang_conf(**d):
 
 
 st, text = req("GET", "evil.example", lang="de-DE,de;q=0.9")
-check("standard: English whatever the browser says", "This site is blocked" in text and 'lang="en"' in text)
+check("by default: the browser's language", "Diese Website ist gesperrt" in text and 'lang="de"' in text)
+check("by default, none we have: English", "This site is blocked" in req("GET", "evil.example", lang="ja")[1])
+lang_conf(people="en", fallback="en")
+st, text = req("GET", "evil.example", lang="de-DE,de;q=0.9")
+check("one language: English whatever the browser says", "This site is blocked" in text and 'lang="en"' in text)
 lang_conf(people="auto", fallback="en")
 st, text = req("GET", "evil.example", lang="de-DE,de;q=0.9,en;q=0.5")
 check("auto: the browser's language", "Diese Website ist gesperrt" in text and "Schadsoftware" in text and 'lang="de"' in text

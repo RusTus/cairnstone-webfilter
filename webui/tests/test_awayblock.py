@@ -37,7 +37,7 @@ from = "09:00"
 to = "17:00"
 block_categories = ["games"]
 ''')
-os.environ.update(WSA_STATE_DIR=tmp + "/state", WSA_LOG_DIR=tmp + "/logs", WSA_DEV="1", WSA_FILTER=tmp + "/filter.toml",
+os.environ.update(WSA_LANGUAGE=tmp + "/language.json", WSA_STATE_DIR=tmp + "/state", WSA_LOG_DIR=tmp + "/logs", WSA_DEV="1", WSA_FILTER=tmp + "/filter.toml",
                   WSA_DNS_BIN=os.path.join(here, "fake_wsa_dns.py"), WSA_REQUESTS_DIR=tmp + "/spool",
                   WSA_REQUESTS_CONF=tmp + "/requests.json", WSA_BRANDING=tmp + "/branding.json")
 sys.path.insert(0, os.path.join(here, ".."))
@@ -118,6 +118,15 @@ check("...the schedule in minutes, Monday = 0", r.get("schedules") == [{"days": 
       "block": ["games"], "allow": []}], r.get("schedules"))
 check("...the block page's texts and Request access", r.get("texts", {}).get("block_title") and r.get("requests") is True
       and "cats" in r["texts"], r.get("texts"))
+check("...every language by default, for the page to follow the browser", set(r.get("langs") or {}) >= {"en", "de", "fr"}
+      and r["langs"]["de"]["away_blocked"].startswith("Von diesem Browser") and r.get("lang") == "en", r.get("langs"))
+with open(tmp + "/language.json", "w") as f:
+    json.dump({"people": "fr", "fallback": "en"}, f)
+os.utime(tmp + "/language.json", (time.time() + 5, time.time() + 5))
+st, r2, _ = run(OUT, "GET", "/api/ext/rules", None, H)
+check("...one language for everyone: that one only", "langs" not in r2 and r2.get("lang") == "fr"
+      and r2["texts"]["away_blocked"].startswith("Bloqué") and r2["v"] != r["v"], {k: r2.get(k) for k in ("lang", "v")})
+os.unlink(tmp + "/language.json")
 check("...and no filter yet", r.get("filter") is None, r.get("filter"))
 
 # the away filter: built in the background when something in it changed

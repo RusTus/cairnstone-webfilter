@@ -1319,10 +1319,10 @@ async function settingsPage(main) {
     body.innerHTML = '<form id="st-lang"><div class="grid two">' +
       card('red', 'shieldx', 'What people on the network see', '<div class="card-body form-grid">' +
         '<p class="muted">The block page, the warning page (a category set to Warn) and the access request form.</p>' +
-        '<label class="radio-row"><input type="radio" name="mode" value="one"' + (auto ? '' : ' checked') + lock + '> One language for everyone</label>' +
-        '<label class="st-indent">Language<select name="people"' + lock + '>' + opts(L.languages, auto ? 'en' : L.people) + '</select></label>' +
-        '<label class="radio-row"><input type="radio" name="mode" value="auto"' + (auto ? ' checked' : '') + lock + '> Each visitor\u2019s own (their browser\u2019s language)</label>' +
+        '<label class="radio-row"><input type="radio" name="mode" value="auto"' + (auto ? ' checked' : '') + lock + '> Each visitor\u2019s own: their browser\u2019s language <span class="badge b-ok">Recommended</span></label>' +
         '<label class="st-indent">When their language is not in the list<select name="fallback"' + lock + '>' + opts(L.languages, L.fallback) + '</select></label>' +
+        '<label class="radio-row"><input type="radio" name="mode" value="one"' + (auto ? '' : ' checked') + lock + '> One language for everyone</label>' +
+        '<label class="st-indent">Language<select name="people"' + lock + '>' + opts(L.languages, auto ? L.fallback : L.people) + '</select></label>' +
         '<span class="hint">Your own texts from <a href="#/branding">Branding</a> are shown as they are, in every language.</span></div>', null, 'language_people') +
       card('blue', 'clock', 'Dates and times', '<div class="card-body form-grid">' +
         '<label>Format<select name="region"' + lock + '>' + opts(L.regions, L.region) + '</select></label>' +
@@ -1334,7 +1334,7 @@ async function settingsPage(main) {
         null, 'language_formats') +
       '</div>' + saveRow('st-lang-save') + '</form>' +
       '<div class="grid one">' + card('purple', 'search', 'Preview', '<div class="card-body bd-preview st-lang-prev">' +
-        '<div class="st-prev-bar"><select id="st-prev-lang">' + opts(L.languages, auto ? 'en' : L.people) + '</select>' +
+        '<div class="st-prev-bar"><select id="st-prev-lang">' + opts(L.languages, auto ? L.fallback : L.people) + '</select>' +
         '<div class="seg text" id="st-prev-kind"><button type="button" data-k="block" class="on">Block page</button><button type="button" data-k="warn">Warning page</button></div></div>' +
         '<iframe id="st-lang-frame" title="Preview" sandbox referrerpolicy="no-referrer"></iframe>' +
         '<p class="hint">With your saved branding (sample site and device). The time on it uses the saved format.</p></div>', null, null) + '</div>';

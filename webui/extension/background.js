@@ -394,7 +394,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.cmd === 'texts') {
       const { rules } = await loadRules();
       const r = rules || {};
-      return { texts: r.texts || {}, name: r.name, contact: r.contact, theme: r.theme, group: r.group,
+      return { texts: r.texts || {}, langs: r.langs || null, lang: r.lang || 'en', name: r.name, contact: r.contact, theme: r.theme, group: r.group,
         warn_minutes: r.warn_minutes, requests: !!r.requests };
     }
     if (msg.cmd === 'check') return checkSite(String(msg.site || '').slice(0, 253));

@@ -10,9 +10,22 @@ function fill(s, vals) {
   return String(s || '').replace(/\{(\w+)\}/g, (m, k) => (vals[k] !== undefined ? vals[k] : m));
 }
 
+// The language: the box's setting, or (Settings, Language: each visitor's own) the first of this browser's languages
+// the box has texts for, as the box's own block page does with Accept-Language.
+function pickLang(info) {
+  const langs = info.langs || {};
+  for (const l of navigator.languages || [navigator.language || '']) {
+    const code = String(l || '').toLowerCase().split('-')[0];
+    if (langs[code]) return code;
+  }
+  return info.lang || 'en';
+}
+
 async function show() {
   const info = (await send({ cmd: 'texts' })) || {};
-  const t = info.texts || {}, cats = t.cats || {};
+  const lang = pickLang(info);
+  const t = (info.langs && info.langs[lang]) || info.texts || {}, cats = t.cats || {};
+  document.documentElement.lang = lang;
   const label = cats[v.category] || String(v.category || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   const vals = { site: v.site || '', category: label, policy: info.group || '', organisation: info.name || '',
     contact: info.contact || '', minutes: info.warn_minutes || 10, device: '' };
@@ -23,7 +36,7 @@ async function show() {
   $('org').textContent = info.name || '';
   $('title').textContent = fill(warn ? t.warn_title : t.block_title, vals) || 'This site is blocked';
   $('site').textContent = v.site || '';
-  $('away').textContent = 'Blocked by this browser (away from the office)';
+  $('away').textContent = t.away_blocked || 'Blocked by this browser (away from the office)';
   $('l-cat').textContent = t.category || 'Category';
   $('cat').textContent = label;
   $('l-policy').textContent = t.policy || 'Policy';
@@ -64,7 +77,7 @@ async function show() {
   if (v.check) {
     const c = await send({ cmd: 'check', site: v.site });
     if (c && c.ok && !c.block && !c.warn) { location.replace(v.url); return; }
-    if (!c || !c.ok) $('note').textContent = 'The filter box could not be reached to confirm this, so the site stays blocked for now.';
+    if (!c || !c.ok) $('note').textContent = t.away_unreached || 'The filter box could not be reached to confirm this, so the site stays blocked for now.';
   }
 }
 show();
