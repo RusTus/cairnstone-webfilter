@@ -2093,12 +2093,13 @@ function lsAssetHtml(a) {
     row('Location', [a.location, a.department].filter(Boolean).join(' · ')) + row('IP location', a.ip_location) +
     row('Last seen', a.last_seen ? ago2(a.last_seen) : '') + row('Warranty until', a.warranty ? day(a.warranty) : '') + '</dl></div>';
 }
-async function lsDeviceCard(slot, ip, mac) {
+async function lsDeviceCard(slot, ip, mac, name) {
   let r;
-  try { r = await api('/api/lansweeper/device?ip=' + encodeURIComponent(ip) + '&mac=' + encodeURIComponent(mac || '')); } catch (e) { return; }
+  try { r = await api('/api/lansweeper/device?ip=' + encodeURIComponent(ip) + '&mac=' + encodeURIComponent(mac || '') +
+    '&name=' + encodeURIComponent(name || '')); } catch (e) { return; }
   if (!r.enabled || !slot.isConnected) return;
   const body = r.error ? '<p class="form-error">' + esc(r.error) + '</p>' : !r.assets.length
-    ? '<p class="muted">Lansweeper has no asset with this ' + (mac ? 'network card or ' : '') + 'address.</p>'
+    ? '<p class="muted">Lansweeper has no asset with this ' + (mac ? 'network card, ' : '') + 'address' + (name ? ' or name' : '') + '.</p>'
     : r.assets.slice(0, 2).map(lsAssetHtml).join('');
   slot.innerHTML = card('purple', 'link', 'In Lansweeper', '<div class="card-body">' + body + '</div>', null, 'lansweeper');
 }
@@ -2696,7 +2697,7 @@ async function devicePage(main) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
         '&site=' + encodeURIComponent(b.dataset.site); });
     });
-    lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '');
+    lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '', d.auto_name || d.name || '');
     deviceExtCard(document.getElementById('ext-slot'), d.ip, hours);
     document.getElementById('why-form').addEventListener('submit', function (ev) {
       ev.preventDefault();

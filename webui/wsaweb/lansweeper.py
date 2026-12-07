@@ -138,15 +138,16 @@ def search(conf: dict, conditions: list[tuple[str, str, str]], limit: int = 10) 
              "{ total items } } }")
         d = _gql(conf["token"], q)
         errs = _errors(d)
-        bad = {p for p in paths for e in errs if p in e and p not in ("key",)}
-        if bad and not (d.get("data") or {}).get("site"):
-            with _lock:
-                _unknown.update(bad)
-            continue
-        if errs and not (d.get("data") or {}).get("site"):
-            raise Problem("Lansweeper: " + "; ".join(errs)[:300])
         res = ((d.get("data") or {}).get("site") or {}).get("assetResources") or {}
         items = res.get("items") or []
+        if errs and not items:
+            # a field it cannot give: named in the error, or else found by asking for each field on its own
+            bad = {p for p in paths for e in errs if p in e and p != "key"} or _probe(conf, paths)
+            if bad:
+                with _lock:
+                    _unknown.update(bad)
+                continue
+            raise Problem("Lansweeper: " + "; ".join(errs)[:300])
         out = []
         for it in items:
             if isinstance(it, str):
@@ -159,6 +160,26 @@ def search(conf: dict, conditions: list[tuple[str, str, str]], limit: int = 10) 
                 out.append({k: v for k, v in a.items() if v not in (None, "", [])})
         return out, int(res.get("total") or len(out))
     raise Problem("Lansweeper kept refusing the fields asked for.")
+
+
+def _probe(conf: dict, paths: list[str]) -> set[str]:
+    """The fields Lansweeper answers with an error when asked for alone (with the key, one asset)."""
+    base = (f"{{ site(id: {_lit(conf['site_id'])}) {{ assetResources(assetPagination: {{ limit: 1, page: FIRST }}, "
+            'fields: ["key"]) { total items } } }')
+    if _errors(_gql(conf["token"], base)):
+        return set()  # (not a field: the site itself answers with an error)
+    bad = set()
+    for p in paths:
+        if p == "key":
+            continue
+        q = (f"{{ site(id: {_lit(conf['site_id'])}) {{ assetResources(assetPagination: {{ limit: 1, page: FIRST }}, "
+             f'fields: ["key", {_lit(p)}]) {{ total items }} }} }}')
+        try:
+            if _errors(_gql(conf["token"], q)):
+                bad.add(p)
+        except Problem:
+            bad.add(p)
+    return bad
 
 
 def _macs(mac: str) -> list[str]:
@@ -187,8 +208,9 @@ def _cached(key: str, fn):
     return val
 
 
-def device(ip: str = "", mac: str = "") -> dict:
-    """The asset for a device: by its network card first, then its address."""
+def device(ip: str = "", mac: str = "", name: str = "") -> dict:
+    """The asset for a device: by its network card first, then its address, then its name (the short name, as
+    Lansweeper keeps Windows computers)."""
     conf = load()
     if not conf["enabled"]:
         return {"enabled": False}
@@ -197,13 +219,16 @@ def device(ip: str = "", mac: str = "") -> dict:
         conds = [("assetBasicInfo.mac", "EQUAL", m) for m in _macs(mac)]
         if ip:
             conds.append(("assetBasicInfo.ipAddress", "EQUAL", ip))
+        short = name.split(".")[0].strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,63}", short):
+            conds += [("assetBasicInfo.name", "EQUAL", n) for n in dict.fromkeys([short, short.upper(), short.lower()])]
         if not conds:
             return {"assets": []}
         items, _ = search(conf, conds, 5)
         want = set(x.lower() for x in _macs(mac))
         items.sort(key=lambda a: (str(a.get("mac", "")).lower() not in want, a.get("ip") != ip))
         return {"assets": items}
-    r = _cached(f"d|{ip}|{mac.lower()}", go)
+    r = _cached(f"d|{ip}|{mac.lower()}|{name.lower()}", go)
     return {"enabled": True, **r}
 
 
@@ -290,6 +315,9 @@ def test(user: str = Depends(admin_user)):
         notes = []
         if not total:
             total, notes = count(c)
+        if total and not items:
+            notes.append(f"Lansweeper counted {total} assets but sent none of their details, so device and person "
+                         "look-ups will find nothing. Send this to support with the box's diagnostic report.")
     except Problem as e:
         raise HTTPException(502, str(e))
     return {"ok": True, "site": names[0], "assets": total, "sample": items[:1], "left_out": sorted(_unknown),
@@ -308,8 +336,8 @@ def count(conf: dict) -> tuple[int, list[str]]:
 
 
 @router.get("/device")
-def get_device(ip: str = "", mac: str = "", user: str = Depends(current_user)):
-    return device(ip.strip()[:64], mac.strip()[:32])
+def get_device(ip: str = "", mac: str = "", name: str = "", user: str = Depends(current_user)):
+    return device(ip.strip()[:64], mac.strip()[:32], name.strip()[:253])
 
 
 @router.get("/person")

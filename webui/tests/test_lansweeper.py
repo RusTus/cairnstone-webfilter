@@ -53,14 +53,21 @@ check("...with its details and link", a.get("serial") == "TESTSERIAL1" and a.get
       and a.get("os") == "Windows 11 Pro" and a.get("user") == "jsmith" and a.get("url", "").startswith("https://"), a)
 st, r = call("GET", "/api/lansweeper/device?ip=192.0.2.90")
 check("...or by its address", r.get("assets", [{}])[0].get("name") == "PRN-OFFICE", r)
+st, r = call("GET", "/api/lansweeper/device?ip=192.0.2.251&name=eng-pc-07.example.org")
+check("...or by its name (short, any case)", r.get("assets", [{}])[0].get("name") == "ENG-PC-07", r)
 st, r = call("GET", "/api/lansweeper/device?ip=192.0.2.250")
 check("nothing known: an empty list", st == 200 and r.get("assets") == [], r)
 st, r = call("GET", "/api/lansweeper/person?name=EXAMPLE%5Cjsmith")
 check("a person's computers, by the last logged-on user", sorted(x["name"] for x in r.get("assets", [])) == ["ENG-LT-02", "ENG-PC-07"], r)
 call("PUT", "/api/lansweeper", {"enabled": True, "site_id": "site-2", "site_name": "Branch"})
 st, r = call("POST", "/api/lansweeper/test", {})
-check("test: no assets, and what Lansweeper said about it", st == 200 and r["assets"] == 0
-      and any("Not allowed to read assets" in n for n in r.get("notes", [])), r)
+check("test: no assets, and what Lansweeper said about it", st == 502 and "Not allowed to read assets" in r.get("detail", ""), r)
+lo = call("GET", "/api/lansweeper")[1].get("left_out")
+check("...without leaving fields out for it", set(lo) <= {"assetBasicInfo.ipLocation"}, lo)
+call("PUT", "/api/lansweeper", {"enabled": True, "site_id": "site-3", "site_name": "Depot"})
+st, r = call("POST", "/api/lansweeper/test", {})
+check("a field that breaks the answer without naming itself is found and left out", st == 200 and r["assets"] == 3
+      and r["sample"] and "assetCustom.warrantyDate" in r.get("left_out", []) and not r.get("notes"), r)
 st, r = call("DELETE", "/api/lansweeper")
 check("disconnect wipes the token and site from the box", st == 200 and not r["has_token"] and not r["enabled"]
       and not r["site_id"] and not os.path.exists(tmp + "/lansweeper.json"), r)
