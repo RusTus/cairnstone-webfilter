@@ -62,28 +62,50 @@ fn load(path: &Path) -> Result<(Config, Policy), String> {
     Ok((cfg, policy))
 }
 
-/// The LAN-side bridge port's name (None: no bridge set up).
+/// The LAN-side bridge port's name (None: no bridge set up). With two pairs this is the first pair's.
 fn lan_name(cfg: &Config) -> Option<String> {
+    lan_names(cfg).into_iter().next()
+}
+
+/// Every LAN-side bridge port: the first pair's, and a second pair's (a 4-port bypass card) if set up.
+fn lan_names(cfg: &Config) -> Vec<String> {
     match &cfg.lan_port {
-        Some(n) => Some(n.clone()),
+        Some(n) => vec![n.clone()],
         None => fs::read_to_string("/etc/wsa/bridge")
-            .ok()?
-            .lines()
-            .find_map(|l| l.strip_prefix("lan=").map(|v| v.trim().to_string())),
+            .map(|t| bridge_lans(&t))
+            .unwrap_or_default(),
     }
 }
 
-/// Interface index of the LAN-side bridge port (None: unknown, check connections from both sides).
-fn lan_ifindex(cfg: &Config) -> Option<u32> {
-    let name = lan_name(cfg)?;
-    let c = std::ffi::CString::new(name.clone()).ok()?;
-    // SAFETY: a valid NUL-terminated string.
-    let i = unsafe { libc::if_nametoindex(c.as_ptr()) };
-    if i == 0 {
-        eprintln!("wsa-dns: LAN port {name} not found; checking connections from both sides");
-        return None;
+/// The lan= and lan2= ports named in /etc/wsa/bridge.
+fn bridge_lans(text: &str) -> Vec<String> {
+    let get = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_string()))
+            .filter(|v| !v.is_empty())
+    };
+    [get("lan="), get("lan2=")].into_iter().flatten().collect()
+}
+
+/// Interface indexes of the LAN-side bridge ports (empty: unknown, check connections from both sides).
+fn lan_ifindexes(cfg: &Config) -> Vec<u32> {
+    let mut out = vec![];
+    for name in lan_names(cfg) {
+        let Ok(c) = std::ffi::CString::new(name.clone()) else {
+            continue;
+        };
+        // SAFETY: a valid NUL-terminated string.
+        let i = unsafe { libc::if_nametoindex(c.as_ptr()) };
+        if i == 0 {
+            eprintln!("wsa-dns: LAN port {name} not found");
+        } else {
+            out.push(i);
+        }
     }
-    Some(i)
+    if out.is_empty() {
+        eprintln!("wsa-dns: no LAN port known; checking connections from both sides");
+    }
+    out
 }
 
 fn main() -> ExitCode {
@@ -372,7 +394,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     }
     queue.set_nonblocking(true);
     let resets = ResetSender::open();
-    let mut lan = lan_ifindex(&cfg);
+    let mut lan = lan_ifindexes(&cfg);
     let mut flows = flows::Flows::default();
     let log_generation = Arc::new(AtomicU64::new(0));
     let open: conntrack::OpenFlows = Default::default();
@@ -518,7 +540,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                         p.except_ips = w.except_ips.clone();
                         *w = p;
                     }
-                    lan = lan_ifindex(&c);
+                    lan = lan_ifindexes(&c);
                     log = open_log(&cfg.log_file); // also reopens after log rotation
                     flow_log = open_log(&cfg.flow_log_file);
                     log_generation.fetch_add(1, Ordering::Relaxed);
@@ -547,7 +569,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
             };
             if msg.get_queue_num() == cfg.flow_queue {
                 // only connections started from the LAN side (not visitors to your own servers)
-                let from_lan = lan.is_none_or(|l| msg.get_physindev() == l);
+                let from_lan = lan.is_empty() || lan.contains(&msg.get_physindev());
                 // ...those are let through, and counted: what is open to the internet
                 if !from_lan {
                     inbound.packet(msg.get_payload(), now_secs());
@@ -814,5 +836,17 @@ impl ResetSender {
                 std::io::Error::last_os_error()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn lan_ports_of_both_pairs() {
+        let one = "wan=enp1s0\nlan=enp2s0\nconfirmed=yes\n";
+        assert_eq!(super::bridge_lans(one), ["enp2s0"]);
+        let two = format!("{one}wan2=enp3s0f2\nlan2=enp3s0f3\nconfirmed2=no\n");
+        assert_eq!(super::bridge_lans(&two), ["enp2s0", "enp3s0f3"]);
+        assert!(super::bridge_lans("").is_empty());
     }
 }

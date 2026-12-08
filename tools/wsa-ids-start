@@ -1,0 +1,29 @@
+#!/bin/sh
+# wsa-ids-start - start intrusion detection (Suricata) on the LAN port(s), for wsa-ids.service.
+#
+# lan= is the LAN port (the bridge's, or from Settings, Network for watch only / gateway); lan2= is a second
+# bridge pair's LAN port (br1, a 4-port bypass card). Each watched port needs its own capture group, so with
+# two ports their af-packet settings are written to a file Suricata includes.
+set -eu
+[ -n "${lan:-}" ] || { echo "wsa-ids-start: no LAN port to watch" >&2; exit 1; }
+conf=${WSA_IDS_CONF:-/etc/wsa/ids.yaml}
+home="vars.address-groups.HOME_NET=${HOME_NET:-}"
+if [ -n "${lan2:-}" ] && [ "$lan2" != "$lan" ]; then
+  f=${WSA_IDS_PORTS:-/run/wsa-ids/ports.yaml}
+  cat > "$f" <<EOF
+%YAML 1.1
+---
+af-packet:
+  - interface: $lan
+    cluster-id: 98
+  - interface: $lan2
+    cluster-id: 97
+  - interface: default
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+EOF
+  exec /usr/bin/suricata -c "$conf" --include "$f" --af-packet --set "$home" "$@"
+fi
+exec /usr/bin/suricata -c "$conf" --af-packet="$lan" --set "$home" "$@"

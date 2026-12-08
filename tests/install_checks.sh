@@ -151,6 +151,44 @@ check "Why?: the filter explains the block step by step (Always block, entry blo
   "printf '%s' '$why' | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d[\"steps\"][-1]; assert d[\"verdict\"]==\"block\" and s[\"step\"]==\"deny\" and s[\"entry\"]==\"blocked.example\", d'"
 check "other sites are untouched" "[ \"\$(dig_c allowed.example)\" = 10.9.0.80 ]"
 check "the lookup is in the activity log" "grep -q blocked.example /var/log/wsa/dns.jsonl"
+
+# a second bridge pair (a 4-port bypass card): its own segment (br1), filtered the same way, never joined to the first
+#   client2 (10.9.1.5) ── lan2 ─[ br1 ]─ wan2 ── upstream2 (10.9.1.1: DNS server)
+if [ "$STAGE" = first ]; then
+  ip netns add upstream2
+  ip netns add client2
+  ip link add wan2 type veth peer name r0 netns upstream2
+  ip link add lan2 type veth peer name c0 netns client2
+  ip -n upstream2 addr add 10.9.1.1/24 dev r0
+  ip -n client2 addr add 10.9.1.5/24 dev c0
+  for n in upstream2 client2; do ip -n "$n" link set lo up; done
+  ip -n upstream2 link set r0 up
+  ip -n client2 link set c0 up
+  ip netns exec upstream2 dnsmasq --no-resolv --no-hosts --bind-interfaces --listen-address=10.9.1.1 \
+    --address=/allowed.example/10.9.1.80 --address=/blocked.example/10.9.1.81 --pid-file=/run/test-dnsmasq2.pid
+  udevadm trigger --subsystem-match=net --action=add && udevadm settle
+  WSA_SKIP_LOOPCHECK=1 wsa-bridge add-pair wan2 lan2 >/tmp/pair.out 2>&1
+  check "wsa-bridge add-pair" "grep -q 'wsa-bridge confirm' /tmp/pair.out"
+  for _ in $(seq 1 20); do [ -d /sys/class/net/br1/brif/lan2 ] && [ -d /sys/class/net/br1/brif/wan2 ] && break; sleep 0.5; done
+  check "wan2 and lan2 are in br1 (not in br0)" "[ -d /sys/class/net/br1/brif/lan2 ] && [ -d /sys/class/net/br1/brif/wan2 ] && [ ! -e /sys/class/net/br0/brif/lan2 ]"
+  st=$(wsa-bridge status)
+  check "second pair waits for confirmation" "[[ \"\$st\" == *'Second pair (bridge br1): WAN wan2, LAN lan2 - WAITING'* ]]"
+  wsa-bridge confirm >/dev/null
+  check "second pair confirmed, first pair kept" "grep -qx confirmed2=yes /etc/wsa/bridge && grep -qx confirmed=yes /etc/wsa/bridge && grep -qx lan=lan1 /etc/wsa/bridge"
+  wsa-bridge swap 2 >/dev/null
+  check "wsa-bridge swap 2 swaps only the second pair" "grep -qx lan2=wan2 /etc/wsa/bridge && grep -qx lan=lan1 /etc/wsa/bridge"
+  wsa-bridge swap 2 >/dev/null
+  dig2() { ip netns exec client2 dig +short +time=2 +tries=2 @10.9.1.1 "$1" A | tail -1; }
+  for _ in $(seq 1 30); do [ "$(dig2 blocked.example)" = "$block_ip" ] && break; sleep 1; done
+  check "second pair: a client reaches its own DNS server" "[ \"\$(dig2 allowed.example)\" = 10.9.1.80 ]"
+  check "second pair: the blocked site is blocked there too" "[ \"\$(dig2 blocked.example)\" = '$block_ip' ]"
+  check "first pair still filtered" "[ \"\$(dig_c blocked.example)\" = '$block_ip' ]"
+  wsa-bridge remove-pair >/dev/null
+  check "wsa-bridge remove-pair: br1 gone, first pair untouched" \
+    "[ ! -d /sys/class/net/br1 ] && ! grep -q '^wan2=' /etc/wsa/bridge && [ -d /sys/class/net/br0/brif/lan1 ]"
+  kill "$(cat /run/test-dnsmasq2.pid)" 2>/dev/null || true
+  ip netns del client2; ip netns del upstream2
+fi
 check "block page answers" "curl -s -o /dev/null -w '%{http_code}' http://$block_ip/ | grep -q 200"
 # branding as the web interface saves it (mode 644): the block page (its own user) reads the name and the logo
 printf '{"name": "Install Test Org", "block_title": "Not here: {site}"}' > /etc/wsa/branding.json

@@ -10,7 +10,9 @@ ConditionPathExists=/var/lib/suricata/rules/suricata.rules
 EnvironmentFile=-/etc/wsa/bridge
 EnvironmentFile=-/etc/wsa/capture.env
 EnvironmentFile=/etc/wsa/ids.conf
-ExecStart=/usr/bin/suricata -c /etc/wsa/ids.yaml --af-packet=${lan} --set "vars.address-groups.HOME_NET=${HOME_NET}"
+# lan2= (a second bridge pair, br1): both LAN ports are watched (wsa-ids-start writes their capture settings)
+RuntimeDirectory=wsa-ids
+ExecStart=/usr/local/lib/wsa/ids-start
 # new rules without a restart
 ExecReload=/bin/kill -USR2 $MAINPID
 # passive and lower priority than the filter itself

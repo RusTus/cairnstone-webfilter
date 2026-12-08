@@ -119,7 +119,7 @@ def _capture(port: str | None) -> None:
             old = f.read()
     except OSError:
         pass
-    new = f"lan={port}\n" if port else None
+    new = f"lan={port}\nlan2=\n" if port else None   # (lan2= blank: no second bridge pair to watch)
     if new == old:
         return
     if new:

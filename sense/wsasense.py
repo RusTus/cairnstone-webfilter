@@ -627,7 +627,7 @@ def ports() -> dict[str, str]:
         with open(BRIDGE_CONF) as f:
             for line in f:
                 k, _, v = line.strip().partition("=")
-                if k in ("lan", "wan") and v:
+                if k in ("lan", "wan", "lan2", "wan2") and v:   # (2: a second bridge pair)
                     out[k] = v
     except OSError:
         pass
@@ -665,7 +665,7 @@ def main() -> None:
         socks: dict[socket.socket, str] = {}
         try:
             for side, iface in want.items():
-                if side == "wan" and not os.path.exists(f"/sys/class/net/{iface}"):
+                if side != "lan" and not os.path.exists(f"/sys/class/net/{iface}"):
                     continue
                 sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
                 socks[sock] = side
@@ -695,7 +695,7 @@ def main() -> None:
                     break
                 # only what comes in on the port: the side it came from (frames the box sends are not news)
                 if addr[2] != socket.PACKET_OUTGOING:
-                    devices.frame(buf, int(time.time()), side=socks[sock], port=want[socks[sock]])
+                    devices.frame(buf, int(time.time()), side=socks[sock].rstrip("2"), port=want[socks[sock]])
                 quiet = False
             if time.monotonic() - last_save > SAVE_EVERY:
                 last_save = time.monotonic()

@@ -4,8 +4,10 @@
 #   wsa-bridge status
 #   wsa-bridge apply [WAN LAN]   defaults to the ports suggested at install (/etc/wsa/ports.suggested)
 #   wsa-bridge confirm           keep the bridge (otherwise it is removed again after 2 minutes)
-#   wsa-bridge swap              the other port is WAN (cables the other way round); the bridge stays up
+#   wsa-bridge swap [2]          the other port is WAN (cables the other way round); the bridge stays up
 #   wsa-bridge remove
+#   wsa-bridge add-pair WAN LAN  a second filtered segment (br1), e.g. a 4-port bypass card's second pair
+#   wsa-bridge remove-pair
 #
 # The bridge has no IP address: it is invisible on the network. It is built with systemd-networkd, which only
 # manages the two bridge ports; the management port stays as Debian set it up.
@@ -138,6 +140,47 @@ open(f, "w").write("\n".join(out) + "\n")
 PY
 }
 
+# The second pair: its own bridge (br1), so the two segments never reach each other through the box.
+write_pair2() {
+  local wan=$1 lan=$2
+  umask 022
+  install -d -m 755 "$NETDIR"
+  printf '# managed by wsa-bridge (second pair)\n[NetDev]\nName=br1\nKind=bridge\n\n[Bridge]\nSTP=no\n' > "$NETDIR/50-wsa-br1.netdev"
+  cat > "$NETDIR/50-wsa-br1.network" <<EOF
+# managed by wsa-bridge - the second bridge has no address (transparent)
+[Match]
+Name=br1
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+ConfigureWithoutCarrier=yes
+EOF
+  cat > "$NETDIR/50-wsa-ports2.network" <<EOF
+# managed by wsa-bridge - WAN=$wan LAN=$lan (second pair)
+[Match]
+Name=$wan $lan
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Bridge=br1
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+EOF
+}
+
+# Services that read the LAN ports from /etc/wsa/bridge pick up a change.
+reload_users() {
+  local u
+  systemctl reload wsa-dns.service 2>/dev/null || true
+  for u in wsa-sense.service wsa-ids.service; do systemctl try-restart "$u" 2>/dev/null || true; done
+}
+
 # Bridging two ports that already reach each other floods the network (a loop). Test first.
 loop_check() {
   local rc=0
@@ -228,6 +271,9 @@ cmd_status() {
     echo "Confirmed (kept after a restart)."
   fi
   [ -s "$STATE" ] && echo "WAN (to the router): $(sed -n 's/^wan=//p' "$STATE"), LAN (to the network): $(sed -n 's/^lan=//p' "$STATE")"
+  if grep -q '^wan2=' "$STATE" 2>/dev/null; then
+    echo "Second pair (bridge br1): WAN $(sed -n 's/^wan2=//p' "$STATE"), LAN $(sed -n 's/^lan2=//p' "$STATE")$(grep -qx 'confirmed2=yes' "$STATE" || echo ' - WAITING FOR CONFIRMATION')"
+  fi
   grep -q '^mgmt=' "$STATE" 2>/dev/null && echo "Management address on the bridge (two-port box; it was on $(sed -n 's/^mgmt=//p' "$STATE"))."
   [ -r /run/wsa/guard.state ] && { echo; echo "Guard:"; sed 's/^/  /' /run/wsa/guard.state; }
   return 0
@@ -312,8 +358,8 @@ keep_old_address() {
 cmd_confirm() {
   need_root confirm
   [ -e "$STATE" ] || die "no bridge to confirm - run 'wsa-bridge apply' first"
-  systemctl stop wsa-bridge-revert.timer 2>/dev/null || true
-  sed -i 's/^confirmed=.*/confirmed=yes/' "$STATE"
+  systemctl stop wsa-bridge-revert.timer wsa-bridge-revert2.timer 2>/dev/null || true
+  sed -i 's/^confirmed=.*/confirmed=yes/; s/^confirmed2=.*/confirmed2=yes/' "$STATE"
   local old new
   old=$(sed -n 's/^old=//p' "$STATE")
   if [ -n "$old" ]; then
@@ -338,29 +384,66 @@ cmd_confirm() {
 cmd_swap() {
   need_root swap
   [ -e "$STATE" ] || die "no bridge - run 'wsa-bridge apply' first"
-  local wan lan confirmed
-  local applied
-  wan=$(sed -n 's/^wan=//p' "$STATE"); lan=$(sed -n 's/^lan=//p' "$STATE"); confirmed=$(sed -n 's/^confirmed=//p' "$STATE")
-  applied=$(sed -n 's/^applied=//p' "$STATE")
-  [ -n "$wan" ] && [ -n "$lan" ] || die "$STATE does not name both ports"
-  printf 'wan=%s\nlan=%s\nconfirmed=%s\n' "$lan" "$wan" "${confirmed:-no}" > "$STATE.new"
-  [ -z "$applied" ] || printf 'applied=%s\n' "$applied" >> "$STATE.new"
-  grep '^mgmt=' "$STATE" >> "$STATE.new" || true
+  local n=${1:-} wan lan
+  case $n in ""|1) n="" ;; 2) ;; *) die "usage: wsa-bridge swap [2]" ;; esac
+  wan=$(sed -n "s/^wan$n=//p" "$STATE"); lan=$(sed -n "s/^lan$n=//p" "$STATE")
+  [ -n "$wan" ] && [ -n "$lan" ] || die "$STATE does not name both ports${n:+ of the second pair}"
+  sed -e "s/^wan$n=.*/wan$n=$lan/" -e "s/^lan$n=.*/lan$n=$wan/" "$STATE" > "$STATE.new"
   mv "$STATE.new" "$STATE"
-  [ -e "$NETDIR/50-wsa-ports.network" ] && sed -i "1s/.*/# managed by wsa-bridge - WAN=$lan LAN=$wan/" "$NETDIR/50-wsa-ports.network"
-  local u
-  systemctl reload wsa-dns.service 2>/dev/null || true
-  for u in wsa-sense.service wsa-ids.service; do systemctl try-restart "$u" 2>/dev/null || true; done
-  echo "Swapped: $lan is WAN, $wan is LAN."
+  local f=$NETDIR/50-wsa-ports${n}.network
+  [ ! -e "$f" ] || sed -i "1s/WAN=[^ ]* LAN=[^ ]*/WAN=$lan LAN=$wan/" "$f"
+  reload_users
+  echo "Swapped${n:+ (second pair)}: $lan is WAN, $wan is LAN."
+}
+
+# A second filtered segment: two more ports in a bridge of their own (br1), with the same 2-minute undo.
+cmd_add_pair() {
+  need_root add-pair
+  local wan=${1:-} lan=${2:-} p
+  [ -n "$wan" ] && [ -n "$lan" ] || die "which ports? usage: wsa-bridge add-pair WAN LAN"
+  [ "$wan" != "$lan" ] || die "WAN and LAN must be different ports"
+  [ -s "$STATE" ] || die "set up the first pair first (wsa-bridge apply)"
+  ! grep -q '^wan2=' "$STATE" || die "the second pair is already set up - run 'wsa-bridge remove-pair' first"
+  for p in "$wan" "$lan"; do
+    ! grep -Eqx "(wan|lan|mgmt)=$p" "$STATE" || die "$p is already in the first pair"
+    check_port "$p"
+  done
+  loop_check "$wan" "$lan"
+  write_pair2 "$wan" "$lan"
+  networkctl reload 2>/dev/null || systemctl restart systemd-networkd
+  printf 'wan2=%s\nlan2=%s\nconfirmed2=no\n' "$wan" "$lan" >> "$STATE"
+  reload_users
+  systemctl stop wsa-bridge-revert2.timer 2>/dev/null || true
+  systemd-run -q --unit=wsa-bridge-revert2 --on-active="$REVERT_SECS" \
+    /usr/local/sbin/wsa-bridge remove-pair --reverted
+  echo "Second pair: bridge br1 = $wan (WAN) + $lan (LAN)."
+  echo "Check that this network still works, then run:  wsa-bridge confirm"
+  echo "Without confirmation the second pair is removed again in $REVERT_SECS seconds."
+}
+
+cmd_remove_pair() {
+  need_root remove-pair
+  rm -f "$NETDIR"/50-wsa-br1.netdev "$NETDIR"/50-wsa-br1.network "$NETDIR"/50-wsa-ports2.network
+  networkctl reload 2>/dev/null || true
+  ip link del br1 2>/dev/null || true
+  [ ! -e "$STATE" ] || sed -i '/^wan2=/d; /^lan2=/d; /^confirmed2=/d' "$STATE"
+  reload_users
+  if [ "${1:-}" = --reverted ]; then
+    echo "wsa-bridge: second pair not confirmed in time - removed" | systemd-cat -t wsa-bridge -p warning 2>/dev/null || true
+  fi
+  echo "Second pair removed."
 }
 
 cmd_remove() {
   need_root remove
   local m
   m=$(sed -n 's/^mgmt=//p' "$STATE" 2>/dev/null || true)
-  rm -f "$NETDIR"/50-wsa-br0.netdev "$NETDIR"/50-wsa-br0.network "$NETDIR"/50-wsa-ports.network
+  rm -f "$NETDIR"/50-wsa-br0.netdev "$NETDIR"/50-wsa-br0.network "$NETDIR"/50-wsa-ports.network \
+    "$NETDIR"/50-wsa-br1.netdev "$NETDIR"/50-wsa-br1.network "$NETDIR"/50-wsa-ports2.network
+  systemctl stop wsa-bridge-revert2.timer 2>/dev/null || true
   networkctl reload 2>/dev/null || true
   ip link del br0 2>/dev/null || true
+  ip link del br1 2>/dev/null || true
   if [ -n "$m" ] && [ -s "$MGMT_SAVED/path" ]; then
     # two-port box: the management port gets its own settings (and address) back
     cp -p "$MGMT_SAVED/file" "$(cat "$MGMT_SAVED/path")"
@@ -389,7 +472,9 @@ case "${1:-status}" in
   status) cmd_status ;;
   apply) shift; cmd_apply "$@" ;;
   confirm) cmd_confirm ;;
-  swap) cmd_swap ;;
+  swap) shift; cmd_swap "$@" ;;
   remove) shift; cmd_remove "$@" ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  add-pair) shift; cmd_add_pair "$@" ;;
+  remove-pair) shift; cmd_remove_pair "$@" ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

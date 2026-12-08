@@ -173,7 +173,7 @@ check("connection: watch only refuses the management port", st == 422, (st, e))
 st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "watch", "port": "enp9s0"})
 check("connection: watch only on, DNS server off, intrusion detection told the port", st == 200 and cn["mode"] == "watch"
       and json.loads(rd("/etc/wsa/watch.json")) == {"enabled": True, "port": "enp9s0"}
-      and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False and rd("/etc/wsa/capture.env") == "lan=enp9s0\n"
+      and json.loads(rd("/etc/wsa/dnsserver.json"))["enabled"] is False and rd("/etc/wsa/capture.env") == "lan=enp9s0\nlan2=\n"
       and cn["watch"]["port"] == "enp9s0", (st, cn))
 st, cn = call(ad, "PUT", "/api/settings/connection", {"mode": "inline"})
 check("connection: watch only off again, port remembered", st == 200 and cn["watch"]["port"] == "enp9s0"

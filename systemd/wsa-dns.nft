@@ -11,17 +11,17 @@ table inet wsa_dns {
 		ct mark 0x5753 drop
 		meta mark 0x5753 ct mark set 0x5753 drop
 		# DNS answers
-		iifname "br0" udp sport 53 queue num 0 bypass
+		iifname { "br0", "br1" } udp sport 53 queue num 0 bypass
 		# the first packets of HTTPS and DNS-over-TLS connections (site name in the TLS handshake)
-		iifname "br0" ct direction original ct original packets < 10 tcp dport { 443, 853 } queue num 1 bypass
+		iifname { "br0", "br1" } ct direction original ct original packets < 10 tcp dport { 443, 853 } queue num 1 bypass
 		# the first packets of QUIC connections (site name in the Initial packets)
-		iifname "br0" ct direction original ct original packets < 8 udp dport 443 queue num 1 bypass
+		iifname { "br0", "br1" } ct direction original ct original packets < 8 udp dport 443 queue num 1 bypass
 		# the first packets of other connections: apps recognised by their greeting or (where the admin turned
 		# it on) their port (web on port 80 and DNS are left out: their names are checked through DNS)
-		iifname "br0" ct direction original ct original packets < 5 tcp dport != { 80, 443, 853 } queue num 1 bypass
+		iifname { "br0", "br1" } ct direction original ct original packets < 5 tcp dport != { 80, 443, 853 } queue num 1 bypass
 		# the first packet of web connections on port 80: only counted, for those coming in from the internet
 		# (what is open to the internet); from devices inside, their names are checked through DNS
-		iifname "br0" ct direction original ct original packets < 2 tcp dport 80 queue num 1 bypass
-		iifname "br0" ct direction original ct original packets < 3 udp dport != { 53, 123, 443 } queue num 1 bypass
+		iifname { "br0", "br1" } ct direction original ct original packets < 2 tcp dport 80 queue num 1 bypass
+		iifname { "br0", "br1" } ct direction original ct original packets < 3 udp dport != { 53, 123, 443 } queue num 1 bypass
 	}
 }
