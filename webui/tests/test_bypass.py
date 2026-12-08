@@ -134,6 +134,33 @@ check("the card was only asked, nothing switched", "silicom detect 0000:03:00.0 
 check("the appliance's own relay board still comes first", call("GET", "/api/bypass")[1]["relay"]["kind"] == "parallel")
 os.unlink(os.path.join(tmp, "state", "bypass-card.json"))
 
+# a card that did not answer because the kernel keeps its registers for the driver: allow access (iomem=relaxed)
+root = os.path.join(tmp, "root")
+os.makedirs(os.path.join(root, "boot"), exist_ok=True)
+os.makedirs(os.path.join(root, "proc"), exist_ok=True)
+with open(os.path.join(root, "boot", "config-" + os.uname().release), "w") as f:
+    f.write("CONFIG_STRICT_DEVMEM=y\nCONFIG_IO_STRICT_DEVMEM=y\n")
+with open(os.path.join(root, "proc", "cmdline"), "w") as f:
+    f.write("BOOT_IMAGE=/boot/vmlinuz root=UUID=x ro quiet\n")
+with open(os.path.join(tmp, "state", "bypass-card.json"), "w") as f:
+    json.dump({"kind": "silicom", "pci": "0000:03:00.0", "family": "i82576", "model": "PEG2BPI6", "answered": False,
+               "error": "wsa-guard: Invalid argument (os error 22)"}, f)
+a = call("GET", "/api/bypass")[1]["card_access"]
+check("card blocked by the kernel: access offered", a == {"strict": True, "relaxed_now": False, "set": False}, a)
+check("no restart while nothing waits", call("POST", "/api/bypass/restart")[0] == 409)
+st, v = call("PUT", "/api/bypass/card-access", {"on": True})
+grub = os.path.join(root, "etc", "default", "grub.d", "wsa-card-access.cfg")
+check("allow access: boot option set, grub updated", st == 200 and v["card_access"]["set"]
+      and "iomem=relaxed" in open(grub).read() and "update-grub" in open(os.path.join(tmp, "syscmds")).read(), (st, v))
+st, v = call("POST", "/api/bypass/restart")
+check("restart asked for", st == 200 and "systemctl reboot" in open(os.path.join(tmp, "syscmds")).read(), (st, v))
+st, v = call("PUT", "/api/bypass/card-access", {"on": False})
+check("take it back", st == 200 and not v["card_access"]["set"] and not os.path.exists(grub), (st, v))
+with open(os.path.join(root, "proc", "cmdline"), "a") as f:
+    f.write("iomem=relaxed\n")
+check("after the restart: nothing more offered", call("GET", "/api/bypass")[1]["card_access"]["relaxed_now"])
+os.unlink(os.path.join(tmp, "state", "bypass-card.json"))
+
 # a test that did not work: cannot turn on
 os.unlink(CONF + ".new") if os.path.exists(CONF + ".new") else None
 st, v = call("POST", "/api/bypass/test")

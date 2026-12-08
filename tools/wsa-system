@@ -14,6 +14,7 @@ it also works by hand.
   wsa-system net-check-set on|off
   wsa-system watchdog status|on|off   the hardware watchdog (restart the box if it freezes; opt-in)
   wsa-system away status|on|off       the browser extension's away listener (wsa-away.service, port 8444)
+  wsa-system card-access status|on|off|restart   let the guard reach a bypass card's controls (iomem=relaxed; opt-in)
   wsa-system net-keep        keep the new network settings
   wsa-system net-revert      go back to the settings from before net-apply (runs by itself after 2 minutes)
 
@@ -557,6 +558,41 @@ def watchdog_set(on: bool) -> dict:
     return watchdog_status()
 
 
+# ---- bypass card access ----
+# Debian's kernel (CONFIG_IO_STRICT_DEVMEM) keeps a network card's registers for its driver alone, so wsa-guard cannot
+# reach a Silicom card's bypass controller beside igb. The kernel option iomem=relaxed lifts that for programs running
+# as root. Only when the administrator asks (Status, Hardware bypass); it takes effect after a restart.
+CARD_ACCESS_GRUB = "/etc/default/grub.d/wsa-card-access.cfg"
+RELAXED = "iomem=relaxed"
+
+
+def card_access_status() -> dict:
+    rel = os.uname().release
+    cfg = read(f"/boot/config-{rel}") or ""
+    return {"strict": "CONFIG_IO_STRICT_DEVMEM=y" in cfg.splitlines(),
+            "relaxed_now": RELAXED in (read("/proc/cmdline") or "").split(),
+            "set": os.path.exists(p(CARD_ACCESS_GRUB))}
+
+
+def card_access_set(on: bool) -> dict:
+    if on:
+        write(CARD_ACCESS_GRUB, "# set by the web interface (Status, Hardware bypass): lets wsa-guard reach the bypass\n"
+              "# card's controls beside its network driver\n"
+              f'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT {RELAXED}"\n')
+    else:
+        try:
+            os.unlink(p(CARD_ACCESS_GRUB))
+        except FileNotFoundError:
+            pass
+    run(["update-grub"])
+    return card_access_status()
+
+
+def card_access_restart() -> None:
+    """Restart the box in a few seconds (after the answer has gone back to the browser)."""
+    run(["systemd-run", "--collect", "--quiet", "--on-active=5", "systemctl", "reboot"])
+
+
 # ---- gateway on a stick (Settings, Network, How this box is connected) ----
 # Devices use the box as their gateway on its one port. The box forwards to the real router with the source rewritten
 # to its own address (so the answers come back through it too), never tells devices about the shorter way (ICMP
@@ -719,6 +755,8 @@ def main() -> int:
     gw.add_argument("what", choices=["status", "on", "off"])
     aw = sub.add_parser("away")
     aw.add_argument("what", choices=["status", "on", "off"])
+    ca = sub.add_parser("card-access")
+    ca.add_argument("what", choices=["status", "on", "off", "restart"])
     a = ap.parse_args()
     if not ROOT and os.geteuid() != 0:
         print("Error: run as root", file=sys.stderr)
@@ -753,6 +791,11 @@ def main() -> int:
             print(json.dumps(gateway_status() if a.what == "status" else gateway_set(a.what == "on")))
         elif a.cmd == "away":
             print(json.dumps(away_status() if a.what == "status" else away_set(a.what == "on")))
+        elif a.cmd == "card-access":
+            if a.what == "restart":
+                card_access_restart()
+            else:
+                print(json.dumps(card_access_status() if a.what == "status" else card_access_set(a.what == "on")))
     except Refused as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2

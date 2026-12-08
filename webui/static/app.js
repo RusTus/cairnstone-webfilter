@@ -4378,6 +4378,25 @@ async function healthCard(root) {
   setTimeout(function () { healthCard(root); }, 30000);
 }
 
+// A bypass card that was found but did not answer: Debian's kernel keeps its registers for the network driver
+// (IO_STRICT_DEVMEM) unless the box starts with iomem=relaxed, which the administrator can allow here.
+function cardAccess(c, a) {
+  const found = '<span class="badge b-warn">Found ' + esc(c.model || 'a card') + ', but it did not answer</span> ';
+  if (a && a.strict && !a.relaxed_now) {
+    if (a.set) return '<p>' + found + '</p><p><span class="badge b-info">Restart needed</span> Access to the card is ' +
+      'allowed from the next start. The network keeps running through the card while the box restarts.</p>' +
+      '<div class="btn-row"><button type="button" class="btn" id="bp-restart">' + icon('refresh') + 'Restart the box now</button>' +
+      '<button type="button" class="btn ghost" id="bp-access-off">Take it back</button></div>';
+    return '<p>' + found + '</p><p>The system keeps the card\u2019s controls for its network driver, so the fail-open ' +
+      'guard cannot reach them. <b>Allow access to the card</b> starts the box with the setting <span class="mono">' +
+      'iomem=relaxed</span>: programs running as the administrator (root) can then reach hardware that drivers use. ' +
+      'It takes one restart.</p><div class="btn-row"><button type="button" class="btn" id="bp-access">' + icon('shield') +
+      'Allow access to the card</button></div>';
+  }
+  return '<p>' + found + '<span class="mono small">' + esc(c.error || '') + '</span></p><p class="hint">Secure Boot can ' +
+    'block access to the card: see the Administrator guide, Hardware bypass.</p>';
+}
+
 // Hardware bypass: offered only on hardware with a known relay board (opt-in: test first, then turn on).
 async function bypassCard(root, given) {
   let v = given, again = null;
@@ -4396,12 +4415,25 @@ async function bypassCard(root, given) {
       'look for it below.</p><p>' : '<p>No bypass relays are known on this box. ') +
       'A <b>Silicom bypass network card</b> (Intel 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
       'the card joins its two ports and the network keeps running.</p>' +
-      (c && !c.answered ? '<p><span class="badge b-warn">Found ' + esc(c.model || 'a card') + ', but it did not answer</span> ' +
-        '<span class="mono small">' + esc(c.error || '') + '</span></p><p class="hint">Secure Boot can block access to the card: ' +
-        'see the Administrator guide, Hardware bypass.</p>' : '') +
+      (c && !c.answered ? cardAccess(c, v.card_access) : '') +
       (v.searched && !c ? '<p><span class="badge b-plain">No supported card found</span></p>' : '') +
       lookBtn + '<p class="hint">Looking reads the PCI device list and asks the card\u2019s bypass controller its version. ' +
       'Nothing is switched.</p></div>', '<span class="badge b-plain">None</span>', 'bypass');
+    const ac = function (id, f) { const b = document.getElementById(id); if (b) b.addEventListener('click', f); };
+    ac('bp-access', async function () {
+      if (!confirm('Allow access to the card? The box starts with iomem=relaxed from its next restart.')) return;
+      try { bypassCard(root, await api('/api/bypass/card-access', { method: 'PUT', body: { on: true }, busy: 'Saving\u2026' })); }
+      catch (e) { alert(e.message); bypassCard(root); }
+    });
+    ac('bp-access-off', async function () {
+      try { bypassCard(root, await api('/api/bypass/card-access', { method: 'PUT', body: { on: false } })); }
+      catch (e) { alert(e.message); bypassCard(root); }
+    });
+    ac('bp-restart', async function () {
+      if (!confirm('Restart the box now? It is back in about two minutes; the network keeps running through the card.')) return;
+      try { await api('/api/bypass/restart', { method: 'POST' }); alert('Restarting. Sign in again in about two minutes, then press Look for a bypass card.'); }
+      catch (e) { alert(e.message); }
+    });
     const lb = document.getElementById('bp-look');
     if (lb) lb.addEventListener('click', async function () {
       lb.disabled = true; lb.classList.add('spinning'); lb.innerHTML = icon('refresh') + 'Looking\u2026';

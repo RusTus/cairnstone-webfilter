@@ -244,7 +244,15 @@ def _state() -> dict:
             card = json.load(f)
     except (OSError, ValueError):
         pass
+    access = None
+    if isinstance(card, dict) and not card.get("answered"):
+        try:
+            from .settings import system
+            access = system().card_access_status()
+        except Exception:   # noqa: BLE001 - only a hint for the page
+            access = None
     return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none", "card": card,
+            "card_access": access,
             "configured": configured(), "board_relay_doubt": _board_relay_doubt(relay), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
             "tested_ok": worked}
 
@@ -347,6 +355,31 @@ def detect(user: str = Depends(admin_user)):
     _audit(user, {"detect": found.get("model") if found else "none",
                   **({"answered": found.get("answered")} if found else {})})
     return {**_state(), "detected": found, "searched": True}
+
+
+class Access(BaseModel):
+    on: bool
+
+
+@router.put("/card-access")
+def put_card_access(body: Access, user: str = Depends(admin_user)):
+    """Let the guard reach the card's controls beside its network driver (iomem=relaxed, after a restart)."""
+    from .settings import helper
+    out = json.loads(helper("card-access", "on" if body.on else "off") or "{}")
+    _audit(user, {"card_access": body.on})
+    return {**_state(), "card_access": out or None}
+
+
+@router.post("/restart")
+def restart(user: str = Depends(admin_user)):
+    """Restart the box (offered once card access is set and waiting for a restart)."""
+    from .settings import helper, system
+    st = system().card_access_status()
+    if not (st.get("set") and not st.get("relaxed_now")):
+        raise HTTPException(409, "Nothing is waiting for a restart.")
+    _audit(user, {"restart": "card access"})
+    helper("card-access", "restart")
+    return {"ok": True}
 
 
 class Answer(BaseModel):

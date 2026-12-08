@@ -636,8 +636,13 @@ it only asks each Silicom card its version: nothing is switched. A card that ans
 bypass, and from there it works like the relay board: test, then turn on. Each pair of ports on the card has its own
 relays, and the bridge's WAN and LAN must be the two ports of the same pair.
 
-The guard talks to the card through its PCI registers, next to the normal network driver. With Secure Boot on, the
-kernel's lockdown can block that; turn Secure Boot off if the card is found but does not answer.
+The guard talks to the card through its PCI registers, next to the normal network driver. Debian's kernel keeps a
+card's registers for its driver alone, so a card found the first time says it **did not answer**. The card then
+offers **Allow access to the card**: the box starts with the kernel setting `iomem=relaxed` (in
+`/etc/default/grub.d/wsa-card-access.cfg`), which lets programs running as root reach hardware that drivers use.
+After **Restart the box now** (the network keeps running through the card meanwhile), press Look for a bypass card
+again. **Take it back** removes the setting before the restart. With Secure Boot on, the kernel's lockdown can block
+access as well; turn Secure Boot off if the card still does not answer.
 
 ## Ports and hardware health (Status page)
 
