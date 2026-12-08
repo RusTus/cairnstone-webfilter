@@ -658,7 +658,9 @@ on the same card.
 
 Both segments get the same filtering, with one exception: HTTPS inspection on the bridge covers the first pair only.
 When the second pair runs over the card's other two ports, the bypass test and the guard switch both pairs together:
-if either pair cannot be switched, both go back to bypass. Set up the second pair before turning hardware bypass on.
+if either pair cannot be switched, or the second pair's bridge goes down, both go back to bypass. Set up and keep the
+second pair before turning hardware bypass on; while hardware bypass drives it, Remove the second pair (and
+`wsa-bridge remove-pair`) is refused until hardware bypass is turned off.
 If you add it afterwards, the Hardware bypass card says **Second pair not covered**: turn hardware bypass off, test
 again and turn it on.
 

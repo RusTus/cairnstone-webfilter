@@ -94,6 +94,8 @@ def _second_pairs(card: dict) -> list[dict]:
     whose ports are not bridged is left alone: put inline, its two ports would just be cut apart."""
     from .status import bridge
     b2 = bridge(2)
+    if not (b2.get("up") and b2.get("confirmed")):
+        return []    # not set up, or not kept yet (removed again 2 minutes after it was set up)
     want = {b2.get("wan"), b2.get("lan")}
     out = []
     for p in card.get("pairs") or []:
@@ -154,6 +156,17 @@ def configured_pairs() -> int:
     except tomllib.TOMLDecodeError:
         return 0
     return 0 if r.get("kind", "none") == "none" else 1 + len(r.get("more_pairs") or [])
+
+
+# With a second pair, the guard checks its bridge too: if br1 goes away, both pairs drop to bypass (fail-open)
+# instead of the second segment being cut off by relays kept inline.
+PAIR2_CHECK = ('# the second pair\'s bridge (written by the web interface with the second bypass pair)\n'
+               '[[check]]\nkind = "interface_up"\nname = "br1"\n')
+
+
+def with_pair2_check(text: str, on: bool) -> str:
+    text = text.replace("\n" + PAIR2_CHECK, "").replace(PAIR2_CHECK, "")
+    return text.rstrip("\n") + "\n\n" + PAIR2_CHECK if on else text
 
 
 def with_relay(text: str, section: str) -> str:
@@ -247,8 +260,10 @@ def _run_test(cfg: str) -> None:
     # Wait until the relays have really let go (the bridge ports lose their link), then a little longer for the
     # devices on each side to renegotiate over the bypass; at most a few times the expected release time.
     from .status import bridge
+    with _lock:
+        two = bool(_test.get("more_pairs"))
     t0 = time.time()
-    while time.time() - t0 < RELEASE_SECS * 3 and bridge().get("link"):
+    while time.time() - t0 < RELEASE_SECS * 3 and (bridge().get("link") or (two and bridge(2).get("link"))):
         time.sleep(0.5)
     time.sleep(RELEASE_SECS / 2 if time.time() - t0 < RELEASE_SECS * 3 else 0)
     with _lock:
@@ -320,7 +335,8 @@ def start_test(user: str = Depends(admin_user)):
         os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
         cfg = os.path.join(STATE_DIR, "guard-test.toml")
         with open(cfg, "w") as f:
-            f.write(_relay_toml(relay) + '\n[[check]]\nkind = "interface_up"\nname = "br0"\n')
+            f.write(_relay_toml(relay) + '\n[[check]]\nkind = "interface_up"\nname = "br0"\n' +
+                    ("\n" + PAIR2_CHECK if relay.get("more_pairs") else ""))
         threading.Thread(target=_run_test, args=(cfg,), daemon=True).start()
     except (OSError, ValueError, RuntimeError) as e:
         # Never leave the card stuck on "Testing": the relays were not touched.
@@ -452,7 +468,7 @@ def put_bypass(body: Settings, user: str = Depends(admin_user)):
         section = _relay_toml(relay)
     else:
         section = '[relay]\nkind = "none"\n'
-    new = with_relay(_read_conf(), section)
+    new = with_pair2_check(with_relay(_read_conf(), section), body.enabled and bool(relay.get("more_pairs")))
     tmp = GUARD_CONF + ".new"
     with open(tmp, "w") as f:
         f.write(new)

@@ -8,7 +8,8 @@ set -eu
 [ -n "${lan:-}" ] || { echo "wsa-ids-start: no LAN port to watch" >&2; exit 1; }
 conf=${WSA_IDS_CONF:-/etc/wsa/ids.yaml}
 home="vars.address-groups.HOME_NET=${HOME_NET:-}"
-if [ -n "${lan2:-}" ] && [ "$lan2" != "$lan" ]; then
+# a second port that is missing (card removed, pair being taken out) is left out rather than stop Suricata
+if [ -n "${lan2:-}" ] && [ "$lan2" != "$lan" ] && [ -e "${WSA_SYSFS:-/sys/class/net}/$lan2" ]; then
   f=${WSA_IDS_PORTS:-/run/wsa-ids/ports.yaml}
   cat > "$f" <<EOF
 %YAML 1.1

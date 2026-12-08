@@ -108,7 +108,7 @@ def _watch_ports() -> list[dict]:
     """Ports a mirror port can be plugged into: not the management port, not in the bridge."""
     from . import health
     return [{"name": p["name"], "link": p["link"], "speed": p["speed"]} for p in health.ports()
-            if p["role"] not in ("mgmt", "wan", "lan") and not p["in_bridge"]]
+            if p["role"] is None and not p["in_bridge"]]
 
 
 def _capture(port: str | None) -> None:

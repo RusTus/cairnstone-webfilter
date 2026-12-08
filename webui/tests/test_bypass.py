@@ -199,11 +199,32 @@ check("no second bridge pair: second card pair left alone", _second_pairs(found)
 with open(bconf, "w") as f:
     f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp4s0\nlan2=enp5s0\n")
 check("second bridge pair on other ports: left alone", _second_pairs(found) == [])
+import wsaweb.status as _st  # noqa: E402
+_st.SYS_NET = os.path.join(tmp, "sysnet2")
+br1 = os.path.join(_st.SYS_NET, "br1")
+os.makedirs(os.path.join(br1, "bridge"), exist_ok=True)
+os.makedirs(os.path.join(br1, "brif"), exist_ok=True)
+for n, v in (("operstate", "up"), ("flags", "0x1003")):
+    with open(os.path.join(br1, n), "w") as f:
+        f.write(v + "\n")
+with open(bconf, "w") as f:
+    f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp3s0f3\nlan2=enp3s0f2\nconfirmed2=no\n")
+check("second bridge pair not kept yet: left alone", _second_pairs(found) == [])
 with open(bconf, "w") as f:
     f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp3s0f3\nlan2=enp3s0f2\nconfirmed2=yes\n")
 check("second bridge pair on the card: driven too", [p["pci"] for p in _second_pairs(found)] == ["0000:03:00.2"])
+from wsaweb.bypass import with_pair2_check, PAIR2_CHECK  # noqa: E402
+g = with_pair2_check(with_pair2_check(text, True), True)
+d = tomllib.loads(g)
+check("guard also checks br1 with two pairs (once)", g.count(PAIR2_CHECK) == 1 and
+      [c["name"] for c in d.get("check", [])] == ["br1"] and d["watchdog"] == {"kind": "none"}, g)
+check("br1 check taken out again", with_pair2_check(g, False).strip() == text.strip(), with_pair2_check(g, False))
+with open(bconf, "w") as f:
+    f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp3s0f3\nlan2=enp3s0f2\nconfirmed2=yes\n")
 check("a pair that did not answer is left alone",
       _second_pairs({**found, "pairs": [{**p, "answered": False} for p in pairs]}) == [])
+shutil.rmtree(br1)
+check("second bridge down: left alone", _second_pairs(found) == [])
 
 # The test's config must go where wsa-web's sandbox lets it write (it failed with 500 on a real box).
 import re as _re

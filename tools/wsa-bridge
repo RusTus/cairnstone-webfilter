@@ -21,6 +21,7 @@ set -euo pipefail
 
 NETDIR="${WSA_NETDIR:-/etc/systemd/network}"
 STATE=/etc/wsa/bridge
+GUARD_CONF="${WSA_GUARD_CONF:-/etc/wsa/guard.toml}"
 MGMT_SAVED=/etc/wsa/bridge-mgmt   # two-port boxes: copies of the management port's Debian settings files
 IFACES=${WSA_IFACES:-/etc/network/interfaces}
 DHCPCD_DUID=${WSA_DHCPCD_DUID:-/var/lib/dhcpcd/duid}
@@ -423,6 +424,11 @@ cmd_add_pair() {
 
 cmd_remove_pair() {
   need_root remove-pair
+  # The bypass card's guard drives this pair's relays: taking br1 away under it would drop both pairs to bypass.
+  if [ "${1:-}" != --reverted ] && [ "${1:-}" != --force ] && grep -q '^more_pairs *= *\[ *"' "$GUARD_CONF" 2>/dev/null; then
+    echo "Error: hardware bypass drives the second pair: turn it off first (Status, Hardware bypass), or use --force" >&2
+    exit 1
+  fi
   rm -f "$NETDIR"/50-wsa-br1.netdev "$NETDIR"/50-wsa-br1.network "$NETDIR"/50-wsa-ports2.network
   networkctl reload 2>/dev/null || true
   ip link del br1 2>/dev/null || true

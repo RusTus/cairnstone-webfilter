@@ -137,7 +137,7 @@ def _bridge_address(old: str) -> str:
 def path() -> dict:
     """Which way WAN-LAN traffic goes now."""
     from .status import GUARD_STATE, _kv, bridge
-    from .bypass import configured, suggested
+    from .bypass import configured, configured_pairs, suggested
     g = _kv(GUARD_STATE)
     hw = configured() != "none"
     br = bridge()
@@ -172,7 +172,7 @@ def path() -> dict:
             "old_address": state.get("old") or None,
             "new_address": (_bridge_address(state["old"]) or None) if state.get("old") and br.get("up") else None,
             "testing": bypass._test.get("phase") if testing else None,
-            "pair2": pair2(state, g, hw)}
+            "pair2": pair2(state, g, configured_pairs() >= 2)}
 
 
 def pair2(state: dict, g: dict, hw: bool) -> dict | None:
@@ -445,7 +445,9 @@ def setup_pair(b: BridgeSetup, user: str = Depends(admin_user)):
         raise HTTPException(409, "Set up the first bridge first.")
     if conf.get("wan2"):
         raise HTTPException(409, "The second pair is already set up.")
-    free = {p["name"] for p in ports() if p["role"] is None}
+    from .connection import CAPTURE
+    watch = _kv(CAPTURE).get("lan")     # the watch-only mirror port is not free either
+    free = {p["name"] for p in ports() if p["role"] is None and p["name"] != watch}
     for n in (b.wan, b.lan):
         if not PORT_NAME.fullmatch(n) or n not in free:
             raise HTTPException(422, f"{n} is not a free network port on this box.")

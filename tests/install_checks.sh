@@ -183,6 +183,10 @@ if [ "$STAGE" = first ]; then
   check "second pair: a client reaches its own DNS server" "[ \"\$(dig2 allowed.example)\" = 10.9.1.80 ]"
   check "second pair: the blocked site is blocked there too" "[ \"\$(dig2 blocked.example)\" = '$block_ip' ]"
   check "first pair still filtered" "[ \"\$(dig_c blocked.example)\" = '$block_ip' ]"
+  printf '[relay]\nkind = "silicom"\npci = "0000:03:00.0"\nfamily = "i82576"\nmore_pairs = ["0000:03:00.2"]\n' > /run/g2.toml
+  check "remove-pair refused while the bypass card drives the pair" \
+    "! WSA_GUARD_CONF=/run/g2.toml wsa-bridge remove-pair >/dev/null 2>&1 && grep -q '^wan2=' /etc/wsa/bridge"
+  rm -f /run/g2.toml
   wsa-bridge remove-pair >/dev/null
   check "wsa-bridge remove-pair: br1 gone, first pair untouched" \
     "[ ! -d /sys/class/net/br1 ] && ! grep -q '^wan2=' /etc/wsa/bridge && [ -d /sys/class/net/br0/brif/lan1 ]"
