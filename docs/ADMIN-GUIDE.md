@@ -646,6 +646,22 @@ After **Restart the box now** (the network keeps running through the card meanwh
 again. **Take it back** removes the setting before the restart. With Secure Boot on, the kernel's lockdown can block
 access as well; turn Secure Boot off if the card still does not answer.
 
+### Two pairs (4-port bypass cards)
+
+A card with four bypass ports (two pairs) can filter two separate segments, for example the office network and a
+second building. Set up the first pair as usual, then on the Ports card open **Add a second filtered pair**, pick
+**WAN 2** (the cable to that segment's router) and **LAN 2** (the cable to its devices) and press **Set up the second
+pair** (on the box: `sudo wsa-bridge add-pair WAN LAN`). The second pair gets a bridge of its own (`br1`), so the two
+segments never join. Like the first pair, it undoes itself after 2 minutes unless you press **Keep the second pair**.
+**Swap WAN 2 and LAN 2** (`sudo wsa-bridge swap 2`) and **Remove the second pair** (`sudo wsa-bridge remove-pair`) are
+on the same card.
+
+Both segments get the same filtering, with one exception: HTTPS inspection on the bridge covers the first pair only.
+When the second pair runs over the card's other two ports, the bypass test and the guard switch both pairs together:
+if either pair cannot be switched, both go back to bypass. Set up the second pair before turning hardware bypass on.
+If you add it afterwards, the Hardware bypass card says **Second pair not covered**: turn hardware bypass off, test
+again and turn it on.
+
 ## Ports and hardware health (Status page)
 
 **Ports** shows the way WAN-LAN traffic takes right now (through the filter, around it on the bypass relays, or

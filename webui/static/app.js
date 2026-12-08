@@ -4165,7 +4165,7 @@ function rate(b) {
     : bits >= 1e3 ? Math.round(bits / 1e3) + ' kb/s' : Math.round(bits) + ' b/s';
 }
 function speedText(m) { return m ? (m >= 1000 ? m / 1000 + ' Gb/s' : m + ' Mb/s') : ''; }
-const PORT_ROLE = { wan: 'WAN', lan: 'LAN', mgmt: 'Management' };
+const PORT_ROLE = { wan: 'WAN', lan: 'LAN', wan2: 'WAN 2', lan2: 'LAN 2', mgmt: 'Management' };
 function jack(p) {
   const busy = p.link && p.rate && (p.rate.rx + p.rate.tx) > 2000;
   return '<span class="jack' + (p.link ? ' on' : '') + (busy ? ' busy' : '') + '" aria-hidden="true">' +
@@ -4173,8 +4173,8 @@ function jack(p) {
     '<g class="jack-pins"><path d="M12 14v4M15 14v4M18 14v4M21 14v4M24 14v4M27 14v4"/></g>' +
     '<circle class="jack-link" cx="8" cy="3.4" r="2.4"/><circle class="jack-act" cx="32" cy="3.4" r="2.4"/></svg></span>';
 }
-function portTile(p, way) {
-  const out = way === 'relays' && (p.role === 'wan' || p.role === 'lan');
+function portTile(p, way, way2) {
+  const out = (way === 'relays' && (p.role === 'wan' || p.role === 'lan')) || (way2 === 'relays' && (p.role === 'wan2' || p.role === 'lan2'));
   const state = !p.up ? '<span class="badge b-plain" title="Not turned on. The box turns WAN and LAN on when they join the bridge.">Disabled</span>' : p.link ? '<span class="badge b-ok">' + esc(speedText(p.speed) || 'Link') + '</span>'
     : out ? '<span class="badge b-warn" title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : '<span class="badge b-warn">No cable</span>';
   return '<div class="port-tile role-' + esc(p.role || 'other') + '">' + jack(p) + '<div class="port-text"><b>' +
@@ -4204,10 +4204,11 @@ async function portsCard(root) {
     : way === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
     : way === 'nolink' ? '<span class="badge b-warn">No link on the bridge ports</span>'
     : '<span class="badge b-plain">Bridge not set up</span>';
-  const end = function (p, role) {
+  const end = function (p, role, w) {
+    w = w || way;
     return '<div class="path-end">' + (p ? jack(p) : '') + '<b>' + role + '</b><span class="mono small muted">' + esc(p ? p.name : 'not set') + '</span>' +
       (p && p.link && p.rate ? '<span class="small">↓ ' + esc(rate(p.rate.rx)) + ' · ↑ ' + esc(rate(p.rate.tx)) + '</span>'
-        : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : way === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
+        : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : w === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
   };
   const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
   // a two-port box whose router gave the bridge a new address: keeping the bridge moves this page there
@@ -4254,7 +4255,42 @@ async function portsCard(root) {
       'keeps its address, now on the bridge, reachable through either cable. ' : '') +
     'Not sure which is which? Set it up, then use Swap WAN and LAN if the box says they look the wrong way round.</span></div>' : '';
   const diagram = diagram0 + setup;
-  const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way); }).join('') + '</div>';
+  // The second pair (br1): a 4-port bypass card's other two ports, a filtered segment of its own
+  const p2 = pa.pair2, way2 = p2 ? p2.way : null;
+  const spare = v.ports.filter(function (p) { return !p.role; });
+  const label2 = way2 === 'filter' ? '<span class="badge b-ok">Through the filter</span>'
+    : way2 === 'relays' ? '<span class="badge b-warn">Around the filter, on the bypass relays</span>'
+    : way2 === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
+    : way2 === 'nolink' ? '<span class="badge b-warn">No link on the bridge ports</span>'
+    : '<span class="badge b-warn">Bridge br1 is down</span>';
+  const pick2 = root._pick2 || { wan: spare[0] && spare[0].name, lan: spare[1] && spare[1].name };
+  root._pick2 = pick2;
+  const spareOpts = function (sel) {
+    return spare.map(function (p) { return '<option value="' + esc(p.name) + '"' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+  };
+  const second = p2 ? '<div class="pair2"><h4 class="pair-head">Second pair <span class="muted small">its own segment (bridge br1), ' +
+      'filtered like the first and switched to bypass with it</span></h4>' +
+    '<div class="path way-' + esc(way2) + '">' + end(by.wan2, 'WAN 2', way2) +
+    '<div class="path-mid"><div class="path-line through"><span></span><div class="path-filter">' + icon('shield') + 'Filter</div><span></span></div>' +
+    (pa.hardware_bypass || way2 === 'relays' ? '<div class="path-line around"><span></span><div class="path-relay">' + icon('plug') + 'Bypass relays</div><span></span></div>' : '') +
+    '</div>' + end(by.lan2, 'LAN 2', way2) + '</div>' +
+    '<p class="path-why">' + label2 + (p2.unconfirmed ? '<span class="confirm-row"><span class="badge b-warn">Waiting for confirmation</span> ' +
+      '<span class="small">Not kept yet: it is removed again 2 minutes after it was set up unless you keep it.</span>' +
+      (ME.role === 'admin' ? ' <button type="button" class="btn small-btn" id="pair2-keep">' + icon('check') + 'Keep the second pair</button>' : '') +
+      '</span>' : '') + '</p>' +
+    (ME.role === 'admin' ? '<div class="swap-row"><span class="muted small">WAN 2 is the cable to the router of this segment, LAN 2 the ' +
+      'cable to its devices.</span><span class="btn-row"><button type="button" class="btn ghost small-btn" id="pair2-swap">' + icon('refresh') +
+      'Swap WAN 2 and LAN 2</button> <button type="button" class="btn ghost small-btn" id="pair2-remove">' + icon('x') +
+      'Remove the second pair</button></span></div>' : '') + '</div>'
+    : way !== 'none' && ME.role === 'admin' && spare.length >= 2 ? '<details class="pair2-add"' + (root._open2 ? ' open' : '') + '><summary>' +
+      icon('plus') + 'Add a second filtered pair</summary><p class="muted small">For a card with four bypass ports: two more ports ' +
+      'become a second segment with a bridge of its own (br1), so the two networks never join. Both pairs are filtered and go to bypass ' +
+      'together.</p><div class="bridge-setup"><label><span>WAN 2 <span class="muted small">(to that segment\u2019s router)</span></span>' +
+      '<select id="br2-wan">' + spareOpts(pick2.wan) + '</select></label><label><span>LAN 2 <span class="muted small">(to its devices)</span></span>' +
+      '<select id="br2-lan">' + spareOpts(pick2.lan) + '</select></label><button type="button" class="btn" id="br2-go">' + icon('shield') +
+      'Set up the second pair</button>' + (root._br2Err ? '<span class="warn-text">' + icon('alert') + '<span>' + esc(root._br2Err) +
+      '</span></span>' : '') + '</div></details>' : '';
+  const tiles = '<div class="port-tiles">' + v.ports.map(function (p) { return portTile(p, way, way2); }).join('') + '</div>';
   const o = v.orientation, wrong = !!(o && o.suspect);
   const warnText = wrong ? '<b>WAN and LAN look the wrong way round.</b> ' + (o.why === 'router'
     ? 'Your router (' + esc(o.router.ip) + ') is on the LAN port' : esc(num(o.wan_devices)) + ' devices are on the WAN side and ' +
@@ -4264,7 +4300,46 @@ async function portsCard(root) {
       : '<span class="muted small">WAN and LAN the wrong way round? Unplug one cable for a moment: its port goes dark above.</span>') +
     (ME.role === 'admin' ? '<button type="button" class="btn ' + (wrong ? '' : 'ghost ') + 'small-btn" id="port-swap">' +
       icon('refresh') + 'Swap WAN and LAN</button>' : '') + '</div>' : '';
-  root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + '</div>', null, 'ports');
+  root.innerHTML = card('teal', 'network', 'Ports', '<div class="card-body">' + diagram + tiles + swap + second + '</div>', null, 'ports');
+  const d2 = root.querySelector('.pair2-add');
+  if (d2) d2.addEventListener('toggle', function () { root._open2 = d2.open; });
+  ['wan', 'lan'].forEach(function (k) {
+    const s = document.getElementById('br2-' + k);
+    if (s) s.addEventListener('change', function () { pick2[k] = s.value; });
+  });
+  const g2 = document.getElementById('br2-go');
+  if (g2) g2.addEventListener('click', async function () {
+    const wan = pick2.wan, lan = pick2.lan;
+    if (wan === lan) { root._br2Err = 'Pick two different ports for WAN 2 and LAN 2.'; portsCard(root); return; }
+    if (!confirm('Set up the second pair?\n\n' + wan + ' is WAN 2 and ' + lan + ' is LAN 2, in a bridge of their own (br1). ' +
+      'It is removed again after 2 minutes unless you click Keep the second pair.')) return;
+    g2.disabled = true; g2.textContent = 'Setting up (checking for a loop)\u2026';
+    root._br2Err = null;
+    try { await api('/api/health/bridge/pair', { method: 'POST', body: { wan: wan, lan: lan } }); root._pick2 = null; root._open2 = false; }
+    catch (e) { root._br2Err = 'The second pair was not set up: ' + e.message; }
+    portsCard(root);
+  });
+  const k2 = document.getElementById('pair2-keep');
+  if (k2) k2.addEventListener('click', async function () {
+    k2.disabled = true;
+    try { await api('/api/health/confirm', { method: 'POST' }); } catch (e) { alert(e.message); }
+    portsCard(root);
+  });
+  const s2 = document.getElementById('pair2-swap');
+  if (s2) s2.addEventListener('click', async function () {
+    if (!confirm('Swap WAN 2 and LAN 2?\n\n' + p2.lan + ' becomes WAN 2 and ' + p2.wan + ' becomes LAN 2. The bridge stays up.')) return;
+    s2.disabled = true;
+    try { await api('/api/health/swap?pair=2', { method: 'POST' }); } catch (e) { alert(e.message); }
+    portsCard(root);
+  });
+  const r2 = document.getElementById('pair2-remove');
+  if (r2) r2.addEventListener('click', async function () {
+    if (!confirm('Remove the second pair?\n\n' + p2.wan + ' and ' + p2.lan + ' leave bridge br1 and are turned off: that segment ' +
+      'loses its connection until it is set up again.')) return;
+    r2.disabled = true;
+    try { await api('/api/health/bridge/pair', { method: 'DELETE' }); } catch (e) { alert(e.message); }
+    portsCard(root);
+  });
   ['wan', 'lan'].forEach(function (k) {
     const s = document.getElementById('br-' + k);
     if (s) s.addEventListener('change', function () { pick[k] = s.value; });
@@ -4450,11 +4525,17 @@ async function bypassCard(root, given) {
     badge = '<span class="badge b-ok">On</span>';
     body = '<p>The ' + what + ' puts the network ports through the filter while it is healthy. If the filter stops, ' +
       'the box hangs or the power goes, the relays join WAN and LAN directly and the network keeps running, unfiltered.</p>' +
+      (v.configured_pairs === 2 ? '<p><span class="badge b-info">Both pairs</span> The second pair (WAN 2 and LAN 2) is switched ' +
+        'with the first.</p>' : v.pairs === 2 ? '<p><span class="badge b-warn">Second pair not covered</span> The second pair was set ' +
+        'up after hardware bypass was turned on, so its relays stay on bypass. Turn hardware bypass off, test again and turn it on ' +
+        'to cover both pairs.</p>' : '') +
       '<div class="btn-row"><button type="button" class="btn ghost" id="bp-off">Turn off hardware bypass</button></div>';
   } else {
     badge = '<span class="badge b-plain">Off</span>';
     const intro = (isCard ? '<p>This box has a <b>' + esc(v.hardware) + '</b> bypass card, ports ' +
-      (v.relay.ports || []).map(function (x) { return '<span class="mono">' + esc(x) + '</span>'; }).join(' and ') + '. With hardware ' : '<p>This box looks like <b>' + esc(v.hardware) +
+      (v.relay.ports || []).map(function (x) { return '<span class="mono">' + esc(x) + '</span>'; }).join(' and ') +
+      (v.pairs === 2 ? ', and a second pair for the second segment (WAN 2 and LAN 2): the test and the guard switch both together' : '') +
+      '. With hardware ' : '<p>This box looks like <b>' + esc(v.hardware) +
       '</b>, which has a bypass relay board. With hardware ') +
       'bypass on, the network keeps running if this box fails or loses power.</p>' +
       '<p class="muted">Test it first: the relays put the network through this box for ' + esc(v.test_secs) +

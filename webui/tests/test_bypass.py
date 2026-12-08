@@ -173,6 +173,38 @@ check("network stopped: not turned on", call("PUT", "/api/bypass", {"enabled": T
 time.sleep(1.2)
 import shutil  # noqa: E402
 shutil.rmtree(br)
+# a 4-port card: two bypass pairs. The second is driven only when the second bridge pair runs over its ports.
+from wsaweb.bypass import _second_pairs  # noqa: E402
+two = {**card, "more_pairs": ["0000:03:00.2"]}
+check("card relay section with a second pair", tomllib.loads(_relay_toml(two))["relay"]["more_pairs"] == ["0000:03:00.2"])
+for bad in (["0000:03:00.3"], "0000:03:00.2", [1], ['0000:03:00.2"\nkind=1']):
+    try:
+        _relay_toml({**card, "more_pairs": bad})
+        check(f"second pair refuses {bad!r}", False)
+    except ValueError:
+        check(f"second pair refuses {bad!r}", True)
+open(LOG + ".four-port", "w").close()
+st, v = call("POST", "/api/bypass/detect")
+pairs = v.get("detected", {}).get("pairs", [])
+check("4-port card: both pairs found and asked", st == 200 and [p["pci"] for p in pairs] == ["0000:03:00.0", "0000:03:00.2"]
+      and all(p["answered"] for p in pairs) and "silicom detect 0000:03:00.2 i82576" in open(LOG).read(), (st, v))
+os.unlink(LOG + ".four-port")
+os.unlink(os.path.join(tmp, "state", "bypass-card.json"))
+found = {**card, "answered": True, "pairs": pairs}
+bconf = os.path.join(tmp, "bridge-pairs")
+os.environ["WSA_BRIDGE_CONF"] = bconf
+with open(bconf, "w") as f:
+    f.write("wan=enp3s0f0\nlan=enp3s0f1\n")
+check("no second bridge pair: second card pair left alone", _second_pairs(found) == [])
+with open(bconf, "w") as f:
+    f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp4s0\nlan2=enp5s0\n")
+check("second bridge pair on other ports: left alone", _second_pairs(found) == [])
+with open(bconf, "w") as f:
+    f.write("wan=enp3s0f0\nlan=enp3s0f1\nwan2=enp3s0f3\nlan2=enp3s0f2\nconfirmed2=yes\n")
+check("second bridge pair on the card: driven too", [p["pci"] for p in _second_pairs(found)] == ["0000:03:00.2"])
+check("a pair that did not answer is left alone",
+      _second_pairs({**found, "pairs": [{**p, "answered": False} for p in pairs]}) == [])
+
 # The test's config must go where wsa-web's sandbox lets it write (it failed with 500 on a real box).
 import re as _re
 unit = open(os.path.join(os.path.dirname(__file__), "..", "..", "systemd", "wsa-web.service")).read()

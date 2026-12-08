@@ -35,7 +35,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   FAKE_GUARD_LOG="$tmp/guard.log" WSA_MODPROBE=true WSA_MODULES_LOAD="$tmp/modules-bypass.conf" \
   WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports" \
   WSA_HWMON="$tmp/hwmon" WSA_SYS_BLOCK="$tmp/block" WSA_SMARTCTL="python3 $PWD/webui/tests/fake_smartctl.py" \
-  FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state" WSA_BRIDGE_SWAP="touch $tmp/swapped" WSA_BRIDGE_CONFIRM="touch $tmp/confirmed" WSA_BRIDGE_APPLY="python3 $PWD/webui/tests/fake_bridge_apply.py $tmp/applied" WSA_PORTS_SUGGESTED="$tmp/ports.suggested" WSA_PROC_ROUTE="$tmp/route"
+  FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state" WSA_BRIDGE_SWAP="python3 $PWD/webui/tests/fake_bridge.py $tmp/swapped swap" WSA_BRIDGE_PAIR="python3 $PWD/webui/tests/fake_bridge.py $tmp/paired" WSA_BRIDGE_CONFIRM="touch $tmp/confirmed" WSA_BRIDGE_APPLY="python3 $PWD/webui/tests/fake_bridge_apply.py $tmp/applied" WSA_PORTS_SUGGESTED="$tmp/ports.suggested" WSA_PROC_ROUTE="$tmp/route"
 mkdir -p "$tmp/sysnet"; cp guard/guard.vm.toml "$tmp/guard.toml"
 # a fake root for the Settings page's helper (wsa-system): Debian's network and time files
 mkdir -p "$tmp/root/etc/network" "$tmp/root/usr/share/zoneinfo/Europe" "$tmp/root/usr/lib/systemd/system"

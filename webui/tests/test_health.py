@@ -117,6 +117,40 @@ for n in ("enp1s0", "enp2s0"):
     os.makedirs(os.path.join(br, "brif", n), exist_ok=True)
 st, r = call("POST", "/api/health/swap")
 check("swap WAN and LAN: runs the bridge tool", st == 200 and os.path.exists(os.path.join(tmp, "swapped")), (st, r))
+
+# a second pair (a 4-port bypass card): two more ports in a bridge of their own
+paired = os.path.join(tmp, "paired")
+port("enp5s0", "0000:05:00.0", 1, 1000, 0, 0)
+check("no second pair yet", call("GET", "/api/health/ports")[1]["path"]["pair2"] is None)
+st, r = call("POST", "/api/health/bridge/pair", {"wan": "enp1s0", "lan": "enp4s0"})
+check("second pair: a port of the first pair is refused", st == 422 and not os.path.exists(paired), (st, r))
+st, r = call("POST", "/api/health/bridge/pair", {"wan": "enp3s0", "lan": "enp4s0"})
+check("second pair: the management port is refused", st == 422 and not os.path.exists(paired), (st, r))
+st, r = call("POST", "/api/health/bridge/pair", {"wan": "enp4s0", "lan": "enp5s0"})
+check("second pair: runs wsa-bridge add-pair WAN LAN", st == 200 and open(paired).read().split() == ["add-pair", "enp4s0", "enp5s0"], (st, r))
+w(bconf, bnow.rstrip("\n") + "\nwan2=enp4s0\nlan2=enp5s0\nconfirmed2=no\n")
+br1 = os.path.join(NET, "br1")
+for n in ("enp4s0", "enp5s0"):
+    os.makedirs(os.path.join(br1, "brif", n), exist_ok=True)
+os.makedirs(os.path.join(br1, "bridge"), exist_ok=True)
+w(os.path.join(br1, "operstate"), "up")
+w(os.path.join(br1, "flags"), "0x1003")
+v = call("GET", "/api/health/ports")[1]
+p2, by = v["path"]["pair2"], {p["name"]: p for p in v["ports"]}
+check("second pair shown: its ports, through the filter, waiting to be kept",
+      p2 == {"wan": "enp4s0", "lan": "enp5s0", "way": "filter", "up": True, "unconfirmed": True}, p2)
+check("second pair's port roles", by["enp4s0"]["role"] == "wan2" and by["enp5s0"]["role"] == "lan2", by["enp4s0"])
+st, r = call("POST", "/api/health/bridge/pair", {"wan": "enp4s0", "lan": "enp5s0"})
+check("second pair: refused when already set up", st == 409, (st, r))
+os.unlink(os.path.join(tmp, "swapped"))
+st, r = call("POST", "/api/health/swap?pair=2")
+check("swap the second pair: wsa-bridge swap 2", st == 200 and open(os.path.join(tmp, "swapped")).read().split() == ["swap", "2"], (st, r))
+os.unlink(paired)
+st, r = call("DELETE", "/api/health/bridge/pair")
+check("remove the second pair: wsa-bridge remove-pair", st == 200 and open(paired).read().split() == ["remove-pair"], (st, r))
+shutil.rmtree(br1)
+shutil.rmtree(os.path.join(NET, "enp5s0"))
+w(bconf, bnow)
 # which way round: the router (the box's gateway) heard on the LAN port means the cables are swapped
 sense = os.path.join(tmp, "sense.json")
 sense_saved = open(sense).read() if os.path.exists(sense) else None

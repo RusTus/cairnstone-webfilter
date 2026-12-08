@@ -38,9 +38,12 @@ def services() -> dict[str, str]:
     return {s: (states[i] if i < len(states) else "unknown") for i, s in enumerate(SERVICES)}
 
 
-def bridge() -> dict:
-    br = os.path.join(SYS_NET, "br0")
-    ports = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
+def bridge(pair: int = 1) -> dict:
+    """The filtering bridge (br0), or with pair=2 the second pair's (br1)."""
+    sfx = "2" if pair == 2 else ""
+    br = os.path.join(SYS_NET, "br1" if pair == 2 else "br0")
+    conf = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
+    ports = {k: conf.get(k + sfx) for k in ("wan", "lan", "confirmed")}
     if not os.path.isdir(os.path.join(br, "bridge")):
         return {"up": False, "members": [], "wan": ports.get("wan"), "lan": ports.get("lan"),
                 "confirmed": ports.get("confirmed") == "yes"}

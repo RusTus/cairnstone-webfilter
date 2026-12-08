@@ -612,7 +612,8 @@ def gateway_rules(iface: str) -> str:
     base = read(FILTER_NFT)
     if not base or "table inet wsa_dns" not in base:
         raise Refused(f"{FILTER_NFT} is missing: is the filter installed?")
-    text = base.replace("table inet wsa_dns", "table inet wsa_gw").replace('"br0"', f'"{iface}"')
+    text = (base.replace("table inet wsa_dns", "table inet wsa_gw")
+            .replace('{ "br0", "br1" }', f'"{iface}"').replace('"br0"', f'"{iface}"'))
     end = text.rstrip().rfind("}")
     nat = (f"\tchain nat {{\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n"
            f"\t\t# forwarded for devices: sent on with this box's address, so the answers come back through it\n"

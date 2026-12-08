@@ -140,7 +140,7 @@ written from Silicom's GPL Linux driver (once in the kernel's staging tree). Det
 |------|---------------------|-------|--------|
 | Silicom PEG2BPI6 (sold as PEG2BPi5 too) | Intel 82576 (igb): PCI 8086:10c9, subsystem 1374:0300 (Silicom) | 2 x 1 GbE copper, PCIe x4 | **tested, passed** (see below) |
 | Silicom PE2G2BPi35 / PE2G2BPFi35 | Intel i350 (igb) | 2 x 1 GbE copper / fiber | supported, untested (card being bought) |
-| Other Silicom 82576 / i350 bypass cards (4 and 6 ports) | as above | 4 or 6 ports | supported, untested; each pair has its own relays |
+| Other Silicom 82576 / i350 bypass cards (4 and 6 ports) | as above | 4 or 6 ports | supported, untested; each pair has its own relays. Two pairs can be used: the second filters a segment of its own (bridge `br1`) and is switched with the first (`more_pairs` in guard.toml). HTTPS inspection on the bridge covers the first pair only. |
 
 **PEG2BPI6 hardware test** (a 410 with an MSI H61 board, Debian 13, ping running from LAN to WAN throughout):
 

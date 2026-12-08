@@ -1248,3 +1248,9 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .dev-search .i { width: 18px; height: 18px; color: var(--muted); flex: none; }
 .dev-search input { flex: 1; border: 0; background: none; padding: 10px 0; font: inherit; color: inherit; outline: none; min-width: 0; }
 .u-find .i { width: 14px; height: 14px; vertical-align: -2px; }
+/* the second bridge pair (br1) on the Ports card */
+.pair2 { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pair-head { margin: 0 0 10px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.pair2-add { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pair2-add > summary { cursor: pointer; display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.pair2-add .bridge-setup { margin-top: 10px; }

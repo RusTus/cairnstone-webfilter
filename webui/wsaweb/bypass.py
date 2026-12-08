@@ -45,17 +45,23 @@ _proc: subprocess.Popen | None = None
 
 
 CARD_FILE = os.path.join(STATE_DIR, "bypass-card.json")   # what Detect found (Settings, Hardware bypass card)
+PCI = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[02]")   # a bypass pair: the first port (function 0 or 2)
 
 
 def _relay_toml(relay: dict) -> str:
     """The [relay] section for a platform's board or a detected card. Only known keys, with checked values."""
     if relay.get("kind") == "silicom":
         pci, fam = relay.get("pci"), relay.get("family")
-        if not isinstance(pci, str) or not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[02]", pci):
-            raise ValueError("bad card address")
+        more = relay.get("more_pairs") or []
+        if not isinstance(more, list) or any(not isinstance(x, str) for x in more):
+            raise ValueError("bad second pair")
+        for x in [pci, *more]:
+            if not isinstance(x, str) or not PCI.fullmatch(x):
+                raise ValueError("bad card address")
         if fam not in ("i82576", "i350"):
             raise ValueError("bad card family")
-        return f'[relay]\nkind = "silicom"\npci = "{pci}"\nfamily = "{fam}"\n'
+        extra = ("more_pairs = [" + ", ".join(f'"{x}"' for x in more) + "]\n") if more else ""
+        return f'[relay]\nkind = "silicom"\npci = "{pci}"\nfamily = "{fam}"\n{extra}'
     lines = ["[relay]", 'kind = "parallel"']
     dev = relay.get("device", "/dev/parport0")
     if not isinstance(dev, str) or not re.fullmatch(r"/dev/parport\d", dev):
@@ -75,11 +81,27 @@ def _card() -> dict | None:
         with open(CARD_FILE) as f:
             c = json.load(f)
         if isinstance(c, dict) and c.get("kind") == "silicom" and c.get("answered"):
+            c["more_pairs"] = [p["pci"] for p in _second_pairs(c)]
             _relay_toml(c)
             return c
     except (OSError, ValueError):
         pass
     return None
+
+
+def _second_pairs(card: dict) -> list[dict]:
+    """The card's other bypass pairs that the second bridge pair runs over (so the guard drives them too). A pair
+    whose ports are not bridged is left alone: put inline, its two ports would just be cut apart."""
+    from .status import bridge
+    b2 = bridge(2)
+    want = {b2.get("wan"), b2.get("lan")}
+    out = []
+    for p in card.get("pairs") or []:
+        if (isinstance(p, dict) and p.get("answered") and p.get("pci") != card.get("pci")
+                and isinstance(p.get("pci"), str) and PCI.fullmatch(p["pci"]) and set(p.get("ports") or []) == want
+                and None not in want):
+            out.append(p)
+    return out
 
 
 def suggested() -> tuple[dict | None, str]:
@@ -123,6 +145,15 @@ def configured() -> str:
         return str(tomllib.loads(_read_conf()).get("relay", {}).get("kind", "none"))
     except tomllib.TOMLDecodeError:
         return "none"
+
+
+def configured_pairs() -> int:
+    """How many bypass pairs the guard drives now (a card's more_pairs count too)."""
+    try:
+        r = tomllib.loads(_read_conf()).get("relay", {})
+    except tomllib.TOMLDecodeError:
+        return 0
+    return 0 if r.get("kind", "none") == "none" else 1 + len(r.get("more_pairs") or [])
 
 
 def with_relay(text: str, section: str) -> str:
@@ -237,7 +268,9 @@ def _state() -> dict:
                 if _test.get("phase") == "inline" and _proc is None:
                     _test.update(phase="failed", error="The test did not finish.")
             t = dict(_test)
-    worked = t.get("worked") is True and now - t.get("answered", 0) < OK_FOR
+    # a test counts for the same pairs only (a second pair set up after the test needs a new test)
+    worked = (t.get("worked") is True and now - t.get("answered", 0) < OK_FOR
+              and t.get("more_pairs", []) == (relay or {}).get("more_pairs", []))
     card = None
     try:
         with open(CARD_FILE) as f:
@@ -254,7 +287,9 @@ def _state() -> dict:
     return {"available": relay is not None, "hardware": hw, "relay": relay, "enabled": configured() != "none", "card": card,
             "card_access": access,
             "configured": configured(), "board_relay_doubt": _board_relay_doubt(relay), "bridge_up": _bridge_up(), "parport": parport(), "test": t, "test_secs": TEST_SECS,
-            "tested_ok": worked}
+            "tested_ok": worked, "configured_pairs": configured_pairs(),
+            # bypass pairs the guard drives: 2 when a 4-port card's second pair carries the second bridge pair
+            "pairs": 1 + len((relay or {}).get("more_pairs") or []) if (relay or {}).get("kind") == "silicom" else None}
 
 
 @router.get("")
@@ -278,7 +313,7 @@ def start_test(user: str = Depends(admin_user)):
         if _test.get("phase") in ("inline", "releasing"):
             raise HTTPException(409, "A test is already running.")
         _test.clear()
-        _test.update(phase="inline", started=int(time.time()), by=user)
+        _test.update(phase="inline", started=int(time.time()), by=user, more_pairs=relay.get("more_pairs", []))
     try:
         if relay.get("kind") == "parallel":
             _modprobe()
@@ -322,7 +357,7 @@ def detect(user: str = Depends(admin_user)):
         cards = json.loads(_guard("silicom", "list").stdout or "[]")
     except (OSError, subprocess.TimeoutExpired, ValueError) as e:
         raise HTTPException(500, f"Could not look for cards: {e}")
-    found = None
+    found, tried = None, []
     for c in cards if isinstance(cards, list) else []:
         if not isinstance(c, dict):
             continue
@@ -340,10 +375,15 @@ def detect(user: str = Depends(admin_user)):
                     c.update(answered=False, error="unexpected answer from wsa-guard")
             else:
                 c.update(answered=False, error=(r.stderr or r.stdout).strip()[-200:] or "no answer")
+        tried.append(c)
         if found is None or (c.get("answered") and not found.get("answered")):
             found = c
     os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     if found:
+        # every pair of the same kind (a 4-port card has two): which one the second bridge pair uses is worked out
+        # when the guard's settings are written
+        found = {**found, "pairs": [{k: c.get(k) for k in ("pci", "ports", "answered")} for c in tried
+                                    if c.get("family") == found.get("family")]}
         found["t"] = int(time.time())
         with open(CARD_FILE, "w") as f:
             json.dump(found, f)

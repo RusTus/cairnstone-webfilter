@@ -19,7 +19,11 @@ def note(x):
 
 
 if a[:2] == ["silicom", "list"]:
-    print('[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG2BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}]')
+    if os.path.exists(log + ".four-port"):   # a 4-port card: two bypass pairs
+        print('[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG4BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}, '
+              '{"pci": "0000:03:00.2", "family": "i82576", "model": "PEG4BPI6", "ports": ["enp3s0f2", "enp3s0f3"]}]')
+    else:
+        print('[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG2BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}]')
     sys.exit(0)
 if a[:2] == ["silicom", "detect"]:
     note("silicom detect " + " ".join(a[2:]))

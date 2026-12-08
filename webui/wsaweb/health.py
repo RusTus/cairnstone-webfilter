@@ -39,6 +39,9 @@ BRIDGE_CONFIRM = shlex.split(os.environ.get("WSA_BRIDGE_CONFIRM",
 
 BRIDGE_APPLY = shlex.split(os.environ.get("WSA_BRIDGE_APPLY",
                                           "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge apply"))
+# the second pair: wsa-bridge add-pair / remove-pair (the subcommand is added)
+BRIDGE_PAIR = shlex.split(os.environ.get("WSA_BRIDGE_PAIR",
+                                         "systemd-run --wait --pipe --collect --quiet /usr/local/sbin/wsa-bridge"))
 PORTS_SUGGESTED = os.environ.get("WSA_PORTS_SUGGESTED", "/etc/wsa/ports.suggested")
 REVERT_SECS = 120       # wsa-bridge removes an unconfirmed bridge this long after `apply`
 PORT_NAME = re.compile(r"[A-Za-z0-9_.-]{1,15}")
@@ -96,7 +99,7 @@ def ports(now: float | None = None) -> list[dict]:
             continue
         rows.append((os.path.realpath(os.path.join(p, "device")), n, p))
     for _, n, p in sorted(rows):
-        role = "wan" if conf.get("wan") == n else "lan" if conf.get("lan") == n else "mgmt" if n == mg else None
+        role = next((k for k in ("wan", "lan", "wan2", "lan2") if conf.get(k) == n), "mgmt" if n == mg else None)
         carrier = _int(os.path.join(p, "carrier"))
         speed = _int(os.path.join(p, "speed")) if carrier else None
         rx, tx = _int(os.path.join(p, "statistics", "rx_bytes")) or 0, _int(os.path.join(p, "statistics", "tx_bytes")) or 0
@@ -112,7 +115,7 @@ def ports(now: float | None = None) -> list[dict]:
                     "speed": speed if speed and speed > 0 else None, "duplex": _read(os.path.join(p, "duplex")) or None,
                     "driver": os.path.basename(os.path.realpath(os.path.join(p, "device", "driver"))) or None,
                     "rx": rx, "tx": tx, "rate": rate,
-                    "in_bridge": os.path.basename(os.path.realpath(os.path.join(p, "master"))) == "br0"
+                    "in_bridge": os.path.basename(os.path.realpath(os.path.join(p, "master"))) in ("br0", "br1")
                     if os.path.exists(os.path.join(p, "master")) else False})
     return out
 
@@ -168,7 +171,23 @@ def path() -> dict:
             # a two-port box whose router gave the bridge a new address: the old one works until the bridge is kept
             "old_address": state.get("old") or None,
             "new_address": (_bridge_address(state["old"]) or None) if state.get("old") and br.get("up") else None,
-            "testing": bypass._test.get("phase") if testing else None}
+            "testing": bypass._test.get("phase") if testing else None,
+            "pair2": pair2(state, g, hw)}
+
+
+def pair2(state: dict, g: dict, hw: bool) -> dict | None:
+    """The second bridge pair (br1, a 4-port bypass card's second pair), if set up: its ports and which way its
+    traffic goes. The guard switches both pairs together, so its mode is the first pair's."""
+    if not state.get("wan2"):
+        return None
+    from .status import bridge
+    br = bridge(2)
+    mode = g.get("mode") or "unknown"
+    way = ("none" if not br.get("up") else "relays" if not br.get("link", True) and hw else
+           "nolink" if not br.get("link", True) else "relays" if hw and mode == "bypass" else
+           "unfiltered" if mode == "bypass" else "filter")
+    return {"wan": state.get("wan2"), "lan": state.get("lan2"), "way": way, "up": bool(br.get("up")),
+            "unconfirmed": state.get("confirmed2") == "no"}
 
 
 def orientation(now: float | None = None) -> dict | None:
@@ -183,10 +202,10 @@ def orientation(now: float | None = None) -> dict | None:
     sense = devices.sense_devices()
     gw = devices.gateways()
     mine = devices.own_macs()
-    roles = devices.port_roles()
+    roles = devices.port_roles(second=False)   # the first pair's ports only: Swap WAN and LAN is about those
     router = None
     for mac, rec in sense.items():
-        side = devices.side_of(rec, roles)
+        side = roles.get(rec.get("port") or "") if rec.get("port") else devices.side_of(rec, roles)
         if mac in mine or not side or (rec.get("last") or 0) < recent:
             continue
         if gw & set(rec.get("ips") or {}):
@@ -194,7 +213,7 @@ def orientation(now: float | None = None) -> dict | None:
             break
     count = {"lan": 0, "wan": 0}
     for mac, rec in sense.items():
-        side = devices.side_of(rec, roles)
+        side = roles.get(rec.get("port") or "") if rec.get("port") else devices.side_of(rec, roles)
         if mac not in mine and side in count and (rec.get("last") or 0) >= recent:
             count[side] += 1
     if router:
@@ -416,6 +435,50 @@ def setup_bridge(b: BridgeSetup, user: str = Depends(admin_user)):
     return {"ok": True}
 
 
+@router.post("/bridge/pair")
+def setup_pair(b: BridgeSetup, user: str = Depends(admin_user)):
+    """A second filtered segment (wsa-bridge add-pair): two more ports in a bridge of their own (br1). Removed again
+    after 2 minutes unless kept (POST /confirm)."""
+    from .status import _kv
+    conf = _kv(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge"))
+    if not conf.get("wan"):
+        raise HTTPException(409, "Set up the first bridge first.")
+    if conf.get("wan2"):
+        raise HTTPException(409, "The second pair is already set up.")
+    free = {p["name"] for p in ports() if p["role"] is None}
+    for n in (b.wan, b.lan):
+        if not PORT_NAME.fullmatch(n) or n not in free:
+            raise HTTPException(422, f"{n} is not a free network port on this box.")
+    if b.wan == b.lan:
+        raise HTTPException(422, "WAN and LAN must be different ports.")
+    try:
+        r = subprocess.run([*BRIDGE_PAIR, "add-pair", b.wan, b.lan], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, f"Could not set up the second pair: {e}")
+    if r.returncode:
+        msg = [x for x in (r.stderr or r.stdout).strip().splitlines() if x.strip()]
+        raise HTTPException(409, " ".join(x.strip() for x in msg[-2:]).removeprefix("Error: ") or "Setting up the second pair failed.")
+    audit(user, "bridge-add-pair", wan=b.wan, lan=b.lan)
+    return {"ok": True}
+
+
+@router.delete("/bridge/pair")
+def remove_pair(user: str = Depends(admin_user)):
+    """Take the second pair out (its two ports leave br1; the first pair is not touched)."""
+    from .bypass import configured
+    if configured() != "none":
+        raise HTTPException(409, "Hardware bypass is on: turn it off first (the card switches both pairs).")
+    try:
+        r = subprocess.run([*BRIDGE_PAIR, "remove-pair"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, f"Could not remove the second pair: {e}")
+    if r.returncode:
+        msg = (r.stderr or r.stdout).strip().splitlines()
+        raise HTTPException(500, (msg[-1] if msg else "Removing the second pair failed.").removeprefix("Error: "))
+    audit(user, "bridge-remove-pair")
+    return {"ok": True}
+
+
 @router.post("/confirm")
 def confirm_bridge(user: str = Depends(admin_user)):
     """Keep a bridge set up with `wsa-bridge apply` (otherwise it is removed again after 2 minutes)."""
@@ -431,14 +494,17 @@ def confirm_bridge(user: str = Depends(admin_user)):
 
 
 @router.post("/swap")
-def swap_ports(user: str = Depends(admin_user)):
-    """The cables are the other way round: the other bridge port is WAN. The bridge stays up (no interruption)."""
+def swap_ports(pair: int = 1, user: str = Depends(admin_user)):
+    """The cables are the other way round: the other bridge port is WAN. The bridge stays up (no interruption).
+    pair=2: the second pair's ports."""
     from .status import bridge
-    b = bridge()
+    if pair not in (1, 2):
+        raise HTTPException(422, "pair is 1 or 2")
+    b = bridge(pair)
     if not b.get("members"):
-        raise HTTPException(409, "The bridge is not set up.")
+        raise HTTPException(409, "The bridge is not set up." if pair == 1 else "The second pair is not set up.")
     try:
-        r = subprocess.run(BRIDGE_SWAP, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([*BRIDGE_SWAP, *(["2"] if pair == 2 else [])], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
         raise HTTPException(500, f"Could not swap the ports: {e}")
     if r.returncode:

@@ -51,15 +51,16 @@ PROC_ROUTE = os.environ.get("WSA_PROC_ROUTE", "/proc/net/route")
 SYS_NET = os.environ.get("WSA_SYS_NET", "/sys/class/net")
 
 
-def port_roles() -> dict[str, str]:
-    """Bridge port -> "wan" / "lan", from the bridge settings now."""
+def port_roles(second: bool = True) -> dict[str, str]:
+    """Bridge port -> "wan" / "lan", from the bridge settings now (with a second pair's ports too, unless not)."""
     out = {}
+    keys = ("wan", "lan", "wan2", "lan2") if second else ("wan", "lan")
     try:
         with open(os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")) as f:
             for line in f:
                 k, _, v = line.strip().partition("=")
-                if k in ("wan", "lan") and v:
-                    out[v] = k
+                if k in keys and v:
+                    out[v] = k.rstrip("2")
     except OSError:
         pass
     return out
