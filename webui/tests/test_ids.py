@@ -112,6 +112,31 @@ for sid, dev in ((2027865, "192.0.2.99"), (2027865, "192.0.2.10"), (2100498, Non
 check("undo: raised again", "ET MALWARE Test Trojan Checkin" in walls())
 check("undo twice: not found", call("DELETE", "/api/ids/silence?sid=2100498")[0] == 404)
 
+# keeping up: Suricata's stats once a minute (packets seen, packets the kernel dropped because it fell behind)
+def stats(drops_per_min, minutes=60, packets_per_min=5000):
+    now = time.time()
+    with open(f"{tmp}/ids/stats.json", "w") as f:
+        for i in range(minutes):
+            ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime(now - (minutes - 1 - i) * 60))
+            f.write(json.dumps({"timestamp": ts, "event_type": "stats", "stats": {"uptime": i * 60, "capture": {
+                "kernel_packets": packets_per_min * (i + 1), "kernel_packets_delta": packets_per_min,
+                "kernel_drops": drops_per_min * (i + 1), "kernel_drops_delta": drops_per_min}}}) + "\n")
+
+
+check("no figures yet", call("GET", "/api/ids")[1]["capture"] is None)
+stats(0)
+c = call("GET", "/api/ids")[1]["capture"]
+check("keeping up: nothing missed", c == {"packets": 300000, "drops": 0, "minutes": 60, "pct": 0.0}, c)
+_, w = call("GET", "/api/wall/feed")
+check("keeping up: no wall warning", not any(a["kind"] == "ids_drops" for a in w["alerts"]))
+stats(500)
+c = call("GET", "/api/ids")[1]["capture"]
+check("falling behind: share missed", c["drops"] == 30000 and c["pct"] == 9.1, c)
+_, w = call("GET", "/api/wall/feed")
+check("falling behind: wall warning", any(a["kind"] == "ids_drops" and a["level"] == "warning" and a["pct"] == 9.1
+                                          for a in w["alerts"]), w["alerts"][:3])
+os.unlink(f"{tmp}/ids/stats.json")
+
 sysd = json.load(open(f"{tmp}/systemctl.json"))
 sysd["active"]["wsa-ids.service"] = False
 json.dump(sysd, open(f"{tmp}/systemctl.json", "w"))

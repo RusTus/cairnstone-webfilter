@@ -11,7 +11,7 @@
 	endscript
 }
 
-/var/log/wsa/ids/eve.json {
+/var/log/wsa/ids/eve.json /var/log/wsa/ids/stats.json {
 	daily
 	rotate 30
 	maxsize 200M

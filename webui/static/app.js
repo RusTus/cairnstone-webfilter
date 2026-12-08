@@ -4743,6 +4743,15 @@ function silenceChooser(btn, sid, device, sig, done) {
     });
   });
 }
+// How much of the traffic intrusion detection saw in the last hour (the kernel drops what it cannot keep up with).
+function idsKeeping(c) {
+  if (!c) return '<span class="muted">No figures yet (they come once a minute)</span>';
+  const span = c.minutes >= 55 ? 'last hour' : 'last ' + c.minutes + ' min';
+  if (!c.drops) return '<span class="badge b-ok">Yes</span> <span class="muted small">' + esc(num(c.packets)) + ' packets, none missed (' + span + ')</span>';
+  return '<span class="badge ' + (c.pct >= 5 ? 'b-bad' : c.pct >= 1 ? 'b-warn' : 'b-ok') + '">Missed ' + esc(c.pct) + '%</span> ' +
+    '<span class="muted small">' + esc(num(c.drops)) + ' of ' + esc(num(c.packets + c.drops)) + ' packets (' + span + ')</span>';
+}
+
 async function idsPage(main) {
   const f = { hours: 24, sev: 0, quiet: false, device: '' };
   async function draw() {
@@ -4768,7 +4777,10 @@ async function idsPage(main) {
     const settings = card('blue', 'sliders', 'Settings', '<div class="card-body form-grid"><dl class="kv"><dt>State</dt><dd>' +
       state + '</dd><dt>Watching</dt><dd>' + esc(s.interface ? 'LAN port ' + s.interface : 'No bridge yet') + '</dd><dt>Rules</dt><dd>' +
       (s.rules.count ? esc(num(s.rules.count)) + ' · updated ' + esc(ago(s.rules.updated).toLowerCase()) : 'Not downloaded') +
-      (s.update_failed ? ' <span class="badge b-bad">Last update failed</span>' : '') + '</dd></dl>' +
+      (s.update_failed ? ' <span class="badge b-bad">Last update failed</span>' : '') + '</dd>' + (on ? '<dt>Keeping up</dt><dd>' +
+      idsKeeping(s.capture) + '</dd>' : '') + '</dl>' + (on && s.capture && s.capture.pct >= 1 ? '<p class="hint">Packets it ' +
+      'could not keep up with go through unchecked (traffic itself is never slowed). Fewer rules, less traffic on this ' +
+      'port or a faster box help; Status shows the box\u2019s load.</p>' : '') +
       '<label>Your own networks (HOME_NET)<textarea id="ids-home" rows="3" class="mono" spellcheck="false">' +
       esc(s.home.join('\n')) + '</textarea></label><p class="hint">Addresses of your devices, one per line. Rules use ' +
       'it to tell inside from outside.</p><div class="btn-row"><button type="button" class="btn ghost" id="ids-save">' +

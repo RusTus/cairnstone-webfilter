@@ -387,7 +387,9 @@ another has (check its audit policy). The summary email lists those too.
   pattern, or address range), then Always allow, Always block, filter bypass (encrypted DNS) and the category lists,
   with the list entry that matched, its line in the list and where the list comes from. Hover the magnifier for a
   one-line summary. It uses today's settings and says when the result at the time was different.
-- **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory).
+- **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory). It watches a copy
+  of the traffic, so it never slows browsing; when the box is too busy it misses packets instead. **Keeping up**
+  (Settings card) shows how many it missed in the last hour, and more than 5% raises a warning on the wall screen.
 - **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
 - **Admin log**: who changed what, and every sign-in (administrators only). Each policy change has an **Undo** button: it puts back
   what that change did (for lists, only the entries it added or took off) and keeps anything changed since. A removed group

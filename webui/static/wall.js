@@ -94,6 +94,9 @@ function describe1(a) {
         (a.waiting ? ' Waiting to be let in: let it in on its page.' : '') };
     case 'service': return { icon: 'server', title: a.service + ' is not running',
       why: 'It normally restarts by itself within seconds. If this stays, check the Status page.' };
+    case 'ids_drops': return { icon: 'bug', title: 'Intrusion detection is not keeping up',
+      why: 'It missed ' + a.pct + '% of the traffic in the last hour, so attacks in that part were not checked. Traffic itself ' +
+        'is not slowed. The box is too busy: see the Intrusions page.' };
     case 'unfiltered': return { icon: 'plug', title: 'Filtering is OFF',
       why: 'Traffic is passing through unfiltered (fail-open).' + (a.reason ? ' Reason: ' + a.reason : '') };
     case 'lists_old': return { icon: 'list', title: 'Category lists are out of date',

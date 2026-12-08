@@ -48,6 +48,17 @@ outputs:
       types:
         - alert:
             tagged-packets: no
+  # once a minute: how many packets were seen and how many the kernel dropped because Suricata fell behind
+  # (the web UI's "keeping up" figure on the Intrusions page)
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: stats.json
+      types:
+        - stats:
+            totals: yes
+            threads: no
+            deltas: yes
 
 logging:
   default-log-level: notice
@@ -56,7 +67,8 @@ logging:
         enabled: yes
 
 stats:
-  enabled: no
+  enabled: yes
+  interval: 60
 
 af-packet:
   - interface: default

@@ -21,6 +21,9 @@ from .auth import STATE_DIR, admin_user, current_user
 
 CONF = os.environ.get("WSA_IDS_CONF", "/etc/wsa/ids.conf")
 EVE = os.environ.get("WSA_IDS_EVE", "/var/log/wsa/ids/eve.json")
+STATS = os.environ.get("WSA_IDS_STATS", os.path.join(os.path.dirname(EVE), "stats.json"))
+DROP_WARN = 5.0         # % of packets missed in the last hour that raises a wall warning
+DROP_MIN_PACKETS = 10000
 RULES = os.environ.get("WSA_IDS_RULES", "/var/lib/suricata/rules/suricata.rules")
 SYSTEMCTL = os.environ.get("WSA_SYSTEMCTL", "systemctl").split()
 BRIDGE = os.environ.get("WSA_BRIDGE_CONF", "/etc/wsa/bridge")
@@ -253,6 +256,42 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
     return list(groups.values())
 
 
+# ---- keeping up: packets the kernel dropped because Suricata fell behind (stats.json, one record a minute) ----
+def capture(now: float | None = None, window: int = 3600) -> dict | None:
+    """Packets seen and dropped in the last `window` seconds, or None when there are no recent figures."""
+    now = now or time.time()
+    try:
+        with open(STATS, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - (256 << 10)))
+            data = f.read()
+    except OSError:
+        return None
+    packets = drops = minutes = 0
+    last = None
+    for raw in data.split(b"\n"):
+        if b'"stats"' not in raw:
+            continue
+        try:
+            e = json.loads(raw)
+            t = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+            cap = e["stats"]["capture"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if t < now - window:
+            continue
+        p, d = cap.get("kernel_packets_delta"), cap.get("kernel_drops_delta")
+        if not isinstance(p, int) or not isinstance(d, int) or p < 0 or d < 0:
+            continue
+        packets, drops, minutes, last = packets + p, drops + d, minutes + 1, t
+    if not minutes or last < now - 300:
+        return None
+    seen = packets + drops
+    return {"packets": packets, "drops": drops, "minutes": minutes,
+            "pct": round(100.0 * drops / seen, 1) if seen else 0.0}
+
+
 def enabled() -> bool:
     return _state(SERVICE, "is-enabled") == "enabled"
 
@@ -263,6 +302,10 @@ def box_alert(now: int) -> list[dict]:
         return []
     st = _state(SERVICE, "is-active")
     if st in ("active", "activating", "reloading"):
+        c = capture(now) if st == "active" else None
+        if c and c["pct"] >= DROP_WARN and c["packets"] + c["drops"] >= DROP_MIN_PACKETS:
+            return [{"id": "ids|drops", "kind": "ids_drops", "level": "warning", "pct": c["pct"], "drops": c["drops"],
+                     "last": now, "box": True}]
         return []
     return [{"id": "svc|wsa-ids", "kind": "service", "level": "critical", "service": "Intrusion detection",
              "state": st, "last": now, "box": True}]
@@ -275,7 +318,7 @@ def _status() -> dict:
     upd = _state(UPDATE, "is-active")
     return {"enabled": on, "state": _state(SERVICE, "is-active"), "rules": _rules(),
             "updating": upd in ("activating", "active"), "update_failed": _state(UPDATE, "is-failed") == "failed",
-            "home": _read_conf()["home"], "interface": _lan(), "memory": system().get("mem_total"), "silenced": silenced()}
+            "home": _read_conf()["home"], "interface": _lan(), "capture": capture() if on else None, "memory": system().get("mem_total"), "silenced": silenced()}
 
 
 @router.get("")

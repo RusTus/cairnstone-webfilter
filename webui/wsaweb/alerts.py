@@ -160,6 +160,9 @@ def describe(a: dict) -> str:
                 + (" - waiting to be let in (Devices page)" if a.get("waiting") else ""))
     if k == "service":
         return f"{a.get('service')} is not running ({a.get('state')})"
+    if k == "ids_drops":
+        return (f"Intrusion detection is not keeping up: it missed {a.get('pct')}% of the traffic in the last hour "
+                "(the box is too busy; traffic itself is not slowed)")
     if k == "unfiltered":
         return "Traffic is passing unfiltered (fail-open)" + (f": {a['reason']}" if a.get("reason") else "")
     if k == "audit":
