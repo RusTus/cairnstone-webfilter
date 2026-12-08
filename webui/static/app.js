@@ -4393,6 +4393,8 @@ function cardAccess(c, a) {
       'It takes one restart.</p><div class="btn-row"><button type="button" class="btn" id="bp-access">' + icon('shield') +
       'Allow access to the card</button></div>';
   }
+  if (a && a.strict && a.relaxed_now) return '<p>' + found + '</p><p><span class="badge b-info">Access allowed</span> The box ' +
+    'started with access to the card. Press <b>Look for a bypass card</b> to ask it again.</p>';
   return '<p>' + found + '<span class="mono small">' + esc(c.error || '') + '</span></p><p class="hint">Secure Boot can ' +
     'block access to the card: see the Administrator guide, Hardware bypass.</p>';
 }
@@ -4482,7 +4484,7 @@ async function bypassCard(root, given) {
       step = (t.worked === false ? '<p><span class="badge b-warn">The network stopped during the test</span> Leave hardware ' +
         'bypass off and send us the diagnostic report.</p>' : '') +
         (v.parport || isCard ? '' : '<p><span class="badge b-warn">No parallel port found</span> The relay board is wired to it: switch it on in the BIOS.</p>') +
-        (v.bridge_up ? '' : '<p><span class="badge b-warn">Set up the bridge first</span> During the test the network runs through this box.</p>') +
+        (v.bridge_up ? '' : (again = 5000, '<p><span class="badge b-warn">Set up the bridge first</span> During the test the network runs through this box.</p>')) +
         '<div class="btn-row"><button type="button" class="btn" id="bp-test"' + (v.bridge_up && (v.parport || isCard) ? '' : ' disabled') + '>' +
         icon('play') + 'Test (' + esc(v.test_secs) + ' s)</button></div>';
     }
@@ -4506,7 +4508,8 @@ async function bypassCard(root, given) {
     catch (e) { alert(e.message); bypassCard(root); }
   });
   on('bp-off', function () { go('/api/bypass', { method: 'PUT', body: { enabled: false } }, 'Turn off hardware bypass? The relays stay in bypass and the network no longer goes through the filter.'); });
-  if (again) setTimeout(function () { bypassCard(root); }, again);
+  clearTimeout(root._bt);
+  if (again) root._bt = setTimeout(function () { bypassCard(root); }, again);
 }
 
 // Hardware watchdog (opt-in): a timer on the mainboard restarts the box if it freezes.

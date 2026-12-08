@@ -122,7 +122,7 @@ A new board gets its own platform entry (board match, expected network chips, by
 | Model | Units | CPU | RAM | Disk | NICs (chip / driver) | Bypass pair & control | Bypass switch time | Serial | Notes |
 |-------|-------|-----|-----|------|----------------------|-----------------------|--------------------|--------|-------|
 | 310   |       |     |     |      |                      |                       |                    |        |       |
-| 410   |       |     |     |      |                      |                       |                    |        |       |
+| 410   | 1 (MSI MS-7680, H61) | | | | 2 x Intel 82574L (e1000e), replaced in this unit by a Silicom PEG2BPI6 card | parallel-port relay board (82574L units); Silicom card watchdog in the tested unit | relay click, no pings lost going to bypass | (blanked) | the platform's relay is not offered when its 82574L ports are missing (`ports_as_expected`) |
 | 610   |       |     |     |      |                      |                       |                    |        |       |
 
 ## Build your own: any PC plus a bypass card
@@ -132,15 +132,32 @@ Fail-open does not need an appliance. A plain PC (two spare Intel ports, or the 
 the filter stops or the power goes off. The card has its own watchdog; `wsa-guard` keeps it reset only while
 filtering works.
 
-**Status: supported for Silicom 82576 and i350 cards (copper and fiber), first hardware tests next.** Control is
+**Status: supported for Silicom 82576 and i350 cards (copper and fiber); the PEG2BPI6 passed every hardware test.** Control is
 written from Silicom's GPL Linux driver (once in the kernel's staging tree). Detection runs only when asked for
 (Status, Look for a bypass card), never during an install or update, and only reads the card's version.
 
 | Card | Chip (Linux driver) | Ports | Status |
 |------|---------------------|-------|--------|
-| Silicom PEG2BPI6 (sold as PEG2BPi5 too) | Intel 82576 (igb): PCI 8086:10c9, subsystem 1374:0300 (Silicom) | 2 x 1 GbE copper, PCIe x4 | supported; power-off test next |
+| Silicom PEG2BPI6 (sold as PEG2BPi5 too) | Intel 82576 (igb): PCI 8086:10c9, subsystem 1374:0300 (Silicom) | 2 x 1 GbE copper, PCIe x4 | **tested, passed** (see below) |
 | Silicom PE2G2BPi35 / PE2G2BPFi35 | Intel i350 (igb) | 2 x 1 GbE copper / fiber | supported, untested (card being bought) |
 | Other Silicom 82576 / i350 bypass cards (4 and 6 ports) | as above | 4 or 6 ports | supported, untested; each pair has its own relays |
+
+**PEG2BPI6 hardware test** (a 410 with an MSI H61 board, Debian 13, ping running from LAN to WAN throughout):
+
+| Step | Result |
+|------|--------|
+| PC off | traffic passes (relays fail open) |
+| Power on, before the filter starts | stays in bypass, no glitch |
+| Look for a bypass card | answers after Allow access to the card and one restart (`iomem=relaxed`, see below) |
+| Test (20 s through the filter, then back) | both ports at 1 Gb/s, WAN/LAN swap found and fixed, no pings lost |
+| Hardware bypass on, Through the filter | no pings lost |
+| Power cord pulled | relay click, **no pings lost** |
+| Power back on | in bypass while booting; back through the filter by itself as the login prompt appears, **one ping lost** (the ports come up fresh and the router and switch take about a second to see the link) |
+
+**Access to the card:** Debian's kernel blocks direct access to a card's registers while its network driver
+holds them (`CONFIG_IO_STRICT_DEVMEM`). Bypass, Allow access to the card adds `iomem=relaxed` to the boot options
+(a GRUB drop-in, `/etc/default/grub.d/wsa-card-access.cfg`) and offers a restart; Take it back removes it. Never
+done by an install or update.
 
 Silicom's names read as: PE2 = PCIe gen 2, G2 = two gigabit ports, BP = bypass, i35 = Intel i350.
 
