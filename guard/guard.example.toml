@@ -10,7 +10,7 @@ unhealthy_to_bypass = 2
 force_bypass_file = "/run/wsa/force-bypass"   # create this file to force bypass (maintenance)
 state_file = "/run/wsa/guard.state"
 
-# Bypass relays. "none" (plain PC) or "parallel" (relay board on the parallel port).
+# Bypass relays. "none" (plain PC), "parallel" (relay board on the parallel port) or "silicom" (bypass card).
 # The bytes are measured on the real hardware - see docs/HARDWARE.md.
 [relay]
 kind = "none"
@@ -21,6 +21,11 @@ kind = "none"
 # feed_mask = 0x10       # pins the board's own watchdog needs toggled to stay inline (MSI H110: pin 6, D4)
 # feed_ms = 250          # how often they are toggled
 # stall_ms = 10000       # stop toggling (board drops to bypass) if the guard's loop stalls this long
+# kind = "silicom"      # filled in by the web interface after Look for a bypass card
+# pci = "0000:03:00.0"   # first port of the pair (function 0 or 2): wsa-guard silicom list
+# family = "i82576"      # or "i350"
+# more_pairs = ["0000:03:00.2"]   # a 4-port card's second pair: all pairs switch together
+# watchdog_ms = 3200     # the card's own watchdog: no pulse this long and it drops to bypass
 # Test by hand: wsa-guard set inline (feeds until Ctrl-C), wsa-guard set bypass.
 
 # Hardware watchdog: resets a hung box, which drops the relays to bypass during the reset.

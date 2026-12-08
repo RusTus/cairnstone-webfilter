@@ -443,6 +443,53 @@ impl crate::hardware::Bypass for SilicomRelay {
     }
 }
 
+/// Every bypass pair the guard drives: all go inline together and all drop back to bypass together. If
+/// one pair cannot be switched, the others are put back to bypass and the error is returned (the guard
+/// then fails safe, as with a single pair).
+pub struct Pairs<B: crate::hardware::Bypass> {
+    pairs: Vec<B>,
+}
+
+impl<B: crate::hardware::Bypass> Pairs<B> {
+    pub fn new(pairs: Vec<B>) -> Self {
+        Self { pairs }
+    }
+}
+
+impl<B: crate::hardware::Bypass> crate::hardware::Bypass for Pairs<B> {
+    fn set(&mut self, mode: Mode) -> io::Result<()> {
+        for i in 0..self.pairs.len() {
+            if let Err(e) = self.pairs[i].set(mode) {
+                for p in self.pairs.iter_mut() {
+                    let _ = p.set(Mode::Bypass);
+                }
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("bypass pair {}: {e}", i + 1),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn needs_feed(&self) -> bool {
+        self.pairs.iter().any(|p| p.needs_feed())
+    }
+
+    fn feed(&mut self) -> io::Result<()> {
+        // feed every pair even if one fails, so a single bad pair does not starve the others
+        let mut first = Ok(());
+        for p in self.pairs.iter_mut() {
+            if let Err(e) = p.feed()
+                && first.is_ok()
+            {
+                first = Err(e);
+            }
+        }
+        first
+    }
+}
+
 /// `wsa-guard silicom list`: the supported Silicom cards in this box, one entry per bypass pair, as JSON:
 /// pci (first port), family, model, ports (network names of the pair). Reads sysfs only.
 pub fn list(root: &Path) -> String {
@@ -674,6 +721,52 @@ mod tests {
             family: f,
             sleep: |_| {},
         }
+    }
+
+    struct Fake {
+        mode: Mode,
+        fail_inline: bool,
+        fed: usize,
+    }
+    impl crate::hardware::Bypass for Fake {
+        fn set(&mut self, mode: Mode) -> io::Result<()> {
+            if mode == Mode::Inline && self.fail_inline {
+                return Err(io::Error::other("no answer"));
+            }
+            self.mode = mode;
+            Ok(())
+        }
+        fn needs_feed(&self) -> bool {
+            true
+        }
+        fn feed(&mut self) -> io::Result<()> {
+            self.fed += 1;
+            Ok(())
+        }
+    }
+    fn fake(fail_inline: bool) -> Fake {
+        Fake {
+            mode: Mode::Bypass,
+            fail_inline,
+            fed: 0,
+        }
+    }
+
+    #[test]
+    fn pairs_switch_together() {
+        use crate::hardware::Bypass;
+        let mut p = Pairs::new(vec![fake(false), fake(false)]);
+        p.set(Mode::Inline).unwrap();
+        assert!(p.pairs.iter().all(|f| f.mode == Mode::Inline));
+        p.feed().unwrap();
+        assert!(p.pairs.iter().all(|f| f.fed == 1));
+        p.set(Mode::Bypass).unwrap();
+        assert!(p.pairs.iter().all(|f| f.mode == Mode::Bypass));
+        // the second pair does not answer: the first goes back to bypass too
+        let mut p = Pairs::new(vec![fake(false), fake(true)]);
+        let e = p.set(Mode::Inline).unwrap_err();
+        assert!(e.to_string().contains("pair 2"), "{e}");
+        assert!(p.pairs.iter().all(|f| f.mode == Mode::Bypass));
     }
 
     #[test]

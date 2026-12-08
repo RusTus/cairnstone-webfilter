@@ -55,6 +55,10 @@ pub enum Relay {
     Silicom {
         pci: String,
         family: SilicomFamily,
+        /// Further bypass pairs on the same card (or a second card of the same family), each named by its
+        /// first port: all pairs go inline and back to bypass together.
+        #[serde(default)]
+        more_pairs: Vec<String>,
         /// The card's own watchdog: no pulse for this long and it goes to bypass by itself (rounded up to
         /// 100 ms x a power of two).
         #[serde(default = "d_card_wdt_ms")]
@@ -185,6 +189,7 @@ impl Config {
         }
         if let Relay::Silicom {
             ref pci,
+            ref more_pairs,
             watchdog_ms,
             feed_ms,
             stall_ms,
@@ -196,6 +201,16 @@ impl Config {
                     "relay pci must be the bypass card's first port of a pair, like 0000:03:00.0"
                         .into(),
                 );
+            }
+            for (i, p) in more_pairs.iter().enumerate() {
+                if !crate::silicom::valid_bdf(p) {
+                    return Err(format!(
+                        "relay more_pairs: {p} is not the first port of a pair, like 0000:03:00.2"
+                    ));
+                }
+                if p == pci || more_pairs[..i].contains(p) {
+                    return Err(format!("relay more_pairs: {p} is named twice"));
+                }
             }
             if !(1600..=60_000).contains(&watchdog_ms) {
                 return Err("relay watchdog_ms must be between 1600 and 60000".into());
@@ -346,5 +361,19 @@ mod tests {
         );
         assert!(Config::parse(&format!("{ok}watchdog_ms = 1000\n")).is_err());
         assert!(Config::parse(&ok.replace("i82576", "fiber")).is_err());
+        // a 4-port card: the second pair is its functions 2 and 3
+        let two = format!("{ok}more_pairs = [\"0000:03:00.2\"]\n");
+        assert!(matches!(
+            Config::parse(&two).unwrap().relay,
+            Relay::Silicom { ref more_pairs, .. } if more_pairs == &["0000:03:00.2"]
+        ));
+        assert!(
+            Config::parse(&two.replace("00.2", "00.3")).is_err(),
+            "second port"
+        );
+        assert!(
+            Config::parse(&two.replace("03:00.2", "03:00.0")).is_err(),
+            "twice"
+        );
     }
 }

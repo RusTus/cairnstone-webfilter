@@ -109,12 +109,19 @@ fn open_relay(cfg: &Config) -> std::io::Result<Box<dyn Bypass>> {
             pci,
             family,
             watchdog_ms,
+            more_pairs,
             ..
-        } => Box::new(silicom::SilicomRelay::open(
-            pci,
-            card_family(*family),
-            *watchdog_ms,
-        )?),
+        } => {
+            let mut pairs = vec![];
+            for p in std::iter::once(pci).chain(more_pairs) {
+                pairs.push(silicom::SilicomRelay::open(
+                    p,
+                    card_family(*family),
+                    *watchdog_ms,
+                )?);
+            }
+            Box::new(silicom::Pairs::new(pairs))
+        }
     })
 }
 
