@@ -138,7 +138,7 @@ def _cef(kind: str, ev: dict, sev: int) -> str:
                "msg": json.dumps({k: v for k, v in ev.items() if k not in ("t", "user", "ip", "action")})[:1000]}
     if ev.get("t"):
         ext["rt"] = int(float(ev["t"]) * 1000)
-    head = "|".join(_cef_escape(x, True) for x in ("Cynthology", "Web filter", "1", sig, name, level))
+    head = "|".join(_cef_escape(x, True) for x in ("Cairnstone", "Web filter", "1", sig, name, level))
     return "CEF:0|" + head + "|" + " ".join(f"{k}={_cef_escape(v)}" for k, v in ext.items() if v not in (None, ""))
 
 
@@ -241,7 +241,7 @@ def _ecs(kind: str, ev: dict, sev: int, host: str) -> dict:
         "@timestamp": _iso(_eve_time(ev.get("timestamp")) if kind == "ids" else ev.get("t")),
         "ecs": {"version": ECS_VERSION},
         "message": _text(kind, ev),
-        "observer": {"vendor": "Cynthology", "product": "Web Filter", "type": "proxy", "hostname": host},
+        "observer": {"vendor": "Cairnstone", "product": "Web Filter", "type": "proxy", "hostname": host},
         "event": {"module": "cynthology_webfilter", "dataset": "cynthology_webfilter." + kind, "kind": "event",
                   "severity": sev, "action": action},
         "labels": {"policy_group": ev.get("group")},
@@ -319,7 +319,7 @@ def _gelf(kind: str, ev: dict, sev: int, host: str) -> dict:
     except (TypeError, ValueError):
         ts = time.time()
     out = {"version": "1.1", "host": host, "short_message": _text(kind, ev), "timestamp": round(ts, 3), "level": sev,
-           "_source": kind, "_product": "Cynthology Web Filter"}
+           "_source": kind, "_product": "Cairnstone Web Filter"}
 
     def add(prefix, v):
         if isinstance(v, dict):
@@ -569,4 +569,4 @@ def kit(name: str, user: str = Depends(current_user)):
     """The Logstash setup and the Kibana dashboard for the ECS format, to download."""
     if name not in KIT_FILES or not os.path.isfile(os.path.join(KITS, name)):
         raise HTTPException(404, "No such file.")
-    return FileResponse(os.path.join(KITS, name), media_type=KIT_FILES[name], filename="cynthology-webfilter-" + name)
+    return FileResponse(os.path.join(KITS, name), media_type=KIT_FILES[name], filename="cairnstone-webfilter-" + name)

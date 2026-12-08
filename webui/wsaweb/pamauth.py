@@ -1,6 +1,6 @@
 """Minimal PAM password check via ctypes (no third-party module needed).
 
-Taken from Cynthology (backend/cynthology/pamauth.py), same owner.
+Taken from Cairnstone NAS (RusTus/cynthology, backend/cynthology/pamauth.py), same owner.
 """
 from ctypes import (CDLL, CFUNCTYPE, POINTER, Structure, byref, c_char_p, c_int, c_void_p,
                     cast, sizeof, c_size_t)

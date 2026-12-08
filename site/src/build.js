@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..', '..');
-const conf = { NAME: 'Cynthology Web Filter', REPO: 'RusTus/cynthology-wsa' };   // the public name and repository: change here only
+const conf = { NAME: 'Cairnstone Web Filter', REPO: 'RusTus/cynthology-wsa' };   // the public name and repository: change here only
 const common = fs.readFileSync(path.join(root, 'webui/static/common.js'), 'utf8');
 const ICONS = new Function(common.slice(common.indexOf('const ICONS'), common.indexOf('function icon')) + '; return ICONS;')();
 const icon = n => {

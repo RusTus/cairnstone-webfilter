@@ -114,7 +114,7 @@ append("dns.jsonl", [{"t": now, "client": "192.0.2.8", "name": "a|b=c.example", 
 call("POST", "/api/auth/login", {"username": "admin", "password": "wrong"})
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 m = wait_for("tcp", 3)
-dns = [x for x in m if "CEF:0|Cynthology|Web filter|1|dns-pass|" in x]
+dns = [x for x in m if "CEF:0|Cairnstone|Web filter|1|dns-pass|" in x]
 check("TCP: CEF lookup", dns and "dhost=a|b\\=c.example" in dns[0] and "src=192.0.2.8" in dns[0], m)
 check("TCP: the failed sign-in, as a warning", any(x.startswith("<132>") and "admin-sign-in" in x and "suser=admin" in x
                                                      for x in m), m)

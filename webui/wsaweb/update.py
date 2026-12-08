@@ -11,7 +11,7 @@
 Automatic  off by default. When an administrator turns it on, a tested version found during the night window
              (NIGHT, box time) is installed by itself, the same way as Update now, and audited as "automatic". Each
              version is tried once: if it fails (and the box goes back), it waits for an administrator.
-Pattern from Cynthology's update.py (the NAS).
+Pattern from Cairnstone NAS's update.py (repository RusTus/cynthology).
 """
 import json
 import os

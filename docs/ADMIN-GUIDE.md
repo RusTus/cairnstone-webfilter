@@ -561,7 +561,7 @@ All on the **Alerts** page.
 - **Elastic kit**: with ECS chosen, the card offers two downloads. `logstash.conf` listens on port 5514 and writes
   to the data stream `logs-cynthology_webfilter-default` (set `ES_HOSTS`, `ES_USER`, `ES_PASSWORD` and `ES_CA` for
   Logstash). `kibana-dashboard.ndjson` is imported in Kibana under Stack Management, Saved objects, Import; it adds
-  a data view, a saved search for the admin log and the **Cynthology Web Filter** dashboard (blocked
+  a data view, a saved search for the admin log and the **Cairnstone Web Filter** dashboard (blocked
   lookups and connections, intrusion alerts, failed sign-ins, blocks over time, top categories, sites, people,
   devices, data used and apps).
 

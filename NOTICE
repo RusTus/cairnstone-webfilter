@@ -17,4 +17,4 @@ Third-party data used by this project (downloaded at run time, not stored in thi
 Code:
 
 - Icons in the web UI are drawn in the style of Lucide (ISC licence) - https://lucide.dev/
-- webui/static/favicon.svg is the Cynthology icon (same owner).
+- webui/static/favicon.svg is the Cairnstone icon (same owner).

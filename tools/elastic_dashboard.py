@@ -100,7 +100,7 @@ def search(oid, title, query, columns):
 
 def objects():
     data_view = {"id": DV, "type": "index-pattern", **VER, "typeMigrationVersion": "8.0.0",
-                 "attributes": {"title": "logs-cynthology_webfilter-*", "name": "Cynthology Web Filter",
+                 "attributes": {"title": "logs-cynthology_webfilter-*", "name": "Cairnstone Web Filter",
                                 "timeFieldName": "@timestamp"}, "references": []}
     p = "cwf-"
     vis = [
@@ -137,7 +137,7 @@ def objects():
                            "visualizationType") == "lnsMetric" else {})}, "panelRefName": "panel_" + pid})
         refs.append({"name": f"{pid}:panel_{pid}", "type": o["type"], "id": o["id"]})
     dash = {"id": DASH, "type": "dashboard", **VER, "typeMigrationVersion": "8.9.0",
-            "attributes": {"title": "Cynthology Web Filter", "description":
+            "attributes": {"title": "Cairnstone Web Filter", "description":
                            "What the web filter blocked, for whom and on which devices; intrusion alerts; admin changes.",
                            "timeRestore": True, "timeFrom": "now-24h", "timeTo": "now",
                            "refreshInterval": {"pause": True, "value": 60000},

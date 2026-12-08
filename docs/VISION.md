@@ -199,7 +199,7 @@ that sits next to whatever firewall the customer already has. Full router/firewa
 - **Web UI that is fast and clear**, plus a full **REST API**; every UI action is an API call.
 - **Declarative config** (one YAML file, versioned, diffable, restorable; can be managed from Git).
 - **Signed, A/B image updates with automatic rollback** if the new version fails health checks
-  (reuse Cynthology's update signing).
+  (reuse Cairnstone NAS's update signing).
 - **Fleet management:** many boxes (several schools, branch offices) managed from one place, with shared policy.
 - **Observability:** Prometheus metrics, syslog / SIEM export, OpenTelemetry; per-connection logs in a compact
   local store with retention and privacy controls (anonymise after N days, per-group logging levels).

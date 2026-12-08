@@ -1,4 +1,4 @@
-# Cynthology Web Filter
+# Cairnstone Web Filter
 
 Website: https://rustus.github.io/cynthology-wsa/
 
@@ -29,4 +29,4 @@ Designed, directed and tested by the project's owner. Most of the code, tests an
 Claude (Anthropic's AI model) through Claude Code, working from the owner's plans and rules ([CLAUDE.md](CLAUDE.md)).
 Commits it wrote say so in their `Co-Authored-By` line. Every change runs through the automated tests before release.
 
-License: to be decided (GPL-3.0 to match Cynthology, so code can be shared between the two).
+License: to be decided (GPL-3.0 to match Cairnstone NAS, so code can be shared between the two).

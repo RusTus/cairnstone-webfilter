@@ -50,7 +50,7 @@ ui_bar() { # background text
 ui_banner() { # subtitle
   [ $UI_TTY = 1 ] && printf '\e[H\e[2J' | ui_out
   echo | ui_out
-  ui_bar "$BG_TITLE" "  Cynthology Web Filter  -  Installer"
+  ui_bar "$BG_TITLE" "  Cairnstone Web Filter  -  Installer"
   [ -z "$1" ] || printf '%s  %s%s\n' "$C_DIM" "$1" "$C_RESET" | ui_out
   echo | ui_out
 }

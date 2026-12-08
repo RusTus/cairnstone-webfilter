@@ -1,6 +1,6 @@
 # Cudabarra - project plan
 
-Internal codename: **Cudabarra** - a joke name for us only; never used in the product, UI, releases or marketing. The public product name is still to be chosen. Repository: `cynthology-wsa`. Sister project of Cynthology (the NAS OS), which is
+Internal codename: **Cudabarra** - a joke name for us only; never used in the product, UI, releases or marketing. The public name is **Cairnstone Web Filter**, one of the Cairnstone family (Cairnstone NAS, Cairnstone Web Hosting, Cairnstone Web Filter). Repository: `cynthology-wsa`. Sister project of Cairnstone NAS (repository RusTus/cynthology), which is
 maintained separately; we may borrow code from it (same author, GPL-3.0) but never change it from here.
 
 ## Why
@@ -86,15 +86,15 @@ attribution, layered fail-open, agentless identity, security gateway features, A
                  └── DNS (udp/tcp 53) redirected ──► local resolver (Unbound + policy plugin/RPZ)
                                                     safe-search rewrites, category blocks
              watchdog / bypass control ◄── health monitor (pets watchdog only while filtering works)
-             mgmt port ──► web UI + API (Python FastAPI, like Cynthology) ── SQLite config, log store
+             mgmt port ──► web UI + API (Python FastAPI, like Cairnstone NAS) ── SQLite config, log store
 ```
 
-- **OS:** Debian 13 (trixie) minimal, same base as Cynthology, so install/update/signing tooling can be reused.
+- **OS:** Debian 13 (trixie) minimal, same base as Cairnstone NAS, so install/update/signing tooling can be reused.
 - **Data path:** Linux bridge + nftables. The fast path stays in the kernel; only the first packets of a
   connection (TLS ClientHello, HTTP request line) go to user space via NFQUEUE, then the verdict is cached
   per connection (conntrack mark). Language for the data-path daemon: **Rust** (decided), for speed and
   memory safety.
-- **Control plane / UI:** Python + FastAPI backend and a web frontend, borrowing patterns from Cynthology.
+- **Control plane / UI:** Python + FastAPI backend and a web frontend, borrowing patterns from Cairnstone NAS.
 - **Category data:** start with openly licensed lists (e.g. UT1 / Université Toulouse blacklists, CC BY-SA;
   Hagezi and OISD lists for ads/trackers/threats; URLhaus for malware), merged into our own compact format.
   Later: our own classifier for unknown domains.
@@ -138,7 +138,7 @@ Two different jobs, two different answers:
   detail (single videos, downloads, safe search enforcement on the page).
 - The CA private key never leaves the box, is never in backups unencrypted, and is never committed.
 
-## Reused from Cynthology
+## Reused from Cairnstone NAS
 
 Same author, same licence: we can copy (never change) these from RusTus/cynthology:
 - Active Directory domain join, ClamAV integration
@@ -146,7 +146,7 @@ Same author, same licence: we can copy (never change) these from RusTus/cyntholo
 - Tailscale remote access
 - The web UI style: dark theme, Synology-like layout with its own spin
 
-## Installation model (same as Cynthology)
+## Installation model (same as Cairnstone NAS)
 
 1. The user downloads the **Debian 13 netinst ISO** and does a bare-minimum install on the box's system disk:
    no desktop, only **SSH server** and standard system utilities.
@@ -157,7 +157,7 @@ Same author, same licence: we can copy (never change) these from RusTus/cyntholo
    ```
 
 3. `get.sh` (small bootstrap) checks the system (Debian 13, x86-64, root, no desktop), downloads the latest
-   **signed release** (minisign, as in Cynthology's SIGNING.md) - or a branch for development, clearly marked
+   **signed release** (minisign, as in Cairnstone NAS's SIGNING.md) - or a branch for development, clearly marked
    unsigned - verifies it, and runs `install.sh` from it.
 4. `install.sh` installs packages and our services, records what was installed, and prints the address of the
    web UI. Re-running `get.sh` upgrades in place; the previous release is kept for rollback.
@@ -193,7 +193,7 @@ Differences from a NAS that the installer must handle:
 
 ### Later: the filter as a VM on a NAS (the owner's own home setup; not advertised or supported for others)
 
-For a home or small office that already has a NAS (such as Cynthology, which has a Virtual Machine Manager): the
+For a home or small office that already has a NAS (such as Cairnstone NAS, which has a Virtual Machine Manager): the
 filter runs in a VM, so the NAS's VM snapshots and backups cover it, alongside the filter's own settings backups.
 
 - **The NAS keeps the bypass card** (a Silicom or similar, in the NAS) and gives its two ports to the VM as two virtual
@@ -208,7 +208,7 @@ filter runs in a VM, so the NAS's VM snapshots and backups cover it, alongside t
 - **In the filter: a "bypass run by the host" mode** that sends the heartbeat and shows the host's bypass state on
   the Ports card, instead of driving a card itself. Never pretend a virtual card is a bypass card: the page would
   claim fail-open that does not exist.
-- A ready-made VM image, and a guide page. The NAS side (helper, one-click VM) is Cynthology's work, in its own
+- A ready-made VM image, and a guide page. The NAS side (helper, one-click VM) is Cairnstone NAS's work, in its own
   repository.
 - Limits: a NAS restart means unfiltered (bypassed) time; virtual networking costs some CPU (fine for a home or
   small office, not for hundreds of users); moving the running VM to another host only works if that host is in

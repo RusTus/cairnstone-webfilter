@@ -176,7 +176,7 @@ async function updatePill(u) {
 }
 
 // The organisation's name and logo (Branding page): in the top bar and on the sign-in page.
-const PRODUCT = 'Cynthology Web Filter';  // the product's own name; Branding's organisation name and logo go first
+const PRODUCT = 'Cairnstone Web Filter';  // the product's own name; Branding's organisation name and logo go first
 async function loadBrand() {
   let b;
   try { b = await api('/api/branding/public', { noRedirect: true }); } catch (e) { return; }
@@ -995,7 +995,7 @@ async function settingsPage(main) {
     });
   }
   // Sites: this box's site (from Active Directory's Sites and Subnets) and what only passes through
-  // ---- updates: what is installed, a newer tested version, Update now, earlier versions (pattern from Cynthology) ----
+  // ---- updates: what is installed, a newer tested version, Update now, earlier versions (pattern from Cairnstone NAS) ----
   let updTimer = null;
   // the night window as a little 24-hour strip, with the moon over the hours updates may install
   function updNight(u) {

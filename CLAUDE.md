@@ -1,12 +1,14 @@
 # Working on Cudabarra (cynthology-wsa)
 
-Cudabarra is an internal codename only (too close to "Barracuda" to use publicly). Pick a public name
-before any release; never put the codename in the product UI, installer output or release files.
+Cudabarra is an internal codename only (too close to "Barracuda" to use publicly). The public name is
+**Cairnstone Web Filter**, one of the Cairnstone family (Cairnstone NAS, Cairnstone Web Hosting, Cairnstone Web Filter).
+Never put the codename in the product UI, installer output or release files. Internal names (`wsa-*` programs,
+/etc/wsa, services) stay as they are: renaming them would break updates on running boxes.
 
 ## Repositories
 
 - Make changes **only in this repository** (RusTus/cynthology-wsa).
-- **Never change RusTus/cynthology** (the NAS project, worked on in another session). Reading it and copying
+- **Never change RusTus/cynthology** (Cairnstone NAS, worked on in another session). Reading it and copying
   code from it is fine.
 
 ## Legal lines
@@ -32,5 +34,5 @@ before any release; never put the codename in the product UI, installer output o
 ## Stack
 
 Debian 13 (trixie) minimal + one-command installer (`get.sh` → `install.sh`), Rust for the data path,
-Python/FastAPI web UI and API (patterns from Cynthology; look from docs/DESIGN.md). Design: docs/VISION.md, docs/IDENTITY.md,
+Python/FastAPI web UI and API (patterns from Cairnstone NAS; look from docs/DESIGN.md). Design: docs/VISION.md, docs/IDENTITY.md,
 docs/PLAN.md, docs/HARDWARE.md.
