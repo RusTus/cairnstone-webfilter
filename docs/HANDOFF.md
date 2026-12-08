@@ -6,8 +6,8 @@ Read CLAUDE.md first (owner's rules), then docs/VISION.md, docs/IDENTITY.md, doc
 
 - Business audience first; the centrepiece is auditing (activity intelligence, VISION.md section 0).
 - Identity: authenticated people (directory / local users) vs unauthenticated devices (IDENTITY.md).
-- Debian 13 minimal + one-command installer (`get.sh` -> `install.sh`), like Cynthology.
-- Rust for the data path and the fail-open guard; Python/FastAPI for the web UI, Cynthology style, dark theme.
+- Debian 13 minimal + one-command installer (`get.sh` -> `install.sh`), like Cairnstone NAS.
+- Rust for the data path and the fail-open guard; Python/FastAPI for the web UI, Cairnstone NAS style, dark theme.
 - Transparent bridge first; gateway/router mode later.
 - Commit and push straight to `main` and tag releases (owner's instruction). `.claude/settings.json`
   pre-approves git.
@@ -104,7 +104,7 @@ runs `pip check`).
 2. Owner turns on intrusion detection on the real box and checks memory and alerts.
    Owner tries the Assistant with the organisation's API key.
 3. Signing key from the owner -> signed releases. Hardware relay test on the real box.
-4. Owner decides the licence. (Public name chosen: Cynthology Web Filter; the mark is the Cynthology favicon.)
+4. Owner decides the licence. (Public name chosen: Cairnstone Web Filter (Cairnstone family); the mark is the shared three-stones icon.)
 
 Back burner (owner to revisit):
 - Assistant with a local model server: an open-source model on a separate machine at the site (Ollama or
