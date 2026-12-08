@@ -1,4 +1,4 @@
-# Working on Cudabarra (cynthology-wsa)
+# Working on Cudabarra (cairnstone-webfilter)
 
 Cudabarra is an internal codename only (too close to "Barracuda" to use publicly). The public name is
 **Cairnstone Web Filter**, one of the Cairnstone family (Cairnstone NAS, Cairnstone Web Hosting, Cairnstone Web Filter).
@@ -7,7 +7,7 @@ Never put the codename in the product UI, installer output or release files. Int
 
 ## Repositories
 
-- Make changes **only in this repository** (RusTus/cynthology-wsa).
+- Make changes **only in this repository** (RusTus/cairnstone-webfilter).
 - **Never change RusTus/cynthology** (Cairnstone NAS, worked on in another session). Reading it and copying
   code from it is fine.
 

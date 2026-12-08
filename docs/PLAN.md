@@ -1,6 +1,6 @@
 # Cudabarra - project plan
 
-Internal codename: **Cudabarra** - a joke name for us only; never used in the product, UI, releases or marketing. The public name is **Cairnstone Web Filter**, one of the Cairnstone family (Cairnstone NAS, Cairnstone Web Hosting, Cairnstone Web Filter). Repository: `cynthology-wsa`. Sister project of Cairnstone NAS (repository RusTus/cynthology), which is
+Internal codename: **Cudabarra** - a joke name for us only; never used in the product, UI, releases or marketing. The public name is **Cairnstone Web Filter**, one of the Cairnstone family (Cairnstone NAS, Cairnstone Web Hosting, Cairnstone Web Filter). Repository: `cairnstone-webfilter` (was `cynthology-wsa`). Sister project of Cairnstone NAS (repository RusTus/cynthology), which is
 maintained separately; we may borrow code from it (same author, GPL-3.0) but never change it from here.
 
 ## Why
@@ -153,7 +153,7 @@ Same author, same licence: we can copy (never change) these from RusTus/cyntholo
 2. They sign in over SSH (or on the console) and run **one command**:
 
    ```bash
-   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash
+   wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | sudo bash
    ```
 
 3. `get.sh` (small bootstrap) checks the system (Debian 13, x86-64, root, no desktop), downloads the latest

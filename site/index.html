@@ -113,7 +113,7 @@ footer p { margin: 4px 0; }
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="#"><img src="favicon.svg" alt="">Cairnstone Web Filter</a>
-  <nav class="nav"><a href="#features">Features</a><a href="#screens">Screenshots</a><a href="#hardware">Hardware</a><a href="#install">Install</a><a href="https://github.com/RusTus/cynthology-wsa">GitHub</a></nav>
+  <nav class="nav"><a href="#features">Features</a><a href="#screens">Screenshots</a><a href="#hardware">Hardware</a><a href="#install">Install</a><a href="https://github.com/RusTus/cairnstone-webfilter">GitHub</a></nav>
   <div class="themes" role="group" aria-label="Theme">
     <button type="button" data-t="dark" title="Dark"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button><button type="button" data-t="light" title="Light"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button><button type="button" data-t="auto" title="Auto: follow this computer"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></button>
   </div>
@@ -125,7 +125,7 @@ footer p { margin: 4px 0; }
   <p class="lead">Cairnstone Web Filter sits in line on your network and decides what gets through: by category, by person and by time of day.
     It knows who is who from Active Directory, watches for intrusions and odd traffic, and tells you in plain words what it did and why.
     It runs on second-hand web filter appliances or any PC with two Intel network ports, and it is open source.</p>
-  <div class="btns"><a class="btn" href="#install"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Install it</a><a class="btn ghost" href="https://github.com/RusTus/cynthology-wsa"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"/></svg>Source on GitHub</a></div>
+  <div class="btns"><a class="btn" href="#install"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Install it</a><a class="btn ghost" href="https://github.com/RusTus/cairnstone-webfilter"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"/></svg>Source on GitHub</a></div>
   <p class="status"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span><b>In development.</b> Everything below is written and tested automatically, including a full install on Debian 13,
     and is running on a test network. It has not yet run on the appliance hardware. Not for production use yet.</span></p>
 </div></div>
@@ -178,21 +178,21 @@ footer p { margin: 4px 0; }
 <section id="install"><div class="wrap">
   <h2>Install</h2>
   <p class="sub">Start from a minimal Debian 13 (trixie) install, then run one command as root. The web page takes you through the rest.</p>
-  <div class="cmd"><code id="cmd">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash</code><button type="button" id="copy"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy</button></div>
+  <div class="cmd"><code id="cmd">wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | bash</code><button type="button" id="copy"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy</button></div>
   <ol class="steps">
     <li>Install Debian 13 with nothing extra (SSH server only).</li>
     <li>Run the command above as root, or with <code>| sudo bash</code>.</li>
     <li>Open the address it prints and follow Getting started.</li>
   </ol>
   <p class="muted">Hardware checks only run when you ask for them. Updates come from this project's releases, from the Updates page.
-    <a href="https://github.com/RusTus/cynthology-wsa/blob/main/docs/ADMIN-GUIDE.md">Administrator's guide</a> · <a href="https://github.com/RusTus/cynthology-wsa/blob/main/docs/VM-TESTING.md">Trying it in a VM</a></p>
+    <a href="https://github.com/RusTus/cairnstone-webfilter/blob/main/docs/ADMIN-GUIDE.md">Administrator's guide</a> · <a href="https://github.com/RusTus/cairnstone-webfilter/blob/main/docs/VM-TESTING.md">Trying it in a VM</a></p>
 </div></section>
 
 <section id="made"><div class="wrap">
   <h2>How it's made</h2>
   <p class="sub">Designed, directed and tested by the project's owner. Most of the code, tests and documentation are written by Claude,
     Anthropic's AI model, through Claude Code, working from the owner's plans and rules. Commits it wrote say so. Every change runs through the
-    automated tests before release. <a href="https://github.com/RusTus/cynthology-wsa">The source is on GitHub.</a></p>
+    automated tests before release. <a href="https://github.com/RusTus/cairnstone-webfilter">The source is on GitHub.</a></p>
 </div></section>
 </main>
 

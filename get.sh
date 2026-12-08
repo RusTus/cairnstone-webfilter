@@ -1,7 +1,7 @@
 #!/bin/bash
 # Bootstrap installer. Start from a clean, minimal Debian 13 (trixie) x86-64 install, then run as root:
 #
-#   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash          (as root; or "| sudo bash" from a user with sudo)
+#   wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | bash          (as root; or "| sudo bash" from a user with sudo)
 #
 # Options (environment variables):
 #   WSA_BRANCH=main   install from this branch (default main)
@@ -11,7 +11,7 @@
 # Development builds are NOT signed yet. Signed releases come with the release-signing key.
 set -euo pipefail
 
-REPO="RusTus/cynthology-wsa"
+REPO="RusTus/cairnstone-webfilter"
 BRANCH="${WSA_BRANCH:-main}"
 die() { echo "Error: $*" >&2; exit 1; }
 

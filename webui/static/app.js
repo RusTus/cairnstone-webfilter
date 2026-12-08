@@ -1074,7 +1074,7 @@ async function settingsPage(main) {
         'the box goes back to it by itself' + (u.auto ? ', and waits for you before trying that version again.</p>' :
           '. With automatic updates off, nothing is installed until you press Update now.</p>') +
         '<details><summary>From the command line instead</summary><p class="hint">On the box, as root:</p>' +
-        '<pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | sudo bash</pre></details></div>',
+        '<pre class="mono code">wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | sudo bash</pre></details></div>',
         null, 'updates') +
       card('purple', 'undo', 'Earlier versions', versions + '<p class="form-error pad" id="upd-v-err" hidden></p>', null, 'rollback') + '</div>';
     const err = function (id, m) { const e = document.getElementById(id); if (e) { e.textContent = m || ''; e.hidden = !m; } };

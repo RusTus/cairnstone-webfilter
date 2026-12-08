@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from .auth import STATE_DIR, admin_user, current_user
 
-REPO = "RusTus/cynthology-wsa"
+REPO = "RusTus/cairnstone-webfilter"
 API = os.environ.get("WSA_GITHUB_API", "https://api.github.com")
 WEB = os.environ.get("WSA_GITHUB", "https://github.com")
 BUILD = os.environ.get("WSA_ROOT", "") + "/etc/wsa/build"

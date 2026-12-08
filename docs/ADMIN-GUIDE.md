@@ -23,7 +23,7 @@ bridge), 4 GB of memory or more, and a fresh minimal Debian 13 (trixie) install 
 2. As root (or with sudo), run:
 
    ```bash
-   wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash
+   wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | bash
    ```
 
    The installer never touches the network port you are connected through. Running it again later updates the box

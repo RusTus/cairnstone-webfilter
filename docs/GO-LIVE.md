@@ -8,7 +8,7 @@ A short checklist for putting a box into service on a production network, or for
 On the box (or over SSH):
 
 ```bash
-wget -qO- https://raw.githubusercontent.com/RusTus/cynthology-wsa/main/get.sh | bash
+wget -qO- https://raw.githubusercontent.com/RusTus/cairnstone-webfilter/main/get.sh | bash
 ```
 
 Before updating, the box keeps a copy of its programs and settings, and goes back to it by itself if the updated
