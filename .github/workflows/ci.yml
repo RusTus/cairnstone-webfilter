@@ -18,7 +18,7 @@ jobs:
         run: |
           set -e
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
-          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge tools/wsa-lists tools/wsa-cert-deploy
+          shellcheck -S warning -x $(git ls-files '*.sh') tools/wsa-bridge tools/wsa-lists tools/wsa-cert-deploy tools/wsa-console
       - name: Port detection test
         run: bash tests/test_ports.sh
       - name: Block page compiles
@@ -44,6 +44,8 @@ jobs:
         run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
+      - name: The box's own screen (tty1) on sample data
+        run: python3 webui/tests/test_console.py
       - name: Extension blocking logic (Node; reads the away filter dnsfilter writes)
         run: apt-get install -y -q nodejs && node webui/tests/test_rules.js
       - name: API smoke test

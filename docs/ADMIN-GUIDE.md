@@ -42,11 +42,37 @@ bridge), 4 GB of memory or more, and a fresh minimal Debian 13 (trixie) install 
    sudo wsa-bridge confirm
    ```
 
-4. Open `https://BOX-ADDRESS:8443/` and sign in (section 3). The browser warns about the certificate until you
+4. Open `https://BOX-ADDRESS:8443/` (the box's own screen shows it, section 2a) and sign in (section 3). The browser warns about the certificate until you
    give the box a real one (Settings, Web interface, "Box certificate").
 
 Hardware checks (the bypass relay, the watchdog) are never run by the installer: they are separate, opt-in steps
 (docs/HARDWARE.md).
+
+## 2a. The box's own screen
+
+A screen and keyboard on the box show, without signing in: the web address to open (with its port), the web
+certificate's SHA-256 fingerprint (compare it with the one your browser shows the first time), the management
+port with its address, gateway and DNS, whether the filter is running, which way traffic goes and whether the
+hardware bypass is ready, and anything that needs attention. Alt+F2 gives a normal login prompt as always.
+
+**Enter** opens a menu after an administrator signs in (root, or an account in the `wsa-admin` or `sudo` group):
+
+| Item | What it does |
+|---|---|
+| Network address | The management port's name, DHCP or a fixed address, gateway and DNS. The same as Settings, Network: a change undoes itself after 2 minutes unless you choose Keep. |
+| Test the network | Link, gateway, each DNS server, name lookups, HTTPS to the internet and to github.com (updates); ping an address; the neighbours the box sees. |
+| Web interface | Its addresses, port and certificate. If "Who may open it" locked you out, **Let any address open it**. Restart it. |
+| Admin password | A new password for an administrator on the box; turn off someone's two-step sign-in. |
+| Services | Each service's state; restart one, or all. |
+| Restart or shut down | Asks you to press Enter twice. |
+| Shell | A root command line (type `exit` to come back). |
+
+Everything done here is in the Admin log as "NAME (console)". After 10 minutes without a key the menu signs out.
+Five wrong passwords lock the sign-in for a minute (longer after more).
+
+It is drawn in the web interface's colours with a font sized to the screen. `sudo wsa-console off` puts the plain
+login prompt back on the first screen (kept through updates), `sudo wsa-console on` brings this screen back. An
+administrator can also run `sudo wsa-console` over SSH to see the same screens.
 
 ## 3. Who can sign in
 
@@ -609,8 +635,9 @@ the sender name, the tag at the start of each subject, and the footer. Branding 
 | A service "is not running" | Status page; on the box `systemctl status wsa-dns` (or the service named) and `journalctl -u wsa-dns`. |
 | Low on memory | Turn off a large category list (Status page) or intrusion detection, or add memory. |
 | Category lists out of date | The box cannot reach the list sources: check its DNS and internet access. |
-| Forgot the password | Change it on the box: `sudo passwd NAME`. |
-| Lost the two-step phone | Use a recovery code, or ask another administrator to reset it (Admin accounts page). |
+| Forgot the password | At the box: Enter, sign in as root, **Admin password** (or `sudo passwd NAME`). |
+| Lost the two-step phone | Use a recovery code, ask another administrator to reset it (Admin accounts page), or at the box: **Admin password**, "Turn off two-step sign-in". |
+| Cannot open the web interface | Look at the box's screen: the address and port it is on. Menu, **Test the network**; **Web interface** if "Who may open it" shuts you out. |
 | No traffic in reports | Check the bridge ports and cables; `sudo wsa-bridge status`. |
 
 **Asking for help.** The **Diagnostic report** (Status page, administrators; or `sudo wsa-report` on the box) puts

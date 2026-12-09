@@ -23,7 +23,7 @@ ui_start
 ui_step "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev \
+apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev kbd console-setup-linux iputils-ping \
   python3 python3-venv openssl logrotate python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 # the clock (Settings, Time): systemd's time client, unless another one (chrony, ntpsec) is already looking after it
@@ -69,6 +69,7 @@ install -d -m 755 /usr/local/lib/wsa/web/extension/icons
 install -m 644 "$SRC"/webui/extension/*.js* /usr/local/lib/wsa/web/extension/
 install -m 644 "$SRC"/webui/extension/icons/*.png /usr/local/lib/wsa/web/extension/icons/
 install -m 644 "$SRC/systemd/wsa-web.service" /etc/systemd/system/wsa-web.service
+install -m 644 "$SRC/systemd/wsa-console.service" /etc/systemd/system/wsa-console.service
 # the extension's away listener (only where an administrator turned it on: Settings, Browser extension)
 install -m 644 "$SRC/systemd/wsa-away.service" /etc/systemd/system/wsa-away.service
 ui_step "Setting up the assistant's Python library"
@@ -149,6 +150,7 @@ install -m 755 "$SRC/tools/wsa-acme-godaddy" /usr/local/sbin/wsa-acme-godaddy
 install -m 755 "$SRC/tools/wsa-backup" /usr/local/sbin/wsa-backup
 install -m 755 "$SRC/tools/wsa-report" /usr/local/sbin/wsa-report
 install -m 755 "$SRC/tools/wsa-system" /usr/local/sbin/wsa-system
+install -m 755 "$SRC/tools/wsa-console" /usr/local/sbin/wsa-console
 # Settings, Updates (Update now): the same bootstrap as the install command, run outside the web interface
 install -m 755 "$SRC/get.sh" /usr/local/sbin/wsa-update
 install -m 644 "$SRC/tools/hardware-platforms.json" /usr/local/lib/wsa/hardware-platforms.json
@@ -273,6 +275,12 @@ if [ -n "$failed" ]; then
        Details: journalctl -u ${failed# }"
   fi
   die "did not start:$failed - see: journalctl -u ${failed# }"
+fi
+# the box's own screen on tty1: the web address for anyone at the box, and a menu for administrators
+# (`wsa-console off` gives tty1 back to a plain login prompt, and is kept through updates). Not restarted here: it
+# moves to the new code by itself once it is back on its status screen, so a shell open on it is not cut off.
+if [ ! -e /etc/wsa/console-off ]; then
+  /usr/local/sbin/wsa-console on || echo "Warning: could not start the screen on tty1 (wsa-console on)." >&2
 fi
 ui_done
 ports=$(wsa_print_ports)

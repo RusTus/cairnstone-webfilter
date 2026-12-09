@@ -1,0 +1,29 @@
+[Unit]
+Description=Cairnstone Web Filter: the box's own screen (tty1)
+After=systemd-user-sessions.service plymouth-quit-wait.service wsa-web.service
+# tty1 shows this instead of a login prompt (wsa-console on masks getty@tty1; wsa-console off undoes it)
+Conflicts=getty@tty1.service
+Before=getty.target
+# (a container or a box without a screen has none)
+ConditionPathExists=/dev/tty1
+
+[Service]
+# Runs as root: it reads the box's state and, after an administrator signs in at the box, changes settings
+# through the web interface's own code (in the Admin log as "NAME (console)").
+WorkingDirectory=/usr/local/lib/wsa/web
+ExecStart=/usr/local/sbin/wsa-console
+Environment=TERM=linux LANG=C.UTF-8 WSA_WEB_PORT=8443
+EnvironmentFile=-/etc/wsa/web.env
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+# it also starts again by itself when an update has put new code in place (on the status screen only)
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

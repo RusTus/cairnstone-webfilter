@@ -1,0 +1,19 @@
+{
+ "login": ["root", "correct-horse"],
+ "status": {
+  "version": "0dcb5ee", "port": 8443, "hostname": "webfilter",
+  "urls": ["https://192.0.2.10:8443", "https://webfilter.example.com:8443"],
+  "fingerprint": "4F:9A:1C:7E:22:B0:5D:93:0A:6F:E1:48:C3:9B:72:15:AD:04:6E:F2:91:3C:58:B7:0E:D4:26:8A:1F:E5:C2:71",
+  "mgmt": {"iface": "enp2s0", "address": "192.0.2.10/24", "mode": "dhcp", "gateway": "192.0.2.1",
+           "dns": ["192.0.2.5", "192.0.2.6"], "name": "webfilter.example.com", "link": true, "speed": "1 Gb/s"},
+  "filter": {"running": true, "mode": "inline", "way": "filter", "hardware_bypass": true, "ids": "active"},
+  "problems": [{"level": "serious", "title": "The disk is nearly full"}]
+ },
+ "network": {"hostname": "webfilter", "iface": "enp2s0", "managed": true, "mode": "dhcp", "address": "192.0.2.10/24",
+             "gateway": "192.0.2.1", "dns": ["192.0.2.5", "192.0.2.6"], "pending": null, "domain": "example.com"},
+ "web": {"port": 8443, "allow": ["192.0.2.0/26"], "pending": null},
+ "accounts": [{"user": "root", "role": "admin", "totp": false}, {"user": "admin", "role": "admin", "totp": true}],
+ "services": {"wsa-dns": "active", "wsa-blockpage": "active", "wsa-guard": "active", "wsa-web": "active",
+              "wsa-sense": "active", "wsa-identify": "inactive", "wsa-ids": "active"},
+ "neighbours": [{"ip": "192.0.2.1", "mac": "00:00:5e:00:53:01", "state": "REACHABLE"}]
+}

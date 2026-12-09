@@ -1,0 +1,31 @@
+#!/bin/sh
+# The box's own screen on tty1 (webui/wsaweb/console.py): the web address and state for anyone at the box, and a
+# menu behind an administrator's password. wsa-console.service runs it; an administrator can also run it over SSH.
+#   wsa-console          run it on this terminal
+#   wsa-console on       show it on tty1 (the standard; done by install.sh)
+#   wsa-console off      a plain login prompt on tty1 instead (kept through updates)
+set -eu
+case "${1:-}" in
+  on)
+    rm -f /etc/wsa/console-off
+    systemctl mask getty@tty1.service >/dev/null 2>&1 || true   # (logind would otherwise start a login prompt there)
+    systemctl enable wsa-console.service >/dev/null 2>&1
+    # now, unless someone is signed in on tty1 (an installer run from the box's own screen): then at the next start
+    if [ -e /dev/tty1 ] && ! who 2>/dev/null | awk '$2 == "tty1" { found = 1 } END { exit !found }'; then
+      systemctl stop getty@tty1.service >/dev/null 2>&1 || true
+      systemctl start wsa-console.service
+    fi
+    exit 0 ;;
+  off)
+    mkdir -p /etc/wsa && : > /etc/wsa/console-off
+    systemctl disable --now wsa-console.service >/dev/null 2>&1 || true
+    systemctl unmask getty@tty1.service >/dev/null 2>&1 || true
+    systemctl start getty@tty1.service >/dev/null 2>&1 || true
+    exit 0 ;;
+esac
+cd /usr/local/lib/wsa/web
+exec /usr/local/lib/wsa/venv/bin/python3 -I -c '
+import sys
+sys.path.insert(0, "/usr/local/lib/wsa/web")
+from wsaweb.console import main
+sys.exit(main(sys.argv[1:]))' "$@"

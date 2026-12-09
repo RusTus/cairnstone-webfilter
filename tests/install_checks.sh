@@ -26,6 +26,23 @@ check "virus scanning installed but off (ClamAV not running)" \
   "dpkg -s clamav-daemon >/dev/null && ! systemctl is-active -q clamav-daemon clamav-freshclam && ! systemctl is-enabled -q clamav-freshclam"
 check "disk health tool installed, its background checks off" \
   "command -v smartctl >/dev/null && ! systemctl is-active -q smartmontools smartd"
+check "the box's own screen: on for tty1, login prompt there masked, Terminus fonts and ping installed" \
+  "systemctl is-enabled -q wsa-console && [ \"\$(systemctl is-enabled getty@tty1.service 2>&1)\" = masked ] && [ -e /usr/share/consolefonts/Uni2-Terminus24x12.psf.gz ] && command -v setfont ping >/dev/null"
+console_status=$(cd /usr/local/lib/wsa/web && WSA_SYSTEMCTL=systemctl /usr/local/lib/wsa/venv/bin/python3 -I -c '
+import json, sys
+sys.path.insert(0, "/usr/local/lib/wsa/web")
+from wsaweb import console
+s = console.Source().status()
+print(json.dumps({"urls": s["urls"], "fp": len(s["fingerprint"]), "running": s["filter"].get("running"), "iface": s["mgmt"].get("iface")}))' 2>&1)
+check "the screen reads the box: web address, certificate, filter running ($console_status)" \
+  "echo \"\$console_status\" | grep -q '\"urls\": \[\"https://' && echo \"\$console_status\" | grep -q '\"fp\": 95' && echo \"\$console_status\" | grep -q '\"running\": true'"
+if [ "$STAGE" = first ]; then
+  wsa-console off
+  check "wsa-console off: a plain login prompt on tty1 again, kept through updates" \
+    "[ -e /etc/wsa/console-off ] && ! systemctl is-enabled -q wsa-console && [ \"\$(systemctl is-enabled getty@tty1.service 2>&1)\" != masked ]"
+  wsa-console on
+  check "wsa-console on: back" "[ ! -e /etc/wsa/console-off ] && systemctl is-enabled -q wsa-console"
+fi
 check "hardware not probed or enabled (VM guard config)" "! grep -Eq '^ *enabled *= *true' /etc/wsa/guard.toml"
 check "the web UI's Python packages agree (no h11/httpcore conflict)" \
   "! /usr/local/lib/wsa/venv/bin/pip check 2>&1 | grep -Eqi 'h11|httpcore|anthropic'"
