@@ -131,6 +131,21 @@ check("script download", st == 200 and "@TOKEN@" not in text and "@PIN@" not in 
 check("script pins the certificate, never accepts any", "ServerCertificateValidationCallback = [WebFilterPin]::Callback()" in text
       and "new RemoteCertificateValidationCallback(Check)" in text
       and "{ $true }" not in text and "{$true}" not in text)
+# Safe on a domain controller (a reporter that could not reach its box once filled a controller's memory):
+# the backlog is bounded, records are disposed of, failures back off and are logged, memory is capped, and
+# -Install stops and removes every other copy for the same box (including its running process).
+check("reporter: reads at most the last 30 minutes, 5000 at a time", "timediff(@SystemTime) <= 1800000]' +" in text
+      and "Read-Logons $last 5000" in text and "FilterXPath" not in text, text)
+check("reporter: event records disposed of", "$e.Dispose()" in text and "$r.Dispose()" in text)
+check("reporter: backs off and logs once per outage", "[Math]::Min(600, 20 * [Math]::Pow(2" in text
+      and "Write-Log 1001 Warning" in text and "if ($fails -eq 1)" in text)
+check("reporter: stops itself above 512 MB, restarted every 5 minutes, never twice",
+      "PrivateMemorySize64 -gt 512MB" in text and "-RepetitionInterval (New-TimeSpan -Minutes 5)" in text
+      and "-MultipleInstances IgnoreNew" in text)
+check("reporter: group cache pruned", "Clear-GroupCache" in text)
+check("reporter: -Install removes other copies for the box, process included",
+      "Remove-OtherReporters -All" in text and "Stop-Process -Id $_.ProcessId" in text and "Get-Addrs" in text
+      and "throw \"Could not remove the task" in text)
 st, _ = call("GET", "/api/users/script", headers={"Host": "evil.example'; Remove-Item"}, raw=True)
 check("strange Host header refused for the script", st == 400, st)
 

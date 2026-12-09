@@ -21,6 +21,12 @@
   With a box at each site, install each box's script on every domain controller: each runs as its own task,
   so every box hears every sign-in, whichever domain controller handled it. About once an hour it also sends
   Active Directory's Sites and Subnets (site names and subnets only), so each box knows which site it is at.
+
+  Safe on a domain controller: when the box cannot be reached it backs off (up to 10 minutes between tries),
+  reads at most the last 30 minutes of sign-ins, writes one warning to the Application log (source WebFilter,
+  event 1001; 1000 when it works again), and stops itself if it ever uses more than 512 MB (the task starts it
+  again within 5 minutes). -Install removes every other copy that reports to the same box (an older script, or
+  the same box under another name or address), stopping its running process too.
 #>
 param([switch]$Install, [switch]$Uninstall, [switch]$Test)
 
@@ -34,19 +40,61 @@ $File  = Join-Path $Dir "logon-reporter-$Id.ps1"
 $Old   = 'Web filter logon reporter'                          # the name before one task per box
 $ErrorActionPreference = 'Stop'
 
-# The task from an older script reporting to this same box: replaced by this one.
-function Remove-OldTask {
-    $f = Join-Path $Dir 'logon-reporter.ps1'
-    if ((Test-Path $f) -and (Select-String -LiteralPath $f -SimpleMatch "`$Box   = '$Box'" -Quiet)) {
-        Unregister-ScheduledTask -TaskName $Old -Confirm:$false -ErrorAction SilentlyContinue
-        Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue
+# Every address a box name stands for (a name and its IP address are the same box)
+function Get-Addrs([string]$url) {
+    $h = ([Uri]$url).Host
+    $a = @($h.ToLower())
+    try { $a += @([Net.Dns]::GetHostAddresses($h) | ForEach-Object { $_.IPAddressToString }) } catch { }
+    return $a
+}
+
+# Stop a reporter task and its process (Unregister alone leaves the running copy going), then remove it.
+function Remove-Reporter($t) {
+    $script = $null
+    foreach ($a in $t.Actions) { if ($a.Arguments -match '-File\s+"([^"]+)"') { $script = $Matches[1] } }
+    Stop-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue
+    if ($script) {
+        $leaf = [IO.Path]::GetFileName($script)
+        Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($leaf) -and $_.ProcessId -ne $PID } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    }
+    Unregister-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -Confirm:$false
+    if (Get-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath -ErrorAction SilentlyContinue) {
+        throw "Could not remove the task '$($t.TaskName)'."
+    }
+    if ($script -and (Test-Path -LiteralPath $script)) { Remove-Item -Force -LiteralPath $script }
+    Write-Host "Removed '$($t.TaskName)'."
+}
+
+# Other reporters for this same box: an older script (one task for all boxes), the box under another name or
+# address, or a task whose script is gone (it cannot be started again, but its process may still be running).
+function Remove-OtherReporters([switch]$All) {
+    $mine = Get-Addrs $Box
+    foreach ($t in @(Get-ScheduledTask -TaskName 'Web filter logon reporter*' -ErrorAction SilentlyContinue)) {
+        if ($t.TaskName -eq $Task -and -not $All) { continue }
+        $script = $null
+        foreach ($a in $t.Actions) { if ($a.Arguments -match '-File\s+"([^"]+)"') { $script = $Matches[1] } }
+        $same = $t.TaskName -eq $Task
+        if (-not $same -and (-not $script -or -not (Test-Path -LiteralPath $script))) { $same = $true }
+        if (-not $same) {
+            $m = Select-String -LiteralPath $script -Pattern "^\`$Box\s*=\s*'([^']+)'" | Select-Object -First 1
+            if ($m) {
+                $theirs = Get-Addrs $m.Matches[0].Groups[1].Value
+                $same = @($theirs | Where-Object { $mine -contains $_ }).Count -gt 0
+            }
+        }
+        if ($same) { Remove-Reporter $t }
     }
 }
 
+function Write-Log([int]$id, [string]$type, [string]$msg) {
+    try { Write-EventLog -LogName Application -Source 'WebFilter' -EventId $id -EntryType $type -Message $msg } catch { }
+}
+
 if ($Uninstall) {
-    Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-OtherReporters -All
     Remove-Item -Force -LiteralPath $File -ErrorAction SilentlyContinue
-    Remove-OldTask
     if ((Test-Path $Dir) -and -not (Get-ChildItem $Dir)) { Remove-Item -Force $Dir }
     Write-Host 'Removed.'
     return
@@ -55,16 +103,18 @@ if ($Uninstall) {
 if ($Install) {
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
     icacls $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-    Remove-OldTask
+    Remove-OtherReporters -All      # this box's old copies, under any name, and this task's running copy
+    if (-not [Diagnostics.EventLog]::SourceExists('WebFilter')) { New-EventLog -LogName Application -Source 'WebFilter' }
     $dest = $File
     Copy-Item -Force -LiteralPath $PSCommandPath -Destination $dest
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$dest`""
-    $trigger = New-ScheduledTaskTrigger -AtStartup
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 `
+    # At startup, and every 5 minutes in case it stopped itself (never a second copy: IgnoreNew)
+    $trigger = @((New-ScheduledTaskTrigger -AtStartup),
+                 (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)))
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -MultipleInstances IgnoreNew `
         -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
     Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings `
         -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest -Force | Out-Null
-    Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue  # an update: the old copy stops, the new one starts
     Start-ScheduledTask -TaskName $Task
     Write-Host "Installed and started. It reports to $Box"
     return
@@ -120,7 +170,12 @@ function Send-Logons($events, $sites) {
 }
 
 if ($Test) {
-    $r = Send-Logons @() (Get-Sites)
+    try { $r = Send-Logons @() (Get-Sites) }
+    catch {
+        Write-Host "Could not reach $Box : $($_.Exception.Message)"
+        Write-Host 'A trust (SSL/TLS) error means this script was made for an older key of the box: download it again from the Users page.'
+        exit 1
+    }
     Write-Host "Connected to $Box (ok: $($r.ok))."
     return
 }
@@ -148,43 +203,75 @@ function Get-UserGroups([string]$user) {
     $groupCache[$user.ToLower()] = @{ t = Get-Date; g = $g }
     return $g
 }
+function Clear-GroupCache {
+    $old = (Get-Date).AddHours(-1)
+    foreach ($k in @($groupCache.Keys)) { if ($groupCache[$k].t -lt $old) { $groupCache.Remove($k) } }
+}
+
+# Sign-ins since record $after, at most the last 30 minutes and $max of them, oldest first. Each record is
+# disposed of (Get-WinEvent in Windows PowerShell 5.1 keeps their handles, which adds up on a busy controller).
+function Read-Logons($after, [int]$max) {
+    $xp = '*[System[(EventID=4624 or EventID=4768) and TimeCreated[timediff(@SystemTime) <= 1800000]' +
+          $(if ($null -ne $after) { " and EventRecordID > $after" } else { '' }) + ']]'
+    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery('Security',
+        [System.Diagnostics.Eventing.Reader.PathType]::LogName, $xp)
+    $r = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
+    $list = New-Object System.Collections.ArrayList
+    try {
+        while ($list.Count -lt $max) {
+            $e = $r.ReadEvent()
+            if ($null -eq $e) { break }
+            try {
+                $d = @{}
+                foreach ($n in ([xml]$e.ToXml()).Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+                [void]$list.Add(@{ id = $e.Id; rec = $e.RecordId; time = $e.TimeCreated; d = $d })
+            } finally { $e.Dispose() }
+        }
+    } finally { $r.Dispose() }
+    return ,$list
+}
 
 $skip = '^(ANONYMOUS LOGON|SYSTEM|LOCAL SERVICE|NETWORK SERVICE|DWM-\d+|UMFD-\d+)$'
 $last = $null
 $lastSend = Get-Date '2000-01-01'
 $sitesSent = Get-Date '2000-01-01'
+$cacheCleared = Get-Date
+$fails = 0
 while ($true) {
+    # never a burden on the domain controller: far more memory than it needs means something is wrong
+    if ((Get-Process -Id $PID).PrivateMemorySize64 -gt 512MB) {
+        Write-Log 1002 Warning "Web filter logon reporter for $Box used more than 512 MB and stopped itself. It starts again within 5 minutes."
+        exit 1
+    }
+    if (((Get-Date) - $cacheCleared).TotalMinutes -ge 60) { Clear-GroupCache; $cacheCleared = Get-Date }
+    $wait = 10
     try {
         if ($null -eq $last) {
             # first round: the last 30 minutes, so people already signed in are known
-            $xp = '*[System[(EventID=4624 or EventID=4768) and TimeCreated[timediff(@SystemTime) <= 1800000]]]'
             $newest = Get-WinEvent -LogName Security -MaxEvents 1
-            $start = $newest.RecordId
-        } else {
-            $xp = "*[System[(EventID=4624 or EventID=4768) and EventRecordID > $last]]"
-            $start = $last
-        }
-        $found = @(Get-WinEvent -LogName Security -FilterXPath $xp -ErrorAction SilentlyContinue | Sort-Object RecordId)
+            $top = $newest.RecordId
+            $newest.Dispose()
+        } else { $top = $last }
+        $found = Read-Logons $last 5000
         $out = New-Object System.Collections.ArrayList
-        $top = $start
         foreach ($e in $found) {
-            if ($e.RecordId -gt $top) { $top = $e.RecordId }
-            $d = @{}
-            foreach ($n in ([xml]$e.ToXml()).Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+            if ($e.rec -gt $top) { $top = $e.rec }
+            $d = $e.d
             $user = $d['TargetUserName']; $ip = $d['IpAddress']
             if (-not $user -or $user -match $skip -or -not $ip -or $ip -eq '-') { continue }
             $ip = $ip -replace '^::ffff:', ''
             if ($ip -eq '127.0.0.1' -or $ip -eq '::1') { continue }
-            if ($e.Id -eq 4624 -and @('2', '3', '10', '11') -notcontains $d['LogonType']) { continue }
+            if ($e.id -eq 4624 -and @('2', '3', '10', '11') -notcontains $d['LogonType']) { continue }
             # a computer account (NAME$): only its Kerberos sign-in, which tells the box the computer's name
             $pc = $user.EndsWith('$')
-            if ($pc -and $e.Id -ne 4768) { continue }
-            $how = if ($e.Id -eq 4768) { 'kerberos' } else { 'logon-' + $d['LogonType'] }
-            $item = @{ t = ([DateTimeOffset]$e.TimeCreated).ToUnixTimeSeconds(); user = $user
+            if ($pc -and $e.id -ne 4768) { continue }
+            $how = if ($e.id -eq 4768) { 'kerberos' } else { 'logon-' + $d['LogonType'] }
+            $item = @{ t = ([DateTimeOffset]$e.time).ToUnixTimeSeconds(); user = $user
                        domain = $d['TargetDomainName']; ip = $ip; how = $how }
             if (-not $pc) { $item.groups = @(Get-UserGroups $user) }   # (not through $(): one group stays a list)
             [void]$out.Add($item)
         }
+        $found = $null
         if ($out.Count -gt 0 -or ((Get-Date) - $lastSend).TotalSeconds -ge 60) {
             $sites = $null
             if (((Get-Date) - $sitesSent).TotalMinutes -ge 60) { $sites = Get-Sites }
@@ -195,9 +282,19 @@ while ($true) {
             if ($null -ne $sites) { $sitesSent = Get-Date }
             $lastSend = Get-Date
         }
-        $last = $top   # only after the filter has them: on a failure they are read again next round
+        # only after the filter has them: on a failure they are read again next time (at most the last 30 minutes)
+        $last = $top
+        if ($fails -gt 0) { Write-Log 1000 Information "Web filter logon reporter reaches $Box again." }
+        $fails = 0
     } catch {
-        Start-Sleep -Seconds 20
+        $fails++
+        # back off: 20 s, 40 s, 80 s ... up to 10 minutes; one warning in the Application log per outage
+        $wait = [Math]::Min(600, 20 * [Math]::Pow(2, [Math]::Min($fails - 1, 5)))
+        if ($fails -eq 1) {
+            Write-Log 1001 Warning ("Web filter logon reporter cannot send sign-ins to $Box : $($_.Exception.Message) " +
+                'It keeps trying. A trust (SSL/TLS) error means the box has a new key: download the script again from the Users page and run it with -Install.')
+        }
     }
-    Start-Sleep -Seconds 10
+    $out = $null
+    Start-Sleep -Seconds $wait
 }

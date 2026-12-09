@@ -372,6 +372,13 @@ The same from a console: `wsa-system time --zone Europe/London --ntp "dc1 dc2"`,
 its sign-ins arrive more than 10 minutes late, its clock is ahead of this box's, or it has had none for 4 hours while
 another has (check its audit policy). The summary email lists those too.
 
+The script is light on a domain controller: when it cannot reach the box it backs off (up to 10 minutes between
+tries), reads at most the last 30 minutes of sign-ins, and writes one warning to the controller's Application log
+(source **WebFilter**: 1001 can't reach the box, 1000 working again, 1002 stopped itself for using over 512 MB; the
+task starts it again within 5 minutes). **If the box is reinstalled or gets a new key**, scripts downloaded before
+cannot connect (a trust error with `-Test`): download the script again and run it with `-Install` on each domain
+controller. `-Install` removes every other copy for the same box, under its name or its address, and stops it.
+
 ## 6. Watching
 
 - **Dashboard**: today at a glance, and what needs attention.
