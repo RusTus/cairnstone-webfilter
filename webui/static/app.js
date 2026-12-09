@@ -1098,9 +1098,11 @@ async function settingsPage(main) {
     on('upd-run', 'click', async function (ev) {
       if (!confirm('Install the new version now? Filtering pauses for a few seconds while the services restart (traffic passes ' +
         'unfiltered meanwhile), and this page reconnects by itself. If it does not start, the box goes back by itself.')) return;
-      ev.target.disabled = true;
-      try { await api('/api/update/run', { method: 'POST', body: { commit: ev.target.dataset.commit } }); }
-      catch (e) { ev.target.disabled = false; err('upd-err', e.message); return; }
+      // the button itself, not the icon inside it that may have been clicked (its commit is on the button)
+      const btn = ev.currentTarget || document.getElementById('upd-run');
+      btn.disabled = true;
+      try { await api('/api/update/run', { method: 'POST', body: { commit: btn.dataset.commit } }); }
+      catch (e) { btn.disabled = false; err('upd-err', e.message); return; }
       showRunning(body, '');
       follow(body);
     });
