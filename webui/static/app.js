@@ -4265,7 +4265,13 @@ async function portsCard(root) {
     : way2 === 'unfiltered' ? '<span class="badge b-warn">Through the box, not filtered</span>'
     : way2 === 'nolink' ? '<span class="badge b-warn">No link on the bridge ports</span>'
     : '<span class="badge b-warn">Bridge br1 is down</span>';
-  const pick2 = root._pick2 || { wan: spare[0] && spare[0].name, lan: spare[1] && spare[1].name };
+  // the ports picked so far, kept across the card's refreshes; never the same port twice, and only ports still free
+  const names2 = spare.map(function (p) { return p.name; });
+  let pick2 = root._pick2 || {};
+  if (names2.indexOf(pick2.wan) < 0) pick2 = { wan: names2[0], lan: pick2.lan };
+  if (names2.indexOf(pick2.lan) < 0 || pick2.lan === pick2.wan) {
+    pick2 = { wan: pick2.wan, lan: names2.filter(function (n) { return n !== pick2.wan; })[0] };
+  }
   root._pick2 = pick2;
   const spareOpts = function (sel) {
     return spare.map(function (p) { return '<option value="' + esc(p.name) + '"' + (p.name === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
