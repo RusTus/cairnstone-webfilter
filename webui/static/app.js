@@ -1638,7 +1638,8 @@ async function settingsPage(main) {
     body.innerHTML = '<div class="stack">' + card('teal', 'monitor', 'Cairnstone Agent for Windows', '<div class="card-body"><p>The browser extension sees only the browser. ' +
       'The agent sees every program: Excel, the ERP, a CAD program, a game. It runs as a service on each Windows PC and reports here once a minute; laptops keep ' +
       'their reports until they are back.</p>' + sends + form + steps + '</div>', null, 'agent') +
-      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-cat"></div></div>';
+      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-cat"></div><div id="ag-shots"></div></div>';
+    drawShotSettings(document.getElementById('ag-shots')).catch(function (e) { document.getElementById('ag-shots').textContent = e.message; });
     drawAppCat(document.getElementById('ag-cat')).catch(function (e) { document.getElementById('ag-cat').textContent = e.message; });
     const f = document.getElementById('ag-f');
     f.addEventListener('submit', async function (ev) {
@@ -1666,6 +1667,56 @@ async function settingsPage(main) {
       });
     });
     linkDevices(body);
+  }
+  async function drawShotSettings(slot) {
+    const x = await api('/api/shots/settings');
+    const wt = await api('/api/worktime');
+    const groups = Object.keys(x.groups);
+    const rows = groups.map(function (g) {
+      const s = x.groups[g];
+      return '<tr><td>' + esc(g) + '</td><td><label class="check-row"><input type="checkbox" name="on:' + esc(g) + '"' + (s.on ? ' checked' : '') + '> On</label></td>' +
+        '<td><select name="every:' + esc(g) + '" aria-label="How often for ' + esc(g) + '">' + x.every_choices.map(function (m) {
+          return '<option value="' + m + '"' + (m === s.every ? ' selected' : '') + '>Every ' + m + ' min</option>';
+        }).join('') + '</select></td><td><input type="number" min="1" max="90" name="keep:' + esc(g) + '" value="' + s.keep + '" aria-label="Days kept for ' + esc(g) + '" class="num-in"> days</td>' +
+        '<td><label class="check-row"><input type="checkbox" name="notice:' + esc(g) + '"' + (s.notice ? ' checked' : '') + '> Notice at sign-in</label></td></tr>';
+    }).join('');
+    const on = groups.filter(function (g) { return x.groups[g].on; }).length;
+    slot.innerHTML = card('red', 'monitor', 'Screenshots', '<div class="card-body"><p>Off unless turned on for a policy group. When on, the agent takes one at a random moment in ' +
+      'each period, only while the person is at the keyboard. This box keeps it only when the program in front is not excluded and, with a browser in front, ' +
+      'the browser extension reported a page that is not excluded and not in a private window: with no page known, nothing is kept. They are seen only by ' +
+      'administrators, in Usage for a person, with a reason written to the Admin log, and deleted by themselves after the days below.</p>' +
+      '<p class="form-warn">' + icon('alert') + '<span>Tell staff first. Several US states require written notice of electronic monitoring (for example New York, Connecticut and Delaware); ' +
+      'the notice text below is a start, and checking it is yours (or your lawyer\'s).</span></p></div>' +
+      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="card-body form-grid">' +
+      '<label class="wide">Notice shown at sign-in<textarea name="notice_text" rows="3" maxlength="1500">' + esc(x.notice_text) + '</textarea></label>' +
+      '<label>Programs never kept (one per line)<textarea name="exclude_apps" rows="5">' + esc(x.exclude_apps.join('\n')) + '</textarea></label>' +
+      '<label>Sites never kept (personal email, health portals; the names under each too)<textarea name="exclude_sites" rows="5">' + esc(x.exclude_sites.join('\n')) + '</textarea></label>' +
+      '<fieldset class="wide"><legend>Site categories never kept</legend><div class="check-grid">' + wt.categories.filter(Boolean).map(function (c) {
+        return '<label class="check-row"><input type="checkbox" name="cat" value="' + esc(c) + '"' + (x.exclude_cats.indexOf(c) >= 0 ? ' checked' : '') + '> ' + esc(catName(c)) + '</label>';
+      }).join('') + '</div></fieldset>' +
+      '<label>Disk space for screenshots (MB)<input type="number" name="cap_mb" min="100" value="' + x.cap_mb + '"></label>' +
+      '<p class="muted small">Now: ' + esc(num(x.count)) + ' screenshots, ' + esc(num(x.used_mb)) + ' MB. When full, the oldest go first. This box\'s own pages are never kept.</p>' +
+      '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button></div><p class="form-error wide" id="sh-err" hidden></p></div></form>',
+      on ? '<span class="badge b-warn">On for ' + on + (on === 1 ? ' group' : ' groups') + '</span>' : '<span class="badge b-plain">Off</span>', 'shots');
+    const f = document.getElementById('sh-f');
+    if (ME.role !== 'admin') f.querySelectorAll('input, select, textarea, button').forEach(function (el) { el.disabled = true; });
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const err = document.getElementById('sh-err'); err.hidden = true;
+      const g = {};
+      groups.forEach(function (n) {
+        g[n] = { on: f.elements['on:' + n].checked, every: Number(f.elements['every:' + n].value), keep: Number(f.elements['keep:' + n].value), notice: f.elements['notice:' + n].checked };
+      });
+      const turning = groups.filter(function (n) { return g[n].on && !x.groups[n].on; });
+      if (turning.length && !confirm('Turn screenshots on for ' + turning.join(', ') + '? Make sure staff have been told.')) return;
+      const lines = function (t) { return t.split(/[\s,]+/).filter(Boolean); };
+      try {
+        await api('/api/shots/settings', { method: 'PUT', body: { groups: g, notice_text: f.notice_text.value, exclude_apps: lines(f.exclude_apps.value),
+          exclude_sites: lines(f.exclude_sites.value), exclude_cats: Array.from(f.querySelectorAll('[name=cat]:checked')).map(function (c) { return c.value; }), cap_mb: Number(f.cap_mb.value) } });
+        await drawShotSettings(slot);
+      } catch (e) { err.textContent = e.message; err.hidden = false; }
+    });
   }
   async function drawAppCat(slot) {
     const x = await api('/api/appcat');
@@ -4032,6 +4083,82 @@ async function deviceExtCard(slot, ip, hours) {
 }
 
 // On a device's page: the programs in front (the Windows agent's reports), only when it reports (else nothing).
+// Screenshots of one person (Usage for a person): by day, a click shows one large. Looking was logged with the reason.
+let SHOTS_SEEN = null;
+async function personShots(slot, q) {
+  const key = q.person + '|' + q.days + '|' + q.reason;
+  if (!SHOTS_SEEN || SHOTS_SEEN.key !== key) {
+    SHOTS_SEEN = { key: key, r: await api('/api/shots?' + new URLSearchParams({ person: q.person, days: q.days, reason: q.reason }).toString()) };
+  }
+  const r = SHOTS_SEEN.r;
+  if (!r.count && !r.own_keep) { slot.innerHTML = ''; return; }
+  const when = function (t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })); };
+  const days = {};
+  r.shots.forEach(function (x, i) {
+    const d = new Date(x.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }));
+    (days[d] = days[d] || []).push('<button type="button" class="shot" data-shot="' + i + '" title="' + esc(when(x.t) + ' · ' + x.app + (x.title ? ' · ' + x.title : '')) + '">' +
+      '<img loading="lazy" alt="Screenshot at ' + esc(when(x.t)) + '" src="/api/shots/' + esc(x.id) + '.jpg"><span>' + esc(when(x.t)) + ' · ' + esc(x.app) + '</span></button>');
+  });
+  const keeps = Object.keys(r.keep).map(function (g) { return g + ': ' + r.keep[g] + ' days'; }).join(', ');
+  const opts = [['', 'The group\'s (' + (keeps || '14 days') + ')'], [3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']];
+  slot.innerHTML = card('purple', 'monitor', 'Screenshots', '<div class="card-body">' +
+    '<form class="fix-form" id="shk-f"><label>Keep this person\'s screenshots<select name="days">' + opts.map(function (o) {
+      return '<option value="' + o[0] + '"' + (String(r.own_keep || '') === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+    }).join('') + '</select></label></form>' +
+    (r.count ? Object.keys(days).map(function (d) { return '<h3 class="shot-day">' + esc(d) + '</h3><div class="shots">' + days[d].join('') + '</div>'; }).join('')
+      : '<p class="empty">No screenshots of this person in this period.</p>') +
+    '<p class="muted small">Taken at random moments while the person was at the keyboard (Settings, Agent). Looking was written to the Admin log with your reason.</p></div>',
+    r.count ? esc(num(r.count)) + (r.count > r.shots.length ? ' (newest ' + r.shots.length + ')' : '') : null, 'shots');
+  const sf = document.getElementById('shk-f');
+  sf.days.addEventListener('change', async function () {
+    try {
+      await api('/api/shots/person', { method: 'PUT', body: { person: q.person, days: sf.days.value ? Number(sf.days.value) : null } });
+      r.own_keep = sf.days.value ? Number(sf.days.value) : null;
+    } catch (x) { alert(x.message); }
+  });
+  slot.querySelectorAll('[data-shot]').forEach(function (b) { b.addEventListener('click', function () { shotViewer(r, Number(b.dataset.shot), slot, q); }); });
+}
+function shotViewer(r, i, slot, q) {
+  const old = document.getElementById('shot-view');
+  if (old) old.remove();
+  const x = r.shots[i];
+  const v = document.createElement('div');
+  v.id = 'shot-view';
+  v.className = 'shot-view';
+  v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-label', 'Screenshot');
+  v.innerHTML = '<div class="shot-bar"><span><b>' + esc(new Date(x.t * 1000).toLocaleString(...LOC({ weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))) +
+    '</b> · ' + esc(x.computer || x.ip) + ' · <span class="mono">' + esc(x.app) + '</span>' + (x.title ? ' · ' + esc(x.title) : '') + '</span><span class="btn-row">' +
+    '<button type="button" class="btn ghost small" data-sv="prev"' + (i + 1 >= r.shots.length ? ' disabled' : '') + '>Older</button>' +
+    '<button type="button" class="btn ghost small" data-sv="next"' + (i === 0 ? ' disabled' : '') + '>Newer</button>' +
+    '<button type="button" class="btn btn-danger small" data-sv="del">Delete</button>' +
+    '<button type="button" class="btn small" data-sv="close">' + icon('x') + 'Close</button></span></div>' +
+    '<img src="/api/shots/' + esc(x.id) + '.jpg" alt="Screenshot">';
+  document.body.appendChild(v);
+  const go = async function (what) {
+    if (what === 'close') { v.remove(); document.removeEventListener('keydown', keys); return; }
+    if (what === 'prev' && i + 1 < r.shots.length) { document.removeEventListener('keydown', keys); shotViewer(r, i + 1, slot, q); }
+    if (what === 'next' && i > 0) { document.removeEventListener('keydown', keys); shotViewer(r, i - 1, slot, q); }
+    if (what === 'del') {
+      if (!confirm('Delete this screenshot? It is written to the Admin log.')) return;
+      try {
+        await api('/api/shots/' + x.id, { method: 'DELETE' });
+        r.shots.splice(i, 1); r.count -= 1;
+        v.remove(); document.removeEventListener('keydown', keys);
+        personShots(slot, q);
+      } catch (e) { alert(e.message); }
+    }
+  };
+  const keys = function (e) {
+    if (e.key === 'Escape') go('close');
+    else if (e.key === 'ArrowLeft') go('prev');
+    else if (e.key === 'ArrowRight') go('next');
+  };
+  document.addEventListener('keydown', keys);
+  v.querySelectorAll('[data-sv]').forEach(function (b) { b.addEventListener('click', function () { go(b.dataset.sv); }); });
+  v.addEventListener('click', function (e) { if (e.target === v) go('close'); });
+  v.querySelector('[data-sv="close"]').focus();
+}
 const APP_KINDS = { office: 'Office', business: 'Business (ERP, accounts)', development: 'Development', design: 'Design', engineering: 'Engineering (CAD)',
   communication: 'Communication', browser: 'Browser', remote: 'Remote access', system: 'Windows and tools', media: 'Music and video', games: 'Games', social: 'Social and chat' };
 function appKind(id) { return APP_KINDS[id] || id; }
@@ -7145,7 +7272,7 @@ async function personPage(main) {
       ' · looked at by ' + esc(r.viewed_by) + ': ' + esc(r.reason) + '</p></div>' +
       '<div class="grid stats">' + statCard('blue', 'clock', hrs(t.hours), 'Hours with some use') + statCard('teal', 'globe', num(t.sites), 'Sites') +
       statCard('red', 'shieldx', num(t.blocks), 'Blocked or warned') + statCard('purple', 'monitor', num(t.devices), t.devices === 1 ? 'Device' : 'Devices') + '</div>' +
-      (r.work ? workCard(r.work) : '') +
+      (r.work ? workCard(r.work) : '') + '<div id="pu-shots"></div>' +
       '<div class="grid two">' +
       card('blue', 'chart', 'By day', '<div class="card-body">' + bars(r.days.map(function (d) { return [d.t, d.hours]; }), hrs,
         function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); }) + '</div>') +
@@ -7163,6 +7290,7 @@ async function personPage(main) {
         return '<tr><td>' + devLink(x.ip) + (x.name ? ' <span class="muted small">' + esc(x.name) + '</span>' : '') + '</td><td>' + esc(hrs(x.hours)) + '</td></tr>';
       })));
     if (r.work) wireWork(r.work);
+    if (ME.role === 'admin') personShots(document.getElementById('pu-shots'), last).catch(function (x) { document.getElementById('pu-shots').textContent = x.message; });
   }
   document.getElementById('pu-print').addEventListener('click', function () { window.print(); });
   if (q.get('user')) f.reason.focus(); else f.person.focus();

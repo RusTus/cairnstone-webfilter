@@ -1,6 +1,6 @@
 # Plan: the Windows agent (activity, work time and screenshots)
 
-Status: plan agreed with the owner and management (decisions at the end). Steps 1 to 3 built (see Steps). Language chosen by
+Status: plan agreed with the owner and management (decisions at the end). Steps 1 to 4 built (see Steps). Language chosen by
 management: **Go**. Windows only for now.
 
 ## The problem
@@ -143,6 +143,10 @@ Off by default. When an administrator turns them on for a policy group:
    the pages; browser time the agent saw beyond that is Neutral, "pages not reported"). Joining by minute can come
    later if the day totals prove too rough.
 4. **Agent, part 3**: screenshots with every safeguard above, the viewer in Usage for a person.
+   **Done** (shots.py, agent/cmd/wsa-agent/watch_windows.go). Differences from the plan above: the browser page's
+   category is checked on the box, not through Native Messaging: the box keeps a browser screenshot only when the
+   extension reported the page for that moment and it is not excluded (nor a private window); with no page known it is
+   not kept. What is not kept is never written to disk. Administrators only for now (no manager right yet).
 5. **Agent, part 4**: self-updates, Authenticode signing on the box, antivirus notes, Remote Desktop servers.
 
 ## Decisions (owner and management)

@@ -14,6 +14,7 @@ import (
 
 type Sender struct {
 	Q        queue.Queue
+	Shots    queue.Queue // screenshots, sent after the reports
 	C        *client.Client
 	Cfg      *config.Config
 	Save     func(config.Config) error
@@ -35,7 +36,7 @@ func (s *Sender) enrol() error {
 	if err != nil {
 		return err
 	}
-	s.Cfg.ID, s.Cfg.Key, s.Cfg.Titles = a.ID, a.Key, a.Titles
+	s.Cfg.ID, s.Cfg.Key, s.Cfg.Titles, s.Cfg.Shots = a.ID, a.Key, a.Titles, a.Shots
 	return s.Save(*s.Cfg)
 }
 
@@ -77,11 +78,42 @@ func (s *Sender) Round(now time.Time, max int) Result {
 		}
 		_ = s.Q.Remove(name)
 		r.Sent++
-		if st.Titles != s.Cfg.Titles {
-			s.Cfg.Titles = st.Titles
+		if st.Titles != s.Cfg.Titles || !st.Shots.Equal(s.Cfg.Shots) {
+			s.Cfg.Titles, s.Cfg.Shots = st.Titles, st.Shots
 			_ = s.Save(*s.Cfg)
 		}
 	}
 	r.Left = len(s.Q.List())
+	if r.Err == nil && s.Shots.Dir != "" {
+		r.Err = s.sendShots(now, max)
+	}
 	return r
+}
+
+// sendShots sends the waiting screenshots; the box may refuse one (turned off for the group since): it is dropped.
+func (s *Sender) sendShots(now time.Time, max int) error {
+	s.Shots.Prune(now)
+	if s.Cfg.Shots.Every == 0 {
+		for _, name := range s.Shots.List() { // turned off on the box: keep none
+			_ = s.Shots.Remove(name)
+		}
+		return nil
+	}
+	for i, name := range s.Shots.List() {
+		if i >= max {
+			break
+		}
+		b, err := s.Shots.Read(name)
+		if err == nil {
+			err = s.C.SendShot(s.Cfg.ID, s.Cfg.Key, b)
+			if errors.Is(err, client.ErrTurnedOff) {
+				err = nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		_ = s.Shots.Remove(name)
+	}
+	return nil
 }

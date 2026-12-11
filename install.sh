@@ -169,7 +169,7 @@ install -m 644 "$SRC/systemd/wsa-backup.timer" /etc/systemd/system/wsa-backup.ti
 install -m 644 "$SRC/systemd/wsa-netcheck.service" /etc/systemd/system/wsa-netcheck.service
 install -m 644 "$SRC/systemd/wsa-gateway.service" /etc/systemd/system/wsa-gateway.service
 install -m 644 "$SRC/systemd/wsa-netcheck.timer" /etc/systemd/system/wsa-netcheck.timer
-install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback
+install -d -m 700 /var/lib/wsa/backups /var/lib/wsa/rollback /var/lib/wsa/shots
 ui_step "Accounts and hardware guard settings"
 # who can sign in to the web interface: root, sudo and wsa-admin (administrators); wsa-viewer (help desk, read only)
 for g in wsa-admin wsa-viewer; do getent group "$g" >/dev/null || groupadd --system "$g"; done

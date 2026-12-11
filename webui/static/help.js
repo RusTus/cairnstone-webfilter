@@ -678,6 +678,24 @@ const HELP = {
       'is made for you). The PCs must trust this box\'s certificate; the agent always checks it.',
     ],
   },
+  shots: {
+    title: 'Screenshots',
+    short: 'Occasional screenshots from the Windows agent: off unless turned on per policy group',
+    body: [
+      'Off unless turned on for a policy group (Settings, Agent). When on, the agent takes one screenshot at a random ' +
+      'moment in each period (every 5, 10, 15 or 30 minutes), only while the person is at the keyboard: never idle, ' +
+      'locked or with an excluded program in front. Every screen of the PC is in one picture, scaled down.',
+      'This box keeps a screenshot only when the program in front is not excluded and, with a browser in front, the ' +
+      'browser extension reported the page, the page is not on the excluded sites or in an excluded category (banking ' +
+      'and dating out of the box), and it is not a private window. With no page known, nothing is kept. What is not ' +
+      'kept is never written to disk.',
+      'They are deleted by themselves after the group\'s number of days, or a person\'s own number (Usage for a ' +
+      'person). Only administrators see them, in Usage for a person, with a reason written to the Admin log; ' +
+      'deleting one is logged too. A disk cap deletes the oldest first.',
+      'Tell staff first: the agent shows the notice text once at each sign-in (per group). Several US states require ' +
+      'written notice of electronic monitoring; checking the notice is yours.',
+    ],
+  },
   appcat: {
     title: 'App catalogue',
     short: 'Which kind of program each one is, for the work score',

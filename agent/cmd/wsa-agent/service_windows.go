@@ -55,12 +55,15 @@ type agentService struct {
 	mu       sync.Mutex
 	watchers map[uint32]*watcher
 	pending  map[string][]report.Record // user -> records not yet queued
+	shotQ    queue.Queue
+	shots    config.Shots // the box's screenshot settings (a copy, for the watchers' readers)
 }
 
 type watcher struct {
 	proc  *win.Proc
 	user  string
 	start time.Time
+	shots *config.Shots // the screenshot settings last passed to it
 }
 
 func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.Status) (bool, uint32) {
@@ -72,7 +75,9 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 	}
 	computer, _ := os.Hostname()
 	exe, _ := os.Executable()
-	snd := &sender.Sender{Q: queue.Queue{Dir: filepath.Join(dataDir(), "queue")}, C: client.New(cfg.Box), Cfg: &cfg,
+	a.shotQ = queue.Queue{Dir: filepath.Join(dataDir(), "shots"), MaxAge: 3 * 24 * time.Hour, MaxFiles: 300}
+	a.shots = cfg.Shots
+	snd := &sender.Sender{Q: queue.Queue{Dir: filepath.Join(dataDir(), "queue")}, Shots: a.shotQ, C: client.New(cfg.Box), Cfg: &cfg,
 		Save: func(c config.Config) error { return config.Save(configPath(), c) }, Computer: computer, Version: version}
 	s <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange}
 	log.Printf("started, version %s, box %s", version, cfg.Box)
@@ -103,6 +108,9 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 				if res := snd.Round(time.Now(), 60); res.Err != nil {
 					log.Printf("sending: %v (%d waiting)", res.Err, res.Left)
 				}
+				a.mu.Lock()
+				a.shots = cfg.Shots
+				a.mu.Unlock()
 			}
 		}
 	}
@@ -118,6 +126,7 @@ func (a *agentService) watchAll(exe string) {
 		w := a.watchers[id]
 		a.mu.Unlock()
 		if w != nil && w.proc.Running() {
+			a.passSettings(w)
 			continue
 		}
 		if w != nil {
@@ -140,6 +149,7 @@ func (a *agentService) watchAll(exe string) {
 		a.watchers[id] = nw
 		a.mu.Unlock()
 		go a.read(nw)
+		a.passSettings(nw)
 	}
 	a.mu.Lock()
 	for id, w := range a.watchers {
@@ -151,10 +161,37 @@ func (a *agentService) watchAll(exe string) {
 	a.mu.Unlock()
 }
 
+// passSettings gives a watcher the screenshot settings when they changed (the box's answer may change them).
+func (a *agentService) passSettings(w *watcher) {
+	a.mu.Lock()
+	cur := a.shots
+	a.mu.Unlock()
+	if w.shots != nil && w.shots.Equal(cur) {
+		return
+	}
+	b, _ := json.Marshal(cur)
+	if _, err := w.proc.In.Write(append(b, '\n')); err == nil {
+		w.shots = &cur
+	}
+}
+
 func (a *agentService) read(w *watcher) {
 	sc := bufio.NewScanner(w.proc.Out)
-	sc.Buffer(make([]byte, 64<<10), 64<<10)
+	sc.Buffer(make([]byte, 64<<10), 4<<20) // a screenshot line is a few hundred kB
 	for sc.Scan() {
+		var sh shotLine
+		if json.Unmarshal(sc.Bytes(), &sh) == nil && sh.Shot != nil {
+			a.mu.Lock()
+			on := a.shots.Every > 0 && !a.shots.Excluded(sh.Shot.App)
+			a.mu.Unlock()
+			if on {
+				b, _ := json.Marshal(client.Shot{T: sh.Shot.T, User: w.user, App: sh.Shot.App, Title: sh.Shot.Title, JPEG: sh.Shot.JPEG})
+				if err := a.shotQ.Put(b, time.Now()); err != nil {
+					log.Printf("screenshot queue: %v", err)
+				}
+			}
+			continue
+		}
 		var r report.Record
 		if json.Unmarshal(sc.Bytes(), &r) != nil {
 			continue

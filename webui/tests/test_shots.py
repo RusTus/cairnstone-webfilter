@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Screenshots from the agent (shots.py): off unless turned on per policy group, what is never kept (excluded programs,
+excluded sites and categories, private windows, browser pages not known), keeping times per group and per person,
+the disk cap, and viewing with a reason. In-process, no server. Usage: test_shots.py"""
+import asyncio
+import base64
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
+
+here = os.path.dirname(os.path.abspath(__file__))
+tmp = tempfile.mkdtemp()
+for d in ("state", "logs", "shots"):
+    os.makedirs(os.path.join(tmp, d))
+with open(tmp + "/filter.toml", "w") as f:
+    f.write('[[group]]\nname = "Office"\nsubnets = ["192.0.2.0/25"]\n\n'
+            '[[group]]\nname = "Everyone"\nsubnets = ["0.0.0.0/0"]\n')
+os.environ.update(WSA_STATE_DIR=tmp + "/state", WSA_LOG_DIR=tmp + "/logs", WSA_DEV="1", WSA_FILTER=tmp + "/filter.toml",
+                  WSA_HISTORY_DB=tmp + "/state/history.db", WSA_SHOT_DIR=tmp + "/shots")
+sys.path.insert(0, os.path.join(here, ".."))
+import httpx  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+
+from wsaweb import agent, auth, history, review, shots  # noqa: E402
+
+fails = 0
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok else f" ({info})"))
+    fails += not ok
+
+
+review._groups_of_clients = lambda: {"192.0.2.42": "Office", "192.0.2.200": "Everyone"}
+app = FastAPI()
+app.include_router(agent.router)
+app.include_router(shots.router)
+app.dependency_overrides[auth.current_user] = lambda: "admin1"
+app.dependency_overrides[auth.admin_user] = lambda: "admin1"
+
+now = int(time.time())
+h = now - now % 3600
+db = history.connect()
+db.execute("INSERT INTO hourly (hour, client, site, user, category, lookups) VALUES (?,?,?,?,?,?)",
+           (h, "192.0.2.42", "bank.example", "EXAMPLE\\pat", "banking", 3))
+db.commit()
+db.close()
+JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 2000).decode()
+
+
+def shot(t, app="excel.exe", user="EXAMPLE\\pat", jpeg=JPEG):
+    # the shape the Go agent sends (agent/internal/client: Shot)
+    return {"t": t, "user": user, "app": app, "title": "Budget  2027.xlsx - Excel", "jpeg": jpeg}
+
+
+def files():
+    return sorted(n for _, _, fs in os.walk(tmp + "/shots") for n in fs if n.endswith(".jpg"))
+
+
+async def main():
+    a = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("192.0.2.42", 50000)), base_url="http://t")
+    b = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("192.0.2.200", 50000)), base_url="http://t")
+    await a.put("/api/agent", json={"enabled": True, "box": "https://filter.example.com", "titles": True})
+    tok = (await a.get("/api/agent")).json()["token"]
+    pcs = []
+    for c, name in ((a, "PC-0042"), (b, "PC-0200")):
+        e = (await c.post("/api/agent/enrol", json={"computer": name}, headers={"X-WSA-Agent-Token": tok})).json()
+        pcs.append({"X-WSA-Agent": e["id"], "X-WSA-Key": e["key"]})
+    ha, hb = pcs
+    rep = {"computer": "PC-0042", "version": "1", "sessions": []}
+
+    r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
+    check("off by default: the agent is told nothing", r["shots"] == {}, r)
+    st = await a.post("/api/agent/shot", json=shot(now - 60), headers=ha)
+    check("off: a screenshot is refused (the agent drops it)", st.status_code == 403 and files() == [], st.text)
+
+    g = (await a.get("/api/shots/settings")).json()
+    check("settings: each group off, every 10 minutes, kept 14 days, notice on", g["groups"]["Office"] ==
+          {"on": False, "every": 10, "keep": 14, "notice": True} and "keepass.exe" in g["exclude_apps"]
+          and "banking" in g["exclude_cats"], g)
+    base = {k: g[k] for k in ("notice_text", "exclude_apps", "exclude_sites", "exclude_cats", "cap_mb")}
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 7}}})
+    check("every 5, 10, 15 or 30 minutes only", st.status_code == 422)
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Nope": {"on": True}}})
+    check("an unknown group is refused", st.status_code == 422)
+    st = await a.put("/api/shots/settings", json={**base, "exclude_cats": ["fun"]})
+    check("an unknown category is refused", st.status_code == 422)
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 15, "keep": 14}}})
+    check("turn them on for one group", st.status_code == 200 and st.json()["groups"]["Office"]["on"], st.text)
+
+    r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
+    check("the agent is told: how often, the notice, the excluded programs", r["shots"]["every"] == 900
+          and "screenshot" in r["shots"]["notice"] and "keepass.exe" in r["shots"]["exclude"], r)
+    r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
+    check("a PC in another group: still off", r["shots"] == {}, r)
+    st = await b.post("/api/agent/shot", json=shot(now - 60, user="EXAMPLE\\sam"), headers=hb)
+    check("...and its screenshots refused", st.status_code == 403)
+
+    st = await a.post("/api/agent/shot", json=shot(now - 600), headers=ha)
+    check("kept: a program not excluded", st.status_code == 200 and st.json() == {"kept": True} and len(files()) == 1, st.text)
+    path = os.path.join(tmp, "shots", time.strftime("%Y-%m-%d", time.localtime(now - 600)), files()[0])
+    check("readable by root only", stat.S_IMODE(os.stat(path).st_mode) == 0o600
+          and stat.S_IMODE(os.stat(tmp + "/shots").st_mode) == 0o700)
+    st = await a.post("/api/agent/shot", json=shot(now - 500, app="KeePass.exe"), headers=ha)
+    check("not kept: an excluded program", st.json() == {"kept": False, "why": "excluded program"} and len(files()) == 1, st.text)
+    st = await a.post("/api/agent/shot", json=shot(now - 400, app="msedge.exe"), headers=ha)
+    check("not kept: a browser with no page reported", st.json()["why"] == "browser page not known", st.text)
+
+    ev = [{"k": "active", "t": now - 300, "secs": 60, "ip": "192.0.2.42", "user": "pat", "url": "https://docs.example.org/x"},
+          {"k": "active", "t": now - 200, "secs": 30, "ip": "192.0.2.42", "user": "pat", "url": "https://mail.google.com/u/0"},
+          {"k": "active", "t": now - 100, "secs": 30, "ip": "192.0.2.42", "user": "pat", "url": "https://www.bank.example/acct"},
+          {"k": "nav", "t": now - 1000, "ip": "192.0.2.42", "user": "pat", "url": "https://filter.example.com/#/dashboard"},
+          {"k": "nav", "t": now - 1500, "ip": "192.0.2.42", "user": "pat", "url": "https://news.example/", "incog": True}]
+    with open(tmp + "/logs/pages.jsonl", "w") as f:
+        f.write("".join(json.dumps(e) + "\n" for e in ev))
+    for t, want in ((now - 310, True), (now - 200, "excluded site"), (now - 100, "excluded category"),
+                    (now - 1000, "excluded site"), (now - 1500, "private window")):
+        st = (await a.post("/api/agent/shot", json=shot(t, app="msedge.exe"), headers=ha)).json()
+        check(f"browser: {want if want is not True else 'a page not excluded is kept'}",
+              st == {"kept": True} if want is True else st == {"kept": False, "why": want}, st)
+    check("only what is kept is written", len(files()) == 2, files())
+
+    st = await a.post("/api/agent/shot", json=shot(now - 60, jpeg=base64.b64encode(b"GIF89a....").decode()), headers=ha)
+    check("not a JPEG: refused", st.status_code == 422)
+    st = await a.post("/api/agent/shot", json=shot(now - 60), headers={**ha, "X-WSA-Key": "wrong"})
+    check("a wrong key: 401", st.status_code == 401)
+    st = await a.post("/api/agent/shot", json=shot(now - 5 * 86400), headers=ha)
+    check("too old: not kept", st.json() == {"kept": False, "why": "too old"})
+
+    st = await a.get("/api/shots", params={"person": "pat", "reason": "short"})
+    check("looking needs a reason", st.status_code == 422)
+    r = (await a.get("/api/shots", params={"person": "pat", "reason": "Manager asked, ticket 12"})).json()
+    check("one person's screenshots, newest first, any spelling of the name", r["count"] == 2
+          and r["shots"][0]["t"] > r["shots"][1]["t"] and r["shots"][1]["title"] == "Budget 2027.xlsx - Excel"
+          and r["keep"] == {"Office": 14} and r["own_keep"] is None, r)
+    sid = r["shots"][0]["id"]
+    st = await a.get(f"/api/shots/{sid}.jpg")
+    check("the picture", st.status_code == 200 and st.content.startswith(b"\xff\xd8\xff")
+          and st.headers["content-type"] == "image/jpeg")
+    check("a made-up id: 404", (await a.get("/api/shots/" + "0" * 24 + ".jpg")).status_code == 404
+          and (await a.get("/api/shots/..%2Fx.jpg")).status_code == 404)
+
+    shots.prune(now + 5 * 86400, force=True)
+    check("kept for the group's days", len(files()) == 2)
+    st = await a.put("/api/shots/person", json={"person": "EXAMPLE\\Pat", "days": 2})
+    check("a person's own keeping time", st.status_code == 200)
+    shots.prune(now + 3 * 86400, force=True)
+    check("...and they go after it", files() == [] and shots._index() == [], files())
+
+    for t in (now - 120, now - 60):
+        await a.post("/api/agent/shot", json=shot(t), headers=ha)
+    idx = shots._index()
+    idx[0]["size"] = 150 << 20
+    shots._rewrite(idx)
+    await a.put("/api/shots/settings", json={**base, "cap_mb": 100, "groups": {"Office": {"on": True, "every": 15}}})
+    left = shots._index()
+    check("the disk cap drops the oldest first", len(left) == 1 and left[0]["t"] == now - 60, left)
+    st = await a.delete(f"/api/shots/{left[0]['id']}")
+    check("delete one", st.status_code == 200 and shots._index() == [] and files() == [])
+
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": False}}})
+    r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
+    check("turned off again: the agent is told", r["shots"] == {})
+    with open(auth.ADMIN_LOG) as f:
+        log = [json.loads(x) for x in f]
+    acts = {x["action"] for x in log}
+    check("the Admin log has the settings, the looks with their reason, keeping times and deletes",
+          {"shots-settings", "person-shots", "shots-keep", "shot-delete"} <= acts
+          and any(x["action"] == "person-shots" and x["reason"] == "Manager asked, ticket 12" for x in log), acts)
+    await a.aclose()
+    await b.aclose()
+
+
+asyncio.run(main())
+sys.exit(1 if fails else 0)

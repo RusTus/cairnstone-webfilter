@@ -113,6 +113,14 @@ jobs:
       - run: go vet ./...
       - run: go test -v ./internal/win/ ; go test ./...
       - run: go build -trimpath -ldflags "-X main.version=ci" -o wsa-agent.exe ./cmd/wsa-agent
+      - name: A screenshot (as the box may turn on)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\wsa-agent.exe shot shot.jpg
+          if ($LASTEXITCODE -ne 0) { throw 'no screenshot' }
+          $b = [IO.File]::ReadAllBytes("$PWD\shot.jpg")
+          "screenshot: $($b.Length) bytes"
+          if ($b.Length -lt 500 -or $b[0] -ne 0xFF -or $b[1] -ne 0xD8) { throw 'not a JPEG' }
       - name: Install, run, install again, remove
         run: |
           $ErrorActionPreference = 'Stop'

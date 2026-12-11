@@ -574,7 +574,13 @@ each device's page gets a **Programs in front** card. Laptops keep reports for u
 **App catalogue** (same page): the kind of each program (Office, Business, Games...), built in for common programs;
 pick a kind for an Unknown one or change a built-in one. Each policy group marks the kinds as Work, Neutral or Not
 work (Usage for a person, What counts as work), and programs then count in the work score next to the extension's
-sites; idle and locked time are shown apart. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+sites; idle and locked time are shown apart. **Screenshots** (same page) are off unless turned on for a policy group: one at a random moment in each period
+(every 5 to 30 minutes) while the person is at the keyboard, kept 14 days (per group, and per person in Usage for a
+person), seen only by administrators with a reason in the Admin log. Password managers, excluded sites and categories
+(personal email, health portals, banking), private browser windows and browser pages the extension did not report are
+never kept. Tell staff first: several US states require written notice of electronic monitoring (for example New
+York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
+capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
 ## 7d. Category corrections
 

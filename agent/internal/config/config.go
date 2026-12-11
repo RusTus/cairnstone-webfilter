@@ -17,6 +17,37 @@ type Config struct {
 	ID     string `json:"id,omitempty"`     // this PC's id at the box
 	Key    string `json:"key,omitempty"`    // this PC's key (secret)
 	Titles bool   `json:"titles,omitempty"` // send window titles (the box says)
+	Shots  Shots  `json:"shots,omitempty"`  // screenshots (the box says; off unless turned on there)
+}
+
+// Shots is what the box says about screenshots for this PC's policy group. Every 0: none.
+type Shots struct {
+	Every   int      `json:"every,omitempty"`   // seconds: one at a random moment in each period
+	Notice  string   `json:"notice,omitempty"`  // shown once at each sign-in while screenshots are on ("" none)
+	Exclude []string `json:"exclude,omitempty"` // programs never taken (name.exe, lower case)
+}
+
+// Equal: the same settings.
+func (s Shots) Equal(o Shots) bool {
+	if s.Every != o.Every || s.Notice != o.Notice || len(s.Exclude) != len(o.Exclude) {
+		return false
+	}
+	for i := range s.Exclude {
+		if s.Exclude[i] != o.Exclude[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Excluded: no screenshot while this program is in front.
+func (s Shots) Excluded(app string) bool {
+	for _, e := range s.Exclude {
+		if strings.EqualFold(e, app) {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckBox accepts only https://host or https://host:port (no path): TLS is always used and always verified.

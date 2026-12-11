@@ -4,6 +4,7 @@
 //	wsa-agent uninstall [--purge]
 //	wsa-agent service   (by Windows: the service; starts a watcher in every signed-in session)
 //	wsa-agent watch     (by the service, as the signed-in user: what is in front, once a second)
+//	wsa-agent shot [file.jpg]   (a test: one screenshot, as the screenshots the box may turn on)
 //	wsa-agent version
 //
 // See docs/PLAN-AGENT.md. It never records keystrokes, the clipboard, files, the camera or the microphone.
@@ -40,6 +41,8 @@ func main() {
 		exit(runService())
 	case "watch":
 		exit(watch())
+	case "shot": // a test: one screenshot into a file
+		exit(shotTest(os.Args[2:]))
 	default:
 		fmt.Print(usage)
 		os.Exit(2)

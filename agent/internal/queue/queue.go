@@ -16,7 +16,12 @@ const (
 	MaxFiles = 30000 // about three weeks of one batch a minute
 )
 
-type Queue struct{ Dir string }
+// Queue: MaxAge and MaxFiles of 0 take the defaults above (the screenshot queue keeps fewer).
+type Queue struct {
+	Dir      string
+	MaxAge   time.Duration
+	MaxFiles int
+}
 
 // Put writes one batch (already JSON). The name sorts by time.
 func (q Queue) Put(data []byte, now time.Time) error {
@@ -53,12 +58,19 @@ func (q Queue) Remove(name string) error { return os.Remove(filepath.Join(q.Dir,
 
 // Prune drops batches older than MaxAge, and the oldest beyond MaxFiles. Returns how many went.
 func (q Queue) Prune(now time.Time) int {
+	age, max := q.MaxAge, q.MaxFiles
+	if age == 0 {
+		age = MaxAge
+	}
+	if max == 0 {
+		max = MaxFiles
+	}
 	names := q.List()
 	n := 0
 	for i, name := range names {
 		var ns int64
 		_, err := fmt.Sscanf(name, "%020d.json", &ns)
-		if err != nil || now.Sub(time.Unix(0, ns)) > MaxAge || len(names)-i > MaxFiles {
+		if err != nil || now.Sub(time.Unix(0, ns)) > age || len(names)-i > max {
 			if q.Remove(name) == nil {
 				n++
 			}

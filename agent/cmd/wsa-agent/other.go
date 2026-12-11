@@ -10,3 +10,4 @@ func install([]string) error   { return errWindows }
 func uninstall([]string) error { return errWindows }
 func runService() error        { return errWindows }
 func watch() error             { return errWindows }
+func shotTest([]string) error  { return errWindows }

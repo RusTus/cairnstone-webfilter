@@ -130,7 +130,8 @@ func SessionUser(id uint32) string {
 // Proc is a watcher started in a session: its process and what it writes.
 type Proc struct {
 	Handle windows.Handle
-	Out    *os.File
+	Out    *os.File // the watcher's output (records, screenshots)
+	In     *os.File // the watcher's input (settings from the service)
 }
 
 // Launch starts `exe args` as the user signed in to session `id`, on their desktop, without a window. Its output
@@ -152,6 +153,13 @@ func Launch(id uint32, exe, args string) (*Proc, error) {
 		windows.CloseHandle(w)
 		return nil, err
 	}
+	var ir, iw windows.Handle
+	if err := windows.CreatePipe(&ir, &iw, &sa, 0); err != nil {
+		windows.CloseHandle(r)
+		windows.CloseHandle(w)
+		return nil, err
+	}
+	_ = windows.SetHandleInformation(iw, windows.HANDLE_FLAG_INHERIT, 0)
 	var env *uint16
 	if err := windows.CreateEnvironmentBlock(&env, tok, false); err != nil {
 		env = nil
@@ -161,18 +169,20 @@ func Launch(id uint32, exe, args string) (*Proc, error) {
 	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
 	cmd, _ := windows.UTF16PtrFromString(windows.EscapeArg(exe) + " " + args)
 	app, _ := windows.UTF16PtrFromString(exe)
-	si := windows.StartupInfo{Desktop: desk, Flags: windows.STARTF_USESTDHANDLES, StdOutput: w, StdErr: w}
+	si := windows.StartupInfo{Desktop: desk, Flags: windows.STARTF_USESTDHANDLES, StdInput: ir, StdOutput: w, StdErr: w}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
 	err := windows.CreateProcessAsUser(tok, app, cmd, nil, nil, true,
 		windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW, env, nil, &si, &pi)
 	windows.CloseHandle(w)
+	windows.CloseHandle(ir)
 	if err != nil {
 		windows.CloseHandle(r)
+		windows.CloseHandle(iw)
 		return nil, err
 	}
 	windows.CloseHandle(pi.Thread)
-	return &Proc{Handle: pi.Process, Out: os.NewFile(uintptr(r), "watcher")}, nil
+	return &Proc{Handle: pi.Process, Out: os.NewFile(uintptr(r), "watcher"), In: os.NewFile(uintptr(iw), "watcher-in")}, nil
 }
 
 // Running: the process has not ended.
@@ -185,6 +195,9 @@ func (p *Proc) Stop() {
 	_ = windows.TerminateProcess(p.Handle, 0)
 	_ = windows.CloseHandle(p.Handle)
 	_ = p.Out.Close()
+	if p.In != nil {
+		_ = p.In.Close()
+	}
 }
 
 // Protect lets only SYSTEM and administrators into a folder (and what is made in it); nothing inherited.

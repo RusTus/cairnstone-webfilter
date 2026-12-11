@@ -269,8 +269,8 @@ def _num(v, hi: int) -> int:
         return 0
 
 
-@router.post("/events")
-async def events(request: Request):
+def authed(request: Request) -> tuple[str, dict, dict]:
+    """The PC sending (its id and record) and the settings, or 401 (unknown key) / 403 (off)."""
     d = _load()
     if not d.get("enabled"):
         raise HTTPException(403, "Not accepted.")
@@ -281,6 +281,12 @@ async def events(request: Request):
         raise HTTPException(401, "Unknown key.")
     if p.get("off"):
         raise HTTPException(403, "Turned off.")
+    return pid, p, d
+
+
+@router.post("/events")
+async def events(request: Request):
+    pid, p, d = authed(request)
     raw = await request.body()
     if len(raw) > MAX_BODY:
         raise HTTPException(413, "Too large.")
@@ -332,7 +338,8 @@ async def events(request: Request):
                 pcs[pid].update(last=int(now), ip=ip, computer=computer, version=_said(body.get("version"), 40),
                                 **({"user": last_user} if last_user else {}))
                 _write(PCS, pcs, ".agent-pcs-")
-    return {"titles": titles, "kept": len(lines)}
+    from . import shots
+    return {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
 
 
 # ---- the views ----

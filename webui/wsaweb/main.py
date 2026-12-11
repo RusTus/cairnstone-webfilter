@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
-from . import agent, appcat, connection, worktime  # noqa: F401 (routers)
+from . import agent, appcat, shots, connection, worktime  # noqa: F401 (routers)
 from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
@@ -71,6 +71,7 @@ app.include_router(signin.router)
 app.include_router(worktime.router)
 app.include_router(agent.router)
 app.include_router(appcat.router)
+app.include_router(shots.router)
 history.start()
 sync.start()
 alerts.start()
@@ -88,7 +89,7 @@ phone.start()
 
 # what the extension calls (with its own key or the shared one): not the web interface
 EXT_PATHS = {"/api/ext/events", "/api/ext/enrol", "/api/ext/config", "/api/ext/here", "/api/ext/rules", "/api/ext/filter",
-             "/api/ext/check", "/api/ext/request", "/api/agent/enrol", "/api/agent/events"}
+             "/api/ext/check", "/api/ext/request", "/api/agent/enrol", "/api/agent/events", "/api/agent/shot"}
 
 
 @app.middleware("http")

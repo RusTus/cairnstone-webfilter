@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"cairnstone/agent/internal/config"
 	"cairnstone/agent/internal/report"
 )
 
@@ -34,7 +35,17 @@ func New(box string) *Client {
 
 // Settings is what the box tells the agent.
 type Settings struct {
-	Titles bool `json:"titles"`
+	Titles bool         `json:"titles"`
+	Shots  config.Shots `json:"shots"`
+}
+
+// Shot is one screenshot (JPEG), sent by itself.
+type Shot struct {
+	T     int64  `json:"t"`
+	User  string `json:"user"`
+	App   string `json:"app"`
+	Title string `json:"title,omitempty"`
+	JPEG  []byte `json:"jpeg"` // base64 in JSON
 }
 
 type EnrolAnswer struct {
@@ -103,6 +114,11 @@ func (c *Client) Enrol(token, computer, version string) (EnrolAnswer, error) {
 		err = errors.New("the box's answer had no id or key")
 	}
 	return a, err
+}
+
+// SendShot delivers one screenshot (already JSON).
+func (c *Client) SendShot(id, key string, shot []byte) error {
+	return c.post("/api/agent/shot", map[string]string{"X-WSA-Agent": id, "X-WSA-Key": key}, json.RawMessage(shot), nil)
 }
 
 // Send delivers one batch (already JSON). The answer carries the current settings.
