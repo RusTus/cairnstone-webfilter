@@ -39,10 +39,11 @@ def _bridge(br: dict) -> dict:
                   f"WAN {br.get('wan')} (to the router), LAN {br.get('lan')} (to the network).", "#/status")
     if br.get("up"):
         return _c("bridge", "bad", "Network bridge not confirmed",
-                  "Once the network works through the box, run sudo wsa-bridge confirm on the box. Until then it "
-                  "undoes itself.", "#/status")
+                  "Once the network works through the box, click Keep the bridge on the Status page (or run sudo "
+                  "wsa-bridge confirm on the box). Until then it undoes itself.", "#/status")
     return _c("bridge", "bad", "No network bridge",
-              "Set it up on the box with sudo wsa-bridge apply WAN LAN, then sudo wsa-bridge confirm.", "#/status")
+              "Choose its two ports on the Status page (Set up the bridge), then keep it once the network works "
+              "through the box.", "#/status")
 
 
 def _orientation(o: dict | None) -> dict:

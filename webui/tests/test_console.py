@@ -207,9 +207,9 @@ keys(a, "enter")
 check("then restarts", ("power", "restart") in src.done)
 
 # ---- fonts ----
-check("font for 1920x1080: Terminus 32x16 (120x33)", c.pick_font(1920, 1080).endswith("Uni2-Terminus32x16.psf.gz"))
-check("font for 1024x768: Terminus 20x10 (102x38)", c.pick_font(1024, 768).endswith("Uni2-Terminus20x10.psf.gz"))
-check("font for 640x480: 80x25 at least", c.pick_font(640, 480).endswith("Uni2-Terminus16.psf.gz"))
+check("font for 1920x1080: Terminus 32x16 (120x33)", c.pick_font(1920, 1080).endswith("Lat15-Terminus32x16.psf.gz"))
+check("font for 1024x768: Terminus 20x10 (102x38)", c.pick_font(1024, 768).endswith("Lat15-Terminus20x10.psf.gz"))
+check("font for 640x480: 80x25 at least", c.pick_font(640, 480).endswith("Lat15-Terminus16.psf.gz"))
 
 # ---- the DNS check, against a small server here ----
 srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

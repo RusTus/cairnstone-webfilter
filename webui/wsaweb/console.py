@@ -1341,12 +1341,13 @@ FONTS = "/usr/share/consolefonts"
 
 
 def pick_font(fb_w: int, fb_h: int) -> str | None:
-    """The biggest Terminus that still gives at least 100 x 30 characters (else 80 x 25)."""
+    """The biggest Terminus that still gives at least 100 x 30 characters (else 80 x 25). A 256-character font
+    (Lat15): with 512 characters the console gives up one colour bit, and only 8 text colours are left."""
     sizes = [(32, 16), (28, 14), (24, 12), (22, 11), (20, 10), (16, 8)]
     for need_w, need_h in ((100, 30), (80, 25)):
         for ch, cw in sizes:
             if fb_w // cw >= need_w and fb_h // ch >= need_h:
-                name = "Uni2-Terminus16.psf.gz" if ch == 16 else f"Uni2-Terminus{ch}x{cw}.psf.gz"
+                name = "Lat15-Terminus16.psf.gz" if ch == 16 else f"Lat15-Terminus{ch}x{cw}.psf.gz"
                 return os.path.join(FONTS, name)
     return None
 

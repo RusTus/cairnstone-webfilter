@@ -7163,9 +7163,9 @@ async function setupPage(main) {
         : '<p>The filter sits between the router and the rest of the network, as a bridge. ' +
           (s.bridge.wan && !s.bridge.up ? 'Ports chosen: <b>' + esc(s.bridge.wan) + '</b> (router) and <b>' + esc(s.bridge.lan) +
             '</b> (network), but the bridge is not up. On the box, <code>sudo wsa-bridge status</code> says why.' :
-          s.bridge.up ? 'The bridge is up but not confirmed yet: on the box, run <code>sudo wsa-bridge confirm</code> once the network works through it.'
-            : 'Set it up on the box with <code>sudo wsa-bridge apply WAN LAN</code> (the two network ports; <code>ip -br link</code> lists them), ' +
-              'then <code>sudo wsa-bridge confirm</code>.') + '</p><p class="hint">See <a href="#/status">Status</a> for the ports and services.</p>') +
+          s.bridge.up ? 'The bridge is up but not kept yet: once the network works through it, click <b>Keep the bridge</b> on the <a href="#/status">Status</a> page.'
+            : 'Choose its two ports on the <a href="#/status">Status</a> page (<b>Set up the bridge</b>), then keep it once the network works through the box.') +
+          '</p><p class="hint">On the box: <code>sudo wsa-bridge apply WAN LAN</code>, then <code>sudo wsa-bridge confirm</code>.</p>') +
         '<p class="hint">No second port, or not ready to go in line yet? Choose DNS server, gateway on a stick or watch only in ' +
         '<a href="#/settings?tab=network">Settings, Network</a>.</p>' : '<p>' + esc(CONN_TEXT[conMode] || conMode) + '</p>' +
         '<div class="btn-row"><a class="btn ghost" href="#/settings?tab=network">' + icon('network') + 'Settings, Network</a></div>') +
