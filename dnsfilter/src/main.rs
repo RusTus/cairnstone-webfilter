@@ -40,6 +40,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -336,6 +337,37 @@ fn spawn_reread(path: PathBuf, load: impl Fn(&std::path::Path) + Send + 'static)
     });
 }
 
+type Loaded = (Result<(Config, Policy), String>, Duration);
+
+/// Read the config and its lists on a side thread; the result comes back on the channel.
+fn spawn_load(path: PathBuf) -> Receiver<Loaded> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let r = load(&path);
+        let _ = tx.send((r, started.elapsed()));
+    });
+    rx
+}
+
+/// Put a newly read policy in place, keeping what lives between reloads. The lock is held only for the swap; the
+/// old policy (its lists can be millions of names) is freed on a side thread.
+fn swap_policy(policy: &RwLock<Policy>, mut p: Policy) {
+    let old = match policy.write() {
+        Ok(mut w) => {
+            p.passes = w.passes.clone(); // Continue choices survive a reload
+            p.redirects = w.redirects.clone();
+            p.assign = w.assign.clone();
+            p.limits = w.limits.clone();
+            p.protected_ips = w.protected_ips.clone();
+            p.except_ips = w.except_ips.clone();
+            std::mem::replace(&mut *w, p)
+        }
+        Err(_) => return,
+    };
+    std::thread::spawn(move || drop(old));
+}
+
 /// Packets handled before the main loop goes round again (reload, saving, the alive mark).
 const BATCH: usize = 4096;
 
@@ -535,31 +567,41 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         cfg.queue, cfg.flow_queue
     );
 
+    let mut loading: Option<Receiver<Loaded>> = None;
     while !stop.load(Ordering::Relaxed) {
         last_loop.store(now_secs(), Ordering::Relaxed);
         if inbound_saved.elapsed() >= Duration::from_secs(60) {
             inbound.save(&cfg.inbound_file);
             inbound_saved = Instant::now();
         }
-        if reload.swap(false, Ordering::Relaxed) {
-            match load(&path) {
-                Ok((c, mut p)) => {
-                    if let Ok(mut w) = policy.write() {
-                        p.passes = w.passes.clone(); // Continue choices survive a reload
-                        p.redirects = w.redirects.clone();
-                        p.assign = w.assign.clone();
-                        p.limits = w.limits.clone();
-                        p.protected_ips = w.protected_ips.clone();
-                        p.except_ips = w.except_ips.clone();
-                        *w = p;
-                    }
+        // Reload: the lists (millions of names) are read on a side thread, so lookups and new connections never wait
+        // for them (they used to: a pause of seconds at each policy change, list download and log rotation).
+        if loading.is_none() && reload.swap(false, Ordering::Relaxed) {
+            loading = Some(spawn_load(path.clone()));
+        }
+        if let Some(rx) = &loading {
+            match rx.try_recv() {
+                Ok((Ok((c, p)), took)) => {
+                    loading = None;
+                    swap_policy(&policy, p);
                     lan = lan_ifindexes(&c);
                     log = open_log(&cfg.log_file); // also reopens after log rotation
                     flow_log = open_log(&cfg.flow_log_file);
                     log_generation.fetch_add(1, Ordering::Relaxed);
-                    eprintln!("wsa-dns: config reloaded");
+                    eprintln!(
+                        "wsa-dns: config reloaded (read in {:.1} s)",
+                        took.as_secs_f64()
+                    );
                 }
-                Err(e) => eprintln!("wsa-dns: reload failed, keeping the old config: {e}"),
+                Ok((Err(e), _)) => {
+                    loading = None;
+                    eprintln!("wsa-dns: reload failed, keeping the old config: {e}");
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    loading = None;
+                    eprintln!("wsa-dns: reload failed, keeping the old config");
+                }
             }
         }
         let mut pfd = libc::pollfd {
@@ -865,5 +907,34 @@ mod tests {
         let two = format!("{one}wan2=enp3s0f2\nlan2=enp3s0f3\nconfirmed2=no\n");
         assert_eq!(super::bridge_lans(&two), ["enp2s0", "enp3s0f3"]);
         assert!(super::bridge_lans("").is_empty());
+    }
+
+    #[test]
+    fn reload_off_the_packet_thread() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("wsa-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("filter.toml");
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/filter.default.toml"))
+                .unwrap()
+                .replace("@BLOCK_IPV4@", "192.0.2.1");
+        std::fs::write(&path, text).unwrap();
+        // read on a side thread, delivered on the channel
+        let rx = super::spawn_load(path.clone());
+        let (r, _) = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        let (_, fresh) = r.unwrap();
+        // what lives between reloads is kept by the swap
+        let (_, first) = super::load(&path).unwrap();
+        let client: std::net::IpAddr = "192.0.2.7".parse().unwrap();
+        first.passes.grant(client, "games.example", 600);
+        let policy = std::sync::RwLock::new(first);
+        super::swap_policy(&policy, fresh);
+        assert!(policy.read().unwrap().passes.has(client, "games.example"));
+        // a config that does not load: an error, the old policy stays
+        let rx = super::spawn_load(dir.join("missing.toml"));
+        let (r, _) = rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(r.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
