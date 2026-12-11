@@ -99,6 +99,9 @@ function describe1(a) {
         'is not slowed. The box is too busy: see the Intrusions page.' };
     case 'unfiltered': return { icon: 'plug', title: 'Filtering is OFF',
       why: 'Traffic is passing through unfiltered (fail-open).' + (a.reason ? ' Reason: ' + a.reason : '') };
+    case 'flapping': return { icon: 'plug', title: 'Bypass relays are flapping',
+      why: a.count + ' drops to bypass in the last hour; each one drops the link for everyone for a moment.' +
+        (a.reason ? ' Reason: ' + a.reason + '.' : '') + (a.hold >= 60 ? ' Now held in bypass for ' + Math.round(a.hold / 60) + ' min.' : '') };
     case 'lists_old': return { icon: 'list', title: 'Category lists are out of date',
       why: 'Last updated ' + ago(a.updated).toLowerCase() + '. Check the box\'s internet connection.' };
     case 'memory': return { icon: 'cpu', title: 'The box is low on memory',

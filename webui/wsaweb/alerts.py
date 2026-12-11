@@ -165,6 +165,11 @@ def describe(a: dict) -> str:
                 "(the box is too busy; traffic itself is not slowed)")
     if k == "unfiltered":
         return "Traffic is passing unfiltered (fail-open)" + (f": {a['reason']}" if a.get("reason") else "")
+    if k == "flapping":
+        hold = a.get("hold") or 0
+        return (f"The bypass relays are flapping: {a.get('count')} drops to bypass in the last hour, each a short link "
+                f"drop for everyone ({a.get('reason') or 'no reason given'})"
+                + (f"; now held in bypass for {hold // 60} min" if hold >= 60 else ""))
     if k == "audit":
         return "Audit mode: nothing is being blocked"
     if k == "memory":

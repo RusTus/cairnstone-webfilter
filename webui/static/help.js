@@ -1429,6 +1429,11 @@ const HELP = {
       '"Fail-open" means that if the filter software stops or the box has a problem, traffic keeps flowing ' +
       'unfiltered rather than cutting everyone off. "Filtering (inline)" is the normal state; "Bypass" means traffic ' +
       'is passing straight through right now.',
+      'With a bypass card, every switch between inline and bypass drops the link for everyone for a moment (a few ' +
+      'seconds). Drops to bypass counts them. A few a week is normal (updates, restarts). Many in a day means ' +
+      'something keeps failing: the box then holds bypass longer each time (1, 5, 15 minutes, then an hour) and raises ' +
+      'an alert. The reason is shown on the line under the count; if it does not settle, put the box in bypass ' +
+      '(or take it out of the path) and send the diagnostic report.',
     ],
   },
   ports: {

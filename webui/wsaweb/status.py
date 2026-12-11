@@ -11,6 +11,8 @@ from .auth import admin_user, audit, current_user
 
 SYS_NET = os.environ.get("WSA_SYSFS", "/sys/class/net")
 GUARD_STATE = os.environ.get("WSA_GUARD_STATE", "/run/wsa/guard.state")
+SWITCH_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "guard-switches.jsonl")
+FLAP_HOUR = 3   # this many drops to bypass in an hour: the relays are flapping (each switch drops the link)
 LISTS_DIR = os.environ.get("WSA_LISTS_DIR", "/var/lib/wsa/lists")
 SERVICES = ("wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-web", "wsa-sense", "wsa-identify")
 
@@ -139,6 +141,30 @@ def _kv_space(path: str) -> dict[str, int]:
     return out
 
 
+def switches(now: int | None = None) -> dict:
+    """The fail-open guard's relay switches (each one drops the link for a moment): drops to bypass in the last hour,
+    day and week, and the newest switches."""
+    now = now or int(time.time())
+    rows = []
+    try:
+        with open(SWITCH_LOG, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - (1 << 20)))
+            for ln in f.read().split(b"\n"):
+                try:
+                    e = json.loads(ln)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and isinstance(e.get("t"), int) and e["t"] >= now - 7 * 86400:
+                    rows.append({"t": e["t"], "mode": e.get("mode"), "reason": e.get("reason") or "",
+                                 "hold": e.get("hold") or 0})
+    except OSError:
+        pass
+    drops = [e["t"] for e in rows if e["mode"] == "bypass"]
+    return {"hour": sum(t >= now - 3600 for t in drops), "day": sum(t >= now - 86400 for t in drops),
+            "week": len(drops), "switches": len(rows), "recent": rows[-12:][::-1], "flap_hour": FLAP_HOUR}
+
+
 @router.get("")
 def get_status(user: str = Depends(current_user)):
     sv = services()
@@ -147,7 +173,7 @@ def get_status(user: str = Depends(current_user)):
         for u in ("clamav-freshclam", "clamav-daemon"):
             sv[u] = scan._state(u + ".service", "is-active")
     return {"services": sv, "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
-            "system": system()}
+            "system": system(), "switches": switches()}
 
 
 @router.get("/report")

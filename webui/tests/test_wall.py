@@ -70,6 +70,29 @@ check("comes back when it happens again", sec["id"] in [x["id"] for x in c])
 d = alerts(evs, 1000, FakeIdent(), {}, 999, box)
 check("mark all handled keeps box problems", [x["kind"] for x in d] == ["service", "lists_old"], [x["kind"] for x in d])
 
+fl = alerts([], 1000, FakeIdent(), {}, 0, {"switches": {"hour": 4, "day": 9, "flap_hour": 3, "recent": [
+    {"t": 990, "mode": "bypass", "reason": "heartbeat is 11s old", "hold": 300}]}})
+fa = next((x for x in fl if x["kind"] == "flapping"), {})
+check("flapping relays are a serious box alert, with the reason and the hold", fa.get("level") == "serious"
+      and fa.get("count") == 4 and fa.get("reason") == "heartbeat is 11s old" and fa.get("hold") == 300 and fa.get("box"), fl)
+calm = alerts([], 1000, FakeIdent(), {}, 0, {"switches": {"hour": 2, "day": 2, "flap_hour": 3, "recent": []}})
+check("a couple of switches: no alert", not any(x["kind"] == "flapping" for x in calm))
+from wsaweb.alerts import describe  # noqa: E402
+check("the flapping alert reads well", "4 drops to bypass in the last hour" in describe(fa) and "5 min" in describe(fa), describe(fa))
+import tempfile, time as _t  # noqa: E401,E402
+from wsaweb import status as _st  # noqa: E402
+with tempfile.TemporaryDirectory() as td:
+    _st.SWITCH_LOG = td + "/guard-switches.jsonl"
+    now = int(_t.time())
+    with open(_st.SWITCH_LOG, "w") as f:
+        for t, m in [(now - 8 * 86400, "bypass"), (now - 2 * 86400, "bypass"), (now - 7200, "bypass"), (now - 7190, "inline"),
+                     (now - 600, "bypass"), (now - 590, "inline")]:
+            f.write(json.dumps({"t": t, "mode": m, "reason": "r", "hold": 0}) + "\n")
+        f.write("not json\n")
+    sw = _st.switches(now)
+    check("switch counts: last hour, day, week", (sw["hour"], sw["day"], sw["week"], sw["switches"]) == (1, 2, 3, 5), sw)
+    check("newest switch first", sw["recent"][0]["t"] == now - 590 and sw["recent"][0]["mode"] == "inline", sw["recent"][:2])
+
 lv = {"malware": "critical", "adult": "off", "gambling": "warning", "new_device": "off"}
 e = alerts(evs, 1000, FakeIdent(), {}, 0, {}, lv)
 check("levels: chosen categories alert, others stay quiet",

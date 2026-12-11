@@ -26,6 +26,9 @@ pub struct Config {
     /// Current mode and last reason, for the web UI.
     #[serde(default = "d_state")]
     pub state_file: PathBuf,
+    /// Each relay switch, one JSON line (for the Status page and the flapping alert).
+    #[serde(default = "d_switch_log")]
+    pub switch_log: PathBuf,
     #[serde(default)]
     pub relay: Relay,
     #[serde(default)]
@@ -140,6 +143,9 @@ fn d_force() -> PathBuf {
 }
 fn d_state() -> PathBuf {
     "/run/wsa/guard.state".into()
+}
+fn d_switch_log() -> PathBuf {
+    "/var/log/wsa/guard-switches.jsonl".into()
 }
 fn d_parport() -> PathBuf {
     "/dev/parport0".into()

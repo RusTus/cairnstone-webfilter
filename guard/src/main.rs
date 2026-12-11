@@ -246,6 +246,49 @@ fn write_state(path: &Path, mode: Mode, reason: &str) {
     }
 }
 
+/// A JSON string (the reasons are plain text, but may hold a path or a quote).
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One line per relay switch: when, to what, why, and how long bypass is held (seconds, 0: no hold).
+fn log_switch(path: &Path, mode: Mode, reason: &str, hold_secs: u64) {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mode = match mode {
+        Mode::Inline => "inline",
+        Mode::Bypass => "bypass",
+    };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(
+            f,
+            "{{\"t\": {t}, \"mode\": \"{mode}\", \"reason\": {}, \"hold\": {hold_secs}}}",
+            json_str(reason)
+        );
+    }
+}
+
 fn run(cfg: &Config) -> ExitCode {
     let stop = Arc::new(AtomicBool::new(false));
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
@@ -327,8 +370,14 @@ fn run(cfg: &Config) -> ExitCode {
             (Err(f), _) => f.0.clone(),
         };
         if let Some(mode) = ctl.tick(result.is_ok(), forced) {
-            if mode == Mode::Bypass && ctl.needed() > cfg.healthy_to_inline {
-                let secs = ctl.needed() as u64 * cfg.interval_ms / 1000;
+            let hold = if mode == Mode::Bypass && ctl.needed() > cfg.healthy_to_inline {
+                ctl.needed() as u64 * cfg.interval_ms / 1000
+            } else {
+                0
+            };
+            log_switch(&cfg.switch_log, mode, &reason, hold);
+            if hold > 0 {
+                let secs = hold;
                 eprintln!(
                     "wsa-guard: switching to {mode:?}: {reason} (again soon after going inline: staying in bypass at least {secs}s)"
                 );
@@ -367,4 +416,32 @@ fn run(cfg: &Config) -> ExitCode {
         eprintln!("wsa-guard: watchdog disarm failed: {e}");
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn switch_log_lines_are_json() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x/switches.jsonl");
+        super::log_switch(
+            &p,
+            super::Mode::Bypass,
+            "heartbeat \"a\\b\" is 11s old\n",
+            300,
+        );
+        super::log_switch(&p, super::Mode::Inline, "healthy", 0);
+        let text = std::fs::read_to_string(&p).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[0].ends_with(
+                r#""mode": "bypass", "reason": "heartbeat \"a\\b\" is 11s old\u000a", "hold": 300}"#
+            ),
+            "{text}"
+        );
+        assert!(
+            lines[1].ends_with(r#""mode": "inline", "reason": "healthy", "hold": 0}"#),
+            "{text}"
+        );
+    }
 }

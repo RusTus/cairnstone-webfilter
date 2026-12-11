@@ -4121,7 +4121,8 @@ async function statusPage(main) {
       (b.link === false ? ' <span class="muted small">no link on its ports</span>' : '') :
       '<span class="badge b-bad">Not set up</span>') + '</dd>' +
       (b.members && b.members.length ? '<dt>Ports</dt><dd>WAN ' + esc(b.wan || '?') + ' · LAN ' + esc(b.lan || '?') + '</dd>' : '') +
-      '<dt>Guard</dt><dd>' + mode + '</dd>' + (g.reason ? '<dt>Reason</dt><dd>' + esc(g.reason) + '</dd>' : '') + '</dl>';
+      '<dt>Guard</dt><dd>' + mode + '</dd>' + (g.reason ? '<dt>Reason</dt><dd>' + esc(g.reason) + '</dd>' : '') +
+      switchesRow(s.switches) + '</dl>';
     const sys = s.system || {}, hw = sys.hardware || {};
     const sy = '<dl class="kv"><dt>Up for</dt><dd>' + esc(duration(sys.uptime)) + '</dd><dt>Load</dt><dd>' +
       esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
@@ -4156,6 +4157,18 @@ async function statusPage(main) {
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
+}
+
+// The guard's relay switches: each one drops the link for everyone for a moment, so a count above a few is a problem
+function switchesRow(sw) {
+  if (!sw || !sw.switches) return '';
+  const flap = sw.hour >= sw.flap_hour, many = sw.day >= 4;
+  const last = (sw.recent || []).filter(function (e) { return e.mode === 'bypass'; })[0];
+  return '<dt>Drops to bypass</dt><dd><span class="badge ' + (flap ? 'b-bad' : many ? 'b-warn' : 'b-plain') + '">' + esc(num(sw.day)) +
+    ' today</span> <span class="muted small">' + esc(num(sw.hour)) + ' in the last hour · ' + esc(num(sw.week)) + ' in 7 days</span>' +
+    (last ? '<div class="sub">Last: ' + esc(ago(last.t).toLowerCase()) + ', ' + esc(last.reason) +
+      (last.hold >= 60 ? ' (held in bypass ' + esc(duration(last.hold)) + ')' : '') + '</div>' : '') +
+    (many ? '<div class="sub">Each switch drops the link for everyone for a moment. If this keeps rising, see Help.</div>' : '') + '</dd>';
 }
 
 // Ports: each port's role, link, speed and live traffic, and which way WAN-LAN traffic goes now. Redraws every
@@ -5572,6 +5585,7 @@ const ALERT_TITLES = {
     (a.files && a.files.length ? ' in ' + a.files[0] : ''); },
   service: function (a) { return a.service + ' is not running'; }, unfiltered: function () { return 'Filtering is OFF'; },
   lists_old: function () { return 'Category lists are out of date'; },
+  flapping: function (a) { return 'Bypass relays flapping: ' + a.count + ' link drops in the last hour'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
   hardware: function (a) { return a.title; },
   audit: function () { return 'Audit only: the policy is not enforced'; },

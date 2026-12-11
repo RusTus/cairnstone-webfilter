@@ -232,6 +232,11 @@ def box_alerts(box: dict, now: int) -> list[dict]:
     if guard.get("mode") == "bypass":
         out.append({"id": "bypass", "kind": "unfiltered", "level": "critical", "reason": guard.get("reason"),
                     "last": now, "box": True})
+    sw = box.get("switches") or {}
+    if sw.get("hour", 0) >= sw.get("flap_hour", 3):
+        last = next((e for e in sw.get("recent") or [] if e.get("mode") == "bypass"), {})
+        out.append({"id": "flapping", "kind": "flapping", "level": "serious", "count": sw["hour"], "day": sw.get("day"),
+                    "reason": last.get("reason"), "hold": last.get("hold") or 0, "last": now, "box": True})
     if box.get("mode") == "audit":
         out.append({"id": "audit", "kind": "audit", "level": "info", "last": now, "box": True})
     mem = box.get("memory")
@@ -288,7 +293,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
         d = load()
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
-               "bridge": status.bridge(), "mode": policy.mode(), "memory": status.memory()}
+               "bridge": status.bridge(), "mode": policy.mode(), "memory": status.memory(),
+               "switches": status.switches(now)}
     from . import ids
     from . import requests
     from . import detect
