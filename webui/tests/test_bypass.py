@@ -190,6 +190,17 @@ check("4-port card: both pairs found and asked", st == 200 and [p["pci"] for p i
       and all(p["answered"] for p in pairs) and "silicom detect 0000:03:00.2 i82576" in open(LOG).read(), (st, v))
 os.unlink(LOG + ".four-port")
 os.unlink(os.path.join(tmp, "state", "bypass-card.json"))
+# nothing found: say which network controllers the box does see (a card not on the PCI bus at all)
+pci = os.path.join(tmp, "pci")
+for n, cls, ven in (("0000:02:00.0", "0x020000", "0x10ec"), ("0000:00:1f.0", "0x060100", "0x8086")):
+    os.makedirs(os.path.join(pci, n))
+    open(os.path.join(pci, n, "class"), "w").write(cls + "\n")
+    open(os.path.join(pci, n, "vendor"), "w").write(ven + "\n")
+open(LOG + ".no-card", "w").close()
+st, nv = call("POST", "/api/bypass/detect")
+check("no card: the network controllers seen are listed", st == 200 and nv["detected"] is None
+      and nv["network_chips"] == [{"pci": "0000:02:00.0", "maker": "Realtek"}], (st, nv))
+os.unlink(LOG + ".no-card")
 found = {**card, "answered": True, "pairs": pairs}
 bconf = os.path.join(tmp, "bridge-pairs")
 os.environ["WSA_BRIDGE_CONF"] = bconf

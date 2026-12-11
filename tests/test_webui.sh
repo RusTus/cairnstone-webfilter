@@ -33,7 +33,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_DIRECTORY_CONF="$tmp/directory.json" WSA_LANGUAGE="$tmp/language.json" WSA_PROXY_CONF="$tmp/proxy.json" WSA_PROXY_PAC="$tmp/proxy.pac" WSA_BLOCKPAGE_ENV="$tmp/blockpage.env" WSA_INSPECT_CONF="$tmp/inspect.json" WSA_SEARCHES_CONF="$tmp/searches.json" WSA_APPS_LOCAL="$tmp/apps-local.json" WSA_DOWNLOADS_LOCAL="$tmp/downloads.json" WSA_SCAN_CONF="$tmp/scan.json" WSA_CLAMD_SOCKET="$tmp/clamd.sock" WSA_CLAMAV_DB="$tmp/clamav" WSA_FRESHCLAM_LOG="$tmp/freshclam.log" WSA_DETECT_CONF="$tmp/detect.json" WSA_INSPECT_CA="$tmp/inspect-ca.pem" WSA_INSPECT_KEY="$tmp/inspect-ca.key" WSA_BANKING_LIST="$tmp/lists/banking.txt" WSA_LDAP_MOCK="$PWD/webui/tests/ldap_mock.json" \
   WSA_SYSFS="$tmp/sysnet" WSA_GUARD_CONF="$tmp/guard.toml" WSA_GUARD_BIN="python3 $PWD/webui/tests/fake_guard.py" \
   FAKE_GUARD_LOG="$tmp/guard.log" WSA_MODPROBE=true WSA_MODULES_LOAD="$tmp/modules-bypass.conf" \
-  WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports" \
+  WSA_BYPASS_TEST_SECS=2 WSA_BYPASS_RELEASE_SECS=1 WSA_IOPORTS="$tmp/ioports" WSA_PCI_DIR="$tmp/pci" \
   WSA_HWMON="$tmp/hwmon" WSA_SYS_BLOCK="$tmp/block" WSA_SMARTCTL="python3 $PWD/webui/tests/fake_smartctl.py" \
   FAKE_SMART_DIR="$tmp/smart" WSA_MGMT=enp3s0 WSA_GUARD_STATE="$tmp/guard.state" WSA_BRIDGE_SWAP="python3 $PWD/webui/tests/fake_bridge.py $tmp/swapped swap" WSA_BRIDGE_PAIR="python3 $PWD/webui/tests/fake_bridge.py $tmp/paired" WSA_BRIDGE_CONFIRM="touch $tmp/confirmed" WSA_BRIDGE_APPLY="python3 $PWD/webui/tests/fake_bridge_apply.py $tmp/applied" WSA_PORTS_SUGGESTED="$tmp/ports.suggested" WSA_PROC_ROUTE="$tmp/route"
 mkdir -p "$tmp/sysnet"; cp guard/guard.vm.toml "$tmp/guard.toml"

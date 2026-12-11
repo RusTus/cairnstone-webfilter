@@ -19,7 +19,9 @@ def note(x):
 
 
 if a[:2] == ["silicom", "list"]:
-    if os.path.exists(log + ".four-port"):   # a 4-port card: two bypass pairs
+    if os.path.exists(log + ".no-card"):
+        print("[]")
+    elif os.path.exists(log + ".four-port"):   # a 4-port card: two bypass pairs
         print('[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG4BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}, '
               '{"pci": "0000:03:00.2", "family": "i82576", "model": "PEG4BPI6", "ports": ["enp3s0f2", "enp3s0f3"]}]')
     else:

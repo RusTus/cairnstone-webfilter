@@ -4476,6 +4476,20 @@ function cardAccess(c, a) {
     'block access to the card: see the Administrator guide, Hardware bypass.</p>';
 }
 
+// Looked, found no Silicom card: say what the box does see, so a card that is not on the PCI bus at all is obvious.
+function notFound(chips) {
+  chips = chips || [];
+  const intel = chips.filter(function (c) { return c.maker === 'Intel'; }).length;
+  const seen = chips.length ? 'The box sees ' + chips.length + ' network controller' + (chips.length > 1 ? 's' : '') + ': ' +
+    esc(chips.map(function (c) { return c.maker + ' (' + c.pci.replace(/^0000:/, '') + ')'; }).join(', ')) + '.' : 'The box sees no network controllers.';
+  return '<p><span class="badge b-warn">No bypass card found</span> ' + seen + '</p><p>' + (intel
+    ? 'An Intel card is there but is not a supported Silicom bypass card (or its bypass controller is not recognised). ' +
+      'The Administrator guide, Hardware bypass, lists the supported cards.'
+    : 'A fitted card is not showing on the PCI bus at all, so it is below the software: turn the box off and unplug it, ' +
+      'reseat the card, try another slot, and check the slot is turned on in the BIOS (some boards share it with an M.2 ' +
+      'slot). On the box, <code>lspci</code> lists what is seen.') + '</p>';
+}
+
 // Hardware bypass: offered only on hardware with a known relay board (opt-in: test first, then turn on).
 async function bypassCard(root, given) {
   let v = given, again = null;
@@ -4495,7 +4509,7 @@ async function bypassCard(root, given) {
       'A <b>Silicom bypass network card</b> (Intel 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
       'the card joins its two ports and the network keeps running.</p>' +
       (c && !c.answered ? cardAccess(c, v.card_access) : '') +
-      (v.searched && !c ? '<p><span class="badge b-plain">No supported card found</span></p>' : '') +
+      (v.searched && !c ? notFound(v.network_chips) : '') +
       lookBtn + '<p class="hint">Looking reads the PCI device list and asks the card\u2019s bypass controller its version. ' +
       'Nothing is switched.</p></div>', '<span class="badge b-plain">None</span>', 'bypass');
     const ac = function (id, f) { const b = document.getElementById(id); if (b) b.addEventListener('click', f); };

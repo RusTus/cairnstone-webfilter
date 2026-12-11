@@ -34,6 +34,7 @@ MODULES_LOAD = os.environ.get("WSA_MODULES_LOAD", "/etc/modules-load.d/wsa-bypas
 STATE_DIR = os.environ.get("WSA_STATE_DIR", "/var/lib/wsa/web")   # writable inside wsa-web's sandbox
 ADMIN_LOG = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "admin.jsonl")
 IOPORTS = os.environ.get("WSA_IOPORTS", "/proc/ioports")
+PCI_DIR = os.environ.get("WSA_PCI_DIR", "/sys/bus/pci/devices")
 TEST_SECS = int(os.environ.get("WSA_BYPASS_TEST_SECS", "20"))
 RELEASE_SECS = int(os.environ.get("WSA_BYPASS_RELEASE_SECS", "8"))   # the board lets go about 6 s after feeding stops
 OK_FOR = 3600           # a test that worked allows turning on for this long
@@ -410,7 +411,32 @@ def detect(user: str = Depends(admin_user)):
             pass
     _audit(user, {"detect": found.get("model") if found else "none",
                   **({"answered": found.get("answered")} if found else {})})
-    return {**_state(), "detected": found, "searched": True}
+    return {**_state(), "detected": found, "searched": True, **({} if found else {"network_chips": network_chips()})}
+
+
+VENDORS = {"8086": "Intel", "10ec": "Realtek", "14e4": "Broadcom", "1af4": "Virtio (virtual)", "15ad": "VMware (virtual)",
+           "1969": "Qualcomm Atheros", "11ab": "Marvell", "10b7": "3Com", "1fc9": "Tehuti", "15b3": "Mellanox",
+           "1d6a": "Aquantia", "1022": "AMD", "10de": "NVIDIA"}
+
+
+def network_chips() -> list[dict]:
+    """The Ethernet controllers on the PCI bus, by maker: when no card is found, whether the box sees it at all."""
+    out = []
+    try:
+        names = sorted(os.listdir(PCI_DIR))
+    except OSError:
+        return out
+    for n in names:
+        try:
+            with open(os.path.join(PCI_DIR, n, "class")) as f:
+                if not f.read().strip().startswith("0x0200"):
+                    continue
+            with open(os.path.join(PCI_DIR, n, "vendor")) as f:
+                v = f.read().strip().lower().removeprefix("0x")
+        except OSError:
+            continue
+        out.append({"pci": n, "maker": VENDORS.get(v, "vendor " + v)})
+    return out
 
 
 class Access(BaseModel):
