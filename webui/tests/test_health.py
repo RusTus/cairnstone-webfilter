@@ -215,6 +215,14 @@ w(os.path.join(br, "flags"), "0x1003")
 p = call("GET", "/api/health/ports")[1]["path"]
 check("bridge up, no link, appliance with a relay board (not turned on): on the relays", p["way"] == "relays"
       and p["bridge"] and not p["hardware_bypass"], p)
+w(conf, saved.replace('[relay]\nkind = "none"', '[relay]\nkind = "parallel"\ninline_byte = 0\nbypass_byte = 0\nfeed_mask = 16'))
+w(gs, "mode=bypass\nreason=heartbeat old")
+p = call("GET", "/api/health/ports")[1]["path"]
+check("hardware bypass on, guard in bypass, no link: on the relays", p["way"] == "relays", p)
+w(gs, "mode=inline\nreason=ok")
+p = call("GET", "/api/health/ports")[1]["path"]
+check("hardware bypass on, guard inline, no link: no cable (the relays are not joining)", p["way"] == "nolink", p)
+w(conf, saved.rstrip("\n"))
 os.unlink(gs)
 shutil.rmtree(br)
 

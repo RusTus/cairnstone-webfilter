@@ -145,8 +145,9 @@ def path() -> dict:
     if not br.get("up"):
         way = "none"            # no bridge: the box filters nothing on WAN-LAN
     elif not br.get("link", True):
-        # Bridge set up but no link on its ports: with a relay board at rest, the relays join WAN and LAN.
-        way = "relays" if hw or suggested()[0] else "nolink"
+        # Bridge set up but no link on its ports: with a relay board at rest, the relays join WAN and LAN. With the
+        # guard holding the relays inline, they are not: no link then means no cable.
+        way = "nolink" if hw and mode == "inline" else "relays" if hw or suggested()[0] else "nolink"
     elif hw and mode == "bypass":
         way = "relays"          # the relay board joins WAN and LAN; the filter is out of the path
     elif mode == "bypass":
@@ -183,7 +184,8 @@ def pair2(state: dict, g: dict, hw: bool) -> dict | None:
     from .status import bridge
     br = bridge(2)
     mode = g.get("mode") or "unknown"
-    way = ("none" if not br.get("up") else "relays" if not br.get("link", True) and hw else
+    # no link on its ports: on the relays, unless the guard holds them inline (then there is just no cable)
+    way = ("none" if not br.get("up") else "relays" if not br.get("link", True) and hw and mode != "inline" else
            "nolink" if not br.get("link", True) else "relays" if hw and mode == "bypass" else
            "unfiltered" if mode == "bypass" else "filter")
     return {"wan": state.get("wan2"), "lan": state.get("lan2"), "way": way, "up": bool(br.get("up")),
