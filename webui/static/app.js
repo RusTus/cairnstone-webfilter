@@ -4212,7 +4212,9 @@ async function portsCard(root) {
       (p && p.link && p.rate ? '<span class="small">↓ ' + esc(rate(p.rate.rx)) + ' · ↑ ' + esc(rate(p.rate.tx)) + '</span>'
         : p ? '<span class="small muted">' + (p.link ? esc(speedText(p.speed)) : w === 'relays' ? '<span title="The relays join WAN and LAN directly. This card is cut off, so its cable can\u2019t be seen.">On bypass</span>' : 'No cable') + '</span>' : '') + '</div>';
   };
-  const wanDown = by.wan && !by.wan.link && way !== 'relays' && way !== 'none';
+  // WAN without a link while LAN has one: the devices behind the box are cut off from the internet. Both without
+  // a link is just nothing plugged in (No link on the bridge ports says so).
+  const wanDown = by.wan && !by.wan.link && by.lan && by.lan.link && way !== 'relays' && way !== 'none';
   // a two-port box whose router gave the bridge a new address: keeping the bridge moves this page there
   const atOld = !!pa.old_address && location.hostname === pa.old_address;
   const moveTo = atOld && pa.new_address ? location.protocol + '//' + pa.new_address + (location.port ? ':' + location.port : '') + '/#/status' : '';

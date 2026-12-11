@@ -197,8 +197,9 @@ def orientation(now: float | None = None) -> dict | None:
     router) was heard on, backed up by where most devices are. None when there is no bridge or nothing to go on."""
     from .status import bridge
     from . import devices
-    if not bridge().get("members"):
-        return None
+    b = bridge()
+    if not b.get("members") or not b.get("link", True):
+        return None     # nothing plugged in (or no bridge): no way round to judge
     now = now or time.time()
     recent = now - 86400
     sense = devices.sense_devices()
