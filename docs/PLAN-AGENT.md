@@ -1,6 +1,7 @@
 # Plan: the Windows agent (activity, work time and screenshots)
 
-Status: plan, for review by the owner and management. Nothing built yet. Language chosen by management: **Go**.
+Status: plan agreed with the owner and management (decisions at the end). Nothing built yet. Language chosen by
+management: **Go**. Windows only for now.
 
 ## The problem
 
@@ -25,7 +26,7 @@ managers also want to see, now and then, what was on the screen.
 
 | | Covered | Not covered |
 |---|---|---|
-| Systems | Windows 10 and 11, domain-joined or Intune-managed | macOS, Linux (to confirm: Windows only?) |
+| Systems | Windows 10 and 11, domain-joined or Intune-managed | macOS, Linux (Windows only for now) |
 | Sessions | Every signed-in user, including fast user switching | Remote Desktop servers with many users: later (works, but needs testing) |
 | What is seen | The app in front, its window title (setting), idle and locked time, screenshots (setting) | Keystrokes, clipboard, files, camera, microphone: **never** |
 | Removing it | Not possible for a normal user (service, restarted, Group Policy reinstalls) | A local administrator on the PC can get around anything |
@@ -114,12 +115,13 @@ Off by default. When an administrator turns them on for a policy group:
 - **Never taken** when the app in front is on the **excluded** list, or the browser page is in an excluded category:
   by default banking, health, personal email and the box's own pages. The extension tells the agent the page's category
   through Native Messaging, so this works for browser tabs.
-- **Kept** on the box for a set number of days (default 14, at most 90), then deleted by themselves. A disk cap stops
-  them from filling the box.
+- **Kept** on the box for a set number of days, then deleted by themselves: 14 by default, set per policy group, and
+  per person on top of that (a person of interest can be kept longer, up to 90 days, or shorter). Changing it is
+  logged. A disk cap stops them from filling the box.
 - **Seen** only by administrators (and managers, if given that right), in Usage for a person, with a reason that is
   logged, as today.
-- **Staff are told**: the box gives a notice text for the staff handbook; the agent can show a small notice at
-  sign-in (setting). Many US states require notice of electronic monitoring (for example New York, Connecticut,
+- **Staff are told**: the box gives a notice text for the staff handbook; the agent shows a small notice at
+  sign-in, which the administrator can turn on or off (per group). Many US states require notice of electronic monitoring (for example New York, Connecticut,
   Delaware); the admin guide will say so. Legal review of the notice is the customer's.
 
 ## Repository and build
@@ -138,13 +140,23 @@ Off by default. When an administrator turns them on for a policy group:
 4. **Agent, part 3**: screenshots with every safeguard above, the viewer in Usage for a person.
 5. **Agent, part 4**: self-updates, Authenticode signing on the box, antivirus notes, Remote Desktop servers.
 
-## Questions for the owner and management
+## Decisions (owner and management)
 
-1. **Windows only**, or Macs too?
-2. **Code signing**: is there an internal certificate authority (AD CS) we can use, or should we plan for a bought
-   certificate?
-3. **Window titles**: keep them (more detail: document names, page titles) or app names only? Default proposed:
-   kept, with a setting.
-4. **Screenshots**: which groups, how often, how long kept, and who may look at them (administrators only, or
-   managers for their own staff)?
-5. **Notice to staff**: a sign-in notice from the agent, or the handbook only?
+1. **Windows only** for now.
+2. **Code signing with the domain's own certificate server** (AD CS), no bought certificate. How it works:
+   - on the certificate server, enable the **Code Signing** template and issue one certificate for the box (the admin
+     guide will give the steps), exported with its key as a `.pfx` and uploaded to the box (Settings, Agent; the key
+     never leaves the box, readable by root only);
+   - an enterprise CA's root is already trusted by every domain PC; a Group Policy also puts the signing certificate
+     in **Trusted Publishers**, so Windows, AppLocker and WDAC treat the agent as from a known publisher;
+   - the box signs the `.exe` and the MSI with it (`osslsigncode`), and signs each update again before serving it.
+   Defender also looks at a file's reputation, which a new internal signature does not have yet: the admin guide will
+   give the Defender exclusion (path and publisher) to add by Group Policy for the first weeks.
+3. **Window titles**: both. The app name is always kept; window titles are a setting per policy group, on by default.
+   Our advice: titles make the report far more useful (which document, which page, which spreadsheet), but they can
+   hold private things (an email subject, a medical page's name). So titles are never kept for apps and pages in the
+   excluded categories (banking, health, personal email), the same list as for screenshots.
+4. **Screenshots**: as proposed (off by default; every 10 minutes at a random moment when turned on; administrators
+   only, managers when given the right).
+5. **Notice to staff**: the sign-in notice can be turned on or off, per policy group.
+6. **How long screenshots are kept**: 14 days by default, set per group, and per person on top of that.
