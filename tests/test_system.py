@@ -158,5 +158,35 @@ with tempfile.TemporaryDirectory() as root:
     rc, _, cmds = tool("web-keep")
     check("port kept", rc == 0 and "WSA_WEB_PORT=9443" in r("/etc/wsa/web.env") and r("/etc/wsa/web-pending.json") is None)
 
+    # port names tied to hardware addresses (a card fitted later renumbers the PCI buses)
+    links = [{"ifname": "lo", "link_type": "loopback", "address": "00:00:00:00:00:00"},
+             {"ifname": "enp2s0", "link_type": "ether", "address": "02:00:00:00:00:02"},
+             {"ifname": "enp1s0f0", "link_type": "ether", "address": "02:00:00:00:00:10", "permaddr": "02:00:00:00:01:10"},
+             {"ifname": "br0", "link_type": "ether", "address": "02:00:00:00:00:20"},
+             {"ifname": "wlp4s0", "link_type": "ether", "address": "02:00:00:00:00:30"}]
+    for n in ("enp2s0", "enp1s0f0", "br0", "wlp4s0"):
+        os.makedirs(root + "/sys/class/net/" + n + ("" if n == "br0" else "/device"), exist_ok=True)
+    os.makedirs(root + "/sys/class/net/br0/bridge", exist_ok=True)
+    os.makedirs(root + "/sys/class/net/wlp4s0/wireless", exist_ok=True)
+    env["WSA_SYSTEM_IP"] = json.dumps({**IP, "link show": links})
+    rc, out, cmds = tool("pin-ports")
+    lk = r("/etc/systemd/network/10-wsa-port-enp2s0.link") or ""
+    check("ports pinned by hardware address", rc == 0 and json.loads(out)["pinned"] == ["enp2s0", "enp1s0f0"]
+          and "PermanentMACAddress=02:00:00:00:00:02" in lk and "Name=enp2s0" in lk
+          and "PermanentMACAddress=02:00:00:00:01:10" in (r("/etc/systemd/network/10-wsa-port-enp1s0f0.link") or "")
+          and "update-initramfs -u" in cmds, out + cmds)
+    check("no pin for a bridge or Wi-Fi", r("/etc/systemd/network/10-wsa-port-br0.link") is None
+          and r("/etc/systemd/network/10-wsa-port-wlp4s0.link") is None)
+    rc, out, cmds = tool("pin-ports")
+    check("pinned once: nothing new, start-up image left alone", rc == 0 and json.loads(out)["pinned"] == []
+          and "update-initramfs" not in cmds, out + cmds)
+    # the onboard port renamed already (enp3s0): its address is kept, so it is not pinned again under the new name
+    links[1]["ifname"] = "enp3s0"
+    os.makedirs(root + "/sys/class/net/enp3s0/device", exist_ok=True)
+    env["WSA_SYSTEM_IP"] = json.dumps({**IP, "link show": links})
+    rc, out, _ = tool("pin-ports")
+    check("a kept address is not pinned twice", rc == 0 and json.loads(out)["pinned"] == []
+          and r("/etc/systemd/network/10-wsa-port-enp3s0.link") is None, out)
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

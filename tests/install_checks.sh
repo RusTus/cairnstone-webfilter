@@ -28,6 +28,8 @@ check "disk health tool installed, its background checks off" \
   "command -v smartctl >/dev/null && ! systemctl is-active -q smartmontools smartd"
 check "the box's own screen: on for tty1, login prompt there masked, Terminus fonts and ping installed" \
   "systemctl is-enabled -q wsa-console && [ \"\$(systemctl is-enabled getty@tty1.service 2>&1)\" = masked ] && [ -e /usr/share/consolefonts/Lat15-Terminus24x12.psf.gz ] && command -v setfont ping >/dev/null"
+check "port names kept by hardware address (runs again without change)" \
+  "/usr/local/sbin/wsa-system pin-ports | python3 -c 'import json,sys; assert json.load(sys.stdin)[\"pinned\"] == []'"
 console_status=$(cd /usr/local/lib/wsa/web && WSA_SYSTEMCTL=systemctl /usr/local/lib/wsa/venv/bin/python3 -I -c '
 import json, sys
 sys.path.insert(0, "/usr/local/lib/wsa/web")

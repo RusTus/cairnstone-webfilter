@@ -637,6 +637,7 @@ the sender name, the tag at the start of each subject, and the footer. Branding 
 | Category lists out of date | The box cannot reach the list sources: check its DNS and internet access. |
 | Forgot the password | At the box: Enter, sign in as root, **Admin password** (or `sudo passwd NAME`). |
 | Lost the two-step phone | Use a recovery code, ask another administrator to reset it (Admin accounts page), or at the box: **Admin password**, "Turn off two-step sign-in". |
+| No address after fitting or moving a network card | A card in a slot ahead of the onboard port can rename it (`enp2s0` becomes `enp3s0`). Since this version each port's name is tied to its hardware address at install and update, so it cannot happen again. On a box installed before that: `ip -br link` shows the new name; put it in place of the old one in `/etc/network/interfaces`, then `ifup` it. |
 | Cannot open the web interface | Look at the box's screen: the address and port it is on. Menu, **Test the network**; **Web interface** if "Who may open it" shuts you out. |
 | No traffic in reports | Check the bridge ports and cables; `sudo wsa-bridge status`. |
 

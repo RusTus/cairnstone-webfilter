@@ -397,6 +397,58 @@ def net_revert() -> None:
     os.unlink(p(PENDING))
 
 
+# ---- port names that stay put ----
+LINK_DIR = "/etc/systemd/network"
+SYS_NET = "/sys/class/net"
+
+
+def physical_ports() -> list[tuple[str, str]]:
+    """(name, permanent hardware address) of every wired network port on a bus (no bridges, VLANs, Wi-Fi)."""
+    out = []
+    for link in ip_json("link", "show"):
+        name = link.get("ifname", "")
+        if link.get("link_type") != "ether" or not re.match(r"^[A-Za-z0-9_.-]{1,15}$", name):
+            continue
+        d = p(f"{SYS_NET}/{name}")
+        if not os.path.exists(d + "/device") or os.path.exists(d + "/wireless") or os.path.exists(d + "/bridge"):
+            continue
+        mac = (link.get("permaddr") or link.get("address") or "").lower()
+        if re.match(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$", mac) and mac != "00:00:00:00:00:00":
+            out.append((name, mac))
+    return out
+
+
+def pin_ports() -> dict:
+    """Keep each port's name tied to its hardware address. Fitting or moving a card can renumber the PCI buses, which
+    renames the ports after it (enp2s0 becomes enp3s0) while the settings still name the old port: the management
+    port then gets no address. A port already kept is left alone, and so is a name kept for another port."""
+    d = p(LINK_DIR)
+    kept_macs, kept_names = set(), set()
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        m = re.match(r"^10-wsa-port-(.+)\.link$", n)
+        if not m:
+            continue
+        kept_names.add(m.group(1))
+        mm = re.search(r"PermanentMACAddress=(\S+)", read(f"{LINK_DIR}/{n}") or "")
+        if mm:
+            kept_macs.add(mm.group(1).lower())
+    new = []
+    for name, mac in physical_ports():
+        if mac in kept_macs or name in kept_names:
+            continue
+        write(f"{LINK_DIR}/10-wsa-port-{name}.link",
+              "# Cairnstone Web Filter: this port keeps its name when cards are added or moved (wsa-system pin-ports).\n"
+              f"[Match]\nPermanentMACAddress={mac}\n\n[Link]\nName={name}\n")
+        new.append(name)
+    if new:
+        # the names are given early in the start, before the settings are read: the start-up image needs them too
+        try:
+            run(["update-initramfs", "-u"], check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass  # no start-up image to update (a container): the names are still given once the system starts
+    return {"pinned": new, "kept": sorted(kept_names)}
+
+
 # ---- management port self-check ----
 NETCHECK_OFF = "/etc/wsa/netcheck.off"
 NETCHECK_STATE = "/run/wsa-netcheck.json"
@@ -746,6 +798,7 @@ def main() -> int:
     sub.add_parser("web-keep")
     sub.add_parser("web-revert")
     sub.add_parser("net-check")
+    sub.add_parser("pin-ports")
     nc = sub.add_parser("net-check-set")
     nc.add_argument("on", choices=["on", "off"])
     wd = sub.add_parser("watchdog")
@@ -780,6 +833,8 @@ def main() -> int:
             web_revert()
         elif a.cmd == "net-check":
             print(json.dumps(net_check()))
+        elif a.cmd == "pin-ports":
+            print(json.dumps(pin_ports()))
         elif a.cmd == "net-check-set":
             net_check_set(a.on == "on")
         elif a.cmd == "watchdog":

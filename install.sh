@@ -276,6 +276,9 @@ if [ -n "$failed" ]; then
   fi
   die "did not start:$failed - see: journalctl -u ${failed# }"
 fi
+# every network port keeps its name, tied to its hardware address: a card fitted later can renumber the PCI buses,
+# which would rename the ports after it (enp2s0 becomes enp3s0) and leave the management port without its settings
+/usr/local/sbin/wsa-system pin-ports >/dev/null || echo "Warning: could not keep the network ports' names (wsa-system pin-ports)." >&2
 # the box's own screen on tty1: the web address for anyone at the box, and a menu for administrators
 # (`wsa-console off` gives tty1 back to a plain login prompt, and is kept through updates). Not restarted here: it
 # moves to the new code by itself once it is back on its status screen, so a shell open on it is not cut off.
