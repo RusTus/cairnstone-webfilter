@@ -132,13 +132,14 @@ Fail-open does not need an appliance. A plain PC (two spare Intel ports, or the 
 the filter stops or the power goes off. The card has its own watchdog; `wsa-guard` keeps it reset only while
 filtering works.
 
-**Status: supported for Silicom 82576 and i350 cards (copper and fiber); the PEG2BPI6 passed every hardware test.** Control is
+**Status: supported for Silicom 82576 and i350 cards (copper and fiber) and the 82571 PEG4BPIN; the PEG2BPI6 passed every hardware test.** Control is
 written from Silicom's GPL Linux driver (once in the kernel's staging tree). Detection runs only when asked for
 (Status, Look for a bypass card), never during an install or update, and only reads the card's version.
 
 | Card | Chip (Linux driver) | Ports | Status |
 |------|---------------------|-------|--------|
 | Silicom PEG2BPI6 (sold as PEG2BPi5 too) | Intel 82576 (igb): PCI 8086:10c9, subsystem 1374:0300 (Silicom) | 2 x 1 GbE copper, PCIe x4 | **tested, passed** (see below) |
+| Silicom PEG4BPIN (label PEG4BPI) | two Intel 82571EB (e1000e) behind a PCIe switch: PCI 8086:105e, subsystem 1374:0038 | 4 x 1 GbE copper, PCIe x4 (two pairs, each chip on its own bus: 03:00.0 and 04:00.0) | supported, being tested. Its switch takes bus numbers, so the onboard port after it is renamed (port names are now kept by hardware address) |
 | Silicom PE2G2BPi35 / PE2G2BPFi35 | Intel i350 (igb) | 2 x 1 GbE copper / fiber | supported, untested (card being bought) |
 | Other Silicom 82576 / i350 bypass cards (4 and 6 ports) | as above | 4 or 6 ports | supported, untested; each pair has its own relays. Two pairs can be used: the second filters a segment of its own (bridge `br1`) and is switched with the first (`more_pairs` in guard.toml). HTTPS inspection on the bridge covers the first pair only. |
 

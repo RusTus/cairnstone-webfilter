@@ -4506,7 +4506,7 @@ async function bypassCard(root, given) {
       '<p><span class="badge b-warn">Not the usual ports</span> This box looks like <b>' + esc(v.hardware) + '</b>, which ' +
       'normally has a bypass relay board, but its usual network ports are not here. If a bypass card was fitted instead, ' +
       'look for it below.</p><p>' : '<p>No bypass relays are known on this box. ') +
-      'A <b>Silicom bypass network card</b> (Intel 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
+      'A <b>Silicom bypass network card</b> (Intel 82571, 82576 or i350 based) adds them to any PC: if the box fails or loses power, ' +
       'the card joins its two ports and the network keeps running.</p>' +
       (c && !c.answered ? cardAccess(c, v.card_access) : '') +
       (v.searched && !c ? notFound(v.network_chips) : '') +

@@ -667,7 +667,7 @@ and the test confirms the board is there and works. The parallel port must be on
 
 ### Bypass network cards (Silicom)
 
-Silicom bypass cards with Intel 82576 or i350 chips (copper and fiber, e.g. PEG2BPI6) have the relays and the
+Silicom bypass cards with Intel 82571, 82576 or i350 chips (copper and fiber, e.g. PEG2BPI6, PEG4BPIN) have the relays and the
 watchdog on the card itself. On a machine without a relay board, Status shows **Look for a bypass card**. Pressing
 it only asks each Silicom card its version: nothing is switched. A card that answers is offered as the hardware
 bypass, and from there it works like the relay board: test, then turn on. Each pair of ports on the card has its own

@@ -64,7 +64,9 @@ const LATCH_MS: u64 = 13;
 /// Which pins carry the clock and the data (it differs between the two chip families).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
-    /// 82576 copper cards (PEG2BPI6, PEG4BPI6, PEG2BPi5...): clock SDP7, data SDP6, both in CTRL_EXT.
+    /// 82576 copper cards (PEG2BPI6, PEG4BPI6, PEG2BPi5...): clock SDP7, data SDP6, both in CTRL_EXT. The older
+    /// 82571EB copper cards (PEG4BPIN) are driven the same way: Silicom's GPL driver gives them none of its
+    /// other pin layouts (10G, 540, fiber, i80), and the 82571EB has CTRL_EXT and its SDP pins at the same places.
     I82576,
     /// i350 / 82580 cards (PE2G2BPi35, PE2G4BPi80...): clock SDP6 in CTRL_EXT, data SDP0 in CTRL.
     I350,
@@ -74,6 +76,7 @@ pub enum Family {
 pub fn family_of(subsystem_device: u16) -> Option<(Family, &'static str)> {
     Some(match subsystem_device {
         0x0300 => (Family::I82576, "PEG2BPI6"),
+        0x0038 => (Family::I82576, "PEG4BPIN"), // two 82571EB chips (8086:105e) behind a PCIe switch
         0x0310 => (Family::I82576, "MEG2BPI6"),
         0x0318 => (Family::I82576, "XEG2BPI6"),
         0x0320 => (Family::I82576, "PEG4BPI6"),
@@ -862,12 +865,30 @@ mod tests {
             list(t.path()),
             r#"[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG2BPI6", "ports": ["enp3s0f0", "enp3s0f1"]}]"#
         );
+        // a PEG4BPIN: two dual-port 82571EB chips, each on a bus of its own behind the card's PCIe switch
+        let t = tempfile::tempdir().unwrap();
+        let dev = |bdf: &str, net: &str| {
+            let d = t.path().join(bdf);
+            std::fs::create_dir_all(d.join("net").join(net)).unwrap();
+            std::fs::write(d.join("vendor"), "0x8086\n").unwrap();
+            std::fs::write(d.join("subsystem_vendor"), "0x1374\n").unwrap();
+            std::fs::write(d.join("subsystem_device"), "0x0038\n").unwrap();
+        };
+        dev("0000:03:00.0", "enp3s0f0");
+        dev("0000:03:00.1", "enp3s0f1");
+        dev("0000:04:00.0", "enp4s0f0");
+        dev("0000:04:00.1", "enp4s0f1");
+        assert_eq!(
+            list(t.path()),
+            r#"[{"pci": "0000:03:00.0", "family": "i82576", "model": "PEG4BPIN", "ports": ["enp3s0f0", "enp3s0f1"]}, {"pci": "0000:04:00.0", "family": "i82576", "model": "PEG4BPIN", "ports": ["enp4s0f0", "enp4s0f1"]}]"#
+        );
     }
 
     #[test]
     fn models_and_addresses() {
         assert_eq!(family_of(0x0300), Some((Family::I82576, "PEG2BPI6")));
         assert_eq!(family_of(0x03c0), Some((Family::I350, "PE2G2BPi35")));
+        assert_eq!(family_of(0x0038), Some((Family::I82576, "PEG4BPIN")));
         assert_eq!(
             family_of(0x0301),
             None,
