@@ -14,6 +14,12 @@ pub struct Config {
     pub healthy_to_inline: u32,
     #[serde(default = "d_unhealthy")]
     pub unhealthy_to_bypass: u32,
+    /// Seconds inline after which a drop to bypass is a fresh start, not flapping.
+    #[serde(default = "d_stable")]
+    pub flap_stable_secs: u64,
+    /// After the 1st, 2nd, 3rd, 4th+ quick repeat drop: stay in bypass at least this many seconds (healthy).
+    #[serde(default = "d_holds")]
+    pub flap_hold_secs: [u64; 4],
     /// If this file exists, stay in bypass (maintenance).
     #[serde(default = "d_force")]
     pub force_bypass_file: PathBuf,
@@ -122,6 +128,12 @@ fn d_healthy() -> u32 {
 }
 fn d_unhealthy() -> u32 {
     2
+}
+fn d_stable() -> u64 {
+    600
+}
+fn d_holds() -> [u64; 4] {
+    [60, 300, 900, 3600]
 }
 fn d_force() -> PathBuf {
     "/run/wsa/force-bypass".into()

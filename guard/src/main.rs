@@ -276,9 +276,12 @@ fn run(cfg: &Config) -> ExitCode {
     let checks = cfg.health_checks();
     let sys_net = Path::new("/sys/class/net");
     let interval = Duration::from_millis(cfg.interval_ms);
+    let ticks = |secs: u64| (secs * 1000 / cfg.interval_ms.max(1)).min(u32::MAX as u64) as u32;
     let mut ctl = Controller::new(Thresholds {
         healthy_to_inline: cfg.healthy_to_inline,
         unhealthy_to_bypass: cfg.unhealthy_to_bypass,
+        stable_ticks: ticks(cfg.flap_stable_secs),
+        holds: cfg.flap_hold_secs.map(ticks),
     });
     let mut relay_ok = true;
     // the feeder: toggles the board's watchdog pins while the main loop is alive (`alive` = ms since `t0`)
@@ -324,7 +327,14 @@ fn run(cfg: &Config) -> ExitCode {
             (Err(f), _) => f.0.clone(),
         };
         if let Some(mode) = ctl.tick(result.is_ok(), forced) {
-            eprintln!("wsa-guard: switching to {mode:?}: {reason}");
+            if mode == Mode::Bypass && ctl.needed() > cfg.healthy_to_inline {
+                let secs = ctl.needed() as u64 * cfg.interval_ms / 1000;
+                eprintln!(
+                    "wsa-guard: switching to {mode:?}: {reason} (again soon after going inline: staying in bypass at least {secs}s)"
+                );
+            } else {
+                eprintln!("wsa-guard: switching to {mode:?}: {reason}");
+            }
             match lock(&relay).set(mode) {
                 Ok(()) => relay_ok = true,
                 Err(e) => {

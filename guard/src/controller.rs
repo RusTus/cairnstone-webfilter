@@ -6,6 +6,9 @@
 //! - Go inline only after `healthy_to_inline` consecutive healthy checks (no flapping on a lucky check).
 //! - Go to bypass after `unhealthy_to_bypass` consecutive failed checks.
 //! - A forced-bypass request (maintenance) always wins.
+//! - No flapping: every relay switch drops the link for a moment, both ways. A drop to bypass soon after going
+//!   inline (within `stable_ticks`) means the trouble is not over, so the box stays in bypass longer each time
+//!   (`holds`: e.g. 1 min, 5 min, 15 min, 1 h). A long enough stable run inline forgives the past.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -19,6 +22,10 @@ pub enum Mode {
 pub struct Thresholds {
     pub healthy_to_inline: u32,
     pub unhealthy_to_bypass: u32,
+    /// Ticks inline after which a drop to bypass counts as a fresh start, not flapping.
+    pub stable_ticks: u32,
+    /// Healthy ticks needed to go back inline after the 1st, 2nd... quick repeat drop (the last one repeats).
+    pub holds: [u32; 4],
 }
 
 #[derive(Debug)]
@@ -27,6 +34,9 @@ pub struct Controller {
     mode: Mode,
     healthy_streak: u32,
     unhealthy_streak: u32,
+    inline_ticks: u32,
+    /// How many quick repeat drops in a row (0: none, back after `healthy_to_inline`).
+    level: usize,
 }
 
 impl Controller {
@@ -37,6 +47,16 @@ impl Controller {
             mode: Mode::Bypass,
             healthy_streak: 0,
             unhealthy_streak: 0,
+            inline_ticks: 0,
+            level: 0,
+        }
+    }
+
+    /// Healthy ticks needed in a row before going back inline.
+    pub fn needed(&self) -> u32 {
+        match self.level {
+            0 => self.t.healthy_to_inline,
+            n => self.t.holds[(n - 1).min(self.t.holds.len() - 1)].max(self.t.healthy_to_inline),
         }
     }
 
@@ -53,16 +73,28 @@ impl Controller {
             self.unhealthy_streak = self.unhealthy_streak.saturating_add(1);
             self.healthy_streak = 0;
         }
+        if self.mode == Mode::Inline {
+            self.inline_ticks = self.inline_ticks.saturating_add(1);
+            if self.inline_ticks >= self.t.stable_ticks {
+                self.level = 0;
+            }
+        }
         let want = if force_bypass {
             Mode::Bypass
         } else {
             match self.mode {
-                Mode::Bypass if self.healthy_streak >= self.t.healthy_to_inline => Mode::Inline,
+                Mode::Bypass if self.healthy_streak >= self.needed() => Mode::Inline,
                 Mode::Inline if self.unhealthy_streak >= self.t.unhealthy_to_bypass => Mode::Bypass,
                 m => m,
             }
         };
         if want != self.mode {
+            if want == Mode::Bypass && !force_bypass && self.inline_ticks < self.t.stable_ticks {
+                self.level += 1; // back in trouble soon after going inline: hold bypass longer
+            }
+            if want == Mode::Inline {
+                self.inline_ticks = 0;
+            }
             self.mode = want;
             Some(want)
         } else {
@@ -79,7 +111,67 @@ mod tests {
         Controller::new(Thresholds {
             healthy_to_inline: 3,
             unhealthy_to_bypass: 2,
+            stable_ticks: 100,
+            holds: [10, 20, 40, 80],
         })
+    }
+
+    /// Ticks until it goes inline (None: not within `max`).
+    fn until_inline(c: &mut Controller, max: u32) -> Option<u32> {
+        (1..=max).find(|_| c.tick(true, false) == Some(Mode::Inline))
+    }
+
+    fn drop_to_bypass(c: &mut Controller) {
+        c.tick(false, false);
+        assert_eq!(c.tick(false, false), Some(Mode::Bypass));
+    }
+
+    #[test]
+    fn flapping_holds_bypass_longer_each_time() {
+        let mut c = c();
+        assert_eq!(until_inline(&mut c, 50), Some(3));
+        for _ in 0..200 {
+            c.tick(true, false);
+        }
+        // one drop after a long stable run: back quickly
+        drop_to_bypass(&mut c);
+        assert_eq!(until_inline(&mut c, 50), Some(3));
+        // trouble again soon after: 10 ticks, then 20, 40, 80, and it stays at 80
+        for want in [10, 20, 40, 80, 80] {
+            c.tick(true, false);
+            drop_to_bypass(&mut c);
+            assert_eq!(until_inline(&mut c, 500), Some(want));
+        }
+        // a stable run forgives it
+        for _ in 0..100 {
+            c.tick(true, false);
+        }
+        drop_to_bypass(&mut c);
+        assert_eq!(until_inline(&mut c, 50), Some(3));
+    }
+
+    #[test]
+    fn a_failure_during_the_hold_starts_it_again() {
+        let mut c = c();
+        until_inline(&mut c, 50);
+        drop_to_bypass(&mut c);
+        until_inline(&mut c, 50);
+        drop_to_bypass(&mut c);
+        assert_eq!(c.needed(), 20);
+        for _ in 0..19 {
+            c.tick(true, false);
+        }
+        c.tick(false, false);
+        assert_eq!(until_inline(&mut c, 500), Some(20));
+    }
+
+    #[test]
+    fn maintenance_is_not_flapping() {
+        let mut c = c();
+        until_inline(&mut c, 50);
+        assert_eq!(c.tick(true, true), Some(Mode::Bypass));
+        assert_eq!(c.tick(true, false), Some(Mode::Inline));
+        assert_eq!(c.needed(), 3);
     }
 
     #[test]

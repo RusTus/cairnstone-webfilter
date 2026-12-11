@@ -7,6 +7,10 @@
 interval_ms = 1000
 healthy_to_inline = 3
 unhealthy_to_bypass = 2
+# Every relay switch drops the link for a moment. Back in trouble within flap_stable_secs of going inline: stay in
+# bypass longer each time (seconds, after the 1st, 2nd, 3rd and 4th+ quick repeat).
+# flap_stable_secs = 600
+# flap_hold_secs = [60, 300, 900, 3600]
 force_bypass_file = "/run/wsa/force-bypass"   # create this file to force bypass (maintenance)
 state_file = "/run/wsa/guard.state"
 

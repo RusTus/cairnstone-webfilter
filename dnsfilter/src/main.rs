@@ -335,6 +335,9 @@ fn spawn_reread(path: PathBuf, load: impl Fn(&std::path::Path) + Send + 'static)
     });
 }
 
+/// Packets handled before the main loop goes round again (reload, saving, the alive mark).
+const BATCH: usize = 4096;
+
 fn spawn_heartbeat(path: PathBuf, last_loop: Arc<AtomicU64>) {
     if let Some(d) = path.parent() {
         let _ = fs::create_dir_all(d);
@@ -558,7 +561,11 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         if unsafe { libc::poll(&mut pfd, 1, 1000) } <= 0 {
             continue;
         }
-        loop {
+        // Drain what is queued, but in bounded batches: the loop must keep showing it is alive while busy. (It used
+        // to mark itself alive only between batches, and a queue that never emptied at busy times looked like a
+        // stall: the guard switched the relays to bypass and back, a link drop each time.)
+        for _ in 0..BATCH {
+            last_loop.store(now_secs(), Ordering::Relaxed);
             let mut msg = match queue.recv() {
                 Ok(m) => m,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
