@@ -1238,6 +1238,18 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .pu-head { margin: 4px 0 14px; }
 .pu-head h2 { margin: 0 0 4px; font-size: 20px; }
 @media (max-width: 640px) { .pu-form { grid-template-columns: 1fr; } }
+.ws-work { background: var(--green); } .ws-neutral { background: var(--muted); opacity: .55; } .ws-not { background: var(--amber); }
+.wlegend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+.wlegend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.wbars { list-style: none; margin: 0 0 10px; padding: 0; }
+.wbars li { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: center; padding: 3px 0; }
+.wbars .name { color: var(--muted); font-size: 13px; }
+.wbars .num { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 92px; text-align: right; }
+.wtrack { display: flex; gap: 2px; height: 10px; }
+.wtrack span { height: 100%; border-radius: 3px; min-width: 2px; }
+.wset { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.wset .wide { grid-column: 1 / -1; } .wset h3 { margin: 0; font-size: 15px; }
+#pu-wgroup { padding: 3px 6px; margin-left: 6px; }
 @media print {
   .sidebar, .topbar, header, #pu-form, .head-actions, .help-tip { display: none !important; }
   #main, .main, body { margin: 0 !important; padding: 0 !important; background: #fff !important; color: #000 !important; }

@@ -65,17 +65,20 @@ def usage(db, person: str, since: int, until: int, top: int = 25) -> dict:
 
 @router.get("/usage")
 def get_usage(person: str = Query(..., min_length=1, max_length=260), days: int = Query(7, ge=1, le=92),
-              reason: str = Query("", max_length=300), user: str = Depends(current_user)):
+              reason: str = Query("", max_length=300), group: str = Query("", max_length=100),
+              user: str = Depends(current_user)):
     reason = " ".join(reason.split())
     if len(reason) < REASON_MIN:
         raise HTTPException(422, "Say why you are looking (at least 10 characters): it goes in the Admin log.")
-    from . import history
+    from . import history, worktime
     until = int(time.time())
     since = until - days * 86400
     with history._LOCK:
         db = history.connect()
         try:
             out = usage(db, person, since, until)
+            ips = [d["ip"] for d in out["devices"]]
+            out["work"] = worktime.split(db, person, ips, since, until, group or worktime.group_of(ips))
         finally:
             db.close()
     from .devices import Ident

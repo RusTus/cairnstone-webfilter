@@ -133,7 +133,7 @@ Off by default. When an administrator turns them on for a policy group:
 
 ## Steps (one release each)
 
-1. **Work score from the extension's data** (box only): category marks per group, the split in Usage for a person.
+1. **Work score from the extension's data** (box only): category marks per group, the split in Usage for a person. **Done** (worktime.py).
 2. **Agent, part 1**: the Go program (service + watcher), enrolment, app time and idle reports, Settings → Agent
    (token, MSI download, Group Policy steps), an **Apps** card on each device's page, Agent silent.
 3. **Agent, part 2**: the app catalogue; the work score counts app time; browser time joined with the extension's pages.

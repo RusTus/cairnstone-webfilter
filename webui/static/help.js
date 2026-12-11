@@ -664,6 +664,20 @@ const HELP = {
       'routine: follow your organisation\'s policy on monitoring staff.',
     ],
   },
+  worktime: {
+    title: 'Work time (browser)',
+    short: 'How much of the time a page was in front went on work, neutral or not-work sites',
+    body: [
+      'The browser extension reports how long each page is in front while someone is at the keyboard. Each site then ' +
+      'counts as Work, Neutral or Not work by the settings of a policy group (the group the person\'s device was ' +
+      'filtered with; pick another at the top of the card).',
+      'A site on the group\'s Work sites or Not-work sites list wins; otherwise its category decides (games, social ' +
+      'networks, gambling, dating, adult and warez are Not work out of the box). Most work sites are in no category, ' +
+      'so the Work sites list starts with common work tools; use Count as work on a person\'s sites to add more.',
+      'Time in programs other than the browser comes with the Windows agent. A percentage is a hint for a talk, not a ' +
+      'verdict: reading a manual on a site marked Neutral is still work.',
+    ],
+  },
   captive: {
     title: 'Ask devices to sign in',
     short: 'A sign-in network: phones and laptops open the sign-in page by themselves when they join',

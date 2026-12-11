@@ -6869,12 +6869,95 @@ async function personPage(main) {
   f.addEventListener('submit', async function (ev) {
     ev.preventDefault();
     const e = document.getElementById('pu-err'); e.hidden = true;
-    let r;
-    try {
-      r = await api('/api/person/usage?' + new URLSearchParams({ person: f.person.value.trim(), days: f.days.value, reason: f.reason.value }).toString());
-    } catch (x) { e.textContent = x.message; e.hidden = false; return; }
-    draw(r);
+    last = { person: f.person.value.trim(), days: f.days.value, reason: f.reason.value };
+    try { await load(); } catch (x) { e.textContent = x.message; e.hidden = false; }
   });
+  let last = null;
+  async function load(group) {
+    if (group !== undefined) last.group = group;
+    draw(await api('/api/person/usage?' + new URLSearchParams(last).toString()));
+  }
+  const MARK = { work: ['Work', 'b-ok'], neutral: ['Neutral', 'b-plain'], not: ['Not work', 'b-warn'] };
+  function workCard(w) {
+    const admin = ME.role === 'admin';
+    const pick = '<select id="pu-wgroup" aria-label="Policy group whose settings count the time">' + w.groups.map(function (g) {
+      return '<option' + (g === w.group ? ' selected' : '') + '>' + esc(g) + '</option>';
+    }).join('') + '</select>';
+    const right = (w.pct === null ? '' : '<span class="badge b-ok">' + esc(w.pct) + '% work</span> ') + pick;
+    const note = '<p class="muted small">Time with a page in front in Chrome or Edge, from the browser extension, counted by the settings ' +
+      'of the group chosen above. Time in other programs comes with the Windows agent.' +
+      (admin ? ' <button type="button" class="link-btn" id="pu-wedit">What counts as work</button>' : '') + '</p><div id="pu-wset"></div>';
+    if (!w.total) {
+      return card('green', 'clock', 'Work time (browser)', '<div class="card-body"><p class="empty">No browser time reported for this person in ' +
+        'this period. It needs the browser extension (Settings, Browser extension).</p>' + note + '</div>', pick, 'worktime');
+    }
+    const max = Math.max.apply(null, w.days.map(function (d) { return d.work + d.neutral + d.not; })) || 1;
+    const seg = function (d, m) { return d[m] ? '<span class="ws-' + m + '" data-w="' + (100 * d[m] / max).toFixed(1) + '" title="' + esc(MARK[m][0] + ': ' + duration(d[m])) + '"></span>' : ''; };
+    const days = '<ul class="wbars">' + w.days.map(function (d) {
+      const all = d.work + d.neutral + d.not;
+      return '<li><span class="name">' + esc(new Date(d.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }))) +
+        '</span><span class="wtrack">' + seg(d, 'work') + seg(d, 'neutral') + seg(d, 'not') + '</span><span class="num">' + esc(duration(all)) +
+        (all ? ' · ' + esc(Math.round(100 * d.work / all)) + '%' : '') + '</span></li>';
+    }).join('') + '</ul>';
+    const legend = '<div class="wlegend">' + ['work', 'neutral', 'not'].map(function (m) {
+      return '<span><i class="ws-' + m + '"></i>' + esc(MARK[m][0]) + ' <b>' + esc(duration(w.secs[m])) + '</b></span>';
+    }).join('') + '</div>';
+    const rows = w.sites.map(function (x) {
+      const why = x.why === 'category' ? (x.category ? 'category ' + catName(x.category) : 'not in a category') : x.why;
+      const btn = function (m, label) { return '<button type="button" class="btn ghost small" data-wmark="' + m + '" data-wsite="' + esc(x.site) + '">' + label + '</button>'; };
+      return '<tr><td>' + esc(x.site) + '</td><td>' + esc(duration(x.secs)) + '</td><td><span class="badge ' + MARK[x.mark][1] + '">' + esc(MARK[x.mark][0]) +
+        '</span> <span class="muted small">' + esc(why) + '</span></td>' + (admin ? '<td class="actions">' +
+        (x.mark !== 'work' ? btn('work', 'Count as work') : '') + (x.mark !== 'not' ? btn('not', 'Count as not work') : '') +
+        (x.why !== 'category' ? btn('none', 'By category') : '') + '</td>' : '') + '</tr>';
+    });
+    return card('green', 'clock', 'Work time (browser)', '<div class="card-body">' + legend + days + note + '</div>' +
+      '<div class="table-wrap"><table><thead><tr><th>Site</th><th>In front</th><th>Counts as</th>' + (admin ? '<th></th>' : '') +
+      '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>', right, 'worktime');
+  }
+  async function editWork(group) {
+    const slot = document.getElementById('pu-wset');
+    if (slot.innerHTML) { slot.innerHTML = ''; return; }
+    const all = await api('/api/worktime');
+    const st = all.groups[group];
+    slot.innerHTML = '<form class="form-grid wset" id="pu-wf"><h3 class="wide">What counts as work for ' + esc(group) + '</h3>' +
+      all.categories.map(function (c) {
+        return '<label>' + esc(c ? catName(c) : 'Not in a category') + '<select name="c:' + esc(c) + '">' + ['work', 'neutral', 'not'].map(function (m) {
+          return '<option value="' + m + '"' + (st.marks[c] === m ? ' selected' : '') + '>' + MARK[m][0] + '</option>';
+        }).join('') + '</select></label>';
+      }).join('') +
+      '<label class="wide">Work sites (one per line; the names under each count too)<textarea name="work" rows="6">' + esc(st.work_sites.join('\n')) + '</textarea></label>' +
+      '<label class="wide">Not-work sites<textarea name="not" rows="4">' + esc(st.not_sites.join('\n')) + '</textarea></label>' +
+      '<p class="muted small wide">A site on a list wins over its category. Most work sites are in no category, so the Work sites list starts with common work tools.</p>' +
+      '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button><button class="btn ghost" type="button" id="pu-wcancel">Cancel</button></div>' +
+      '<p class="form-error wide" id="pu-werr" hidden></p></form>';
+    const wf = document.getElementById('pu-wf');
+    document.getElementById('pu-wcancel').addEventListener('click', function () { slot.innerHTML = ''; });
+    wf.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const marks = {};
+      all.categories.forEach(function (c) { marks[c] = wf.elements['c:' + c].value; });
+      const lines = function (t) { return t.split(/[\s,]+/).filter(Boolean); };
+      try {
+        await api('/api/worktime/' + encodeURIComponent(group), { method: 'PUT', body: { marks: marks, work_sites: lines(wf.work.value), not_sites: lines(wf.not.value) } });
+        await load();
+      } catch (x) { const e = document.getElementById('pu-werr'); e.textContent = x.message; e.hidden = false; }
+    });
+  }
+  function wireWork(w) {
+    const g = document.getElementById('pu-wgroup');
+    if (g) g.addEventListener('change', function () { load(g.value).catch(function (x) { alert(x.message); }); });
+    const ed = document.getElementById('pu-wedit');
+    if (ed) ed.addEventListener('click', function () { editWork(w.group).catch(function (x) { alert(x.message); }); });
+    document.querySelectorAll('[data-wmark]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        b.disabled = true;
+        try {
+          await api('/api/worktime/' + encodeURIComponent(w.group) + '/site', { method: 'POST', body: { site: b.dataset.wsite, mark: b.dataset.wmark } });
+          await load();
+        } catch (x) { b.disabled = false; alert(x.message); }
+      });
+    });
+  }
   function hrs(n) { return num(n) + ' h'; }
   function draw(r) {
     const t = r.totals;
@@ -6890,6 +6973,7 @@ async function personPage(main) {
       ' · looked at by ' + esc(r.viewed_by) + ': ' + esc(r.reason) + '</p></div>' +
       '<div class="grid stats">' + statCard('blue', 'clock', hrs(t.hours), 'Hours with some use') + statCard('teal', 'globe', num(t.sites), 'Sites') +
       statCard('red', 'shieldx', num(t.blocks), 'Blocked or warned') + statCard('purple', 'monitor', num(t.devices), t.devices === 1 ? 'Device' : 'Devices') + '</div>' +
+      (r.work ? workCard(r.work) : '') +
       '<div class="grid two">' +
       card('blue', 'chart', 'By day', '<div class="card-body">' + bars(r.days.map(function (d) { return [d.t, d.hours]; }), hrs,
         function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); }) + '</div>') +
@@ -6906,6 +6990,7 @@ async function personPage(main) {
       card('purple', 'monitor', 'Devices', table(['Device', 'Hours'], r.devices.map(function (x) {
         return '<tr><td>' + devLink(x.ip) + (x.name ? ' <span class="muted small">' + esc(x.name) + '</span>' : '') + '</td><td>' + esc(hrs(x.hours)) + '</td></tr>';
       })));
+    if (r.work) wireWork(r.work);
   }
   document.getElementById('pu-print').addEventListener('click', function () { window.print(); });
   if (q.get('user')) f.reason.focus(); else f.person.focus();
