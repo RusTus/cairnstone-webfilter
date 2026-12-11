@@ -49,6 +49,14 @@ chmod 750 /var/log/wsa
 touch /var/log/wsa/admin.jsonl && chmod 600 /var/log/wsa/admin.jsonl
 install -m 755 "$SRC/wsa-guard" /usr/local/sbin/wsa-guard
 install -m 755 "$SRC/wsa-dns" /usr/local/sbin/wsa-dns
+# the Windows agent the box hands out (Settings, Agent), when the update brought it
+for a in amd64 arm64; do
+  if [ -f "$SRC/wsa-agent-$a.exe" ]; then
+    install -d -m 755 /usr/local/lib/wsa/agent
+    install -m 644 "$SRC/wsa-agent-$a.exe" "/usr/local/lib/wsa/agent/wsa-agent-$a.exe"
+    [ -f "$SRC/wsa-agent.version" ] && install -m 644 "$SRC/wsa-agent.version" /usr/local/lib/wsa/agent/version
+  fi
+done
 install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
 install -m 755 "$SRC/tools/wsa-ids-start" /usr/local/lib/wsa/ids-start
 install -m 644 "$SRC/blockpage/blockpage.py" /usr/local/lib/wsa/blockpage.py

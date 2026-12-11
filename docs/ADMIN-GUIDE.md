@@ -562,6 +562,17 @@ access; off, away laptops only report, like Monitor. **What it blocks away** can
 (malware, phishing, cryptojacking; the group's Always allow list still counts): home use is left alone, and the
 laptop is still protected. Details: `webui/extension/README.md`.
 
+## 7c2. Windows agent
+
+The browser extension sees only the browser; the **Cairnstone Agent** sees which program is in front on each Windows
+PC (Excel, the ERP, a CAD program), with idle and locked time and, unless turned off, window titles. It never sends
+keystrokes, the clipboard, files, the camera or the microphone. Turn it on in **Settings, Agent**, download
+`wsa-agent.exe` and the startup script into one folder on a share, and add the script as a Computer startup script
+in a GPO. It installs itself as the *Cairnstone Agent* service and does nothing when already up to date. The PCs must
+trust the box's certificate; the agent always checks it. Each PC shows in the list (Reporting, Agent silent, Off), and
+each device's page gets a **Programs in front** card. Laptops keep reports for up to two weeks while away.
+Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+
 ## 7d. Category corrections
 
 The category lists are public and sometimes wrong (a magazine listed as Adult). **Status, Category corrections**: check

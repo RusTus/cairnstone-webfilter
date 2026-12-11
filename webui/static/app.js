@@ -544,11 +544,11 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'phone', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'agent', 'phone', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
     [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
-      .concat(admin ? [['extension', 'Browser extension'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
+      .concat(admin ? [['extension', 'Browser extension'], ['agent', 'Agent'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -1593,6 +1593,79 @@ async function settingsPage(main) {
     });
   }
   // Browser extension (extension.py): built and signed by the box, put on the PCs by Group Policy
+  // Settings, Agent: the Cairnstone Agent for Windows (agent.py): on/off, address, token, program, startup script, PCs
+  async function drawAgent(body) {
+    let x;
+    try { x = await api('/api/agent'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const sends = '<div class="grid two ex-what"><div><h3>' + icon('check') + 'Sent</h3><ul><li>Which program is in front, minute by minute</li>' +
+      '<li>Time at the keyboard, idle time and locked time</li><li>Window titles (unless turned off below)</li>' +
+      '<li>The signed-in Windows user and the computer\'s name</li></ul></div><div><h3>' + icon('x') + 'Never sent</h3><ul><li>Keystrokes or anything typed</li>' +
+      '<li>The clipboard, files or documents</li><li>The camera or the microphone</li><li>Screenshots (a later, separate setting; off unless turned on)</li></ul></div></div>';
+    const prog = x.programs.amd64 || x.programs.arm64;
+    const form = '<form class="form-grid" id="ag-f"><label class="check-row wide"><input type="checkbox" name="enabled"' + (x.enabled ? ' checked' : '') +
+      '> Accept reports from the agent</label>' +
+      '<label>Address PCs use for this box<input name="box" value="' + esc(x.box || x.suggested_box) + '" placeholder="https://filter.example.com" required></label>' +
+      '<label>Agent silent after<select name="silent_days">' + [1, 2, 3, 5, 7, 14].map(function (n) {
+        return '<option value="' + n + '"' + (x.silent_days === n ? ' selected' : '') + '>' + n + (n === 1 ? ' day' : ' days') + ' without a report</option>';
+      }).join('') + '</select></label>' +
+      '<label class="check-row wide"><input type="checkbox" name="titles"' + (x.titles ? ' checked' : '') + '> Keep window titles <span class="muted small">' +
+      '(which document, spreadsheet or page: far more useful, but they can hold private things such as an email subject)</span></label>' +
+      '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button></div><p class="form-error wide" id="ag-err" hidden></p></form>';
+    let steps = '';
+    if (x.enabled && x.token) {
+      steps = '<dl class="kv ex-kv"><dt>Enrolment token</dt><dd><span class="mono ex-token">' + esc(x.token) + '</span> <button type="button" class="link-btn" id="ag-newtok">New token</button>' +
+        '<div class="sub">A new token stops new PCs joining with the old one; PCs already joined keep working.</div></dd>' +
+        '<dt>Program</dt><dd>' + (prog ? 'Version ' + esc(prog.version || '?') : '<span class="badge b-warn">Not on this box yet</span> <span class="muted small">update the box (Settings, Updates)</span>') + '</dd></dl>' +
+        '<ol class="ex-steps">' + [
+          ['Put the program on a share', (x.programs.amd64 ? '<a class="btn ghost small-btn" href="/api/agent/download/amd64" download>' + icon('download') + 'wsa-agent.exe (64-bit)</a> ' : '') +
+            (x.programs.arm64 ? '<a class="link-btn" href="/api/agent/download/arm64" download>ARM64 version</a> ' : '') +
+            '<a class="btn ghost small-btn" href="/api/agent/startup.cmd" download>' + icon('download') + 'Startup script</a> Put both in one folder on a share the computers can read, ' +
+            'for example the GPO\'s own Scripts folder.'],
+          ['Run it at startup by Group Policy', 'A GPO linked to the computers: Computer Configuration, Policies, Windows Settings, Scripts, <b>Startup</b>: add ' +
+            '<span class="mono">cairnstone-agent.cmd</span>. It runs as the computer (SYSTEM), installs the agent as a service, and does nothing when it is already up to date.'],
+          ['Check one PC', 'Restart it (or run the script as an administrator). It shows in the list below within two minutes. Services lists it as <b>Cairnstone Agent</b>.'],
+        ].map(function (st, i) { return '<li><span class="ex-n">' + (i + 1) + '</span><div><b>' + st[0] + '</b><p>' + st[1] + '</p></div></li>'; }).join('') + '</ol>' +
+        '<p class="hint">The PCs must trust this box\'s certificate (as for the browser extension). The agent always checks it.</p>';
+    }
+    const pcs = x.pcs.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last user</th><th>Address</th><th>Version</th><th>Last report</th><th></th></tr></thead><tbody>' +
+      x.pcs.map(function (p) {
+        const state = p.off ? '<span class="badge b-plain">Off</span>' : p.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Reporting</span>';
+        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') +
+          '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
+          (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';
+    const silent = x.pcs.filter(function (p) { return p.silent; }).length;
+    body.innerHTML = '<div class="stack">' + card('teal', 'monitor', 'Cairnstone Agent for Windows', '<div class="card-body"><p>The browser extension sees only the browser. ' +
+      'The agent sees every program: Excel, the ERP, a CAD program, a game. It runs as a service on each Windows PC and reports here once a minute; laptops keep ' +
+      'their reports until they are back.</p>' + sends + form + steps + '</div>', null, 'agent') +
+      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '</div>';
+    const f = document.getElementById('ag-f');
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const e = document.getElementById('ag-err'); e.hidden = true;
+      try {
+        await api('/api/agent', { method: 'PUT', body: { enabled: f.enabled.checked, box: f.box.value.trim(), titles: f.titles.checked, silent_days: Number(f.silent_days.value) } });
+        drawAgent(body);
+      } catch (x2) { e.textContent = x2.message; e.hidden = false; }
+    });
+    const nt = document.getElementById('ag-newtok');
+    if (nt) nt.addEventListener('click', async function () {
+      if (!confirm('Make a new enrolment token? Update the startup script on the share afterwards.')) return;
+      try { await api('/api/agent/token', { method: 'POST' }); drawAgent(body); } catch (e) { alert(e.message); }
+    });
+    body.querySelectorAll('[data-agoff]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/agent/pcs/' + b.dataset.agoff, { method: 'PUT', body: { off: b.dataset.off === '1' } }); drawAgent(body); } catch (e) { alert(e.message); }
+      });
+    });
+    body.querySelectorAll('[data-agforget]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        if (!confirm('Forget this PC? If it still runs the agent, it joins again by itself.')) return;
+        try { await api('/api/agent/pcs/' + b.dataset.agforget, { method: 'DELETE' }); drawAgent(body); } catch (e) { alert(e.message); }
+      });
+    });
+    linkDevices(body);
+  }
   async function drawExtension(body) {
     let x, pg;
     try { x = await api('/api/ext'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
@@ -1876,6 +1949,7 @@ async function settingsPage(main) {
     else if (tab === 'updates') await drawUpdates(body);
     else if (tab === 'terminal') await drawTerminal(body);
     else if (tab === 'extension') await drawExtension(body);
+    else if (tab === 'agent') await drawAgent(body);
     else if (tab === 'phone') await drawPhone(body);
     else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'lansweeper') await drawLansweeper(body);
@@ -2728,7 +2802,7 @@ async function devicePage(main) {
         'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why') +
       ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
         '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
-      '<div id="ext-slot"></div>' +
+      '<div id="agent-slot"></div><div id="ext-slot"></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body" id="tl-body">' + timelineHtml(d.timeline, d.timeline.length) + '</div>',
         tlPage ? 'Page ' + (tlPage + 1) + ', not live' : esc(num(d.timeline.length)) + (d.timeline_more ? '+' : '') + ' visits', 'timeline');
     if (!tlPage && d.timeline.length) tlNewest = d.timeline[0].start;
@@ -2745,6 +2819,7 @@ async function devicePage(main) {
     });
     lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '', d.auto_name || d.name || '');
     deviceExtCard(document.getElementById('ext-slot'), d.ip, hours);
+    deviceAgentCard(document.getElementById('agent-slot'), d.ip, hours);
     document.getElementById('why-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       const v = ev.target.site.value.trim().replace(/^https?:\/\//, '').split('/')[0];
@@ -3920,6 +3995,29 @@ async function deviceExtCard(slot, ip, hours) {
   try { pg = await api('/api/ext/pages?hours=' + Math.min(720, hours) + '&ip=' + encodeURIComponent(ip)); } catch (e) { return; }
   if (!pg.count && !pg.front_secs) { slot.innerHTML = ''; return; }
   slot.innerHTML = extPagesCard(pg, false, 'Pages opened in the browser, last ' + (hours <= 24 ? hours + ' hours' : Math.round(hours / 24) + ' days'));
+  sizeExtBars(slot);
+}
+
+// On a device's page: the programs in front (the Windows agent's reports), only when it reports (else nothing).
+async function deviceAgentCard(slot, ip, hours) {
+  if (!slot) return;
+  let a;
+  try { a = await api('/api/agent/apps?hours=' + Math.min(720, hours) + '&ip=' + encodeURIComponent(ip)); } catch (e) { return; }
+  if (!a.apps.length && !a.pcs.length) { slot.innerHTML = ''; return; }
+  const max = a.apps.length ? a.apps[0].active + a.apps[0].idle : 1;
+  const rows = a.apps.map(function (x) {
+    const t = x.titles.length ? '<div class="ag-titles">' + x.titles.slice(0, 3).map(function (tt) { return '<span>' + esc(tt.title) + '</span>'; }).join('') + '</div>' : '';
+    return '<div class="ag-app"><div class="ex-site"><span class="ex-host">' + esc(x.app) + (x.browser ? ' <span class="badge b-info">Browser</span>' : '') +
+      '</span><span class="ex-barw"><span data-w="' + Math.max(3, Math.round((x.active + x.idle) / max * 100)) + '"></span></span><span class="ex-secs">' +
+      esc(duration(x.active)) + (x.idle ? ' <span class="muted small">+ ' + esc(duration(x.idle)) + ' idle</span>' : '') + '</span></div>' + t + '</div>';
+  }).join('');
+  const pc = a.pcs[0];
+  const badge = pc ? (pc.off ? '<span class="badge b-plain">Agent off</span>' : pc.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Agent ' + esc(pc.version) + '</span>') : null;
+  slot.innerHTML = card('teal', 'monitor', 'Programs in front, last ' + (hours <= 24 ? hours + ' hours' : Math.round(hours / 24) + ' days'), '<div class="card-body">' +
+    '<div class="ex-stats"><div><span class="ex-big">' + esc(duration(a.totals.active)) + '</span><span>at the keyboard</span></div><div><span class="ex-big">' +
+    esc(duration(a.totals.idle)) + '</span><span>idle (nobody at the keyboard)</span></div><div><span class="ex-big">' + esc(duration(a.totals.locked)) + '</span><span>locked</span></div></div>' +
+    (a.users.length ? '<p class="muted small">Signed in: ' + a.users.map(function (u) { return esc(u.user); }).join(', ') + '</p>' : '') +
+    (rows || '<p class="muted">No reports in this period.' + (pc && pc.last ? ' Last report ' + esc(ago(pc.last).toLowerCase()) + '.' : '') + '</p>') + '</div>', badge, 'agent');
   sizeExtBars(slot);
 }
 

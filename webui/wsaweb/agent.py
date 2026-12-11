@@ -1,0 +1,391 @@
+"""Settings, Agent: the Cairnstone Agent for Windows (agent/, in Go), which tells this box which programs are in front
+on each PC, for how long, and whether the person is at the keyboard (idle and locked time apart). The browser
+extension sees only the browser; the agent sees every program. Never keystrokes, the clipboard, files, the camera
+or the microphone. See docs/PLAN-AGENT.md.
+
+How a PC joins: the installer (wsa-agent.exe install --box ... --token ..., from a Group Policy startup script) is
+given the enrolment token from this page. On its first start the service trades it for the PC's own id and key
+(POST /api/agent/enrol); every report carries those (POST /api/agent/events). One PC can be turned off by itself, and
+a new token makes the old one useless for new PCs (enrolled PCs keep their own keys).
+
+Reports: LOG_DIR/apps.jsonl (rotated with the other logs), one line per user, program and minute:
+{t, ip, pc, computer, user, app, path, title?, active, idle, locked, browser?}. The user is the one Windows says is
+signed in to that session (the service asks Windows, not the user's own process).
+
+A PC that has not reported for `silent_days` shows as "Agent silent": removed, broken, or off the network.
+The program itself comes from the box's own update (built by CI): AGENT_DIR/wsa-agent-{amd64,arm64}.exe.
+"""
+import hashlib
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+from .auth import STATE_DIR, admin_user, audit, current_user
+
+router = APIRouter(prefix="/api/agent")
+CONF = os.path.join(STATE_DIR, "agent.json")
+PCS = os.path.join(STATE_DIR, "agent-pcs.json")
+APPS = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "apps.jsonl")
+AGENT_DIR = os.environ.get("WSA_AGENT_DIR", "/usr/local/lib/wsa/agent")
+ARCHES = ("amd64", "arm64")
+MAX_BODY = 2 << 20
+READ_MAX = 64 << 20
+BOX_RE = re.compile(r"https://[A-Za-z0-9.-]+(:\d{1,5})?")
+ID_RE = re.compile(r"[0-9a-f]{32}")
+APP_RE = re.compile(r"[\w .$@()+\-]{1,100}")
+NAME_RE = re.compile(r"[\w][\w .$@\\-]{0,99}")
+_LOCK = threading.Lock()
+
+
+# ---- settings ----
+def _load() -> dict:
+    try:
+        with open(CONF) as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return {}
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d.get("box", ""), str) or (d.get("box") and not BOX_RE.fullmatch(d["box"])):
+        d["box"] = ""
+    return d
+
+
+def _write(path: str, d: dict, prefix: str) -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=prefix)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, path)
+
+
+def settings(d: dict | None = None) -> dict:
+    d = _load() if d is None else d
+    return {"enabled": bool(d.get("enabled")), "box": d.get("box", ""), "titles": d.get("titles", True) is not False,
+            "silent_days": int(d.get("silent_days", 2))}
+
+
+def _pcs() -> dict:
+    try:
+        with open(PCS) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _hash(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def programs() -> dict:
+    """The agent programs this box can hand out (from its own update), with their version."""
+    out = {}
+    for a in ARCHES:
+        p = os.path.join(AGENT_DIR, f"wsa-agent-{a}.exe")
+        if os.path.isfile(p):
+            ver = ""
+            try:
+                with open(os.path.join(AGENT_DIR, "version")) as f:
+                    ver = f.read().strip()[:40]
+            except OSError:
+                pass
+            out[a] = {"size": os.path.getsize(p), "version": ver}
+    return out
+
+
+def _said(v, max_len: int = 100) -> str:
+    v = (v if isinstance(v, str) else "").strip()[:max_len]
+    return v if NAME_RE.fullmatch(v) else ""
+
+
+def pc_list(now: float | None = None) -> list[dict]:
+    now = now or time.time()
+    st = settings()
+    out = []
+    for pid, p in _pcs().items():
+        last = p.get("last", 0)
+        out.append({"id": pid, "computer": p.get("computer", ""), "user": p.get("user", ""), "ip": p.get("ip", ""),
+                    "version": p.get("version", ""), "first": p.get("first"), "last": last or None,
+                    "off": bool(p.get("off")),
+                    "silent": not p.get("off") and now - (last or p.get("first", now)) > st["silent_days"] * 86400})
+    out.sort(key=lambda x: (x["computer"].lower(), x["id"]))
+    return out
+
+
+@router.get("")
+def get_agent(request: Request, user: str = Depends(admin_user)):
+    d = _load()
+    host = request.headers.get("host", "")
+    return {**settings(d), "token": d.get("token", ""), "programs": programs(), "pcs": pc_list(),
+            "suggested_box": f"https://{host}" if host and BOX_RE.fullmatch(f"https://{host}") else ""}
+
+
+class Settings(BaseModel):
+    enabled: bool
+    box: str = Field("", max_length=300)
+    titles: bool = True
+    silent_days: int = Field(2, ge=1, le=60)
+
+
+@router.put("")
+def put_agent(body: Settings, user: str = Depends(admin_user)):
+    box = body.box.strip().rstrip("/")
+    if box and not BOX_RE.fullmatch(box):
+        raise HTTPException(422, "Give the address as https://name or https://name:port (the name PCs use for this box).")
+    if body.enabled and not box:
+        raise HTTPException(422, "Give the box's address PCs use first.")
+    with _LOCK:
+        d = _load()
+        d.update(enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days)
+        if body.enabled and not d.get("token"):
+            d["token"] = secrets.token_urlsafe(24)
+        _write(CONF, d, ".agent-")
+    audit(user, "agent-settings", enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days)
+    return settings()
+
+
+@router.post("/token")
+def new_token(user: str = Depends(admin_user)):
+    """A new enrolment token: the old one no longer enrols new PCs (enrolled PCs keep their own keys)."""
+    with _LOCK:
+        d = _load()
+        d["token"] = secrets.token_urlsafe(24)
+        _write(CONF, d, ".agent-")
+    audit(user, "agent-token")
+    return {"token": d["token"]}
+
+
+class PcOff(BaseModel):
+    off: bool
+
+
+@router.put("/pcs/{pid}")
+def pc_off(pid: str, body: PcOff, user: str = Depends(admin_user)):
+    """Turn one PC off (its reports are no longer kept; it forgets nothing on its own), or back on."""
+    with _LOCK:
+        pcs = _pcs()
+        if pid not in pcs:
+            raise HTTPException(404, "No such PC.")
+        pcs[pid]["off"] = body.off
+        _write(PCS, pcs, ".agent-pcs-")
+    audit(user, "agent-pc-off" if body.off else "agent-pc-on", pc=pid, computer=pcs[pid].get("computer"))
+    return {"ok": True}
+
+
+@router.delete("/pcs/{pid}")
+def pc_forget(pid: str, user: str = Depends(admin_user)):
+    """Forget a PC (taken out of service). If it still runs the agent, it enrols again with the token."""
+    with _LOCK:
+        pcs = _pcs()
+        p = pcs.pop(pid, None)
+        if p is None:
+            raise HTTPException(404, "No such PC.")
+        _write(PCS, pcs, ".agent-pcs-")
+    audit(user, "agent-pc-forget", pc=pid, computer=p.get("computer"))
+    return {"ok": True}
+
+
+@router.get("/download/{arch}")
+def download(arch: str, user: str = Depends(admin_user)):
+    if arch not in ARCHES:
+        raise HTTPException(404, "No such program.")
+    p = os.path.join(AGENT_DIR, f"wsa-agent-{arch}.exe")
+    if not os.path.isfile(p):
+        raise HTTPException(404, "This box has no agent program yet: update the box (Settings, Updates).")
+    audit(user, "agent-download", arch=arch)
+    return FileResponse(p, media_type="application/vnd.microsoft.portable-executable", filename="wsa-agent.exe")
+
+
+@router.get("/startup.cmd")
+def startup_cmd(user: str = Depends(admin_user)):
+    """The Group Policy computer startup script: installs or updates the agent from a share, quietly."""
+    d = _load()
+    st = settings(d)
+    if not st["box"] or not d.get("token"):
+        raise HTTPException(409, "Turn the agent on and give the box's address first.")
+    text = ("@echo off\r\n"
+            "rem Cairnstone Agent: install or update (Group Policy, Computer Configuration, Windows Settings,\r\n"
+            "rem Scripts, Startup). Put wsa-agent.exe next to this file on a share the computers can read.\r\n"
+            f"\"%~dp0wsa-agent.exe\" install --box {st['box']} --token {d['token']}\r\n")
+    audit(user, "agent-startup-script")
+    return PlainTextResponse(text, headers={"Content-Disposition": 'attachment; filename="cairnstone-agent.cmd"'})
+
+
+# ---- from the PCs ----
+_RATE: dict = {}
+
+
+def _rate(ip: str, per_hour: int) -> None:
+    now = time.time()
+    hits = [t for t in _RATE.get(ip, []) if t > now - 3600]
+    if len(hits) >= per_hour:
+        raise HTTPException(429, "Too many, try later.")
+    hits.append(now)
+    _RATE[ip] = hits
+    if len(_RATE) > 10000:
+        for k in [k for k, v in _RATE.items() if not v or v[-1] < now - 3600]:
+            del _RATE[k]
+
+
+class Enrol(BaseModel):
+    computer: str = Field("", max_length=200)
+    version: str = Field("", max_length=40)
+
+
+@router.post("/enrol")
+def enrol(request: Request, body: Enrol):
+    """A PC's own id and key, for the token the installer was given."""
+    d = _load()
+    ip = request.client.host if request.client else ""
+    tok = request.headers.get("x-wsa-agent-token", "")
+    if not d.get("enabled") or not d.get("token") or not secrets.compare_digest(tok, d["token"]):
+        raise HTTPException(403, "Not accepted.")
+    _rate(ip, 30)
+    _rate("*", 3000)
+    pid, key, now = secrets.token_hex(16), secrets.token_urlsafe(32), int(time.time())
+    with _LOCK:
+        pcs = _pcs()
+        if len(pcs) >= 20000:
+            raise HTTPException(507, "Too many PCs.")
+        pcs[pid] = {"key": _hash(key), "computer": _said(body.computer), "version": _said(body.version, 40),
+                    "ip": ip, "first": now, "last": now}
+        _write(PCS, pcs, ".agent-pcs-")
+    return {"id": pid, "key": key, "titles": settings(d)["titles"]}
+
+
+def _num(v, hi: int) -> int:
+    try:
+        return max(0, min(hi, int(v)))
+    except (TypeError, ValueError):
+        return 0
+
+
+@router.post("/events")
+async def events(request: Request):
+    d = _load()
+    if not d.get("enabled"):
+        raise HTTPException(403, "Not accepted.")
+    pid, key = request.headers.get("x-wsa-agent", ""), request.headers.get("x-wsa-key", "")
+    pcs = _pcs()
+    p = pcs.get(pid) if ID_RE.fullmatch(pid) else None
+    if not p or not secrets.compare_digest(_hash(key), p.get("key", "")):
+        raise HTTPException(401, "Unknown key.")
+    if p.get("off"):
+        raise HTTPException(403, "Turned off.")
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        raise HTTPException(413, "Too large.")
+    try:
+        body = json.loads(raw)
+        sessions = body["sessions"]
+        assert isinstance(sessions, list)
+    except (ValueError, KeyError, TypeError, AssertionError):
+        raise HTTPException(422, "Not understood.")
+    ip = request.client.host if request.client else ""
+    now = time.time()
+    titles = settings(d)["titles"]
+    computer = _said(body.get("computer")) or p.get("computer", "")
+    lines, last_user = [], ""
+    for s in sessions[:50]:
+        if not isinstance(s, dict) or not isinstance(s.get("records"), list):
+            continue
+        user = _said(s.get("user"))
+        for r in s["records"][:5000]:
+            if not isinstance(r, dict):
+                continue
+            t = _num(r.get("t"), 1 << 40)
+            if not now - 14 * 86400 < t < now + 300:
+                continue
+            app = str(r.get("app") or "")[:100]
+            if app and not APP_RE.fullmatch(app):
+                continue
+            rec = {"t": t, "ip": ip, "pc": pid, "computer": computer, "user": user, "app": app.lower(),
+                   "active": _num(r.get("active"), 60), "idle": _num(r.get("idle"), 60),
+                   "locked": _num(r.get("locked"), 60)}
+            if path := str(r.get("path") or "")[:300]:
+                rec["path"] = path
+            if titles and (title := " ".join(str(r.get("title") or "").split())[:300]):
+                rec["title"] = title
+            if r.get("browser"):
+                rec["browser"] = True
+            lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
+        last_user = user or last_user
+    if lines:
+        os.makedirs(os.path.dirname(APPS), exist_ok=True)
+        with _LOCK, open(APPS, "a") as f:
+            f.write("".join(lines))
+    # remember where and when it was last heard from (written when that changes, or every few minutes)
+    if now - p.get("last", 0) > 300 or p.get("ip") != ip or (last_user and p.get("user") != last_user) \
+            or p.get("version") != _said(body.get("version"), 40) or p.get("computer") != computer:
+        with _LOCK:
+            pcs = _pcs()
+            if pid in pcs:
+                pcs[pid].update(last=int(now), ip=ip, computer=computer, version=_said(body.get("version"), 40),
+                                **({"user": last_user} if last_user else {}))
+                _write(PCS, pcs, ".agent-pcs-")
+    return {"titles": titles, "kept": len(lines)}
+
+
+# ---- the views ----
+def _tail() -> list[dict]:
+    try:
+        with open(APPS, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - READ_MAX))
+            data = f.read()
+    except OSError:
+        return []
+    lines = data.split(b"\n")
+    if size > READ_MAX:
+        lines = lines[1:]
+    out = []
+    for ln in lines:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            pass
+    return out
+
+
+def apps(hours: int, ip: str = "", now: float | None = None, records: list[dict] | None = None) -> dict:
+    """Time per program for one device (or all): active, idle and locked seconds, the people, the newest titles."""
+    since = (now or time.time()) - hours * 3600
+    by: dict[str, dict] = {}
+    tot = {"active": 0, "idle": 0, "locked": 0}
+    users: dict[str, int] = {}
+    for r in records if records is not None else _tail():
+        if r.get("t", 0) < since or (ip and r.get("ip") != ip):
+            continue
+        for k in tot:
+            tot[k] += r.get(k, 0)
+        if r.get("user"):
+            users[r["user"]] = users.get(r["user"], 0) + r.get("active", 0)
+        if not r.get("app"):
+            continue
+        a = by.setdefault(r["app"], {"app": r["app"], "active": 0, "idle": 0, "browser": bool(r.get("browser")),
+                                     "titles": {}})
+        a["active"] += r.get("active", 0)
+        a["idle"] += r.get("idle", 0)
+        if r.get("title") and r.get("active"):
+            a["titles"][r["title"]] = a["titles"].get(r["title"], 0) + r["active"]
+    top = sorted(by.values(), key=lambda a: -(a["active"] + a["idle"]))[:25]
+    for a in top:
+        a["titles"] = [{"title": t, "active": s} for t, s in sorted(a["titles"].items(), key=lambda x: -x[1])[:5]]
+    return {"hours": hours, "apps": top, "totals": tot,
+            "users": [{"user": u, "active": s} for u, s in sorted(users.items(), key=lambda x: -x[1])]}
+
+
+@router.get("/apps")
+def get_apps(hours: int = Query(24, ge=1, le=720), ip: str = Query("", max_length=45), user: str = Depends(current_user)):
+    pcs = [p for p in pc_list() if not ip or p["ip"] == ip]
+    return {**apps(hours, ip), "pcs": pcs, "enabled": settings()["enabled"]}

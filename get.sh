@@ -74,5 +74,17 @@ for b in wsa-guard wsa-dns; do
   fi
 done
 
+# the Windows agent, handed out by the box to its PCs (Settings, Agent): optional, the box works without it
+for a in amd64 arm64; do
+  b=wsa-agent-$a.exe
+  if curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b" "$base/$b" 2>/dev/null \
+      && curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b.sha256" "$base/$b.sha256" 2>/dev/null \
+      && ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) 2>/dev/null; then
+    curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/wsa-agent.version" "$base/wsa-agent.version" 2>/dev/null || true
+  else
+    rm -f "$tmp/$b"
+  fi
+done
+
 ui_handoff
 WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" WSA_COMMIT="$commit" bash "$tmp/install.sh"

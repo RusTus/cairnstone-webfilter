@@ -1,6 +1,6 @@
 # Plan: the Windows agent (activity, work time and screenshots)
 
-Status: plan agreed with the owner and management (decisions at the end). Nothing built yet. Language chosen by
+Status: plan agreed with the owner and management (decisions at the end). Steps 1 and 2 built (see Steps). Language chosen by
 management: **Go**. Windows only for now.
 
 ## The problem
@@ -135,7 +135,9 @@ Off by default. When an administrator turns them on for a policy group:
 
 1. **Work score from the extension's data** (box only): category marks per group, the split in Usage for a person. **Done** (worktime.py).
 2. **Agent, part 1**: the Go program (service + watcher), enrolment, app time and idle reports, Settings → Agent
-   (token, MSI download, Group Policy steps), an **Apps** card on each device's page, Agent silent.
+   (token, MSI download, Group Policy steps), an **Apps** card on each device's page, Agent silent. **Done**
+   (agent/, webui/wsaweb/agent.py). Installed by a Group Policy startup script for now (`wsa-agent.exe install`);
+   the MSI comes with signing in part 4.
 3. **Agent, part 2**: the app catalogue; the work score counts app time; browser time joined with the extension's pages.
 4. **Agent, part 3**: screenshots with every safeguard above, the viewer in Usage for a person.
 5. **Agent, part 4**: self-updates, Authenticode signing on the box, antivirus notes, Remote Desktop servers.

@@ -664,6 +664,20 @@ const HELP = {
       'routine: follow your organisation\'s policy on monitoring staff.',
     ],
   },
+  agent: {
+    title: 'Cairnstone Agent',
+    short: 'Which programs are in front on each Windows PC, with idle and locked time',
+    body: [
+      'A small Windows service that notes, once a second, which program is in front and whether someone is at the ' +
+      'keyboard, and reports here once a minute. It runs a helper in each signed-in session (as that user) and asks ' +
+      'Windows who is signed in. Laptops keep their reports for up to 14 days while they are away.',
+      'It never records keystrokes, the clipboard, files, the camera or the microphone. Window titles can be turned off.',
+      'Each PC joins with the enrolment token and gets its own key; one PC can be turned off or forgotten by itself. ' +
+      'Agent silent: a PC that has not reported for the set number of days (removed, broken, or off the network).',
+      'Install: a Group Policy computer startup script runs wsa-agent.exe install --box ... --token ... (the script ' +
+      'is made for you). The PCs must trust this box\'s certificate; the agent always checks it.',
+    ],
+  },
   worktime: {
     title: 'Work time (browser)',
     short: 'How much of the time a page was in front went on work, neutral or not-work sites',

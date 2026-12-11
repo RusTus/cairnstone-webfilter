@@ -20,10 +20,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
       - name: Build
         run: |
           (cd guard && cargo build --release --locked)
           (cd dnsfilter && cargo build --release --locked)
+          for a in amd64 arm64; do
+            (cd agent && GOOS=windows GOARCH=$a go build -trimpath -ldflags "-s -w -X main.version=0.1.$GITHUB_RUN_NUMBER" \
+              -o ../wsa-agent-$a.exe ./cmd/wsa-agent)
+          done
       - name: Package
         run: |
           mkdir out
@@ -33,6 +41,13 @@ jobs:
             (cd out && sha256sum "$n" > "$n.sha256")
             echo "$GITHUB_SHA" > "out/$n.commit"
           done
+          for a in amd64 arm64; do
+            n=wsa-agent-$a.exe
+            cp "$n" "out/$n"
+            (cd out && sha256sum "$n" > "$n.sha256")
+            echo "$GITHUB_SHA" > "out/$n.commit"
+          done
+          echo "0.1.$GITHUB_RUN_NUMBER" > out/wsa-agent.version
       - uses: actions/upload-artifact@v4
         with:
           name: programs
@@ -54,7 +69,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd out
-          sha256sum -c wsa-*-x86_64.sha256
+          sha256sum -c wsa-*-x86_64.sha256 wsa-agent-*.exe.sha256
           gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
-          gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit --clobber
+          gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit \
+            wsa-agent-*.exe wsa-agent-*.exe.sha256 wsa-agent-*.exe.commit wsa-agent.version --clobber

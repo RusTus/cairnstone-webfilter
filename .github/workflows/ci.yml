@@ -75,6 +75,67 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+  agent:
+    # the Windows agent (Go): portable parts tested on Linux, built for Windows
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./... && GOOS=windows go vet ./...
+      - run: go test ./...
+      - run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/wsa-agent-amd64.exe ./cmd/wsa-agent
+          GOOS=windows GOARCH=arm64 go build -trimpath -o /tmp/wsa-agent-arm64.exe ./cmd/wsa-agent
+  agent-windows:
+    # the Win32 parts on a real Windows: the calls answer, and the installer creates, starts and removes the service
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: agent
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -v ./internal/win/ ; go test ./...
+      - run: go build -trimpath -ldflags "-X main.version=ci" -o wsa-agent.exe ./cmd/wsa-agent
+      - name: Install, run, install again, remove
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((.\wsa-agent.exe version) -ne 'ci') { throw 'version' }
+          .\wsa-agent.exe install --box http://filter.example.com --token t 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'plain http must be refused' }
+          .\wsa-agent.exe install --box https://filter.example.com --token test-token
+          if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          Start-Sleep 5
+          $s = Get-Service wsa-agent
+          if ($s.Status -ne 'Running') { throw "service is $($s.Status)" }
+          if ($s.DisplayName -ne 'Cairnstone Agent') { throw 'display name' }
+          $dir = "$env:ProgramData\Cairnstone\Agent"
+          $acl = (Get-Acl $dir).Access | ForEach-Object { $_.IdentityReference.Value }
+          if ($acl | Where-Object { $_ -match 'Users|Everyone' }) { throw "settings readable by users: $acl" }
+          if (-not (Test-Path "$env:ProgramFiles\Cairnstone\Agent\wsa-agent.exe")) { throw 'not copied' }
+          $again = .\wsa-agent.exe install --box https://filter.example.com --token test-token
+          if ($again -notmatch 'up to date') { throw "second run: $again" }
+          Start-Sleep 65
+          Get-Content "$dir\agent.log"
+          .\wsa-agent.exe uninstall --purge
+          if (Get-Service wsa-agent -ErrorAction SilentlyContinue) { throw 'service still there' }
+          if (Test-Path $dir) { throw 'settings still there' }
   dnsfilter:
     runs-on: ubuntu-24.04
     defaults:
