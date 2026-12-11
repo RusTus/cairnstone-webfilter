@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(here, ".."))
 import httpx  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 
-from wsaweb import auth, devices, history, person, review, worktime  # noqa: E402
+from wsaweb import appcat, auth, devices, history, person, review, worktime  # noqa: E402
 
 fails = 0
 
@@ -44,6 +44,7 @@ review._groups_of_clients = lambda: {"192.0.2.42": "Office"}
 app = FastAPI()
 app.include_router(person.router)
 app.include_router(worktime.router)
+app.include_router(appcat.router)
 who = {"user": "boss"}
 app.dependency_overrides[auth.current_user] = lambda: who["user"]
 app.dependency_overrides[auth.admin_user] = lambda: who["user"]
@@ -112,6 +113,52 @@ async def main():
         check("an unknown group is a 404", (await c.put("/api/worktime/Nope", json={})).status_code == 404)
         check("a bad mark is refused", (await c.put("/api/worktime/Office", json={"marks": {"games": "maybe"}})).status_code == 422)
         check("a bad site is refused", (await c.post("/api/worktime/Office/site", json={"site": "not a site", "mark": "work"})).status_code == 422)
+
+        # ---- with the Windows agent: program time ----
+        ag = [
+            {"t": now - 700, "ip": "192.0.2.42", "user": "EXAMPLE\\pat", "app": "excel.exe", "active": 1200, "idle": 100, "locked": 0},
+            {"t": now - 650, "ip": "192.0.2.42", "user": "EXAMPLE\\pat", "app": "steam.exe", "active": 300, "idle": 0, "locked": 0},
+            {"t": now - 640, "ip": "192.0.2.42", "user": "EXAMPLE\\pat", "app": "erp9.exe", "active": 400, "idle": 0, "locked": 0},
+            {"t": now - 630, "ip": "192.0.2.42", "user": "EXAMPLE\\pat", "app": "msedge.exe", "active": 1000, "idle": 0, "locked": 0, "browser": True},
+            {"t": now - 620, "ip": "192.0.2.42", "user": "EXAMPLE\\pat", "app": "", "active": 0, "idle": 0, "locked": 600},
+            {"t": now - 610, "ip": "192.0.2.99", "user": "EXAMPLE\\sam", "app": "steam.exe", "active": 999, "idle": 0, "locked": 0},
+        ]
+        with open(tmp + "/logs/apps.jsonl", "w") as f:
+            f.write("\n".join(json.dumps(e) for e in ag) + "\n")
+        r = (await c.get("/api/person/usage", params=q)).json()["work"]
+        check("programs count too: Office work, a game not, an unknown program and unexplained browser time neutral",
+              r["secs"] == {"work": 1260, "neutral": 620, "not": 1020}, r["secs"])
+        check("idle and locked time are kept apart", r["idle"] == 100 and r["locked"] == 600, (r["idle"], r["locked"]))
+        by = {a["app"]: a for a in r["apps"]}
+        check("programs say why", by["excel.exe"]["category"] == "office" and by["excel.exe"]["why"] == "category"
+              and by["erp9.exe"]["category"] is None, by)
+        check("browser time with no page reported is one Neutral row", by.get(worktime.BROWSER_ROW, {}).get("secs") == 220, by)
+        check("someone else's programs are left out", "steam.exe" in by and by["steam.exe"]["secs"] == 300, by.get("steam.exe"))
+        check("both sources flagged", r["agent"] and r["browser"])
+        st = await c.post("/api/worktime/Office/app", json={"app": "Steam.exe", "mark": "work"})
+        check("count a program as work", st.status_code == 200 and st.json()["work_apps"] == ["steam.exe"], st.text)
+        r = (await c.get("/api/person/usage", params=q)).json()["work"]
+        check("...and it counts", r["secs"]["work"] == 1560 and r["secs"]["not"] == 720, r["secs"])
+        st = await c.put("/api/appcat", json={"app": "ERP9", "category": "business"})
+        check("put a program in the catalogue (.exe added)", st.status_code == 200 and st.json() == {"app": "erp9.exe", "category": "business", "source": "yours"}, st.text)
+        r = (await c.get("/api/person/usage", params=q)).json()["work"]
+        check("...and its kind counts as work", r["secs"] == {"work": 1960, "neutral": 220, "not": 720}, r["secs"])
+        st = await c.put("/api/worktime/Office", json={"marks": {}, "work_sites": [], "not_sites": [], "app_marks": {"business": "not"}})
+        check("a group's program kinds can be marked", st.status_code == 200 and st.json()["app_marks"]["business"] == "not"
+              and st.json()["work_apps"] == ["steam.exe"], st.text)
+        st = await c.put("/api/worktime/Office", json={"marks": {}, "work_sites": [], "not_sites": []})
+        check("saving without program fields keeps them", st.json()["app_marks"]["business"] == "not" and st.json()["work_apps"] == ["steam.exe"], st.text)
+        cat = (await c.get("/api/appcat")).json()
+        seen = {a["app"]: a for a in cat["apps"]}
+        check("the catalogue lists the programs seen, with time and where the kind came from",
+              seen["excel.exe"]["source"] == "built-in" and seen["excel.exe"]["active"] == 1200 and seen["excel.exe"]["pcs"] == 1
+              and seen["erp9.exe"]["source"] == "yours", seen)
+        check("a bad kind is refused", (await c.put("/api/appcat", json={"app": "x.exe", "category": "fun"})).status_code == 422)
+        check("a bad name is refused", (await c.put("/api/appcat", json={"app": "a/b<c", "category": "office"})).status_code == 422)
+        st = await c.put("/api/appcat", json={"app": "excel.exe", "category": "games"})
+        st = await c.put("/api/appcat", json={"app": "excel.exe", "category": ""})
+        check("back to the built-in kind", st.json() == {"app": "excel.exe", "category": "office", "source": "built-in"}, st.text)
+        check("a bad program mark is refused", (await c.post("/api/worktime/Office/app", json={"app": "x.exe", "mark": "maybe"})).status_code == 422)
     with open(auth.ADMIN_LOG) as f:
         log = [json.loads(x) for x in f]
     check("changes go in the Admin log", any(x["action"] == "worktime-site" and x["site"] == "news.example" for x in log)

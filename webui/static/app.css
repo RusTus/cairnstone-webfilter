@@ -1249,6 +1249,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .wtrack span { height: 100%; border-radius: 3px; min-width: 2px; }
 .wset { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .wset .wide { grid-column: 1 / -1; } .wset h3 { margin: 0; font-size: 15px; }
+.wset h4 { margin: 8px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
 #pu-wgroup { padding: 3px 6px; margin-left: 6px; }
 @media print {
   .sidebar, .topbar, header, #pu-form, .head-actions, .help-tip { display: none !important; }

@@ -678,9 +678,20 @@ const HELP = {
       'is made for you). The PCs must trust this box\'s certificate; the agent always checks it.',
     ],
   },
+  appcat: {
+    title: 'App catalogue',
+    short: 'Which kind of program each one is, for the work score',
+    body: [
+      'Every program the agents report is looked up here by its file name (excel.exe, erp.exe). The kind (Office, ' +
+      'Business, Games...) is then marked Work, Neutral or Not work by each policy group (Usage for a person, What ' +
+      'counts as work).',
+      'Common programs are built in. Pick a kind for a program marked Unknown, or change a built-in one: your entry ' +
+      'wins, and Built-in kind puts it back. The list shows the programs reported in the last 14 days.',
+    ],
+  },
   worktime: {
-    title: 'Work time (browser)',
-    short: 'How much of the time a page was in front went on work, neutral or not-work sites',
+    title: 'Work time',
+    short: 'How much of the time in front went on work, neutral or not-work sites and programs',
     body: [
       'The browser extension reports how long each page is in front while someone is at the keyboard. Each site then ' +
       'counts as Work, Neutral or Not work by the settings of a policy group (the group the person\'s device was ' +
@@ -688,7 +699,12 @@ const HELP = {
       'A site on the group\'s Work sites or Not-work sites list wins; otherwise its category decides (games, social ' +
       'networks, gambling, dating, adult and warez are Not work out of the box). Most work sites are in no category, ' +
       'so the Work sites list starts with common work tools; use Count as work on a person\'s sites to add more.',
-      'Time in programs other than the browser comes with the Windows agent. A percentage is a hint for a talk, not a ' +
+      'With the Windows agent, programs count too: a program on the group\'s Work programs or Not-work programs list ' +
+      'wins; otherwise its kind in the app catalogue (Settings, Agent) decides (Office, Business, Development, Design, ' +
+      'Engineering and Communication are Work, Games, Music and video and Social are Not work out of the box). Browser ' +
+      'time counts by the pages the extension reported; browser time with no page reported is Neutral. Idle and ' +
+      'locked time are shown apart and never count.',
+      'A percentage is a hint for a talk, not a ' +
       'verdict: reading a manual on a site marked Neutral is still work.',
     ],
   },

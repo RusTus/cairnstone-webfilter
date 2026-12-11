@@ -1638,7 +1638,8 @@ async function settingsPage(main) {
     body.innerHTML = '<div class="stack">' + card('teal', 'monitor', 'Cairnstone Agent for Windows', '<div class="card-body"><p>The browser extension sees only the browser. ' +
       'The agent sees every program: Excel, the ERP, a CAD program, a game. It runs as a service on each Windows PC and reports here once a minute; laptops keep ' +
       'their reports until they are back.</p>' + sends + form + steps + '</div>', null, 'agent') +
-      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '</div>';
+      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-cat"></div></div>';
+    drawAppCat(document.getElementById('ag-cat')).catch(function (e) { document.getElementById('ag-cat').textContent = e.message; });
     const f = document.getElementById('ag-f');
     f.addEventListener('submit', async function (ev) {
       ev.preventDefault();
@@ -1665,6 +1666,38 @@ async function settingsPage(main) {
       });
     });
     linkDevices(body);
+  }
+  async function drawAppCat(slot) {
+    const x = await api('/api/appcat');
+    const names = {};
+    x.categories.forEach(function (c) { names[c.id] = c.name; });
+    const sel = function (app, cur) {
+      return '<select data-appcat="' + esc(app) + '" aria-label="Kind of program for ' + esc(app) + '"><option value=""' + (cur ? '' : ' selected') + '>Not in the catalogue</option>' +
+        x.categories.map(function (c) { return '<option value="' + c.id + '"' + (c.id === cur ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>';
+    };
+    const src = { yours: '<span class="badge b-info">Yours</span>', 'built-in': '<span class="muted small">Built in</span>', '': '<span class="badge b-warn">Unknown</span>' };
+    const rows = x.apps.map(function (a) {
+      return '<tr><td class="mono">' + esc(a.app) + '</td><td>' + (a.active ? esc(duration(a.active)) : '<span class="muted">-</span>') + '</td><td>' + esc(num(a.pcs)) +
+        '</td><td>' + sel(a.app, a.category) + '</td><td>' + src[a.source] + (a.source === 'yours' ? ' <button type="button" class="link-btn" data-appreset="' + esc(a.app) + '">Built-in kind</button>' : '') + '</td></tr>';
+    }).join('');
+    const unknown = x.apps.filter(function (a) { return !a.category; }).length;
+    slot.innerHTML = card('purple', 'tag', 'App catalogue', '<div class="card-body"><p class="muted small">Which kind of program each one is. Each policy group marks the kinds as Work, ' +
+      'Neutral or Not work (Usage for a person, What counts as work). ' + esc(num(x.builtin)) + ' programs are built in; your entries win.</p>' +
+      '<form class="fix-form" id="appcat-add"><label>Program<input name="app" placeholder="erp.exe" required maxlength="100"></label><label>Kind' + sel('', 'business').replace(' data-appcat=""', ' name="cat"') +
+      '</label><button class="btn ghost" type="submit">' + icon('plus') + 'Add</button></form><p class="form-error" id="appcat-err" hidden></p></div>' +
+      (rows ? '<div class="table-wrap"><table><thead><tr><th>Program</th><th>In front, 14 days</th><th>PCs</th><th>Kind</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        : '<div class="card-body"><p class="empty">No programs reported yet.</p></div>'),
+      unknown ? '<span class="badge b-warn">' + esc(num(unknown)) + ' unknown</span>' : null, 'appcat');
+    const err = document.getElementById('appcat-err');
+    const put = async function (app, category) {
+      err.hidden = true;
+      try { await api('/api/appcat', { method: 'PUT', body: { app: app, category: category } }); await drawAppCat(slot); } catch (e) { err.textContent = e.message; err.hidden = false; }
+    };
+    if (ME.role !== 'admin') slot.querySelectorAll('select, button, input').forEach(function (el) { el.disabled = true; });
+    slot.querySelectorAll('[data-appcat]').forEach(function (s2) { s2.addEventListener('change', function () { put(s2.dataset.appcat, s2.value); }); });
+    slot.querySelectorAll('[data-appreset]').forEach(function (b) { b.addEventListener('click', function () { put(b.dataset.appreset, ''); }); });
+    const f = document.getElementById('appcat-add');
+    f.addEventListener('submit', function (ev) { ev.preventDefault(); put(f.app.value.trim(), f.cat.value); });
   }
   async function drawExtension(body) {
     let x, pg;
@@ -3999,6 +4032,9 @@ async function deviceExtCard(slot, ip, hours) {
 }
 
 // On a device's page: the programs in front (the Windows agent's reports), only when it reports (else nothing).
+const APP_KINDS = { office: 'Office', business: 'Business (ERP, accounts)', development: 'Development', design: 'Design', engineering: 'Engineering (CAD)',
+  communication: 'Communication', browser: 'Browser', remote: 'Remote access', system: 'Windows and tools', media: 'Music and video', games: 'Games', social: 'Social and chat' };
+function appKind(id) { return APP_KINDS[id] || id; }
 async function deviceAgentCard(slot, ip, hours) {
   if (!slot) return;
   let a;
@@ -4007,7 +4043,7 @@ async function deviceAgentCard(slot, ip, hours) {
   const max = a.apps.length ? a.apps[0].active + a.apps[0].idle : 1;
   const rows = a.apps.map(function (x) {
     const t = x.titles.length ? '<div class="ag-titles">' + x.titles.slice(0, 3).map(function (tt) { return '<span>' + esc(tt.title) + '</span>'; }).join('') + '</div>' : '';
-    return '<div class="ag-app"><div class="ex-site"><span class="ex-host">' + esc(x.app) + (x.browser ? ' <span class="badge b-info">Browser</span>' : '') +
+    return '<div class="ag-app"><div class="ex-site"><span class="ex-host">' + esc(x.app) + (x.browser ? ' <span class="badge b-info">Browser</span>' : x.category ? ' <span class="muted small">' + esc(appKind(x.category)) + '</span>' : '') +
       '</span><span class="ex-barw"><span data-w="' + Math.max(3, Math.round((x.active + x.idle) / max * 100)) + '"></span></span><span class="ex-secs">' +
       esc(duration(x.active)) + (x.idle ? ' <span class="muted small">+ ' + esc(duration(x.idle)) + ' idle</span>' : '') + '</span></div>' + t + '</div>';
   }).join('');
@@ -6996,12 +7032,12 @@ async function personPage(main) {
       return '<option' + (g === w.group ? ' selected' : '') + '>' + esc(g) + '</option>';
     }).join('') + '</select>';
     const right = (w.pct === null ? '' : '<span class="badge b-ok">' + esc(w.pct) + '% work</span> ') + pick;
-    const note = '<p class="muted small">Time with a page in front in Chrome or Edge, from the browser extension, counted by the settings ' +
-      'of the group chosen above. Time in other programs comes with the Windows agent.' +
+    const note = '<p class="muted small">Time in front, counted by the settings of the group chosen above: pages in Chrome or Edge from the ' +
+      'browser extension' + (w.agent ? ', other programs from the Windows agent. Idle and locked time are not counted.' : '. Time in other programs needs the Windows agent (Settings, Agent).') +
       (admin ? ' <button type="button" class="link-btn" id="pu-wedit">What counts as work</button>' : '') + '</p><div id="pu-wset"></div>';
     if (!w.total) {
-      return card('green', 'clock', 'Work time (browser)', '<div class="card-body"><p class="empty">No browser time reported for this person in ' +
-        'this period. It needs the browser extension (Settings, Browser extension).</p>' + note + '</div>', pick, 'worktime');
+      return card('green', 'clock', 'Work time', '<div class="card-body"><p class="empty">No time in front reported for this person in ' +
+        'this period. It needs the browser extension (Settings, Browser extension) or the Windows agent (Settings, Agent).</p>' + note + '</div>', pick, 'worktime');
     }
     const max = Math.max.apply(null, w.days.map(function (d) { return d.work + d.neutral + d.not; })) || 1;
     const seg = function (d, m) { return d[m] ? '<span class="ws-' + m + '" data-w="' + (100 * d[m] / max).toFixed(1) + '" title="' + esc(MARK[m][0] + ': ' + duration(d[m])) + '"></span>' : ''; };
@@ -7013,7 +7049,7 @@ async function personPage(main) {
     }).join('') + '</ul>';
     const legend = '<div class="wlegend">' + ['work', 'neutral', 'not'].map(function (m) {
       return '<span><i class="ws-' + m + '"></i>' + esc(MARK[m][0]) + ' <b>' + esc(duration(w.secs[m])) + '</b></span>';
-    }).join('') + '</div>';
+    }).join('') + (w.agent ? '<span class="muted">Idle <b>' + esc(duration(w.idle)) + '</b></span><span class="muted">Locked <b>' + esc(duration(w.locked)) + '</b></span>' : '') + '</div>';
     const rows = w.sites.map(function (x) {
       const why = x.why === 'category' ? (x.category ? 'category ' + catName(x.category) : 'not in a category') : x.why;
       const btn = function (m, label) { return '<button type="button" class="btn ghost small" data-wmark="' + m + '" data-wsite="' + esc(x.site) + '">' + label + '</button>'; };
@@ -7022,16 +7058,25 @@ async function personPage(main) {
         (x.mark !== 'work' ? btn('work', 'Count as work') : '') + (x.mark !== 'not' ? btn('not', 'Count as not work') : '') +
         (x.why !== 'category' ? btn('none', 'By category') : '') + '</td>' : '') + '</tr>';
     });
-    return card('green', 'clock', 'Work time (browser)', '<div class="card-body">' + legend + days + note + '</div>' +
-      '<div class="table-wrap"><table><thead><tr><th>Site</th><th>In front</th><th>Counts as</th>' + (admin ? '<th></th>' : '') +
-      '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>', right, 'worktime');
+    const prow = (w.apps || []).map(function (x) {
+      const why = x.fixed ? 'browser in front, no page reported' : x.why === 'category' ? (x.category ? appKind(x.category) : 'not in the app catalogue') : x.why;
+      const btn = function (m, label) { return '<button type="button" class="btn ghost small" data-wmark="' + m + '" data-wapp="' + esc(x.app) + '">' + label + '</button>'; };
+      return '<tr><td' + (x.fixed ? ' class="muted"' : ' class="mono"') + '>' + esc(x.fixed ? 'Browser, pages not reported' : x.app) + '</td><td>' + esc(duration(x.secs)) + '</td><td><span class="badge ' + MARK[x.mark][1] + '">' +
+        esc(MARK[x.mark][0]) + '</span> <span class="muted small">' + esc(why) + '</span></td>' + (admin ? '<td class="actions">' + (x.fixed ? '' :
+        (x.mark !== 'work' ? btn('work', 'Count as work') : '') + (x.mark !== 'not' ? btn('not', 'Count as not work') : '') +
+        (x.why !== 'category' ? btn('none', 'By kind') : '')) + '</td>' : '') + '</tr>';
+    });
+    const head = function (first) { return '<thead><tr><th>' + first + '</th><th>In front</th><th>Counts as</th>' + (admin ? '<th></th>' : '') + '</tr></thead>'; };
+    return card('green', 'clock', 'Work time', '<div class="card-body">' + legend + days + note + '</div>' +
+      (prow.length ? '<div class="table-wrap"><table>' + head('Program') + '<tbody>' + prow.join('') + '</tbody></table></div>' : '') +
+      (rows.length ? '<div class="table-wrap"><table>' + head('Site') + '<tbody>' + rows.join('') + '</tbody></table></div>' : ''), right, 'worktime');
   }
   async function editWork(group) {
     const slot = document.getElementById('pu-wset');
     if (slot.innerHTML) { slot.innerHTML = ''; return; }
     const all = await api('/api/worktime');
     const st = all.groups[group];
-    slot.innerHTML = '<form class="form-grid wset" id="pu-wf"><h3 class="wide">What counts as work for ' + esc(group) + '</h3>' +
+    slot.innerHTML = '<form class="form-grid wset" id="pu-wf"><h3 class="wide">What counts as work for ' + esc(group) + '</h3><h4 class="wide">Sites, by category</h4>' +
       all.categories.map(function (c) {
         return '<label>' + esc(c ? catName(c) : 'Not in a category') + '<select name="c:' + esc(c) + '">' + ['work', 'neutral', 'not'].map(function (m) {
           return '<option value="' + m + '"' + (st.marks[c] === m ? ' selected' : '') + '>' + MARK[m][0] + '</option>';
@@ -7040,6 +7085,17 @@ async function personPage(main) {
       '<label class="wide">Work sites (one per line; the names under each count too)<textarea name="work" rows="6">' + esc(st.work_sites.join('\n')) + '</textarea></label>' +
       '<label class="wide">Not-work sites<textarea name="not" rows="4">' + esc(st.not_sites.join('\n')) + '</textarea></label>' +
       '<p class="muted small wide">A site on a list wins over its category. Most work sites are in no category, so the Work sites list starts with common work tools.</p>' +
+      '<h4 class="wide">Programs (Windows agent), by kind in the app catalogue (Settings, Agent)</h4>' +
+      all.app_categories.map(function (c) {
+        return '<label>' + esc(c.name) + '<select name="a:' + esc(c.id) + '">' + ['work', 'neutral', 'not'].map(function (m) {
+          return '<option value="' + m + '"' + (st.app_marks[c.id] === m ? ' selected' : '') + '>' + MARK[m][0] + '</option>';
+        }).join('') + '</select></label>';
+      }).join('') +
+      '<label>Not in the app catalogue<select name="a:">' + ['work', 'neutral', 'not'].map(function (m) {
+        return '<option value="' + m + '"' + (st.app_marks[''] === m ? ' selected' : '') + '>' + MARK[m][0] + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="wide">Work programs (one per line, for example erp.exe)<textarea name="wapps" rows="3">' + esc(st.work_apps.join('\n')) + '</textarea></label>' +
+      '<label class="wide">Not-work programs<textarea name="napps" rows="3">' + esc(st.not_apps.join('\n')) + '</textarea></label>' +
       '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button><button class="btn ghost" type="button" id="pu-wcancel">Cancel</button></div>' +
       '<p class="form-error wide" id="pu-werr" hidden></p></form>';
     const wf = document.getElementById('pu-wf');
@@ -7050,7 +7106,10 @@ async function personPage(main) {
       all.categories.forEach(function (c) { marks[c] = wf.elements['c:' + c].value; });
       const lines = function (t) { return t.split(/[\s,]+/).filter(Boolean); };
       try {
-        await api('/api/worktime/' + encodeURIComponent(group), { method: 'PUT', body: { marks: marks, work_sites: lines(wf.work.value), not_sites: lines(wf.not.value) } });
+        const am = { '': wf.elements['a:'].value };
+        all.app_categories.forEach(function (c) { am[c.id] = wf.elements['a:' + c.id].value; });
+        await api('/api/worktime/' + encodeURIComponent(group), { method: 'PUT', body: { marks: marks, work_sites: lines(wf.work.value), not_sites: lines(wf.not.value),
+          app_marks: am, work_apps: lines(wf.wapps.value), not_apps: lines(wf.napps.value) } });
         await load();
       } catch (x) { const e = document.getElementById('pu-werr'); e.textContent = x.message; e.hidden = false; }
     });
@@ -7064,7 +7123,8 @@ async function personPage(main) {
       b.addEventListener('click', async function () {
         b.disabled = true;
         try {
-          await api('/api/worktime/' + encodeURIComponent(w.group) + '/site', { method: 'POST', body: { site: b.dataset.wsite, mark: b.dataset.wmark } });
+          await api('/api/worktime/' + encodeURIComponent(w.group) + (b.dataset.wapp ? '/app' : '/site'), { method: 'POST',
+            body: b.dataset.wapp ? { app: b.dataset.wapp, mark: b.dataset.wmark } : { site: b.dataset.wsite, mark: b.dataset.wmark } });
           await load();
         } catch (x) { b.disabled = false; alert(x.message); }
       });

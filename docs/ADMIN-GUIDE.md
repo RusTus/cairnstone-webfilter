@@ -571,7 +571,10 @@ keystrokes, the clipboard, files, the camera or the microphone. Turn it on in **
 in a GPO. It installs itself as the *Cairnstone Agent* service and does nothing when already up to date. The PCs must
 trust the box's certificate; the agent always checks it. Each PC shows in the list (Reporting, Agent silent, Off), and
 each device's page gets a **Programs in front** card. Laptops keep reports for up to two weeks while away.
-Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+**App catalogue** (same page): the kind of each program (Office, Business, Games...), built in for common programs;
+pick a kind for an Unknown one or change a built-in one. Each policy group marks the kinds as Work, Neutral or Not
+work (Usage for a person, What counts as work), and programs then count in the work score next to the extension's
+sites; idle and locked time are shown apart. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
 ## 7d. Category corrections
 

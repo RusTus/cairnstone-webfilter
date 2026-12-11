@@ -379,7 +379,10 @@ def apps(hours: int, ip: str = "", now: float | None = None, records: list[dict]
         if r.get("title") and r.get("active"):
             a["titles"][r["title"]] = a["titles"].get(r["title"], 0) + r["active"]
     top = sorted(by.values(), key=lambda a: -(a["active"] + a["idle"]))[:25]
+    from .appcat import table
+    cat = table()
     for a in top:
+        a["category"] = cat.get(a["app"], "")
         a["titles"] = [{"title": t, "active": s} for t, s in sorted(a["titles"].items(), key=lambda x: -x[1])[:5]]
     return {"hours": hours, "apps": top, "totals": tot,
             "users": [{"user": u, "active": s} for u, s in sorted(users.items(), key=lambda x: -x[1])]}
