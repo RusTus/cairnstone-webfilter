@@ -15,6 +15,7 @@ mod divert;
 mod dnsrw;
 mod dnsserver;
 mod downloads;
+mod fdwatch;
 mod flows;
 mod inbound;
 mod inspect;
@@ -345,8 +346,10 @@ fn spawn_heartbeat(path: PathBuf, last_loop: Arc<AtomicU64>) {
     std::thread::spawn(move || {
         loop {
             // only while the packet loop is really turning (it wakes at least every second)
-            if now_secs().saturating_sub(last_loop.load(Ordering::Relaxed)) <= 5 {
-                let _ = fs::write(&path, now_secs().to_string());
+            if now_secs().saturating_sub(last_loop.load(Ordering::Relaxed)) <= 5
+                && let Err(e) = fs::write(&path, now_secs().to_string())
+            {
+                fdwatch::note(&e);
             }
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -380,6 +383,13 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
         let _ = signal_hook::flag::register(s, Arc::clone(&stop));
     }
 
+    let limit = fdwatch::raise_limit();
+    if limit < 4096 {
+        eprintln!(
+            "wsa-dns: only {limit} open files allowed (LimitNOFILE); busy networks need more"
+        );
+    }
+    fdwatch::spawn();
     let mut queue = match nfq::Queue::open() {
         Ok(q) => q,
         Err(e) => {

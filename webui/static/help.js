@@ -1466,6 +1466,10 @@ const HELP = {
       'Device detector: learns what each device is.',
       'All of them should say Running. If one does not, it restarts by itself within seconds; if it stays down, ' +
       'restarting the box usually fixes it.',
+      'Filter open files (on the System card): every network connection the filter carries (HTTPS inspection on the ' +
+      'bridge, proxy mode) uses one or two, plus its own logs. Above 80% of the limit an alert is raised; at 95% the ' +
+      'filter restarts itself (a pause of a few seconds, too short for the fail-open guard to switch) rather than ' +
+      'stall. If it keeps climbing while the network is quiet, send the diagnostic report.',
     ],
   },
   failopen: {

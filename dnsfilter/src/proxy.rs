@@ -32,6 +32,8 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 4096;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// A write that cannot go out for this long ends the connection (the other side stopped reading).
+pub(crate) const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -251,7 +253,14 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
             if unsafe { libc::poll(&mut pfd, 1, 1000) } <= 0 {
                 continue;
             }
-            while let Ok((s, peer)) = l.accept() {
+            loop {
+                let (s, peer) = match l.accept() {
+                    Ok(a) => a,
+                    Err(e) => {
+                        crate::fdwatch::note(&e);
+                        break;
+                    }
+                };
                 let _ = s.set_nonblocking(false);
                 let sh = Arc::clone(&shared);
                 if sh.active.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
@@ -261,9 +270,11 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
                     );
                     continue;
                 }
+                let held = crate::fdwatch::Held::new(&crate::fdwatch::PROXY_CONNS);
                 let r = std::thread::Builder::new()
                     .stack_size(256 * 1024)
                     .spawn(move || {
+                        let _held = held;
                         serve(s, peer, &sh);
                         sh.active.fetch_sub(1, Ordering::Relaxed);
                     });
@@ -1074,6 +1085,9 @@ fn tunnel(
 pub(crate) fn pipe(client: TcpStream, server: TcpStream) -> (u64, u64) {
     let _ = client.set_read_timeout(Some(IDLE_TIMEOUT));
     let _ = server.set_read_timeout(Some(IDLE_TIMEOUT));
+    // a side that stops reading cannot hold the connection (and its sockets) open for long
+    let _ = client.set_write_timeout(Some(WRITE_TIMEOUT));
+    let _ = server.set_write_timeout(Some(WRITE_TIMEOUT));
     let (Ok(c2), Ok(s2)) = (client.try_clone(), server.try_clone()) else {
         return (0, 0);
     };

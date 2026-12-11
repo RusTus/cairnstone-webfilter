@@ -246,6 +246,10 @@ def box_alerts(box: dict, now: int) -> list[dict]:
         if level:
             out.append({"id": "memory", "kind": "memory", "level": level, "available_mb": avail, "total_mb": total,
                         "last": now, "box": True})
+    fd = box.get("files")
+    if fd and fd["open"] * 100 >= fd["limit"] * status.FILES_HIGH:
+        out.append({"id": "files", "kind": "files", "level": "serious", "open": fd["open"], "limit": fd["limit"],
+                    "sockets": fd.get("sockets", 0), "last": now, "box": True})
     lists = box.get("lists") or []
     stale = [x["category"] for x in lists if now - x["updated"] > LIST_STALE]
     if stale:
@@ -294,7 +298,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     if box is None:
         box = {"services": status.services(), "guard": status._kv(status.GUARD_STATE), "lists": status.lists(),
                "bridge": status.bridge(), "mode": policy.mode(), "memory": status.memory(),
-               "switches": status.switches(now)}
+               "switches": status.switches(now), "files": status.files(now)}
     from . import ids
     from . import requests
     from . import detect

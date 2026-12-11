@@ -175,6 +175,9 @@ def describe(a: dict) -> str:
     if k == "memory":
         return (f"The box is low on memory: {a.get('available_mb')} MB free of {a.get('total_mb')} MB "
                 "(the filter could be stopped; large category lists use the most)")
+    if k == "files":
+        return (f"The filter is running short of open files: {a.get('open')} of {a.get('limit')} in use "
+                "(it restarts itself at 95%, a short pause in filtering)")
     if k == "hardware":
         return f"{a.get('title')}: {a.get('detail')}"
     if k == "lists_old":

@@ -106,6 +106,8 @@ function describe1(a) {
       why: 'Last updated ' + ago(a.updated).toLowerCase() + '. Check the box\'s internet connection.' };
     case 'memory': return { icon: 'cpu', title: 'The box is low on memory',
       why: a.available_mb + ' MB free of ' + a.total_mb + ' MB. Large category lists use the most: turn one off on the Status page, or add memory.' };
+    case 'files': return { icon: 'cpu', title: 'The filter is running short of open files',
+      why: a.open + ' of ' + a.limit + ' in use (' + a.sockets + ' of them network connections). At 95% it restarts itself, a pause of a few seconds.' };
     case 'hardware': return { icon: 'cpu', title: a.title, why: a.detail };
     case 'audit': return { icon: 'eyeoff', title: 'Audit only: nothing is being blocked',
       why: 'The policy is not enforced. What would be blocked is shown, but let through.' };

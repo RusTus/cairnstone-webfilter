@@ -389,6 +389,7 @@ fn accept(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) -> Opti
         }
     }
     let _ = c.sock.sock.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
+    let _ = c.sock.sock.set_write_timeout(Some(proxy::WRITE_TIMEOUT));
     Some(c)
 }
 
@@ -426,6 +427,7 @@ pub fn serve(
         return (0, 0);
     };
     let _ = up.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
+    let _ = up.set_write_timeout(Some(proxy::WRITE_TIMEOUT));
     let mut s = StreamOwned::new(conn, up);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {

@@ -60,6 +60,22 @@ low = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "memory": {"total_mb": 2000,
 check("low memory is a critical box alert", any(x["kind"] == "memory" and x["level"] == "critical" for x in low))
 ok = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "memory": {"total_mb": 2000, "available_mb": 900}})
 check("enough memory: no alert", not any(x["kind"] == "memory" for x in ok))
+hi = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "files": {"open": 830, "limit": 1024, "sockets": 820}})
+check("filter short of open files: a serious alert", any(x["kind"] == "files" and x["level"] == "serious" and x["open"] == 830
+                                                         for x in hi), hi)
+fine = alerts(evs, 1000, FakeIdent(), {}, 0, {**box, "files": {"open": 339, "limit": 1024, "sockets": 331}})
+check("files in hand: no alert", not any(x["kind"] == "files" for x in fine))
+import tempfile  # noqa: E402
+from wsaweb import alerts as alerts_mod, status as status_mod  # noqa: E402
+check("files alert described", "830 of 1024" in alerts_mod.describe([x for x in hi if x["kind"] == "files"][0]))
+with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+    json.dump({"t": 1000, "open": 900, "sockets": 880, "limit": 1000, "bridge_conns": 440, "proxy_conns": 0}, f)
+status_mod.DNS_FDS = f.name
+fd = status_mod.files(1010)
+check("open files read", fd and fd["pct"] == 90.0 and fd["bridge_conns"] == 440 and fd["high"] == 80, fd)
+check("stale open-files count ignored", status_mod.files(1200) is None)
+os.unlink(f.name)
+check("no count: nothing shown", status_mod.files(1010) is None)
 sec = a[1]
 check("repeats grouped by device and site", sec["count"] == 2 and sec["site"] == "bad.example" and sec["name"] == "Front desk", sec)
 check("ordinary blocks are not alerts", "gambling" not in [x.get("category") for x in a])

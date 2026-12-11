@@ -4387,7 +4387,7 @@ async function statusPage(main) {
     const sys = s.system || {}, hw = sys.hardware || {};
     const sy = '<dl class="kv"><dt>Up for</dt><dd>' + esc(duration(sys.uptime)) + '</dd><dt>Load</dt><dd>' +
       esc((sys.load || 0).toFixed(2)) + '</dd><dt>Memory</dt><dd>' + esc(bytes(sys.mem_used)) + ' of ' +
-      esc(bytes(sys.mem_total)) + '</dd>' + (hw.kind ? '<dt>Hardware</dt><dd>' + esc(hw.short || hw.kind) +
+      esc(bytes(sys.mem_total)) + '</dd>' + filesRow(s.files) + (hw.kind ? '<dt>Hardware</dt><dd>' + esc(hw.short || hw.kind) +
       (hw.revision ? '<div class="sub">Model and revision: ' + esc(hw.revision) + '</div>' : '') + '</dd>' : '') +
       (sys.build && sys.build.installed ? '<dt>Installed</dt><dd>' + esc(new Date(sys.build.installed).toLocaleString(...LOC({ dateStyle: 'medium', timeStyle: 'short' }))) +
       (sys.build.commit ? ' <span class="muted mono small">' + esc(sys.build.commit.slice(0, 7)) + '</span>' : '') + '</dd>' : '') + '</dl>';
@@ -4418,6 +4418,18 @@ async function statusPage(main) {
   const su = document.getElementById('st-setup');
   if (su) su.addEventListener('click', function () { document.getElementById('nav-setup').hidden = false; });
   timer = setInterval(draw, 15000);
+}
+
+// The filter's open files (each network connection it carries is one or two): an alert above 80% of its limit
+function filesRow(f) {
+  if (!f) return '';
+  const high = f.pct >= f.high;
+  const conns = f.bridge_conns + f.proxy_conns;
+  return '<dt>Filter open files</dt><dd><span class="badge ' + (high ? 'b-serious' : 'b-plain') + '">' + esc(num(f.open)) + ' of ' +
+    esc(num(f.limit)) + '</span> <span class="muted small">' + esc(f.pct < 1 ? '<1' : Math.round(f.pct)) + '%</span>' +
+    '<div class="sub">' + esc(num(f.sockets)) + ' network sockets' + (conns ? ' · ' + esc(num(conns)) + ' connections carried' +
+      (f.bridge_conns && f.proxy_conns ? ' (' + esc(num(f.bridge_conns)) + ' inspected on the bridge, ' + esc(num(f.proxy_conns)) + ' proxy)' : '') : '') + '</div>' +
+    (high ? '<div class="sub">Above ' + esc(f.high) + '%. At 95% the filter restarts itself (a few seconds). See Help.</div>' : '') + '</dd>';
 }
 
 // The guard's relay switches: each one drops the link for everyone for a moment, so a count above a few is a problem
@@ -5849,6 +5861,7 @@ const ALERT_TITLES = {
   flapping: function (a) { return 'Bypass relays flapping: ' + a.count + ' link drops in the last hour'; },
   memory: function (a) { return 'Low on memory: ' + a.available_mb + ' MB free'; },
   hardware: function (a) { return a.title; },
+  files: function (a) { return 'Filter short of open files: ' + a.open + ' of ' + a.limit; },
   audit: function () { return 'Audit only: the policy is not enforced'; },
 };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };

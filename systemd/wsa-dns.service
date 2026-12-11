@@ -15,6 +15,9 @@ ExecStopPost=-/usr/sbin/ip addr del 169.254.87.3/32 dev br0
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2
+# Each connection it carries (HTTPS inspection on the bridge, proxy mode) holds one or two sockets: the default
+# 1024 runs out on a busy network. (It exits by itself at 95% so that it is restarted rather than stall.)
+LimitNOFILE=65536
 RuntimeDirectory=wsa
 RuntimeDirectoryPreserve=yes
 LogsDirectory=wsa

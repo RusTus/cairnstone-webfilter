@@ -421,6 +421,9 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
     d
 }
 
+/// Diverted connections open at once (each holds two sockets and a thread).
+const MAX_CONNECTIONS: usize = 8192;
+
 fn listen(sh: Arc<Shared>) -> io::Result<()> {
     let l = TcpListener::bind(SocketAddrV4::new(ADDR, PORT))?;
     let mark = MARK as libc::c_int;
@@ -439,14 +442,24 @@ fn listen(sh: Arc<Shared>) -> io::Result<()> {
     }
     std::thread::spawn(move || {
         for s in l.incoming() {
-            let Ok(s) = s else {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
+            let s = match s {
+                Ok(s) => s,
+                Err(e) => {
+                    crate::fdwatch::note(&e);
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
             };
+            if crate::fdwatch::BRIDGE_CONNS.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                // closed at once: the device tries again (and the busiest moments pass)
+                continue;
+            }
+            let held = crate::fdwatch::Held::new(&crate::fdwatch::BRIDGE_CONNS);
             let sh = Arc::clone(&sh);
             let _ = std::thread::Builder::new()
                 .stack_size(256 * 1024)
                 .spawn(move || {
+                    let _held = held;
                     if let Ok(peer) = s.peer_addr() {
                         serve(s, peer, &sh);
                     }

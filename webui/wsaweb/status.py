@@ -116,6 +116,25 @@ def hardware() -> dict:
 
 
 MEMINFO = os.environ.get("WSA_MEMINFO", "/proc/meminfo")
+DNS_FDS = os.environ.get("WSA_DNS_FDS", "/run/wsa/dns-fds.json")
+FILES_HIGH = 80   # per cent of the filter's open-file limit: an alert (it restarts itself at 95)
+
+
+def files(now: int | None = None) -> dict | None:
+    """The filter's open files (sockets included) against its limit, from wsa-dns (every 5 s). None if not known."""
+    try:
+        with open(DNS_FDS) as f:
+            d = json.load(f)
+        open_, limit = int(d["open"]), int(d["limit"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if now is None:
+        now = int(time.time())
+    if limit <= 0 or now - int(d.get("t") or 0) > 60:   # stale: the filter is not running (its own alert)
+        return None
+    return {"open": open_, "limit": limit, "sockets": int(d.get("sockets") or 0),
+            "bridge_conns": int(d.get("bridge_conns") or 0), "proxy_conns": int(d.get("proxy_conns") or 0),
+            "pct": round(open_ * 100 / limit, 1), "high": FILES_HIGH}
 
 
 def memory() -> dict | None:
@@ -173,7 +192,7 @@ def get_status(user: str = Depends(current_user)):
         for u in ("clamav-freshclam", "clamav-daemon"):
             sv[u] = scan._state(u + ".service", "is-active")
     return {"services": sv, "bridge": bridge(), "guard": _kv(GUARD_STATE), "lists": lists(),
-            "system": system(), "switches": switches()}
+            "system": system(), "switches": switches(), "files": files()}
 
 
 @router.get("/report")
