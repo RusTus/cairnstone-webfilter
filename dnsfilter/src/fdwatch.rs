@@ -105,9 +105,10 @@ pub fn verdict(open: Option<usize>, limit: usize, out_of_files: u64) -> Option<S
 
 pub fn status_json(t: u64, open: usize, sockets: usize, limit: usize) -> String {
     format!(
-        "{{\"t\":{t},\"open\":{open},\"sockets\":{sockets},\"limit\":{limit},\"bridge_conns\":{},\"proxy_conns\":{}}}\n",
+        "{{\"t\":{t},\"open\":{open},\"sockets\":{sockets},\"limit\":{limit},\"bridge_conns\":{},\"proxy_conns\":{},\"closed_stale\":{}}}\n",
         BRIDGE_CONNS.load(Ordering::Relaxed),
-        PROXY_CONNS.load(Ordering::Relaxed)
+        PROXY_CONNS.load(Ordering::Relaxed),
+        REAPED.load(Ordering::Relaxed)
     )
 }
 
@@ -158,6 +159,224 @@ impl Drop for Held {
     }
 }
 
+// ---- the two legs of each connection carried on the bridge ----
+//
+// Each connection is a socket to the device and one to the site, served by its own thread. Whatever that thread is
+// doing, this keeps an eye on both sockets from outside (the kernel's own view of them) and ends the pair when one
+// side has gone, when neither has carried data for IDLE, or when one device has too many open.
+
+/// No data either way, on either leg, for this long: the connection is closed.
+pub const IDLE: Duration = Duration::from_secs(300);
+/// One leg closed (or reset) this long while the other stays open: both are closed.
+const ENDED_GRACE: Duration = Duration::from_secs(20);
+/// Open connections one device may have through the box; above this its quietest one is closed.
+#[cfg(not(test))]
+pub const PER_DEVICE: usize = 300;
+#[cfg(test)]
+pub const PER_DEVICE: usize = 3;
+const CHECK_EVERY: Duration = Duration::from_secs(10);
+
+struct Entry {
+    ip: std::net::IpAddr,
+    client: std::net::TcpStream,
+    up: std::net::TcpStream,
+    ended_since: Option<std::time::Instant>,
+    shut: bool,
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static REG: std::sync::Mutex<Option<std::collections::HashMap<u64, Entry>>> =
+    std::sync::Mutex::new(None);
+/// Connections closed from outside since the start (for the status file).
+pub static REAPED: AtomicU64 = AtomicU64::new(0);
+static REAPER: std::sync::Once = std::sync::Once::new();
+
+/// A connection watched while this lives.
+pub struct Watched(u64);
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        if let Ok(mut r) = REG.lock()
+            && let Some(m) = r.as_mut()
+        {
+            m.remove(&self.0);
+        }
+    }
+}
+
+/// What the kernel says about a TCP socket: (state, ms since data last went out, ms since data last came in).
+fn tcp_state(s: &std::net::TcpStream) -> Option<(u8, u32, u32)> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: tcp_info is plain data; getsockopt fills at most `len` bytes of it.
+    let mut i: libc::tcp_info = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::tcp_info>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            &mut i as *mut libc::tcp_info as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    (rc == 0).then_some((i.tcpi_state, i.tcpi_last_data_sent, i.tcpi_last_data_recv))
+}
+
+const TCP_ESTABLISHED: u8 = 1;
+
+fn setopt(s: &std::net::TcpStream, level: libc::c_int, name: libc::c_int, v: libc::c_int) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: setsockopt on our own socket with a pointer to a live int.
+    unsafe {
+        libc::setsockopt(
+            s.as_raw_fd(),
+            level,
+            name,
+            &v as *const libc::c_int as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
+/// TCP keepalive (a probe after 60 s of silence, given up after 4 unanswered) and a limit on unacknowledged data:
+/// a side that has gone away without a word is noticed within about two minutes.
+pub fn keepalive(s: &std::net::TcpStream) {
+    setopt(s, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
+    setopt(s, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 60);
+    setopt(s, libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 15);
+    setopt(s, libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 4);
+    setopt(s, libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 120_000);
+}
+
+/// Why a connection should be closed now, if so. `legs`: the kernel's view of each leg (None: gone).
+pub fn should_close(
+    legs: [Option<(u8, u32, u32)>; 2],
+    ended_for: Option<Duration>,
+    idle: Duration,
+) -> Option<&'static str> {
+    let ended = legs
+        .iter()
+        .any(|l| l.is_none_or(|l| l.0 != TCP_ESTABLISHED));
+    if ended && ended_for.is_some_and(|d| d >= ENDED_GRACE) {
+        return Some("one side ended");
+    }
+    let quiet = legs
+        .iter()
+        .flatten()
+        .flat_map(|l| [l.1, l.2])
+        .min()
+        .unwrap_or(u32::MAX);
+    (u128::from(quiet) >= idle.as_millis()).then_some("idle")
+}
+
+fn quiet_ms(e: &Entry) -> u32 {
+    [tcp_state(&e.client), tcp_state(&e.up)]
+        .iter()
+        .flatten()
+        .flat_map(|l| [l.1, l.2])
+        .min()
+        .unwrap_or(u32::MAX)
+}
+
+fn shut(e: &mut Entry) {
+    let _ = e.client.shutdown(std::net::Shutdown::Both);
+    let _ = e.up.shutdown(std::net::Shutdown::Both);
+    e.shut = true;
+    REAPED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Watch a carried connection (device side `client`, site side `up`) until the result is dropped. Holds copies of
+/// both sockets, so they stay valid for the check while it lives.
+pub fn watch(
+    ip: std::net::IpAddr,
+    client: &std::net::TcpStream,
+    up: &std::net::TcpStream,
+) -> Option<Watched> {
+    keepalive(client);
+    keepalive(up);
+    let (client, up) = (client.try_clone().ok()?, up.try_clone().ok()?);
+    REAPER.call_once(|| {
+        std::thread::spawn(reap_loop);
+    });
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut r = REG.lock().ok()?;
+    let m = r.get_or_insert_with(Default::default);
+    // too many from this device: its quietest connection makes room
+    let mine: Vec<u64> = m
+        .iter()
+        .filter(|(_, e)| e.ip == ip && !e.shut)
+        .map(|(k, _)| *k)
+        .collect();
+    if mine.len() >= PER_DEVICE
+        && let Some(k) = mine
+            .iter()
+            .max_by_key(|k| (quiet_ms(&m[k]), std::cmp::Reverse(**k)))
+        && let Some(e) = m.get_mut(k)
+    {
+        shut(e);
+        CAPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    m.insert(
+        id,
+        Entry {
+            ip,
+            client,
+            up,
+            ended_since: None,
+            shut: false,
+        },
+    );
+    Some(Watched(id))
+}
+
+static CAPPED: AtomicU64 = AtomicU64::new(0);
+
+fn reap_loop() {
+    let mut said = std::time::Instant::now();
+    let (mut idle_n, mut ended_n) = (0u64, 0u64);
+    loop {
+        std::thread::sleep(CHECK_EVERY);
+        let now = std::time::Instant::now();
+        if let Ok(mut r) = REG.lock()
+            && let Some(m) = r.as_mut()
+        {
+            for e in m.values_mut().filter(|e| !e.shut) {
+                let legs = [tcp_state(&e.client), tcp_state(&e.up)];
+                let ended = legs
+                    .iter()
+                    .any(|l| l.is_none_or(|l| l.0 != TCP_ESTABLISHED));
+                if ended {
+                    e.ended_since.get_or_insert(now);
+                }
+                match should_close(legs, e.ended_since.map(|t| now - t), IDLE) {
+                    Some("idle") => {
+                        shut(e);
+                        idle_n += 1;
+                    }
+                    Some(_) => {
+                        shut(e);
+                        ended_n += 1;
+                    }
+                    None => {}
+                }
+            }
+        }
+        // a line a minute at most, only when something was closed
+        let capped = CAPPED.swap(0, Ordering::Relaxed);
+        if said.elapsed() >= Duration::from_secs(60) && idle_n + ended_n + capped > 0 {
+            eprintln!(
+                "wsa-dns: closed connections left open on the bridge: {idle_n} idle {}+ min, {ended_n} with one side \
+                 gone, {capped} over {PER_DEVICE} for one device",
+                IDLE.as_secs() / 60
+            );
+            (idle_n, ended_n) = (0, 0);
+            said = now;
+        } else if capped > 0 {
+            CAPPED.fetch_add(capped, Ordering::Relaxed);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +424,71 @@ mod tests {
         assert_eq!(C.load(Ordering::Relaxed), 0);
         let j = status_json(5, 10, 4, 1024);
         assert!(j.starts_with("{\"t\":5,\"open\":10,\"sockets\":4,\"limit\":1024,"));
+    }
+
+    #[test]
+    fn closes_what_is_left_open() {
+        let est = Some((TCP_ESTABLISHED, 1_000, 2_000));
+        let quiet = Some((TCP_ESTABLISHED, 400_000, 400_000));
+        let close_wait = Some((8u8, 1_000, 1_000));
+        // busy on both legs: kept
+        assert_eq!(should_close([est, est], None, IDLE), None);
+        // one leg quiet but the other carrying data: kept (a download, a push channel)
+        assert_eq!(should_close([quiet, est], None, IDLE), None);
+        // both quiet for 5 minutes: closed
+        assert_eq!(should_close([quiet, quiet], None, IDLE), Some("idle"));
+        // the device closed: given a moment to finish, then both closed
+        assert_eq!(
+            should_close([close_wait, est], Some(Duration::from_secs(5)), IDLE),
+            None
+        );
+        assert_eq!(
+            should_close([close_wait, est], Some(Duration::from_secs(25)), IDLE),
+            Some("one side ended")
+        );
+        // a leg the kernel no longer knows
+        assert_eq!(
+            should_close([None, est], Some(Duration::from_secs(30)), IDLE),
+            Some("one side ended")
+        );
+    }
+
+    #[test]
+    fn caps_one_device() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        let ip: std::net::IpAddr = "192.0.2.77".parse().unwrap();
+        let mut kept = Vec::new();
+        for _ in 0..=PER_DEVICE {
+            let far_c = TcpStream::connect(a).unwrap();
+            let (c, _) = l.accept().unwrap();
+            let far_u = TcpStream::connect(a).unwrap();
+            let (u, _) = l.accept().unwrap();
+            let w = watch(ip, &c, &u).unwrap();
+            kept.push((far_c, far_u, c, u, w));
+        }
+        // the first (quietest) was closed to make room: its far end sees the end
+        let mut first = &kept[0].0;
+        first
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut b = [0u8; 1];
+        assert_eq!(first.read(&mut b).unwrap(), 0);
+        // the newest is open
+        let mut last = &kept[PER_DEVICE].0;
+        last.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(last.read(&mut b).is_err());
+        // keepalive is on
+        assert!(tcp_state(&kept[PER_DEVICE].2).is_some_and(|s| s.0 == TCP_ESTABLISHED));
+        drop(kept);
+        assert!(
+            REG.lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|m| m.values().all(|e| e.ip != ip))
+        );
     }
 }

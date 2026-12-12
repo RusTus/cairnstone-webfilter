@@ -43,8 +43,12 @@ pub const MARK: u32 = 0x5756;
 const GATEWAY: &str = "169.254.87.1";
 const GATEWAY_MAC: &str = "02:57:53:00:00:01";
 pub const TABLE: &str = "wsa_inspect";
-/// Set entries last this long without being added again (devices are re-checked far more often).
+/// Set entries last this long without traffic (each packet of a diverted device renews its entry, and the device is
+/// added again within REFRESH). They used to run out 8 hours after a device was first added, whatever it was doing:
+/// its open connections then went past the box mid-stream (broken for the device, left open here).
 const SET_TIMEOUT: &str = "8h";
+/// A device already added is added again after this long (in case its entry ran out while it was quiet).
+const REFRESH: Duration = Duration::from_secs(3600);
 /// A device's first connections are dropped (to be retried and diverted) only this long after it was added.
 const SETTLE: Duration = Duration::from_secs(3);
 
@@ -69,21 +73,21 @@ pub fn ruleset(lan: &str, mac: &str) -> String {
         r#"table inet {TABLE}
 delete table inet {TABLE}
 table inet {TABLE} {{
-	set clients4 {{ type ipv4_addr; flags timeout; timeout {SET_TIMEOUT}; }}
+	set clients4 {{ type ipv4_addr; flags dynamic,timeout; timeout {SET_TIMEOUT}; }}
 	chain pre {{
 		type nat hook prerouting priority dstnat; policy accept;
-		iifname "br0" ip saddr @clients4 tcp dport 443 counter dnat ip to {ADDR}:{PORT}
+		iifname "br0" ip saddr @clients4 tcp dport 443 update @clients4 {{ ip saddr }} counter dnat ip to {ADDR}:{PORT}
 	}}
 }}
 table bridge {TABLE}
 delete table bridge {TABLE}
 table bridge {TABLE} {{
-	set clients4 {{ type ipv4_addr; flags timeout; timeout {SET_TIMEOUT}; }}
+	set clients4 {{ type ipv4_addr; flags dynamic,timeout; timeout {SET_TIMEOUT}; }}
 	set clients6 {{ type ipv6_addr; flags timeout; timeout {SET_TIMEOUT}; }}
 	map mac4 {{ type ipv4_addr : ether_addr; flags dynamic,timeout; timeout {SET_TIMEOUT}; }}
 	chain pre {{
 		type filter hook prerouting priority -300; policy accept;
-		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @mac4 {{ ip saddr : ether saddr }} ether daddr set {mac} counter
+		iifname "{lan}" ip saddr @clients4 tcp dport 443 update @clients4 {{ ip saddr }} update @mac4 {{ ip saddr : ether saddr }} ether daddr set {mac} counter
 	}}
 	chain hold {{
 		type filter hook forward priority -300; policy accept;
@@ -247,6 +251,13 @@ impl Divert {
             return false;
         };
         match k.get(&ip) {
+            // added a while ago: add it again (its entry may have run out while it was quiet); this connection passes
+            Some(t) if now.duration_since(*t) >= REFRESH => {
+                if self.tx.try_send(Msg::Add(ip)).is_ok() {
+                    k.insert(ip, now);
+                }
+                false
+            }
             // just added: the set may not have it yet
             Some(t) => now.duration_since(*t) < SETTLE,
             None => {
@@ -576,6 +587,8 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
         return;
     };
     let _ = up.set_nodelay(true);
+    // both legs: keepalive, and closed together when one ends, both go quiet, or the device has too many
+    let _watched = crate::fdwatch::watch(ip, &client, &up);
     let started = Instant::now();
     if let (true, Some(ins)) = (inspected, &ins)
         && ins.exempt(&site).is_none()
@@ -642,9 +655,10 @@ mod tests {
     #[test]
     fn rules_name_the_lan_port() {
         let r = ruleset("enp3s0", "02:00:00:00:00:09");
-        assert!(r.contains(r#"iifname "enp3s0" ip saddr @clients4 tcp dport 443 update @mac4"#));
+        assert!(r.contains(r#"iifname "enp3s0" ip saddr @clients4 tcp dport 443 update @clients4 { ip saddr } update @mac4"#));
         assert!(r.contains("ether daddr set 02:00:00:00:00:09 counter"));
-        assert!(r.contains("counter dnat ip to 169.254.87.2:15443"));
+        assert!(r.contains("update @clients4 { ip saddr } counter dnat ip to 169.254.87.2:15443"));
+        assert!(r.contains("set clients4 { type ipv4_addr; flags dynamic,timeout; timeout 8h; }"));
         assert!(r.contains(r#"meta mark 0x5756 oifname != "enp3s0" counter drop"#));
         let c = set_cmd("add", "10.1.2.3".parse().unwrap());
         assert_eq!(c.len(), 2);

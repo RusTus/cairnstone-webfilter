@@ -1121,7 +1121,10 @@ fn copy_count(mut from: TcpStream, mut to: TcpStream) -> u64 {
             }
         }
     }
-    let _ = to.shutdown(Shutdown::Write);
+    // one side finished: end the whole connection (both legs, both ways). A half-closed connection used to wait
+    // for the other side to finish too, holding both sockets.
+    let _ = to.shutdown(Shutdown::Both);
+    let _ = from.shutdown(Shutdown::Both);
     n
 }
 
