@@ -148,6 +148,15 @@ Off by default. When an administrator turns them on for a policy group:
    extension reported the page for that moment and it is not excluded (nor a private window); with no page known it is
    not kept. What is not kept is never written to disk. Administrators only for now (no manager right yet).
 5. **Agent, part 4**: self-updates, Authenticode signing on the box, antivirus notes, Remote Desktop servers.
+   **Done** (agentsign.py, agent.py, agent/cmd/wsa-agent/update_windows.go, agent/internal/win/sign_windows.go).
+   Differences from the plan above: no separate release key in the agent. A PC takes an update only from its own box
+   (over the checked HTTPS connection, with its PC key), only with the size and SHA-256 the box announced, only when
+   Windows says the Authenticode signature is good, and only when the signer (subject and issuer) is the same as the
+   running agent's. So an unsigned agent never updates itself, and a box without the organisation's certificate cannot
+   push one. The new program must answer `version` before it is swapped in; if the service does not come up it goes
+   back to the old one. The install never puts an older agent over a newer one. The private key stays in
+   /etc/wsa/agent-sign (root only) and is left out of backups and rollback snapshots. The MSI is not made yet: the
+   startup script is enough so far, and an MSI can come later if Intune deployment asks for it.
 
 ## Decisions (owner and management)
 

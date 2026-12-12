@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the same packages the box uses
-        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl
+        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl osslsigncode
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
       - name: The box's own screen (tty1) on sample data
@@ -121,6 +121,32 @@ jobs:
           $b = [IO.File]::ReadAllBytes("$PWD\shot.jpg")
           "screenshot: $($b.Length) bytes"
           if ($b.Length -lt 500 -or $b[0] -ne 0xFF -or $b[1] -ne 0xD8) { throw 'not a JPEG' }
+      - name: Signature check (what a self-update relies on)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item wsa-agent.exe plain.exe
+          .\wsa-agent.exe verify plain.exe 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'an unsigned program passed' }
+          # a throwaway code-signing certificate, trusted on this runner only
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=CI Test Signing, O=Example' -CertStoreLocation Cert:\CurrentUser\My
+          foreach ($st in 'Root', 'TrustedPublisher') {
+            $s = New-Object Security.Cryptography.X509Certificates.X509Store($st, 'LocalMachine'); $s.Open('ReadWrite'); $s.Add($c); $s.Close()
+          }
+          Copy-Item wsa-agent.exe signed.exe
+          $r = Set-AuthenticodeSignature -FilePath signed.exe -Certificate $c -HashAlgorithm SHA256
+          if ($r.Status -ne 'Valid') { throw "signing: $($r.Status) $($r.StatusMessage)" }
+          $out = .\wsa-agent.exe verify signed.exe
+          if ($LASTEXITCODE -ne 0) { throw 'a signed program failed' }
+          $out
+          if (-not ($out -match 'CN=CI Test Signing')) { throw 'signer name' }
+          if (-not ($out -match $c.Thumbprint)) { throw 'thumbprint' }
+          # one changed byte breaks it
+          $b = [IO.File]::ReadAllBytes("$PWD\signed.exe"); $b[1000] = $b[1000] -bxor 0xFF; [IO.File]::WriteAllBytes("$PWD\tampered.exe", $b)
+          .\wsa-agent.exe verify tampered.exe 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'a changed program passed' }
+          foreach ($st in 'Root', 'TrustedPublisher') {
+            $s = New-Object Security.Cryptography.X509Certificates.X509Store($st, 'LocalMachine'); $s.Open('ReadWrite'); $s.Remove($c); $s.Close()
+          }
       - name: Install, run, install again, remove
         run: |
           $ErrorActionPreference = 'Stop'

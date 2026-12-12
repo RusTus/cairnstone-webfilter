@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -81,6 +82,8 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 		Save: func(c config.Config) error { return config.Save(configPath(), c) }, Computer: computer, Version: version}
 	s <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange}
 	log.Printf("started, version %s, box %s", version, cfg.Box)
+	cleanAfterUpdate()
+	var upd updater
 	check := time.NewTicker(5 * time.Second)
 	minute := time.NewTicker(time.Minute)
 	defer check.Stop()
@@ -108,6 +111,7 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 				if res := snd.Round(time.Now(), 60); res.Err != nil {
 					log.Printf("sending: %v (%d waiting)", res.Err, res.Left)
 				}
+				upd.maybe(snd.Offer, snd.C, &cfg) // (if it starts an update, that stops this service in a moment)
 				a.mu.Lock()
 				a.shots = cfg.Shots
 				a.mu.Unlock()
@@ -220,7 +224,7 @@ func (a *agentService) enqueue(snd *sender.Sender, titles bool) {
 	if len(pending) == 0 {
 		return
 	}
-	rep := client.Report{Computer: snd.Computer, Version: version}
+	rep := client.Report{Computer: snd.Computer, Version: version, Arch: runtime.GOARCH}
 	for user, recs := range pending {
 		if !titles || !snd.Cfg.Titles {
 			for i := range recs {

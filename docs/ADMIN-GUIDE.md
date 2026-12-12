@@ -582,6 +582,37 @@ never kept. Tell staff first: several US states require written notice of electr
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
 capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
+## 7c3. Signing the agent, updates, antivirus and Remote Desktop servers
+
+**Code signing** (Settings, Agent). Upload a code-signing certificate with its private key (.pfx) and its password.
+From your own Active Directory Certificate Services: duplicate the **Code Signing** template, allow the private key
+to be exported, publish it, request a certificate as an administrator (certmgr.msc, Personal, Request New
+Certificate) and export it with the private key (AES256-SHA256). A bought code-signing certificate works the same way
+if its key can be exported. The box then signs `wsa-agent.exe` for every download and every update. The private key
+stays on the box, readable by root only, and is never in a backup: upload it again after moving to new hardware.
+For an internal certificate authority, put the code-signing certificate in **Trusted Publishers** for the computers
+by Group Policy (Computer Configuration, Policies, Windows Settings, Security Settings, Public Key Policies).
+
+**Updates.** With a certificate and **Update PCs by themselves** on, a PC with an older agent fetches the new one from
+the box, checks its size, checksum and signature (signed by the same publisher as the agent it runs), tries it, and
+goes back to the old one if the new one does not start. The PCs list shows **Older** beside each PC still to update.
+An agent that was installed unsigned never updates itself: put the signed program (downloaded after uploading the
+certificate) on the share once, and the startup script replaces it; after that, updates come from the box. The
+startup script never puts an older agent over a newer one, so an old copy on the share does no harm. To check a file
+by hand: `wsa-agent.exe verify wsa-agent.exe` shows who signed it.
+
+**Antivirus and application control.** A program that watches windows and can take screenshots is the kind some
+security tools question. Allow it by **publisher** (the certificate above) where the tool can, so the rule keeps
+working across updates; otherwise by path, `C:\Program Files\Cairnstone\Agent\wsa-agent.exe`. Its data folder
+is `C:\ProgramData\Cairnstone\Agent\` (the update is staged there, in `update`). Microsoft Defender: an exclusion
+for the program, and for Attack Surface Reduction rules an exclusion for the same path. AppLocker or WDAC: a publisher
+rule for the certificate. Other antivirus products: an allow rule for the signer or the path.
+
+**Remote Desktop servers.** Install the agent on the server as on a PC. It runs one helper in each signed-in session,
+so each person's programs, idle and locked time are counted for that person, not for the server. A disconnected
+session is not counted (nobody is at it). All sessions share the server's one address, so the device's page shows them all; Usage for
+a person keeps them apart. Screenshots, when on, are taken per session, of that session only.
+
 ## 7d. Category corrections
 
 The category lists are public and sometimes wrong (a magazine listed as Adult). **Status, Category corrections**: check

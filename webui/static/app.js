@@ -1610,12 +1610,15 @@ async function settingsPage(main) {
       }).join('') + '</select></label>' +
       '<label class="check-row wide"><input type="checkbox" name="titles"' + (x.titles ? ' checked' : '') + '> Keep window titles <span class="muted small">' +
       '(which document, spreadsheet or page: far more useful, but they can hold private things such as an email subject)</span></label>' +
+      '<label class="check-row wide"><input type="checkbox" name="auto_update"' + (x.auto_update ? ' checked' : '') + '> Update PCs by themselves <span class="muted small">' +
+      '(when this box has a newer agent; needs a code-signing certificate below: PCs take only a program signed by the same publisher)</span></label>' +
       '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button></div><p class="form-error wide" id="ag-err" hidden></p></form>';
     let steps = '';
     if (x.enabled && x.token) {
       steps = '<dl class="kv ex-kv"><dt>Enrolment token</dt><dd><span class="mono ex-token">' + esc(x.token) + '</span> <button type="button" class="link-btn" id="ag-newtok">New token</button>' +
         '<div class="sub">A new token stops new PCs joining with the old one; PCs already joined keep working.</div></dd>' +
-        '<dt>Program</dt><dd>' + (prog ? 'Version ' + esc(prog.version || '?') : '<span class="badge b-warn">Not on this box yet</span> <span class="muted small">update the box (Settings, Updates)</span>') + '</dd></dl>' +
+        '<dt>Program</dt><dd>' + (prog ? 'Version ' + esc(prog.version || '?') + ' ' + (prog.signed ? '<span class="badge b-ok">Signed</span>' : x.signing ?
+          '<span class="badge b-plain">Signing…</span>' : '<span class="badge b-warn">Not signed</span>') : '<span class="badge b-warn">Not on this box yet</span> <span class="muted small">update the box (Settings, Updates)</span>') + '</dd></dl>' +
         '<ol class="ex-steps">' + [
           ['Put the program on a share', (x.programs.amd64 ? '<a class="btn ghost small-btn" href="/api/agent/download/amd64" download>' + icon('download') + 'wsa-agent.exe (64-bit)</a> ' : '') +
             (x.programs.arm64 ? '<a class="link-btn" href="/api/agent/download/arm64" download>ARM64 version</a> ' : '') +
@@ -1630,7 +1633,7 @@ async function settingsPage(main) {
     const pcs = x.pcs.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last user</th><th>Address</th><th>Version</th><th>Last report</th><th></th></tr></thead><tbody>' +
       x.pcs.map(function (p) {
         const state = p.off ? '<span class="badge b-plain">Off</span>' : p.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Reporting</span>';
-        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') +
+        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
           '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
           (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';
@@ -1638,7 +1641,8 @@ async function settingsPage(main) {
     body.innerHTML = '<div class="stack">' + card('teal', 'monitor', 'Cairnstone Agent for Windows', '<div class="card-body"><p>The browser extension sees only the browser. ' +
       'The agent sees every program: Excel, the ERP, a CAD program, a game. It runs as a service on each Windows PC and reports here once a minute; laptops keep ' +
       'their reports until they are back.</p>' + sends + form + steps + '</div>', null, 'agent') +
-      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-cat"></div><div id="ag-shots"></div></div>';
+      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-sign"></div><div id="ag-cat"></div><div id="ag-shots"></div></div>';
+    drawAgentSigning(document.getElementById('ag-sign'), x, function () { drawAgent(body); });
     drawShotSettings(document.getElementById('ag-shots')).catch(function (e) { document.getElementById('ag-shots').textContent = e.message; });
     drawAppCat(document.getElementById('ag-cat')).catch(function (e) { document.getElementById('ag-cat').textContent = e.message; });
     const f = document.getElementById('ag-f');
@@ -1646,7 +1650,7 @@ async function settingsPage(main) {
       ev.preventDefault();
       const e = document.getElementById('ag-err'); e.hidden = true;
       try {
-        await api('/api/agent', { method: 'PUT', body: { enabled: f.enabled.checked, box: f.box.value.trim(), titles: f.titles.checked, silent_days: Number(f.silent_days.value) } });
+        await api('/api/agent', { method: 'PUT', body: { enabled: f.enabled.checked, box: f.box.value.trim(), titles: f.titles.checked, silent_days: Number(f.silent_days.value), auto_update: f.auto_update.checked } });
         drawAgent(body);
       } catch (x2) { e.textContent = x2.message; e.hidden = false; }
     });
@@ -1667,6 +1671,52 @@ async function settingsPage(main) {
       });
     });
     linkDevices(body);
+  }
+  // Code signing for the agent (agentsign.py): the box signs wsa-agent.exe with the organisation's certificate
+  function drawAgentSigning(slot, x, redraw) {
+    const g = x.signing;
+    const when = function (t) { return t ? new Date(t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '-'; };
+    let now = '';
+    if (g) {
+      const st = g.expired ? '<span class="badge b-bad">Expired</span>' : g.expires_soon ? '<span class="badge b-warn">Expires soon</span>' : '<span class="badge b-ok">In use</span>';
+      now = '<dl class="kv ex-kv"><dt>Certificate</dt><dd>' + esc(g.subject) + ' ' + st + '</dd><dt>Issued by</dt><dd>' + esc(g.issuer) + '</dd>' +
+        '<dt>Valid until</dt><dd>' + esc(when(g.not_after)) + '</dd><dt>Thumbprint</dt><dd class="mono small">' + esc(g.thumbprint) + '</dd>' +
+        '<dt>Timestamp server</dt><dd>' + (g.timestamp ? esc(g.timestamp) : '<span class="muted">None</span>') + '</dd></dl>' +
+        (g.last_error ? '<p class="form-warn">' + icon('alert') + '<span>' + esc(g.last_error) + '</span></p>' : '');
+    }
+    const form = '<form class="form-grid" id="sg-f"><label>Certificate with its private key (.pfx)<input type="file" name="pfx" accept=".pfx,.p12" required></label>' +
+      '<label>Its password<input type="password" name="password" autocomplete="new-password"></label>' +
+      '<label class="wide">Timestamp server <span class="muted small">(keeps the signature good after the certificate expires; empty for none)</span>' +
+      '<input name="timestamp" value="' + esc(g ? g.timestamp : 'http://timestamp.digicert.com') + '"></label>' +
+      '<div class="btn-row wide"><button class="btn" type="submit">' + icon('upload') + (g ? 'Replace certificate' : 'Use this certificate') + '</button>' +
+      (g ? '<button class="btn ghost" type="button" id="sg-del">' + icon('trash') + 'Remove</button>' : '') + '</div><p class="form-error wide" id="sg-err" hidden></p></form>';
+    slot.innerHTML = card('purple', 'shield', 'Code signing', '<div class="card-body"><p>The box signs the agent with your organisation\'s code-signing certificate ' +
+      '(for example from your Active Directory Certificate Services, "Code Signing" template). Signed, it is trusted by name in antivirus and ' +
+      'application control rules, and PCs update themselves: an agent takes a new version only when it is signed by the same publisher as itself.</p>' +
+      '<p class="hint">The private key stays on this box (readable by root only) and is never in a backup. Without a certificate, update PCs by putting the new ' +
+      'program on the share.</p>' + now + form + '</div>', g ? (g.expired ? '<span class="badge b-bad">Expired</span>' : '<span class="badge b-ok">Signed</span>') :
+      '<span class="badge b-plain">Not set up</span>', 'agentsign');
+    const f = document.getElementById('sg-f');
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      const e = document.getElementById('sg-err'); e.hidden = true;
+      const file = f.pfx.files[0];
+      if (!file) return;
+      if (file.size > 64 * 1024) { e.textContent = 'That file is too big for a certificate.'; e.hidden = false; return; }
+      const rd = new FileReader();
+      rd.onload = async function () {
+        try {
+          await api('/api/agent/signing', { method: 'PUT', body: { pfx: String(rd.result).split(',')[1] || '', password: f.password.value, timestamp: f.timestamp.value.trim() } });
+          redraw();
+        } catch (x2) { e.textContent = x2.message; e.hidden = false; }
+      };
+      rd.readAsDataURL(file);
+    });
+    const del = document.getElementById('sg-del');
+    if (del) del.addEventListener('click', async function () {
+      if (!confirm('Remove the code-signing certificate? New downloads are not signed and PCs stop updating by themselves.')) return;
+      try { await api('/api/agent/signing', { method: 'DELETE' }); redraw(); } catch (e) { alert(e.message); }
+    });
   }
   async function drawShotSettings(slot) {
     const x = await api('/api/shots/settings');

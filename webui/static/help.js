@@ -676,6 +676,26 @@ const HELP = {
       'Agent silent: a PC that has not reported for the set number of days (removed, broken, or off the network).',
       'Install: a Group Policy computer startup script runs wsa-agent.exe install --box ... --token ... (the script ' +
       'is made for you). The PCs must trust this box\'s certificate; the agent always checks it.',
+      'Updates: with a code-signing certificate (Code signing, below) and "Update PCs by themselves" on, each PC fetches ' +
+      'a newer agent from this box, checks its size, checksum and signature (the same publisher as the running agent), ' +
+      'tries it, and goes back to the old one if the new one does not start. The install never puts an older agent ' +
+      'over a newer one. Remote Desktop servers: one helper runs in each session, so each person is counted on their ' +
+      'own; a disconnected session is not counted.',
+    ],
+  },
+  agentsign: {
+    title: 'Code signing',
+    short: 'Sign the agent with your organisation\'s certificate: trusted by name, and PCs update by themselves',
+    body: [
+      'Upload a code-signing certificate with its private key (.pfx), for example from Active Directory Certificate ' +
+      'Services (the Code Signing template) or a public certificate authority. The box signs wsa-agent.exe with it ' +
+      'for every download and for updates.',
+      'Signed, the agent can be allowed by publisher in antivirus, AppLocker or WDAC rules instead of by path or hash, ' +
+      'which keeps working across updates. Put the certificate in Trusted Publishers by Group Policy for an internal CA.',
+      'A PC updates only to a program signed by the same publisher (name and issuer) as the agent it runs, so the first ' +
+      'signed agent goes on by the share; after that, updates come from this box.',
+      'The private key stays on this box, readable by root only, and is never in a backup: after a restore to new ' +
+      'hardware, upload the .pfx again. The timestamp server keeps signatures good after the certificate expires.',
     ],
   },
   shots: {

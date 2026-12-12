@@ -5,12 +5,14 @@ package client
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"cairnstone/agent/internal/config"
@@ -37,6 +39,15 @@ func New(box string) *Client {
 type Settings struct {
 	Titles bool         `json:"titles"`
 	Shots  config.Shots `json:"shots"`
+	Update *Offer       `json:"update,omitempty"`
+}
+
+// Offer: a newer agent the box has (signed with the customer's certificate), for this PC's architecture.
+type Offer struct {
+	Version string `json:"version"`
+	Arch    string `json:"arch"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
 }
 
 // Shot is one screenshot (JPEG), sent by itself.
@@ -58,6 +69,7 @@ type EnrolAnswer struct {
 type Report struct {
 	Computer string          `json:"computer"`
 	Version  string          `json:"version"`
+	Arch     string          `json:"arch,omitempty"`
 	Sessions []SessionReport `json:"sessions"`
 }
 
@@ -126,4 +138,42 @@ func (c *Client) Send(id, key string, batch []byte) (Settings, error) {
 	var s Settings
 	err := c.post("/api/agent/events", map[string]string{"X-WSA-Agent": id, "X-WSA-Key": key}, json.RawMessage(batch), &s)
 	return s, err
+}
+
+// MaxUpdate: the largest program the agent will download as an update.
+const MaxUpdate = 64 << 20
+
+// Download fetches the offered program into w, checking its size and SHA-256 as it goes.
+func (c *Client) Download(id, key string, o Offer, w io.Writer) error {
+	if o.Size <= 0 || o.Size > MaxUpdate || len(o.SHA256) != 64 {
+		return errors.New("the box's update offer is not usable")
+	}
+	req, err := http.NewRequest("GET", c.Box+"/api/agent/update/"+o.Arch, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-WSA-Agent", id)
+	req.Header.Set("X-WSA-Key", key)
+	hc := *c.HTTP
+	hc.Timeout = 10 * time.Minute
+	res, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return fmt.Errorf("box answered %d", res.StatusCode)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(res.Body, o.Size+1))
+	if err != nil {
+		return err
+	}
+	if n != o.Size {
+		return fmt.Errorf("got %d bytes, expected %d", n, o.Size)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, o.SHA256) {
+		return errors.New("the download does not match its checksum")
+	}
+	return nil
 }

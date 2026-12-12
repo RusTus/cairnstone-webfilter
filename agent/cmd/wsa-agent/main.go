@@ -5,6 +5,8 @@
 //	wsa-agent service   (by Windows: the service; starts a watcher in every signed-in session)
 //	wsa-agent watch     (by the service, as the signed-in user: what is in front, once a second)
 //	wsa-agent shot [file.jpg]   (a test: one screenshot, as the screenshots the box may turn on)
+//	wsa-agent verify FILE   (whether Windows accepts a program's signature, and who signed it)
+//	wsa-agent update-finish (run by the service from a checked update: puts it in place)
 //	wsa-agent version
 //
 // See docs/PLAN-AGENT.md. It never records keystrokes, the clipboard, files, the camera or the microphone.
@@ -22,6 +24,7 @@ const usage = `Cairnstone Agent
 
   wsa-agent install --box https://filter.example.com --token TOKEN
   wsa-agent uninstall [--purge]
+  wsa-agent verify FILE
   wsa-agent version
 `
 
@@ -43,6 +46,10 @@ func main() {
 		exit(watch())
 	case "shot": // a test: one screenshot into a file
 		exit(shotTest(os.Args[2:]))
+	case "verify":
+		exit(verifyCmd(os.Args[2:]))
+	case "update-finish":
+		exit(updateFinish())
 	default:
 		fmt.Print(usage)
 		os.Exit(2)

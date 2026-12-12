@@ -32,7 +32,7 @@ func TestRound(t *testing.T) {
 				return
 			}
 			posts.Add(1)
-			w.Write([]byte(`{"titles":false}`))
+			w.Write([]byte(`{"titles":false,"update":{"version":"0.1.9","arch":"amd64","sha256":"ab","size":5}}`))
 		}
 	}))
 	defer srv.Close()
@@ -49,6 +49,9 @@ func TestRound(t *testing.T) {
 	}
 	if cfg.Titles {
 		t.Error("the box's settings are kept")
+	}
+	if s.Offer == nil || s.Offer.Version != "0.1.9" || s.Offer.Arch != "amd64" {
+		t.Errorf("the box's update offer is kept: %+v", s.Offer)
 	}
 	down.Store(true)
 	s.Q.Put([]byte(`{}`), now.Add(5*time.Second))

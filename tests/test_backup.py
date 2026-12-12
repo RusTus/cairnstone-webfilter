@@ -62,6 +62,7 @@ put("/var/lib/wsa/web/sessions.json", '{}')
 put("/usr/local/sbin/wsa-dns", "#!/bin/sh\ngrep -q INVALID \"$2\" && { echo 'bad setting' >&2; exit 1; }\necho v1\n", 0o755)
 put("/usr/local/lib/wsa/web/wsaweb/main.py", "VERSION = 1\n")
 put("/usr/local/lib/wsa/venv/bin/python3", "venv\n", 0o755)
+put("/etc/wsa/agent-sign/key.pem", "signing key\n")
 put("/etc/systemd/system/wsa-dns.service", "[Service]\nExecStart=v1\n")
 put("/etc/systemd/system/other.service", "not ours\n")
 
@@ -172,6 +173,7 @@ check("...holds programs, our units and settings", {"files/usr/local/sbin/wsa-dn
                                                     "files/etc/systemd/system/wsa-dns.service", "files/etc/wsa/bridge"} <= sn, sn)
 check("...but not the Python environment or other units",
       not any(x.startswith("files/usr/local/lib/wsa/venv") for x in sn) and "files/etc/systemd/system/other.service" not in sn)
+check("...or the agent code-signing key", not any(x.startswith("files/etc/wsa/agent-sign") for x in sn))
 # the update
 put("/usr/local/sbin/wsa-dns", "#!/bin/sh\necho v2\n", 0o755)
 put("/usr/local/lib/wsa/web/wsaweb/main.py", "VERSION = 2\n")
@@ -187,6 +189,7 @@ check("files the update added are gone", not os.path.exists(root + "/usr/local/l
 check("the previous unit is back; others untouched", "v1" in read("/etc/systemd/system/wsa-dns.service")
       and read("/etc/systemd/system/other.service") == "not ours\n")
 check("the Python environment is untouched", os.path.exists(root + "/usr/local/lib/wsa/venv/bin/python3"))
+check("the agent code-signing key is kept", read("/etc/wsa/agent-sign/key.pem") == "signing key\n")
 check("the build info is the previous one", "2026-12-01" in read("/etc/wsa/build"))
 log = read("/systemctl.log")
 check("services reloaded and restarted", log.startswith("daemon-reload") and "restart wsa-dns.service" in log

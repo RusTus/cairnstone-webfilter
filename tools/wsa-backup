@@ -51,7 +51,8 @@ PROGRAMS = ["/usr/local/sbin/wsa-guard", "/usr/local/sbin/wsa-dns", "/usr/local/
             "/usr/local/sbin/wsa-lists", "/usr/local/sbin/wsa-loopcheck", "/usr/local/sbin/wsa-cert-deploy",
             "/usr/local/sbin/wsa-backup", "/usr/local/sbin/wsa-report", "/usr/local/sbin/wsa-system", "/usr/local/lib/wsa", "/etc/wsa"]
 UNITS = "/etc/systemd/system"  # only the box's own units (wsa-*)
-SKIP_IN_PROGRAMS = ("/usr/local/lib/wsa/venv",)  # big and rebuilt by the installer; keeps working across versions
+# the venv is big and rebuilt by the installer; the agent code-signing key never leaves its folder (a rollback keeps it)
+SKIP_IN_PROGRAMS = ("/usr/local/lib/wsa/venv", "/etc/wsa/agent-sign")
 SERVICES = ["wsa-dns", "wsa-blockpage", "wsa-guard", "wsa-sense", "wsa-identify", "wsa-web"]
 BACKUPS = "/var/lib/wsa/backups"
 SNAPSHOTS = "/var/lib/wsa/rollback"

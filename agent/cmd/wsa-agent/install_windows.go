@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"cairnstone/agent/internal/config"
+	agentversion "cairnstone/agent/internal/version"
 	"cairnstone/agent/internal/win"
 )
 
@@ -74,6 +75,13 @@ func install(args []string) error {
 	}
 	oldBin, _ := os.ReadFile(dst)
 	sameBin := bytes.Equal(newBin, oldBin)
+	// a newer program already in place (it updated itself from the box): keep it; the share's copy is older
+	if !sameBin && len(oldBin) > 0 {
+		if have := installedVersion(dst); agentversion.Newer(have, version) {
+			fmt.Printf("Keeping the installed agent %s (newer than this %s).\n", have, version)
+			sameBin = true
+		}
+	}
 
 	s, err := m.OpenService(serviceName)
 	exists := err == nil

@@ -70,7 +70,7 @@ def _write(path: str, d: dict, prefix: str) -> None:
 def settings(d: dict | None = None) -> dict:
     d = _load() if d is None else d
     return {"enabled": bool(d.get("enabled")), "box": d.get("box", ""), "titles": d.get("titles", True) is not False,
-            "silent_days": int(d.get("silent_days", 2))}
+            "silent_days": int(d.get("silent_days", 2)), "auto_update": d.get("auto_update", True) is not False}
 
 
 def _pcs() -> dict:
@@ -86,20 +86,107 @@ def _hash(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+def program_version() -> str:
+    try:
+        with open(os.path.join(AGENT_DIR, "version")) as f:
+            return f.read().strip()[:40]
+    except OSError:
+        return ""
+
+
+def program(arch: str, sign: bool = True) -> tuple[str, dict] | None:
+    """(path, details) of the agent program for an architecture: the signed copy when the box has a certificate,
+    else the program as it came with the box's update."""
+    p = os.path.join(AGENT_DIR, f"wsa-agent-{arch}.exe")
+    if arch not in ARCHES or not os.path.isfile(p):
+        return None
+    ver = program_version()
+    if sign:
+        from . import agentsign
+        s = agentsign.signed(p, arch, ver)
+        if s:
+            return s[0], {**s[1], "signed": True}
+    return p, {"version": ver, "size": os.path.getsize(p), "signed": False}
+
+
+def signed_ready(arch: str) -> tuple[str, dict] | None:
+    """The signed copy if it is ready for the current program; if not, it is made in the background (signing can
+    take a while: never inside a PC's report)."""
+    from . import agentsign
+    inf = agentsign.info()
+    src = os.path.join(AGENT_DIR, f"wsa-agent-{arch}.exe")
+    if not inf or arch not in ARCHES or not os.path.isfile(src):
+        return None
+    dst = os.path.join(agentsign.SIGNED_DIR, f"wsa-agent-{arch}.exe")
+    try:
+        with open(dst + ".json") as f:
+            m = json.load(f)
+        st = os.stat(src)
+        if (m.get("version") == program_version() and m.get("thumbprint") == inf["thumbprint"]
+                and m.get("src_size") == st.st_size and m.get("src_mtime") == int(st.st_mtime) and os.path.isfile(dst)):
+            return dst, {**m, "signed": True}
+    except (OSError, ValueError):
+        pass
+    if not _SIGNING.locked():
+        threading.Thread(target=_sign_bg, args=(arch,), daemon=True).start()
+    return None
+
+
+_SIGNING = threading.Lock()
+
+
+def _sign_bg(arch: str) -> None:
+    if _SIGNING.acquire(blocking=False):
+        try:
+            program(arch)
+        finally:
+            _SIGNING.release()
+
+
 def programs() -> dict:
-    """The agent programs this box can hand out (from its own update), with their version."""
+    """The agent programs this box can hand out (from its own update), with their version (not signed here: the
+    page must not wait for signing)."""
+    from . import agentsign
     out = {}
+    inf = agentsign.info()
     for a in ARCHES:
-        p = os.path.join(AGENT_DIR, f"wsa-agent-{a}.exe")
-        if os.path.isfile(p):
-            ver = ""
+        r = program(a, sign=False)
+        if r:
+            p = os.path.join(agentsign.SIGNED_DIR, f"wsa-agent-{a}.exe.json")
             try:
-                with open(os.path.join(AGENT_DIR, "version")) as f:
-                    ver = f.read().strip()[:40]
-            except OSError:
-                pass
-            out[a] = {"size": os.path.getsize(p), "version": ver}
+                with open(p) as f:
+                    m = json.load(f)
+                signed = bool(inf) and m.get("version") == r[1]["version"] and m.get("thumbprint") == inf["thumbprint"]
+            except (OSError, ValueError):
+                signed = False
+            out[a] = {"size": r[1]["size"], "version": r[1]["version"], "signed": signed}
     return out
+
+
+def _vt(v: str) -> tuple | None:
+    parts = (v or "").split(".")
+    if not 1 <= len(parts) <= 4 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def newer(a: str, b: str) -> bool:
+    """Version a is later than b (plain dotted numbers only: "dev" or "ci" never update)."""
+    x, y = _vt(a), _vt(b)
+    if x is None or y is None:
+        return False
+    n = max(len(x), len(y))
+    return x + (0,) * (n - len(x)) > y + (0,) * (n - len(y))
+
+
+def offer(pc_version: str, arch: str, d: dict) -> dict | None:
+    """The update to offer a PC: only a signed program (the agent takes no other), only a newer one."""
+    if not settings(d)["auto_update"] or arch not in ARCHES or not newer(program_version(), pc_version):
+        return None
+    r = signed_ready(arch)
+    if not r:
+        return None
+    return {"version": r[1]["version"], "arch": arch, "sha256": r[1]["sha256"], "size": r[1]["size"]}
 
 
 def _said(v, max_len: int = 100) -> str:
@@ -110,12 +197,13 @@ def _said(v, max_len: int = 100) -> str:
 def pc_list(now: float | None = None) -> list[dict]:
     now = now or time.time()
     st = settings()
+    latest = program_version()
     out = []
     for pid, p in _pcs().items():
         last = p.get("last", 0)
         out.append({"id": pid, "computer": p.get("computer", ""), "user": p.get("user", ""), "ip": p.get("ip", ""),
                     "version": p.get("version", ""), "first": p.get("first"), "last": last or None,
-                    "off": bool(p.get("off")),
+                    "off": bool(p.get("off")), "behind": newer(latest, p.get("version", "")),
                     "silent": not p.get("off") and now - (last or p.get("first", now)) > st["silent_days"] * 86400})
     out.sort(key=lambda x: (x["computer"].lower(), x["id"]))
     return out
@@ -125,7 +213,9 @@ def pc_list(now: float | None = None) -> list[dict]:
 def get_agent(request: Request, user: str = Depends(admin_user)):
     d = _load()
     host = request.headers.get("host", "")
+    from . import agentsign
     return {**settings(d), "token": d.get("token", ""), "programs": programs(), "pcs": pc_list(),
+            "signing": agentsign.info(), "latest": program_version(),
             "suggested_box": f"https://{host}" if host and BOX_RE.fullmatch(f"https://{host}") else ""}
 
 
@@ -134,6 +224,7 @@ class Settings(BaseModel):
     box: str = Field("", max_length=300)
     titles: bool = True
     silent_days: int = Field(2, ge=1, le=60)
+    auto_update: bool = True
 
 
 @router.put("")
@@ -145,11 +236,13 @@ def put_agent(body: Settings, user: str = Depends(admin_user)):
         raise HTTPException(422, "Give the box's address PCs use first.")
     with _LOCK:
         d = _load()
-        d.update(enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days)
+        d.update(enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days,
+                 auto_update=body.auto_update)
         if body.enabled and not d.get("token"):
             d["token"] = secrets.token_urlsafe(24)
         _write(CONF, d, ".agent-")
-    audit(user, "agent-settings", enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days)
+    audit(user, "agent-settings", enabled=body.enabled, box=box, titles=body.titles, silent_days=body.silent_days,
+          auto_update=body.auto_update)
     return settings()
 
 
@@ -198,11 +291,11 @@ def pc_forget(pid: str, user: str = Depends(admin_user)):
 def download(arch: str, user: str = Depends(admin_user)):
     if arch not in ARCHES:
         raise HTTPException(404, "No such program.")
-    p = os.path.join(AGENT_DIR, f"wsa-agent-{arch}.exe")
-    if not os.path.isfile(p):
+    r = program(arch)
+    if not r:
         raise HTTPException(404, "This box has no agent program yet: update the box (Settings, Updates).")
-    audit(user, "agent-download", arch=arch)
-    return FileResponse(p, media_type="application/vnd.microsoft.portable-executable", filename="wsa-agent.exe")
+    audit(user, "agent-download", arch=arch, signed=r[1]["signed"])
+    return FileResponse(r[0], media_type="application/vnd.microsoft.portable-executable", filename="wsa-agent.exe")
 
 
 @router.get("/startup.cmd")
@@ -339,7 +432,21 @@ async def events(request: Request):
                                 **({"user": last_user} if last_user else {}))
                 _write(PCS, pcs, ".agent-pcs-")
     from . import shots
-    return {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
+    out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
+    if up := offer(_said(body.get("version"), 40), str(body.get("arch") or ""), d):
+        out["update"] = up
+    return out
+
+
+@router.get("/update/{arch}")
+def update(arch: str, request: Request):
+    """The signed agent program, for a PC updating itself (it checks the checksum and the signature)."""
+    pid, p, d = authed(request)
+    _rate("upd:" + pid, 6)
+    r = signed_ready(arch)
+    if not r:
+        raise HTTPException(404, "No signed update.")
+    return FileResponse(r[0], media_type="application/octet-stream", filename="wsa-agent.exe")
 
 
 # ---- the views ----

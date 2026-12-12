@@ -1,10 +1,14 @@
 package client
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"cairnstone/agent/internal/report"
@@ -52,5 +56,40 @@ func TestEnrolAndSend(t *testing.T) {
 	}
 	if _, err := c.Send("pc1", "bad", batch); err != ErrUnknownKey {
 		t.Fatalf("an unknown key: %v", err)
+	}
+}
+
+func TestDownload(t *testing.T) {
+	prog := bytes.Repeat([]byte("MZ program "), 1000)
+	sum := sha256.Sum256(prog)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/agent/update/amd64" || r.Header.Get("X-WSA-Key") != "k" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Write(prog)
+	}))
+	defer srv.Close()
+	c := &Client{Box: srv.URL, HTTP: srv.Client()}
+	good := Offer{Version: "0.1.9", Arch: "amd64", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(prog))}
+	var b bytes.Buffer
+	if err := c.Download("pc", "k", good, &b); err != nil || !bytes.Equal(b.Bytes(), prog) {
+		t.Fatalf("download: %v", err)
+	}
+	bad := good
+	bad.SHA256 = strings.Repeat("0", 64)
+	if err := c.Download("pc", "k", bad, io.Discard); err == nil {
+		t.Error("a checksum that does not match is refused")
+	}
+	short := good
+	short.Size--
+	if err := c.Download("pc", "k", short, io.Discard); err == nil {
+		t.Error("a size that does not match is refused")
+	}
+	if err := c.Download("pc", "wrong", good, io.Discard); err == nil {
+		t.Error("the box's refusal is an error")
+	}
+	if err := c.Download("pc", "k", Offer{Arch: "amd64", SHA256: "x", Size: 10}, io.Discard); err == nil {
+		t.Error("a broken offer is refused")
 	}
 }
