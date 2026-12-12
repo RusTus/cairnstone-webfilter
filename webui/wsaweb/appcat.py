@@ -1,9 +1,9 @@
-"""The app catalogue: which kind of program each .exe is (Office, Business, Development, Games...), so the Windows
+"""The app catalogue: which kind of program each .exe (Windows) or .app (Mac) is (Office, Business, Development, Games...), so the Windows
 agent's program time can be counted as Work / Neutral / Not work per policy group (worktime.py), like a site's
 category. Written by us from the programs' public names, no outside data. The administrator adds or changes entries
 (Settings, Agent: "erp.exe is Business"); their entries win over the built-in ones.
 
-Saved in STATE_DIR/appcat.json: {"apps": {"name.exe": category}}.
+Saved in STATE_DIR/appcat.json: {"apps": {"name.exe" or "name.app": category}}.
 """
 import json
 import os
@@ -26,7 +26,7 @@ CATEGORIES = ("office", "business", "development", "design", "engineering", "com
               "system", "media", "games", "social")
 NAMES = {"office": "Office", "business": "Business (ERP, accounts)", "development": "Development",
          "design": "Design", "engineering": "Engineering (CAD)", "communication": "Communication",
-         "browser": "Browser", "remote": "Remote access", "system": "Windows and tools", "media": "Music and video",
+         "browser": "Browser", "remote": "Remote access", "system": "System and tools", "media": "Music and video",
          "games": "Games", "social": "Social and chat"}
 
 _B = {
@@ -53,7 +53,33 @@ _B = {
              "microsoft.microsoftsolitairecollection robloxplayerbeta leagueclient",
     "social": "whatsapp telegram discord signal messenger",
 }
+# Mac apps, by their .app name (lower case, as the Mac agent reports them); one per line part, "|" between names
+_YEARS = ("2024", "2025", "2026", "2027")
+_ADOBE = ("adobe photoshop", "adobe illustrator", "adobe indesign", "adobe premiere pro", "adobe after effects")
+_M = {
+    "office": "microsoft excel|microsoft word|microsoft powerpoint|microsoft outlook|microsoft onenote|pages|numbers|"
+              "keynote|preview|textedit|notes|adobe acrobat|adobe acrobat reader|adobe acrobat dc|libreoffice|"
+              "pdf expert|thunderbird|reminders|calendar",
+    "business": "quickbooks|xero|sap gui for java",
+    "development": "xcode|visual studio code|terminal|iterm|intellij idea|intellij idea ce|pycharm|pycharm ce|"
+                   "webstorm|android studio|sublime text|docker|postman|github desktop|sourcetree|tableplus|"
+                   "dbeaver|cursor|warp",
+    "design": "figma|sketch|affinity designer 2|affinity photo 2|affinity publisher 2|pixelmator pro|blender|"
+              "inkscape|gimp|canva|adobe lightroom classic|adobe xd",
+    "engineering": "autodesk fusion|fusion 360|freecad|kicad|sketchup|matlab|vectorworks|archicad",
+    "communication": "microsoft teams|zoom.us|webex|slack|facetime|mail|skype",
+    "browser": "safari|google chrome|firefox|microsoft edge|brave browser|opera|vivaldi|arc",
+    "remote": "anydesk|teamviewer|rustdesk|microsoft remote desktop|windows app|screen sharing|vnc viewer",
+    "system": "finder|system settings|system preferences|activity monitor|app store|installer|calculator|"
+              "screenshot|loginwindow|archive utility|disk utility|keychain access|console|software update",
+    "media": "spotify|music|tv|vlc|podcasts|quicktime player|photos|itunes",
+    "games": "steam|minecraft|chess|battle.net|epic games launcher|roblox|roblox player|league of legends",
+    "social": "whatsapp|telegram|discord|signal|messenger|messages",
+}
 BUILTIN = {f"{n}.exe": c for c, names in _B.items() for n in names.split()}
+BUILTIN.update({f"{n}.app": c for c, names in _M.items() for n in names.split("|")})
+BUILTIN.update({f"{a} {y}.app": "design" for a in _ADOBE for y in _YEARS})
+BUILTIN.update({f"autocad {y}.app": "engineering" for y in _YEARS})
 
 
 def _load() -> dict:
@@ -75,7 +101,7 @@ def _save(apps: dict) -> None:
 
 
 def clean(app: str) -> str:
-    a = (app or "").strip().lower().rsplit("\\", 1)[-1]
+    a = (app or "").strip().lower().rstrip("/").rsplit("\\", 1)[-1].rsplit("/", 1)[-1]
     if a and "." not in a:
         a += ".exe"
     if not APP_RE.fullmatch(a or "-") or not a:
@@ -84,7 +110,7 @@ def clean(app: str) -> str:
 
 
 def table(yours: dict | None = None) -> dict:
-    """name.exe -> category, the administrator's entries over the built-in ones."""
+    """name.exe / name.app -> category, the administrator's entries over the built-in ones."""
     return {**BUILTIN, **(yours if yours is not None else _load())}
 
 

@@ -1,4 +1,4 @@
-"""Settings, Agent: the Cairnstone Agent for Windows (agent/, in Go), which tells this box which programs are in front
+"""Settings, Agent: the Cairnstone Agent for Windows and macOS (agent/, in Go; Macs: agentmac.py), which tells this box which programs are in front
 on each PC, for how long, and whether the person is at the keyboard (idle and locked time apart). The browser
 extension sees only the browser; the agent sees every program. Never keystrokes, the clipboard, files, the camera
 or the microphone. See docs/PLAN-AGENT.md.
@@ -11,6 +11,9 @@ a new token makes the old one useless for new PCs (enrolled PCs keep their own k
 Reports: LOG_DIR/apps.jsonl (rotated with the other logs), one line per user, program and minute:
 {t, ip, pc, computer, user, app, path, title?, active, idle, locked, browser?}. The user is the one Windows says is
 signed in to that session (the service asks Windows, not the user's own process).
+
+Same person as: a Mac's own account (MAC-0107\\pat) can be joined to the person's domain name (EXAMPLE\\psmith), kept in
+STATE_DIR/agent-same.json; every view reads the records with that name (so it can be changed or undone at any time).
 
 A PC that has not reported for `silent_days` shows as "Agent silent": removed, broken, or off the network.
 The program itself comes from the box's own update (built by CI): AGENT_DIR/wsa-agent-{amd64,arm64}.exe.
@@ -33,6 +36,7 @@ from .auth import STATE_DIR, admin_user, audit, current_user
 router = APIRouter(prefix="/api/agent")
 CONF = os.path.join(STATE_DIR, "agent.json")
 PCS = os.path.join(STATE_DIR, "agent-pcs.json")
+SAME = os.path.join(STATE_DIR, "agent-same.json")
 APPS = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "apps.jsonl")
 AGENT_DIR = os.environ.get("WSA_AGENT_DIR", "/usr/local/lib/wsa/agent")
 ARCHES = ("amd64", "arm64")
@@ -41,6 +45,7 @@ READ_MAX = 64 << 20
 BOX_RE = re.compile(r"https://[A-Za-z0-9.-]+(:\d{1,5})?")
 ID_RE = re.compile(r"[0-9a-f]{32}")
 APP_RE = re.compile(r"[\w .$@()+\-]{1,100}")
+APP_ODD = re.compile(r"[^\w .$@()+\-]")
 NAME_RE = re.compile(r"[\w][\w .$@\\-]{0,99}")
 _LOCK = threading.Lock()
 
@@ -203,7 +208,8 @@ def pc_list(now: float | None = None) -> list[dict]:
         last = p.get("last", 0)
         out.append({"id": pid, "computer": p.get("computer", ""), "user": p.get("user", ""), "ip": p.get("ip", ""),
                     "version": p.get("version", ""), "first": p.get("first"), "last": last or None,
-                    "off": bool(p.get("off")), "behind": newer(latest, p.get("version", "")),
+                    "off": bool(p.get("off")), "os": "mac" if str(p.get("arch", "")).startswith("mac-") else "windows",
+                    "behind": newer(latest, p.get("version", "")) and not str(p.get("arch", "")).startswith("mac-"),
                     "silent": not p.get("off") and now - (last or p.get("first", now)) > st["silent_days"] * 86400})
     out.sort(key=lambda x: (x["computer"].lower(), x["id"]))
     return out
@@ -213,8 +219,14 @@ def pc_list(now: float | None = None) -> list[dict]:
 def get_agent(request: Request, user: str = Depends(admin_user)):
     d = _load()
     host = request.headers.get("host", "")
-    from . import agentsign
-    return {**settings(d), "token": d.get("token", ""), "programs": programs(), "pcs": pc_list(),
+    from . import agentmac, agentsign
+    pcs = pc_list()
+    same = _same()
+    mac_users = sorted({u for p in _pcs().values() if str(p.get("arch", "")).startswith("mac-")
+                        for u in p.get("users", [])}, key=str.lower)
+    return {**settings(d), "token": d.get("token", ""), "programs": programs(), "pcs": pcs, "mac": agentmac.program(),
+            "same": [{"user": u, "person": v} for u, v in sorted(same.items())],
+            "mac_users": [u for u in mac_users if u.lower() not in same],
             "signing": agentsign.info(), "latest": program_version(),
             "suggested_box": f"https://{host}" if host and BOX_RE.fullmatch(f"https://{host}") else ""}
 
@@ -393,7 +405,7 @@ async def events(request: Request):
     now = time.time()
     titles = settings(d)["titles"]
     computer = _said(body.get("computer")) or p.get("computer", "")
-    lines, last_user = [], ""
+    lines, last_user, users = [], "", []
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
             continue
@@ -405,8 +417,9 @@ async def events(request: Request):
             if not now - 14 * 86400 < t < now + 300:
                 continue
             app = str(r.get("app") or "")[:100]
-            if app and not APP_RE.fullmatch(app):
+            if "/" in app or "\\" in app:
                 continue
+            app = APP_ODD.sub("_", app)   # a Mac app's name may hold an apostrophe or an ampersand
             rec = {"t": t, "ip": ip, "pc": pid, "computer": computer, "user": user, "app": app.lower(),
                    "active": _num(r.get("active"), 60), "idle": _num(r.get("idle"), 60),
                    "locked": _num(r.get("locked"), 60)}
@@ -418,18 +431,24 @@ async def events(request: Request):
                 rec["browser"] = True
             lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
         last_user = user or last_user
+        if user and user not in users:
+            users.append(user)
     if lines:
         os.makedirs(os.path.dirname(APPS), exist_ok=True)
         with _LOCK, open(APPS, "a") as f:
             f.write("".join(lines))
     # remember where and when it was last heard from (written when that changes, or every few minutes)
+    arch = _said(body.get("arch"), 20)
+    known = p.get("users", [])
+    new_users = [u for u in users if u not in known]
     if now - p.get("last", 0) > 300 or p.get("ip") != ip or (last_user and p.get("user") != last_user) \
-            or p.get("version") != _said(body.get("version"), 40) or p.get("computer") != computer:
+            or p.get("version") != _said(body.get("version"), 40) or p.get("computer") != computer \
+            or p.get("arch", "") != arch or new_users:
         with _LOCK:
             pcs = _pcs()
             if pid in pcs:
                 pcs[pid].update(last=int(now), ip=ip, computer=computer, version=_said(body.get("version"), 40),
-                                **({"user": last_user} if last_user else {}))
+                                arch=arch, users=(known + new_users)[-20:], **({"user": last_user} if last_user else {}))
                 _write(PCS, pcs, ".agent-pcs-")
     from . import shots
     out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
@@ -462,13 +481,54 @@ def _tail() -> list[dict]:
     lines = data.split(b"\n")
     if size > READ_MAX:
         lines = lines[1:]
+    same = _same()
     out = []
     for ln in lines:
         try:
-            out.append(json.loads(ln))
+            r = json.loads(ln)
         except ValueError:
-            pass
+            continue
+        if same and isinstance(r, dict) and (u := r.get("user")) and (to := same.get(str(u).lower())):
+            r["user"] = to
+        out.append(r)
     return out
+
+
+# ---- same person as ----
+def _same() -> dict:
+    """lower-case Mac user -> the person's domain name."""
+    try:
+        with open(SAME) as f:
+            d = json.load(f)
+        return {k.lower(): v for k, v in d.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class Same(BaseModel):
+    user: str = Field(min_length=1, max_length=100)
+    person: str = Field("", max_length=100)   # "" undoes it
+
+
+@router.put("/same")
+def put_same(body: Same, user: str = Depends(admin_user)):
+    """Join a Mac's own account to the person's domain name (for Usage for a person and the work score)."""
+    mac_user, person = _said(body.user), _said(body.person)
+    if not mac_user:
+        raise HTTPException(422, "Not a user name.")
+    if body.person.strip() and not person:
+        raise HTTPException(422, "Give the person as DOMAIN\\name or name.")
+    with _LOCK:
+        d = _same()
+        if person and person.lower() != mac_user.lower():
+            if mac_user.lower() not in d and len(d) >= 5000:
+                raise HTTPException(422, "Too many.")
+            d[mac_user.lower()] = person
+        else:
+            d.pop(mac_user.lower(), None)
+        _write(SAME, d, ".agent-same-")
+    audit(user, "agent-same", mac_user=mac_user, person=person or "-")
+    return {"same": [{"user": u, "person": v} for u, v in sorted(d.items())]}
 
 
 def apps(hours: int, ip: str = "", now: float | None = None, records: list[dict] | None = None) -> dict:

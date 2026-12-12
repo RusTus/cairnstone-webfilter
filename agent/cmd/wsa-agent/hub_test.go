@@ -1,0 +1,55 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"cairnstone/agent/internal/client"
+	"cairnstone/agent/internal/config"
+	"cairnstone/agent/internal/queue"
+	"cairnstone/agent/internal/report"
+	"cairnstone/agent/internal/sender"
+)
+
+func TestHubGathersPerPersonAndQueuesOneBatch(t *testing.T) {
+	dir := t.TempDir()
+	h := newHub(queue.Queue{Dir: dir + "/shots"}, config.Shots{})
+	r1, _ := json.Marshal(report.Record{T: 60, App: "safari.app", Title: "Example", Active: 30})
+	shot, _ := json.Marshal(shotLine{Shot: &shotMsg{T: 61, App: "safari.app", JPEG: []byte{1}}})
+	h.read(strings.NewReader(string(r1)+"\n"+string(shot)+"\nnot json\n"), `MAC1\pat`)
+	h.read(strings.NewReader(string(r1)+"\n"), `MAC1\sam`)
+	if n := len(h.shotQ.List()); n != 0 {
+		t.Fatalf("screenshots are off, yet %d kept", n)
+	}
+	cfg := config.Config{Titles: false}
+	snd := &sender.Sender{Q: queue.Queue{Dir: dir + "/q"}, Cfg: &cfg, Computer: "MAC1", Version: "1.2.3"}
+	h.enqueue(snd, true, "mac-arm64")
+	names := snd.Q.List()
+	if len(names) != 1 {
+		t.Fatalf("batches: %d", len(names))
+	}
+	b, _ := snd.Q.Read(names[0])
+	var rep client.Report
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Arch != "mac-arm64" || rep.Computer != "MAC1" || rep.Version != "1.2.3" || len(rep.Sessions) != 2 {
+		t.Fatalf("report: %+v", rep)
+	}
+	for _, s := range rep.Sessions {
+		if len(s.Records) != 1 || s.Records[0].Title != "" {
+			t.Fatalf("%s: titles off, records %+v", s.User, s.Records)
+		}
+	}
+	h.enqueue(snd, true, "mac-arm64")
+	if len(snd.Q.List()) != 1 {
+		t.Fatal("nothing new: no second batch")
+	}
+	// screenshots on: kept, with the user the system named
+	h.setShots(config.Shots{Every: 600})
+	h.read(strings.NewReader(string(shot)+"\n"), `MAC1\pat`)
+	if n := len(h.shotQ.List()); n != 1 {
+		t.Fatalf("screenshot kept: %d", n)
+	}
+}

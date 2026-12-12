@@ -16,7 +16,7 @@ const MaxPerMinute = 20
 
 // Sample is what the watcher sees in one moment.
 type Sample struct {
-	App    string        // program file name, lower case: "excel.exe"
+	App    string        // program file name, lower case: "excel.exe" (a Mac app: "microsoft excel.app")
 	Path   string        // its full path
 	Title  string        // the window title ("" when titles are off)
 	Idle   time.Duration // time since the last keyboard or mouse input
@@ -36,9 +36,21 @@ type Record struct {
 }
 
 var browsers = map[string]bool{"chrome.exe": true, "msedge.exe": true, "firefox.exe": true, "brave.exe": true,
-	"opera.exe": true, "vivaldi.exe": true, "iexplore.exe": true}
+	"opera.exe": true, "vivaldi.exe": true, "iexplore.exe": true,
+	"safari.app": true, "google chrome.app": true, "firefox.app": true, "microsoft edge.app": true,
+	"brave browser.app": true, "opera.app": true, "vivaldi.app": true, "arc.app": true}
 
-// AppName is the lower-case file name of a program path.
+// MacBundle: the .app bundle a Mac program belongs to ("/Applications/Safari.app" for
+// "/Applications/Safari.app/Contents/MacOS/Safari"; the innermost one for an app inside another), or the program's
+// own path when it is not in one.
+func MacBundle(exe string) string {
+	if i := strings.LastIndex(exe, ".app/Contents/MacOS/"); i > 0 {
+		return exe[:i+len(".app")]
+	}
+	return exe
+}
+
+// AppName is the lower-case file name of a program path: "excel.exe" on Windows, "microsoft excel.app" on a Mac.
 func AppName(path string) string {
 	if i := strings.LastIndexAny(path, `\/`); i >= 0 {
 		path = path[i+1:]

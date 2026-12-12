@@ -635,6 +635,31 @@ phishing and the like) stay blocked: correcting a hosting site does not open the
 **Status, Look inside the lists** searches every downloaded list for part of a name: which list names it, on which
 line, with a *Wrong category?* link beside each.
 
+## 7c4. Macs
+
+Macs nobody manages (no MDM) get the agent with one Terminal command, once per Mac. Settings, Agent, **Macs** shows it,
+with this box's address and the enrolment token filled in; **Copy** and paste it into Terminal on the Mac:
+
+    curl -fsSL https://filter.example.com/api/agent/mac/install | sudo sh -s TOKEN
+
+It asks for the Mac's administrator password, downloads the agent from this box (only with the token), checks its
+checksum and installs it in /Library/Cairnstone/Agent: a LaunchDaemon that sends the reports, and a LaunchAgent in each
+signed-in person's session that notes the app in front. The Mac shows in the PCs list with a **Mac** badge within two
+minutes. One file runs on Apple silicon and Intel, macOS 13 or later. The Mac must trust this box's certificate (a
+public one such as Let's Encrypt is trusted already).
+
+- **What it sends**: the app in front (by its name, `microsoft excel.app`), time at the keyboard, idle and locked time,
+  and the Mac's account. Time locked, or switched to another person (fast user switching), counts as locked. Window
+  titles and screenshots need the Mac's Screen Recording permission and come with a later update. The App catalogue
+  knows the common Mac apps.
+- **Same person as**: a Mac's own account (`MAC-07\patsmith`) is not the person's domain name. Join the two in the
+  Macs card so Usage for a person and the work score include the Mac's time. It applies to earlier reports too, and
+  Undo takes it back. Names that differ only before the backslash (`MAC-07\pat` and `EXAMPLE\pat`) match already.
+- **Check on the Mac**: `/Library/Cairnstone/Agent/wsa-agent now` (as the person) shows what the agent sees;
+  the log is `/Library/Application Support/Cairnstone/Agent/agent.log` (readable with sudo).
+- **Remove**: `sudo /Library/Cairnstone/Agent/wsa-agent uninstall --purge`, then Forget the Mac in the list.
+- **Updates**: run the command again for now; Macs update themselves from this box with a later update.
+
 ## 8. Alerts, reports and logs elsewhere
 
 All on the **Alerts** page.

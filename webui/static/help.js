@@ -683,6 +683,22 @@ const HELP = {
       'own; a disconnected session is not counted.',
     ],
   },
+  agentmac: {
+    title: 'Macs',
+    short: 'The agent on Macs nobody manages: one Terminal command each, and Same person as',
+    body: [
+      'Copy the command and run it in Terminal on the Mac, as an administrator. It downloads the agent from this box ' +
+      '(only with the enrolment token), checks its checksum, puts it in /Library/Cairnstone/Agent and starts it: a ' +
+      'background service for sending, and a small helper in each signed-in person\'s session that notes the app in front.',
+      'The box\'s certificate must be one the Mac trusts (a public one, such as Let\'s Encrypt, is). The agent always ' +
+      'checks it.',
+      'A Mac counts the time locked or switched to another person (fast user switching) as locked. Window titles and ' +
+      'screenshots need the Mac\'s Screen Recording permission and come with a later update; until then the Mac sends ' +
+      'the app without its title.',
+      'Same person as: a Mac\'s own account (MAC-07\\patsmith) is not the person\'s domain name. Join the two so Usage ' +
+      'for a person and the work score include the Mac. It applies to past reports too, and Undo takes it back.',
+    ],
+  },
   agentsign: {
     title: 'Code signing',
     short: 'Sign the agent with your organisation\'s certificate: trusted by name, and PCs update by themselves',

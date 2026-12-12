@@ -1638,7 +1638,7 @@ async function settingsPage(main) {
     const pcs = x.pcs.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last user</th><th>Address</th><th>Version</th><th>Last report</th><th></th></tr></thead><tbody>' +
       x.pcs.map(function (p) {
         const state = p.off ? '<span class="badge b-plain">Off</span>' : p.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Reporting</span>';
-        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
+        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + (p.os === 'mac' ? '<span class="badge b-plain">Mac</span> ' : '') + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
           '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
           (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';
@@ -1646,7 +1646,8 @@ async function settingsPage(main) {
     body.innerHTML = '<div class="stack">' + card('teal', 'monitor', 'Cairnstone Agent for Windows', '<div class="card-body"><p>The browser extension sees only the browser. ' +
       'The agent sees every program: Excel, the ERP, a CAD program, a game. It runs as a service on each Windows PC and reports here once a minute; laptops keep ' +
       'their reports until they are back.</p>' + sends + form + steps + '</div>', null, 'agent') +
-      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-sign"></div><div id="ag-cat"></div><div id="ag-shots"></div></div>';
+      card('blue', 'list', 'PCs', '<div class="card-body flush">' + pcs + '</div>', x.pcs.length ? esc(num(x.pcs.length)) + ' PCs' + (silent ? ' · <span class="badge b-warn">' + silent + ' silent</span>' : '') : null) + '<div id="ag-mac"></div><div id="ag-sign"></div><div id="ag-cat"></div><div id="ag-shots"></div></div>';
+    drawAgentMac(document.getElementById('ag-mac'), x, function () { drawAgent(body); });
     drawAgentSigning(document.getElementById('ag-sign'), x, function () { drawAgent(body); });
     drawShotSettings(document.getElementById('ag-shots')).catch(function (e) { document.getElementById('ag-shots').textContent = e.message; });
     drawAppCat(document.getElementById('ag-cat')).catch(function (e) { document.getElementById('ag-cat').textContent = e.message; });
@@ -1676,6 +1677,49 @@ async function settingsPage(main) {
       });
     });
     linkDevices(body);
+  }
+  // Macs (agentmac.py): the Terminal install command, and Same person as (a Mac's own account joined to the domain name)
+  function drawAgentMac(slot, x, redraw) {
+    if (!x.enabled || !x.token) { slot.innerHTML = ''; return; }
+    const cmd = 'curl -fsSL ' + x.box + '/api/agent/mac/install | sudo sh -s ';
+    const install = x.mac ? '<p>For Macs nobody manages: run this once in Terminal on each Mac, as an administrator (it asks for the Mac\'s password). ' +
+      'The Mac needs to reach this box at ' + esc(x.box) + '.</p>' +
+      '<div class="ag-cmd"><code class="mono">' + esc(cmd) + '<span class="ex-token">' + esc(x.token) + '</span></code>' +
+      '<button type="button" class="btn ghost small-btn" id="ag-mac-copy">' + icon('copy') + 'Copy</button></div>' +
+      '<dl class="kv ex-kv"><dt>Program</dt><dd>Version ' + esc(x.mac.version || '?') + ' <span class="muted small">one file for Apple silicon and Intel, macOS 13 or later</span></dd>' +
+      '<dt>What it sends</dt><dd>The app in front, time at the keyboard, idle and locked time, the Mac\'s account name. Window titles and screenshots come with a later ' +
+      'update (they need the Mac\'s Screen Recording permission, which the person gives).</dd>' +
+      '<dt>Remove</dt><dd><span class="mono">sudo /Library/Cairnstone/Agent/wsa-agent uninstall</span>, then Forget the Mac in the list.</dd></dl>'
+      : '<p><span class="badge b-warn">Not on this box yet</span> <span class="muted small">update the box (Settings, Updates) to get the Mac agent.</span></p>';
+    const rows = x.same.length ? '<div class="table-wrap"><table><thead><tr><th>Mac account</th><th>Same person as</th><th></th></tr></thead><tbody>' +
+      x.same.map(function (m) {
+        return '<tr><td class="mono">' + esc(m.user) + '</td><td>' + esc(m.person) + '</td><td class="actions"><button type="button" class="btn ghost small" data-agsame="' +
+          esc(m.user) + '">Undo</button></td></tr>';
+      }).join('') + '</tbody></table></div>' : '';
+    const same = '<h3 class="ag-h3">' + icon('users') + 'Same person as</h3><p class="muted small">A Mac\'s own account is not a domain name. Join it to the person so ' +
+      'Usage for a person and the work score count the Mac too. Names that differ only before the backslash (MAC-07\\pat and EXAMPLE\\pat) are joined already.</p>' +
+      rows + '<form class="ag-same" id="ag-same-f"><input name="user" list="ag-mac-users" placeholder="Mac account, e.g. MAC-07\\patsmith" required maxlength="100">' +
+      '<datalist id="ag-mac-users">' + x.mac_users.map(function (u) { return '<option value="' + esc(u) + '">'; }).join('') + '</datalist>' +
+      '<input name="person" placeholder="EXAMPLE\\psmith" required maxlength="100"><button class="btn small-btn" type="submit">' + icon('plus') + 'Join</button></form>' +
+      '<p class="form-error" id="ag-same-err" hidden></p>';
+    slot.innerHTML = card('green', 'terminal', 'Macs', '<div class="card-body">' + install + same + '</div>', x.mac_users.length ? esc(num(x.mac_users.length)) + ' to join' : null, 'agentmac');
+    const cp = document.getElementById('ag-mac-copy');
+    if (cp) cp.addEventListener('click', function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(cmd + x.token) : Promise.reject()).catch(function () { prompt('Copy:', cmd + x.token); });
+      cp.innerHTML = icon('check') + 'Copied';
+    });
+    const f = document.getElementById('ag-same-f');
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const e = document.getElementById('ag-same-err'); e.hidden = true;
+      try { await api('/api/agent/same', { method: 'PUT', body: { user: f.user.value.trim(), person: f.person.value.trim() } }); redraw(); }
+      catch (x2) { e.textContent = x2.message; e.hidden = false; }
+    });
+    slot.querySelectorAll('[data-agsame]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        try { await api('/api/agent/same', { method: 'PUT', body: { user: b.dataset.agsame, person: '' } }); redraw(); } catch (e) { alert(e.message); }
+      });
+    });
   }
   // Code signing for the agent (agentsign.py): the box signs wsa-agent.exe with the organisation's certificate
   function drawAgentSigning(slot, x, redraw) {
@@ -4215,7 +4259,7 @@ function shotViewer(r, i, slot, q) {
   v.querySelector('[data-sv="close"]').focus();
 }
 const APP_KINDS = { office: 'Office', business: 'Business (ERP, accounts)', development: 'Development', design: 'Design', engineering: 'Engineering (CAD)',
-  communication: 'Communication', browser: 'Browser', remote: 'Remote access', system: 'Windows and tools', media: 'Music and video', games: 'Games', social: 'Social and chat' };
+  communication: 'Communication', browser: 'Browser', remote: 'Remote access', system: 'System and tools', media: 'Music and video', games: 'Games', social: 'Social and chat' };
 function appKind(id) { return APP_KINDS[id] || id; }
 async function deviceAgentCard(slot, ip, hours) {
   if (!slot) return;

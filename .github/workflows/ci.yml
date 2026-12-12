@@ -208,6 +208,66 @@ jobs:
           if (Test-Path $exe) { throw 'program still there' }
           if (Test-Path "$env:ProgramData\Cairnstone\Agent") { throw 'settings still there' }
           "installed and removed by the .msi"
+  agent-mac:
+    # the macOS parts on a real Mac: the C calls build and answer, and the installer sets up, starts and removes the
+    # LaunchDaemon; a watcher connects and the daemon names its user from the kernel
+    runs-on: macos-14
+    needs: agent
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: go vet ./... && go test ./...
+      - name: Build (one universal file, as the dev build makes it)
+        run: |
+          for a in arm64 amd64; do
+            CGO_ENABLED=1 GOOS=darwin GOARCH=$a MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath \
+              -ldflags "-X main.version=1.0.0" -o /tmp/wsa-agent-$a ./cmd/wsa-agent
+          done
+          lipo -create -output wsa-agent /tmp/wsa-agent-arm64 /tmp/wsa-agent-amd64
+          codesign --force --sign - --identifier com.cairnstone.agent wsa-agent
+          lipo -archs wsa-agent | grep -q 'x86_64 arm64'
+          arch -x86_64 ./wsa-agent version 2>/dev/null | grep -qx 1.0.0 || echo "(no Rosetta here: the Intel half not run)"
+          ./wsa-agent version | grep -qx 1.0.0
+      - name: What the watcher sees
+        run: ./wsa-agent now | tee now.json && grep -q '"locked"' now.json
+      - name: Install, a watcher connects, remove
+        run: |
+          set -eux
+          data="/Library/Application Support/Cairnstone/Agent"
+          sudo ./wsa-agent install --box https://filter.example.com --token test-token-1234
+          sleep 3
+          sudo launchctl print system/com.cairnstone.agent | grep -q 'state = running'
+          test -S /var/run/cairnstone-agent.sock
+          test "$(stat -f %Lp "$data")" = 700
+          sudo grep -q '"box": "https://filter.example.com"' "$data/config.json"
+          test "$(stat -f %Su:%Lp /Library/LaunchDaemons/com.cairnstone.agent.plist)" = root:644
+          plutil -lint /Library/LaunchDaemons/com.cairnstone.agent.plist /Library/LaunchAgents/com.cairnstone.agent.watch.plist
+          /Library/Cairnstone/Agent/wsa-agent version | grep -qx 1.0.0
+          ./wsa-agent watch & w=$!
+          ok=0
+          for i in $(seq 30); do
+            if sudo grep -q "$(id -un) connected" "$data/agent.log"; then ok=1; break; fi
+            sleep 1
+          done
+          kill $w || true
+          sudo cat "$data/agent.log"
+          test $ok = 1
+          sudo ./wsa-agent install --box https://filter.example.com --token test-token-1234   # again: updates in place
+          sudo launchctl print system/com.cairnstone.agent | grep -q 'state = running'
+          sudo /Library/Cairnstone/Agent/wsa-agent uninstall --purge
+          if sudo launchctl print system/com.cairnstone.agent >/dev/null 2>&1; then exit 1; fi
+          test ! -e /Library/Cairnstone/Agent/wsa-agent
+          test ! -e /Library/LaunchDaemons/com.cairnstone.agent.plist
+          test ! -e /Library/LaunchAgents/com.cairnstone.agent.watch.plist
+          test ! -e "$data"
   dnsfilter:
     runs-on: ubuntu-24.04
     defaults:

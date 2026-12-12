@@ -53,8 +53,39 @@ jobs:
           name: programs
           path: out/
           retention-days: 1
+  mac:
+    # the Mac agent needs Apple's SDK (cgo), so it is built on a Mac: one universal file for Apple silicon and Intel
+    runs-on: macos-14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - name: Build
+        run: |
+          cd agent
+          for a in arm64 amd64; do
+            CGO_ENABLED=1 GOOS=darwin GOARCH=$a MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath \
+              -ldflags "-s -w -X main.version=0.1.$GITHUB_RUN_NUMBER" -o /tmp/wsa-agent-$a ./cmd/wsa-agent
+          done
+          mkdir ../out
+          lipo -create -output ../out/wsa-agent-mac /tmp/wsa-agent-arm64 /tmp/wsa-agent-amd64
+          codesign --force --sign - --identifier com.cairnstone.agent ../out/wsa-agent-mac
+          cd ../out
+          shasum -a 256 wsa-agent-mac > wsa-agent-mac.sha256
+          echo "$GITHUB_SHA" > wsa-agent-mac.commit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: out/
+          retention-days: 1
   publish:
-    needs: build
+    needs: [build, mac]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -63,14 +94,19 @@ jobs:
         with:
           name: programs
           path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac
+          path: out
       - name: Publish to the dev pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           cd out
-          sha256sum -c wsa-*-x86_64.sha256 wsa-agent-*.exe.sha256
+          sha256sum -c wsa-*-x86_64.sha256 wsa-agent-*.exe.sha256 wsa-agent-mac.sha256
           gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
           gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit \
-            wsa-agent-*.exe wsa-agent-*.exe.sha256 wsa-agent-*.exe.commit wsa-agent.version --clobber
+            wsa-agent-*.exe wsa-agent-*.exe.sha256 wsa-agent-*.exe.commit wsa-agent.version \
+            wsa-agent-mac wsa-agent-mac.sha256 wsa-agent-mac.commit --clobber

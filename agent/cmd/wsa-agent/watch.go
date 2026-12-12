@@ -1,0 +1,173 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"cairnstone/agent/internal/config"
+	"cairnstone/agent/internal/report"
+)
+
+const (
+	shotWidth = 1600    // pixels: every screen side by side, scaled down to this
+	shotMax   = 350_000 // bytes: try a lower quality above this
+)
+
+// screen is what the watcher asks the system, once a second (Windows: internal/win; Mac: internal/mac).
+type screen interface {
+	Locked() bool                          // the screen is locked, or this session is not the one on the screen
+	Foreground() (path, title string)      // the program in front (its path) and its window title
+	Idle() time.Duration                   // since the last keyboard or mouse input
+	Notice(title, text string)             // the screenshot notice, once per sign-in
+	Capture(maxW int) (image.Image, error) // a screenshot of every screen, scaled down to maxW
+}
+
+var errNoShots = errors.New("screenshots are not taken on this system yet")
+
+// shotLine is a screenshot as the watcher hands it on (one JSON line).
+type shotLine struct {
+	Shot *shotMsg `json:"shot"`
+}
+
+type shotMsg struct {
+	T     int64  `json:"t"`
+	App   string `json:"app"`
+	Title string `json:"title,omitempty"`
+	JPEG  []byte `json:"jpeg"`
+}
+
+func encode(img image.Image) ([]byte, error) {
+	var b bytes.Buffer
+	for _, q := range []int{60, 40} {
+		b.Reset()
+		if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: q}); err != nil {
+			return nil, err
+		}
+		if b.Len() <= shotMax {
+			break
+		}
+	}
+	return b.Bytes(), nil
+}
+
+// sample: what is in front this second.
+func sample(sc screen) report.Sample {
+	s := report.Sample{Locked: sc.Locked()}
+	if !s.Locked {
+		s.Path, s.Title = sc.Foreground()
+		s.App = report.AppName(s.Path)
+		s.Idle = sc.Idle()
+	}
+	return s
+}
+
+// watchLoop runs in the person's session: once a second it notes the program and window in front, idle and locked
+// time, and once a minute writes the minute's records to out, one JSON line each, which only the service (or the
+// Mac daemon) reads. When the box has turned screenshots on for this PC's group (the settings come on in, one JSON
+// line each time they change), it takes one at a random moment in each period while the person is at the keyboard,
+// never with an excluded program in front. It returns when out can no longer be written.
+func watchLoop(in io.Reader, w io.Writer, sc screen) error {
+	tr := report.NewTracker()
+	out := bufio.NewWriter(w)
+	var mu sync.Mutex
+	var shots config.Shots
+	go func() {
+		rd := bufio.NewScanner(in)
+		for rd.Scan() {
+			var s config.Shots
+			if json.Unmarshal(rd.Bytes(), &s) == nil {
+				mu.Lock()
+				shots = s
+				mu.Unlock()
+			}
+		}
+	}()
+	sched := &report.Schedule{}
+	noticed := false
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	last := time.Now()
+	flushAt := last.Truncate(time.Minute).Add(time.Minute)
+	for now := range tick.C {
+		secs := int(now.Sub(last).Round(time.Second) / time.Second)
+		if secs > 5 { // the computer slept: that time is not counted
+			secs = 1
+		}
+		last = now
+		s := sample(sc)
+		tr.Add(now, s, secs)
+		mu.Lock()
+		cur := shots
+		mu.Unlock()
+		if cur.Every > 0 && cur.Notice != "" && !noticed {
+			noticed = true
+			go sc.Notice("Cairnstone Agent", cur.Notice)
+		}
+		sched.Every = time.Duration(cur.Every) * time.Second
+		active := !s.Locked && s.Idle < report.IdleAfter && s.App != "" && !cur.Excluded(s.App)
+		if sched.Due(now, active) {
+			if img, err := sc.Capture(shotWidth); err == nil {
+				if jpg, err := encode(img); err == nil {
+					b, _ := json.Marshal(shotLine{Shot: &shotMsg{T: now.Unix(), App: s.App, Title: s.Title, JPEG: jpg}})
+					out.Write(append(b, '\n'))
+				}
+			}
+		}
+		if now.After(flushAt) {
+			flushAt = now.Truncate(time.Minute).Add(time.Minute)
+			for _, r := range tr.Flush(now, false) {
+				b, _ := json.Marshal(r)
+				out.Write(append(b, '\n'))
+			}
+		}
+		if out.Buffered() > 0 {
+			if err := out.Flush(); err != nil {
+				return nil // the service has gone
+			}
+		}
+	}
+	return nil
+}
+
+// nowCmd prints what the watcher sees this moment (a check for the pilot: wsa-agent now, as the signed-in person).
+func nowCmd() error {
+	sc := newScreen()
+	if sc == nil {
+		return errors.New("the agent runs on Windows and macOS only")
+	}
+	s := sample(sc)
+	b, _ := json.MarshalIndent(map[string]any{"locked": s.Locked, "app": s.App, "path": s.Path, "title": s.Title,
+		"idle_seconds": int(s.Idle / time.Second)}, "", "  ")
+	fmt.Println(string(b))
+	return nil
+}
+
+// shotTest takes one screenshot into a file (for testing: wsa-agent shot test.jpg).
+func shotTest(args []string) error {
+	path := "wsa-agent-test.jpg"
+	if len(args) > 0 {
+		path = args[0]
+	}
+	sc := newScreen()
+	if sc == nil {
+		return errNoShots
+	}
+	img, err := sc.Capture(shotWidth)
+	if err != nil {
+		return err
+	}
+	jpg, err := encode(img)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, jpg, 0o600)
+}

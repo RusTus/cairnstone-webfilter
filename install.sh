@@ -57,6 +57,10 @@ for a in amd64 arm64; do
     [ -f "$SRC/wsa-agent.version" ] && install -m 644 "$SRC/wsa-agent.version" /usr/local/lib/wsa/agent/version
   fi
 done
+if [ -f "$SRC/wsa-agent-mac" ]; then   # the Mac agent, for the box's Terminal install command
+  install -d -m 755 /usr/local/lib/wsa/agent
+  install -m 644 "$SRC/wsa-agent-mac" /usr/local/lib/wsa/agent/wsa-agent-mac
+fi
 install -m 644 "$SRC/systemd/wsa-dns.nft" /usr/local/lib/wsa/wsa-dns.nft
 install -m 755 "$SRC/tools/wsa-ids-start" /usr/local/lib/wsa/ids-start
 install -m 644 "$SRC/blockpage/blockpage.py" /usr/local/lib/wsa/blockpage.py

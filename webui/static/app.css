@@ -1105,6 +1105,14 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .ex-steps p { margin: 2px 0 0; font-size: 13.5px; }
 .ag-msi { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 10px; font-size: 13.5px; }
 .ag-msi .btn { flex: none; }
+.ag-cmd { display: flex; gap: 10px; align-items: center; margin: 6px 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--green) 6%, var(--card)); }
+.ag-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.ag-cmd .btn { flex: none; }
+.ag-h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 16px 0 4px; }
+.ag-h3 svg { width: 17px; height: 17px; }
+.ag-same { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ag-same input { flex: 1 1 200px; min-width: 0; }
 .ex-n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff;
   background: linear-gradient(135deg, var(--teal), var(--blue)); }
 .ex-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 8px; }

@@ -8,15 +8,16 @@ The same agent as on Windows (docs/PLAN-AGENT.md), for macOS 13 and later, Apple
 The Go code that talks to the box: enrolment, the report format, the offline queue (up to 14 days), the send
 schedule, the update download and its checks, the box's settings (titles on or off, screenshots per group, exclusions,
 the notice text). On the box: the PCs list, Programs in front, the App catalogue, the work score and Usage for a person
-take Mac reports as they are. The App catalogue gets the common Mac programs (by bundle id, `com.microsoft.Excel`).
+take Mac reports as they are. The App catalogue gets the common Mac programs, by their .app name in lower case (`microsoft excel.app`), which reads
+like the Windows `excel.exe` and never clashes with it.
 
 ## What is new for the Mac
 
 | Piece | How |
 |---|---|
 | Runs at startup | A LaunchDaemon (root): enrolment, the queue, sending, updates. A LaunchAgent (each signed-in user): the watcher. The same split as the Windows service and its per-session helper |
-| Program in front | The frontmost application (NSWorkspace) through a small Objective-C bridge; no permission needed |
-| Idle | IOKit's HIDIdleTime; no permission needed |
+| Program in front | The owner of the frontmost normal window (CoreGraphics window list), its .app bundle from the process path; no permission needed. Plain C through cgo, no Objective-C |
+| Idle | CoreGraphics' seconds since the last input event (the same counter as IOKit's HIDIdleTime); no permission needed |
 | Locked | The session's screen-locked flag (CGSession); fast user switching counts as away |
 | Window titles | Need the **Screen Recording** permission (macOS rule since 10.15). Without it the program is reported without its title |
 | Screenshots | Need **Screen Recording** too. Without it, none are taken; the box shows *Permission off* for that Mac |
@@ -46,6 +47,13 @@ macOS checks who made a program, and remembers the Screen Recording permission b
   takes one only if it is signed with that same certificate.
 - What a Developer ID would add (not planned): a double-click .pkg without warnings, and Apple's notarisation.
 
+## How the pieces talk
+
+The LaunchDaemon (root) listens on `/var/run/cairnstone-agent.sock`. Each person's LaunchAgent connects and writes its
+minute records there, one JSON line each, as the Windows watcher writes to its pipe. The daemon takes the person's
+name from the kernel (the socket's peer user), never from the watcher, and reports it as `COMPUTER\name`. A Mac
+reports its processor as `mac-arm64` or `mac-amd64`, so the box never offers it the Windows program.
+
 ## Build and test
 
 Built and tested on GitHub's macOS runners (the Objective-C bridge needs cgo and Apple's SDK, so not cross-compiled
@@ -55,7 +63,7 @@ the pilot Mac.
 
 ## Steps (one release each)
 
-1. **Mac, part 1**: the watcher and the daemon, the Terminal install from the box, programs in front, idle and locked;
+1. **Mac, part 1** (Done): the watcher and the daemon, the Terminal install from the box, programs in front, idle and locked;
    Mac programs in the App catalogue; the Mac section in Settings, Agent; **Same person as**.
 2. **Mac, part 2**: window titles and screenshots with the Screen Recording permission, its state shown on the box;
    signing with our fixed certificate; updates from the box.

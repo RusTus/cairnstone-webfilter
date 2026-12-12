@@ -60,9 +60,28 @@ func TestManyTitles(t *testing.T) {
 }
 
 func TestAppName(t *testing.T) {
-	for in, want := range map[string]string{`C:\Windows\System32\NOTEPAD.EXE`: "notepad.exe", "excel.exe": "excel.exe", "": ""} {
+	for in, want := range map[string]string{`C:\Windows\System32\NOTEPAD.EXE`: "notepad.exe", "excel.exe": "excel.exe", "": "",
+		"/Applications/Microsoft Excel.app": "microsoft excel.app"} {
 		if got := AppName(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+func TestMacBundle(t *testing.T) {
+	for in, want := range map[string]string{
+		"/Applications/Safari.app/Contents/MacOS/Safari":                                                 "/Applications/Safari.app",
+		"/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator": "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app",
+		"/usr/local/bin/tool": "/usr/local/bin/tool",
+	} {
+		if got := MacBundle(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	if AppName(MacBundle("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")) != "google chrome.app" {
+		t.Error("app name")
+	}
+	if !browsers["google chrome.app"] {
+		t.Error("chrome on a Mac is a browser")
 	}
 }

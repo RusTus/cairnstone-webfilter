@@ -85,6 +85,15 @@ for a in amd64 arm64; do
     rm -f "$tmp/$b"
   fi
 done
+# the Mac agent (one universal file), handed out by the box's Terminal install command: optional too
+b=wsa-agent-mac
+if curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b" "$base/$b" 2>/dev/null \
+    && curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b.sha256" "$base/$b.sha256" 2>/dev/null \
+    && ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) 2>/dev/null; then
+  :
+else
+  rm -f "$tmp/$b"
+fi
 
 ui_handoff
 WSA_SRC="$tmp" WSA_BRANCH="$BRANCH" WSA_COMMIT="$commit" bash "$tmp/install.sh"
