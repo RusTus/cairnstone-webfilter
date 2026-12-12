@@ -311,6 +311,13 @@ pub struct Prefixed {
     pub sock: TcpStream,
 }
 
+impl Prefixed {
+    /// Bytes read ahead (the greeting) not yet passed on.
+    fn pending(&self) -> bool {
+        (self.pre.position() as usize) < self.pre.get_ref().len()
+    }
+}
+
 impl Read for Prefixed {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.pre.read(buf)?;
@@ -454,6 +461,11 @@ pub fn serve(
     let (mut up_bytes, mut down_bytes) = (0u64, 0u64);
     let tenant = ins.tenant_headers(who.site);
     loop {
+        // between requests: a site that closes its side of the kept-open connection ends both now (else the device's
+        // socket would wait, half-closed on the box, until the next request or the idle check)
+        if !next_request(&mut cr, sr.get_ref(), proxy::IDLE_TIMEOUT) {
+            break;
+        }
         let req = match proxy::parse_request(&mut cr) {
             Ok(Some(r)) => r,
             Ok(None) => break,
@@ -514,6 +526,60 @@ pub fn serve(
     close(cr.get_mut());
     close_site(sr.get_mut());
     (up_bytes, down_bytes)
+}
+
+/// Wait for the device's next request. False: the site closed its side (or failed) first, or nothing came in `idle`.
+/// Only waits when nothing is buffered already; the site's side is watched for its close (POLLRDHUP), not for data,
+/// so a late message from the site (such as a TLS session ticket) is left for the next response to read.
+fn next_request(cr: &mut BufReader<ClientSide>, site: &SiteSide, idle: Duration) -> bool {
+    if !cr.buffer().is_empty() || cr.get_ref().sock.pending() {
+        return true;
+    }
+    if cr
+        .get_mut()
+        .conn
+        .process_new_packets()
+        .is_ok_and(|st| st.plaintext_bytes_to_read() > 0)
+    {
+        return true;
+    }
+    wait_two(
+        cr.get_ref().sock.sock.as_raw_fd(),
+        site.sock.as_raw_fd(),
+        idle,
+    )
+}
+
+/// Poll the device's socket for data and the site's for a close. True: the device sent something first (or both at
+/// once: its request is read and answered, the site's close noticed then).
+fn wait_two(device: i32, site: i32, idle: Duration) -> bool {
+    let mut fds = [
+        libc::pollfd {
+            fd: device,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: site,
+            events: libc::POLLRDHUP,
+            revents: 0,
+        },
+    ];
+    let ms = i32::try_from(idle.as_millis()).unwrap_or(i32::MAX);
+    loop {
+        // SAFETY: poll on two live pollfd structs.
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
+        if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if n <= 0 {
+            return false;
+        }
+        if fds[0].revents != 0 {
+            return true; // data, or the device's own close: the read that follows sees it
+        }
+        return fds[1].revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) == 0;
+    }
 }
 
 fn close(c: &mut ClientSide) {
@@ -1333,6 +1399,43 @@ mod tests {
             false,
         );
         assert!(plain.contains("Restrict-Access-To-Tenants: evil.example\r\n"));
+    }
+
+    #[test]
+    fn waits_for_the_device_or_the_site_closing() {
+        let pair = || {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let a = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+            let (b, _) = l.accept().unwrap();
+            (a, b)
+        };
+        let (dev, mut dev_peer) = pair();
+        let (site, site_peer) = pair();
+        let short = Duration::from_millis(300);
+        // nothing either way: false after the wait
+        let t = Instant::now();
+        assert!(!wait_two(dev.as_raw_fd(), site.as_raw_fd(), short));
+        assert!(t.elapsed() >= Duration::from_millis(250));
+        // the site sends data (a session ticket, say): not a close, still waiting
+        (&site_peer).write_all(b"ticket").unwrap();
+        assert!(!wait_two(dev.as_raw_fd(), site.as_raw_fd(), short));
+        // the device sends its next request: true
+        dev_peer.write_all(b"GET").unwrap();
+        assert!(wait_two(
+            dev.as_raw_fd(),
+            site.as_raw_fd(),
+            Duration::from_secs(5)
+        ));
+        let (dev, _dev_peer2) = pair();
+        // the site closes its side: false at once
+        site_peer.shutdown(Shutdown::Write).unwrap();
+        let t = Instant::now();
+        assert!(!wait_two(
+            dev.as_raw_fd(),
+            site.as_raw_fd(),
+            Duration::from_secs(5)
+        ));
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

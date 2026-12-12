@@ -70,8 +70,18 @@ fn limit() -> usize {
     usize::try_from(r.rlim_cur).unwrap_or(usize::MAX)
 }
 
-/// (open, of them sockets) in a /proc/<pid>/fd folder. None if it cannot be read (itself an open file).
-pub fn count(dir: &Path) -> Option<(usize, usize)> {
+/// Open files in a /proc/<pid>/fd folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted {
+    pub open: usize,
+    /// open files that are sockets
+    pub socket_fds: usize,
+    /// different sockets among them (two files can be the same socket: the watch copies below)
+    pub sockets: usize,
+}
+
+/// Count a /proc/<pid>/fd folder. None if it cannot be read (itself an open file).
+pub fn count(dir: &Path) -> Option<Counted> {
     let rd = match fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) => {
@@ -79,15 +89,24 @@ pub fn count(dir: &Path) -> Option<(usize, usize)> {
             return None;
         }
     };
-    let (mut open, mut sockets) = (0usize, 0usize);
+    let (mut open, mut socket_fds) = (0usize, 0usize);
+    let mut inodes = std::collections::HashSet::new();
     for e in rd.flatten() {
         open += 1;
-        if fs::read_link(e.path()).is_ok_and(|t| t.to_string_lossy().starts_with("socket:")) {
-            sockets += 1;
+        if let Ok(t) = fs::read_link(e.path()) {
+            let t = t.to_string_lossy();
+            if t.starts_with("socket:") {
+                socket_fds += 1;
+                inodes.insert(t.into_owned());
+            }
         }
     }
     // (the folder itself was open while it was read)
-    Some((open.saturating_sub(1), sockets))
+    Some(Counted {
+        open: open.saturating_sub(1),
+        socket_fds,
+        sockets: inodes.len(),
+    })
 }
 
 /// Why to exit now, if so.
@@ -103,9 +122,17 @@ pub fn verdict(open: Option<usize>, limit: usize, out_of_files: u64) -> Option<S
         .then(|| format!("too many open files ({open} of {limit} open)"))
 }
 
-pub fn status_json(t: u64, open: usize, sockets: usize, limit: usize) -> String {
+/// The status file. `sockets`: different sockets (as `ss` shows them); `socket_fds`: open files that are sockets,
+/// more than `sockets` by the two copies each watched bridge connection keeps (`watch_copies`).
+pub fn status_json(t: u64, c: Counted, limit: usize) -> String {
+    let Counted {
+        open,
+        socket_fds,
+        sockets,
+    } = c;
     format!(
-        "{{\"t\":{t},\"open\":{open},\"sockets\":{sockets},\"limit\":{limit},\"bridge_conns\":{},\"proxy_conns\":{},\"closed_stale\":{}}}\n",
+        "{{\"t\":{t},\"open\":{open},\"sockets\":{sockets},\"socket_fds\":{socket_fds},\"watch_copies\":{},\"limit\":{limit},\"bridge_conns\":{},\"proxy_conns\":{},\"closed_stale\":{}}}\n",
+        2 * watched(),
         BRIDGE_CONNS.load(Ordering::Relaxed),
         PROXY_CONNS.load(Ordering::Relaxed),
         REAPED.load(Ordering::Relaxed)
@@ -119,20 +146,22 @@ pub fn spawn() {
             let c = count(Path::new("/proc/self/fd"));
             let lim = limit();
             let seen = OUT_OF_FILES.swap(0, Ordering::Relaxed);
-            if let Some(why) = verdict(c.map(|c| c.0), lim, seen) {
+            if let Some(why) = verdict(c.map(|c| c.open), lim, seen) {
                 eprintln!("wsa-dns: STOPPING: {why}; exiting so systemd starts it again");
-                if let Some((_, sockets)) = c {
+                if let Some(c) = c {
                     eprintln!(
-                        "wsa-dns: {sockets} sockets; connections: {} on the bridge, {} through the proxy",
+                        "wsa-dns: {} sockets ({} files); connections: {} on the bridge, {} through the proxy",
+                        c.sockets,
+                        c.socket_fds,
                         BRIDGE_CONNS.load(Ordering::Relaxed),
                         PROXY_CONNS.load(Ordering::Relaxed)
                     );
                 }
                 std::process::exit(75);
             }
-            if let Some((open, sockets)) = c {
+            if let Some(c) = c {
                 let tmp = format!("{STATUS}.tmp");
-                let body = status_json(crate::now_secs(), open, sockets, lim);
+                let body = status_json(crate::now_secs(), c, lim);
                 match fs::write(&tmp, body).and_then(|_| fs::rename(&tmp, STATUS)) {
                     Ok(()) => {}
                     Err(e) => note(&e),
@@ -182,6 +211,14 @@ struct Entry {
     up: std::net::TcpStream,
     ended_since: Option<std::time::Instant>,
     shut: bool,
+}
+
+/// Connections being watched now.
+fn watched() -> usize {
+    REG.lock()
+        .ok()
+        .and_then(|r| r.as_ref().map(|m| m.len()))
+        .unwrap_or(0)
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -365,8 +402,8 @@ fn reap_loop() {
         let capped = CAPPED.swap(0, Ordering::Relaxed);
         if said.elapsed() >= Duration::from_secs(60) && idle_n + ended_n + capped > 0 {
             eprintln!(
-                "wsa-dns: closed connections left open on the bridge: {idle_n} idle {}+ min, {ended_n} with one side \
-                 gone, {capped} over {PER_DEVICE} for one device",
+                "wsa-dns: closed connections left open on the bridge: {idle_n} idle {}+ min, {ended_n} already \
+                 closed by the site or the device, {capped} over {PER_DEVICE} for one device",
                 IDLE.as_secs() / 60
             );
             (idle_n, ended_n) = (0, 0);
@@ -402,15 +439,20 @@ mod tests {
 
     #[test]
     fn counts_own_files() {
-        let (open, _) = count(Path::new("/proc/self/fd")).unwrap();
+        let c = count(Path::new("/proc/self/fd")).unwrap();
         let f = fs::File::open("/proc/self/status").unwrap();
-        let (open2, _) = count(Path::new("/proc/self/fd")).unwrap();
-        assert!(open > 0 && open2 > 0); // (other tests open files alongside)
+        let c2 = count(Path::new("/proc/self/fd")).unwrap();
+        assert!(c.open > 0 && c2.open > 0); // (other tests open files alongside)
         drop(f);
         let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let (_, sockets) = count(Path::new("/proc/self/fd")).unwrap();
-        assert!(sockets >= 1);
-        drop(s);
+        let copy = s.try_clone().unwrap();
+        let c3 = count(Path::new("/proc/self/fd")).unwrap();
+        assert!(c3.sockets >= 1 && c3.socket_fds >= c3.sockets);
+        // the copy is one more file but the same socket (other tests may open sockets meanwhile, so look at ours)
+        use std::os::fd::AsRawFd;
+        let ino = |fd: i32| fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
+        assert_eq!(ino(s.as_raw_fd()), ino(copy.as_raw_fd()));
+        drop((s, copy));
     }
 
     #[test]
@@ -422,8 +464,16 @@ mod tests {
             assert_eq!(C.load(Ordering::Relaxed), 2);
         }
         assert_eq!(C.load(Ordering::Relaxed), 0);
-        let j = status_json(5, 10, 4, 1024);
-        assert!(j.starts_with("{\"t\":5,\"open\":10,\"sockets\":4,\"limit\":1024,"));
+        let c = Counted {
+            open: 10,
+            socket_fds: 6,
+            sockets: 4,
+        };
+        let j = status_json(5, c, 1024);
+        assert!(
+            j.starts_with("{\"t\":5,\"open\":10,\"sockets\":4,\"socket_fds\":6,\"watch_copies\":")
+        );
+        assert!(j.contains(",\"limit\":1024,"));
     }
 
     #[test]

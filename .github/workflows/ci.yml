@@ -147,6 +147,7 @@ jobs:
           foreach ($st in 'Root', 'TrustedPublisher') {
             $s = New-Object Security.Cryptography.X509Certificates.X509Store($st, 'LocalMachine'); $s.Open('ReadWrite'); $s.Remove($c); $s.Close()
           }
+          exit 0   # the last program run (the changed file's check) failed on purpose
       - name: Install, run, install again, remove
         run: |
           $ErrorActionPreference = 'Stop'
