@@ -43,6 +43,16 @@ pub const BUILT_IN: &[&str] = &[
     "login.live.com",
     "login.windows.net",
     "msftconnecttest.com",
+    // Windows' own services: they trust only Microsoft's roots, so they cannot be opened (Defender's cloud
+    // protection and SmartScreen, error reports and telemetry, settings, Delivery Optimization)
+    "endpoint.security.microsoft.com",
+    "wdcp.microsoft.com",
+    "wdcpalt.microsoft.com",
+    "smartscreen.microsoft.com",
+    "smartscreen-prod.microsoft.com",
+    "urs.microsoft.com",
+    "data.microsoft.com",
+    "dsp.mp.microsoft.com",
     "apple.com",
     "icloud.com",
     "mzstatic.com",
@@ -1357,6 +1367,16 @@ mod tests {
         assert_eq!(on.exempt("LOGIN.Microsoft.com"), None);
         assert_eq!(on.exempt("login.live.com"), Some("built-in")); // consumer sign-in: untouched
         assert_eq!(on.exempt("windowsupdate.com"), Some("built-in"));
+        // Windows' own services, which trust only Microsoft's roots
+        for h in [
+            "watson.events.data.microsoft.com",
+            "settings-win.data.microsoft.com",
+            "mdav.us.endpoint.security.microsoft.com",
+            "array601.prod.do.dsp.mp.microsoft.com",
+        ] {
+            assert_eq!(on.exempt(h), Some("built-in"), "{h}");
+        }
+        assert_eq!(on.exempt("www.microsoft.com"), None);
         let hs = on.tenant_headers("login.windows.net");
         assert_eq!(
             hs.iter()

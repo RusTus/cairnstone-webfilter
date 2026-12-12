@@ -29,29 +29,22 @@ take Mac reports as they are. The App catalogue gets the common Mac programs (by
 - **Installing** needs an administrator on each Mac, once. Settings, Agent gets a **Mac** section with one Terminal
   command to copy, `curl -fsSL https://<box>/api/agent/mac/install | sudo sh -s <token>`: it fetches the program for
   that Mac's processor from the box, checks its checksum, installs it under /Library/Cairnstone/Agent and starts it.
-  A signed .pkg (double-click) can come with the Developer ID below.
-- **The box's certificate.** The Mac must trust it, and an unmanaged Mac does not trust an internal certificate
-  authority on its own. Either the box uses a public certificate (Settings, Web interface: Let's Encrypt), or each
-  Mac's administrator adds the internal root to the System keychain once (the install command can do it, showing the
-  root's fingerprint to check). The agent never skips the check.
+- **The box's certificate** is public (Let's Encrypt), which Macs trust already. The agent never skips the check.
 - **Permissions.** Without an MDM nothing can grant Screen Recording silently: macOS asks the person, and they can turn
   it off in System Settings, Privacy & Security at any time. The agent asks once, after the notice, only when the
   person's group has titles or screenshots on. The box shows per Mac whether the permission is on.
 
-## Signing (Apple Developer ID)
+## Signing (decided: no Apple Developer ID)
 
-macOS checks who made a program. Two levels:
+macOS checks who made a program, and remembers the Screen Recording permission by the program's signing identity.
 
-1. **Without a Developer ID** (pilot): the Terminal install works (a program fetched by `curl` is not quarantined, and
-   Apple silicon accepts the build's own ad-hoc signature). The catch: macOS ties the Screen Recording permission to the
-   exact program, so **each update asks for the permission again**. Updates still come from the box, checked by
-   checksum over the verified connection; no publisher check.
-2. **With a Developer ID** (rollout; Apple Developer Program, about $99 a year, in the organisation's name): the program
-   is signed and notarised by Apple in our build (CI, the keys in CI secrets only, never in the repository). The
-   permission then survives updates, a double-click .pkg installs without warnings, and an update must come from the
-   same Team ID, as on Windows (same publisher).
-
-An AD CS certificate cannot sign for macOS: Apple only accepts its own Developer ID certificates.
+- The Terminal install needs no Apple signature: a program fetched by `curl` is not quarantined by Gatekeeper.
+- Every build is signed with **one fixed certificate of our own** (made once, its key only in CI secrets, never in the
+  repository). macOS ties the permission to that certificate and the program's identifier, so it **stays after
+  updates**, which an unsigned (ad-hoc) program would lose each time. The pilot confirms this on a real Mac.
+- Updates come from the box over the verified connection, with the checksum and size the box announced, and the agent
+  takes one only if it is signed with that same certificate.
+- What a Developer ID would add (not planned): a double-click .pkg without warnings, and Apple's notarisation.
 
 ## Build and test
 
@@ -65,6 +58,4 @@ the pilot Mac.
 1. **Mac, part 1**: the watcher and the daemon, the Terminal install from the box, programs in front, idle and locked;
    Mac programs in the App catalogue; the Mac section in Settings, Agent; **Same person as**.
 2. **Mac, part 2**: window titles and screenshots with the Screen Recording permission, its state shown on the box;
-   updates from the box.
-3. **Mac, part 3** (with a Developer ID): signing and notarisation in the build, the .pkg, the same-Team-ID check on
-   updates.
+   signing with our fixed certificate; updates from the box.
