@@ -246,7 +246,7 @@ jobs:
           sleep 3
           sudo launchctl print system/com.cairnstone.agent | grep -q 'state = running'
           test -S /var/run/cairnstone-agent.sock
-          test "$(stat -f %Lp "$data")" = 700
+          test "$(sudo stat -f %Lp "$data")" = 700
           sudo grep -q '"box": "https://filter.example.com"' "$data/config.json"
           test "$(stat -f %Su:%Lp /Library/LaunchDaemons/com.cairnstone.agent.plist)" = root:644
           plutil -lint /Library/LaunchDaemons/com.cairnstone.agent.plist /Library/LaunchAgents/com.cairnstone.agent.watch.plist
