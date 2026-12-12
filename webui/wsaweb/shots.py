@@ -35,6 +35,7 @@ router = APIRouter()
 CONF = os.path.join(STATE_DIR, "shots.json")
 SHOT_DIR = os.environ.get("WSA_SHOT_DIR", "/var/lib/wsa/shots")
 INDEX = os.path.join(SHOT_DIR, "index.jsonl")
+TALLY = os.path.join(SHOT_DIR, "tally.json")   # per day: screenshots that arrived, and why some were not kept
 EVERY = (5, 10, 15, 30)
 MAX_BODY = 1 << 20
 MAX_JPEG = 600_000
@@ -173,6 +174,55 @@ def why_not(app: str, t: int, user: str, ip: str, s: dict, events: list[dict] | 
     return ""
 
 
+# ---- what arrived, and why some were not kept (shown under the settings, so "none" can be explained) ----
+WHY_TEXT = {"browser page not known": "a browser in front, but no page from the browser extension for that moment",
+            "private window": "a private browser window", "excluded site": "an excluded site",
+            "excluded category": "an excluded site category", "excluded program": "an excluded program",
+            "too old": "taken more than three days before it arrived", "off": "screenshots off for the PC's group"}
+
+
+def _tally(why: str, now: float | None = None) -> None:
+    now = now or time.time()
+    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    with _LOCK:
+        try:
+            with open(TALLY) as f:
+                d = json.load(f)
+            d = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            d = {}
+        t = d.setdefault(day, {})
+        t["arrived"] = t.get("arrived", 0) + 1
+        if why:
+            t[why] = t.get(why, 0) + 1
+        d = {k: d[k] for k in sorted(d)[-8:]}
+        os.makedirs(SHOT_DIR, mode=0o700, exist_ok=True)
+        _write_json(TALLY, d)
+
+
+def tally(days: int = 7, now: float | None = None) -> dict:
+    """{arrived, kept, not_kept: [{why, text, count}]} over the last days."""
+    now = now or time.time()
+    since = time.strftime("%Y-%m-%d", time.localtime(now - (days - 1) * 86400))
+    try:
+        with open(TALLY) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    arrived, why = 0, {}
+    for day, t in (d.items() if isinstance(d, dict) else []):
+        if day < since or not isinstance(t, dict):
+            continue
+        for k, v in t.items():
+            if k == "arrived":
+                arrived += int(v)
+            else:
+                why[k] = why.get(k, 0) + int(v)
+    refused = sum(why.values())
+    return {"days": days, "arrived": arrived, "kept": arrived - refused,
+            "not_kept": [{"why": k, "text": WHY_TEXT.get(k, k), "count": v} for k, v in sorted(why.items(), key=lambda x: -x[1])]}
+
+
 # ---- the store ----
 def _index() -> list[dict]:
     try:
@@ -250,16 +300,19 @@ async def upload(request: Request):
         raise HTTPException(422, "Not a JPEG.")
     now = time.time()
     if not now - 3 * 86400 < t < now + 300:
+        _tally("too old", now)
         return {"kept": False, "why": "too old"}
     ip = request.client.host if request.client else ""
     group = _group_of(ip)
     if not group_settings(group)["on"]:
+        _tally("off", now)
         raise HTTPException(403, "Screenshots are off for this PC's group.")
     user = agent._said(body.get("user"))
     app = str(body.get("app") or "").lower()[:100]
     if app and not agent.APP_RE.fullmatch(app):
         raise HTTPException(422, "Not understood.")
     why = why_not(app, t, user, ip, settings())
+    _tally(why, now)
     if why:
         return {"kept": False, "why": why}
     e = {"id": secrets.token_hex(12), "t": t, "pc": pid, "computer": p.get("computer", ""), "user": user, "ip": ip,
@@ -287,7 +340,7 @@ def get_settings(user: str = Depends(admin_user)):
     s.pop("people")
     used = sum(e.get("size", 0) for e in _index())
     return {**s, "groups": {g: group_settings(g, d) for g in _group_names()}, "every_choices": list(EVERY),
-            "used_mb": round(used / 1048576, 1), "count": len(_index())}
+            "used_mb": round(used / 1048576, 1), "count": len(_index()), "tally": tally()}
 
 
 class GroupShots(BaseModel):

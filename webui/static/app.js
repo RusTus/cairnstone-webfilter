@@ -1678,6 +1678,15 @@ async function settingsPage(main) {
     });
     linkDevices(body);
   }
+  // What reached the box from the PCs in the last days, and why some were not kept (so "no screenshots" has an answer)
+  function shotTally(t) {
+    if (!t) return '';
+    const head = '<b>Last ' + t.days + ' days:</b> ';
+    if (!t.arrived) return '<div class="sh-tally">' + head + 'none arrived from the PCs. If screenshots are on for their group, check a PC: ' +
+      'C:\\ProgramData\\Cairnstone\\Agent\\agent.log, and run <span class="mono">wsa-agent.exe shot test.jpg</span> as the person (Settings, Agent help).</div>';
+    return '<div class="sh-tally">' + head + esc(num(t.arrived)) + ' arrived, ' + esc(num(t.kept)) + ' kept' +
+      (t.not_kept.length ? '. Not kept: <ul>' + t.not_kept.map(function (n) { return '<li><b>' + esc(num(n.count)) + '</b> ' + esc(n.text) + '</li>'; }).join('') + '</ul>' : '.') + '</div>';
+  }
   // Macs (agentmac.py): the Terminal install command, and Same person as (a Mac's own account joined to the domain name)
   function drawAgentMac(slot, x, redraw) {
     if (!x.enabled || !x.token) { slot.innerHTML = ''; return; }
@@ -1796,6 +1805,7 @@ async function settingsPage(main) {
       }).join('') + '</div></fieldset>' +
       '<label>Disk space for screenshots (MB)<input type="number" name="cap_mb" min="100" value="' + x.cap_mb + '"></label>' +
       '<p class="muted small">Now: ' + esc(num(x.count)) + ' screenshots, ' + esc(num(x.used_mb)) + ' MB. When full, the oldest go first. This box\'s own pages are never kept.</p>' +
+      shotTally(x.tally) +
       '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button></div><p class="form-error wide" id="sh-err" hidden></p></div></form>',
       on ? '<span class="badge b-warn">On for ' + on + (on === 1 ? ' group' : ' groups') + '</span>' : '<span class="badge b-plain">Off</span>', 'shots');
     const f = document.getElementById('sh-f');

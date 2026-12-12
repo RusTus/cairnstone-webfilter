@@ -38,6 +38,11 @@ type shotLine struct {
 	Shot *shotMsg `json:"shot"`
 }
 
+// errLine: something the person's watcher could not do, for the service's log.
+type errLine struct {
+	Error string `json:"error"`
+}
+
 type shotMsg struct {
 	T     int64  `json:"t"`
 	App   string `json:"app"`
@@ -93,6 +98,7 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 	}()
 	sched := &report.Schedule{}
 	noticed := false
+	var lastErr time.Time
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	last := time.Now()
@@ -115,11 +121,18 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		sched.Every = time.Duration(cur.Every) * time.Second
 		active := !s.Locked && s.Idle < report.IdleAfter && s.App != "" && !cur.Excluded(s.App)
 		if sched.Due(now, active) {
-			if img, err := sc.Capture(shotWidth); err == nil {
-				if jpg, err := encode(img); err == nil {
-					b, _ := json.Marshal(shotLine{Shot: &shotMsg{T: now.Unix(), App: s.App, Title: s.Title, JPEG: jpg}})
-					out.Write(append(b, '\n'))
-				}
+			img, err := sc.Capture(shotWidth)
+			var jpg []byte
+			if err == nil {
+				jpg, err = encode(img)
+			}
+			if err == nil {
+				b, _ := json.Marshal(shotLine{Shot: &shotMsg{T: now.Unix(), App: s.App, Title: s.Title, JPEG: jpg}})
+				out.Write(append(b, '\n'))
+			} else if now.Sub(lastErr) > time.Hour { // into the service's log (at most once an hour)
+				lastErr = now
+				b, _ := json.Marshal(errLine{Error: "screenshot: " + err.Error()})
+				out.Write(append(b, '\n'))
 			}
 		}
 		if now.After(flushAt) {

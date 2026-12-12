@@ -17,7 +17,7 @@ func TestHubGathersPerPersonAndQueuesOneBatch(t *testing.T) {
 	h := newHub(queue.Queue{Dir: dir + "/shots"}, config.Shots{})
 	r1, _ := json.Marshal(report.Record{T: 60, App: "safari.app", Title: "Example", Active: 30})
 	shot, _ := json.Marshal(shotLine{Shot: &shotMsg{T: 61, App: "safari.app", JPEG: []byte{1}}})
-	h.read(strings.NewReader(string(r1)+"\n"+string(shot)+"\nnot json\n"), `MAC1\pat`)
+	h.read(strings.NewReader(string(r1)+"\n"+string(shot)+"\nnot json\n{\"error\":\"screenshot: no screen\"}\n"), `MAC1\pat`)
 	h.read(strings.NewReader(string(r1)+"\n"), `MAC1\sam`)
 	if n := len(h.shotQ.List()); n != 0 {
 		t.Fatalf("screenshots are off, yet %d kept", n)

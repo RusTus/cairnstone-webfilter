@@ -57,6 +57,11 @@ func (h *hub) read(r io.Reader, user string) {
 			}
 			continue
 		}
+		var el errLine
+		if json.Unmarshal(sc.Bytes(), &el) == nil && el.Error != "" {
+			log.Printf("watcher for %s: %.300s", user, el.Error)
+			continue
+		}
 		var rec report.Record
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue

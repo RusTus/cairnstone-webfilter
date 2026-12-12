@@ -130,6 +130,11 @@ async def main():
     check("a wrong key: 401", st.status_code == 401)
     st = await a.post("/api/agent/shot", json=shot(now - 5 * 86400), headers=ha)
     check("too old: not kept", st.json() == {"kept": False, "why": "too old"})
+    t = (await a.get("/api/shots/settings")).json()["tally"]
+    whys = {n["why"]: n["count"] for n in t["not_kept"]}
+    check("the settings say what arrived and why some were not kept",
+          t["kept"] == 2 and t["arrived"] == t["kept"] + sum(whys.values()) and whys.get("browser page not known", 0) >= 1
+          and whys.get("too old") == 1 and whys.get("excluded program") == 1, t)
 
     st = await a.get("/api/shots", params={"person": "pat", "reason": "short"})
     check("looking needs a reason", st.status_code == 422)

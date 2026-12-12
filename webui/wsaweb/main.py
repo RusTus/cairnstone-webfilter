@@ -93,7 +93,7 @@ phone.start()
 # what the extension calls (with its own key or the shared one): not the web interface
 EXT_PATHS = {"/api/ext/events", "/api/ext/enrol", "/api/ext/config", "/api/ext/here", "/api/ext/rules", "/api/ext/filter",
              "/api/ext/check", "/api/ext/request", "/api/agent/enrol", "/api/agent/events", "/api/agent/shot",
-             "/api/agent/update/amd64", "/api/agent/update/arm64"}
+             "/api/agent/update/amd64", "/api/agent/update/arm64", "/api/agent/mac/install", "/api/agent/mac/program"}
 
 
 @app.middleware("http")
