@@ -62,6 +62,12 @@ def connect() -> sqlite3.Connection:
     db = sqlite3.connect(DB, timeout=10, check_same_thread=False)
     db.executescript(SCHEMA)
     db.execute("PRAGMA journal_mode=WAL")
+    if _meta(db, "error_categories_cleared") != "1":
+        # older filters wrote a certificate error ("invalid peer certificate: ...") as the category: clear those
+        # (a category is a list's name and never has a space); the site's own category comes back with its next visit
+        with db:
+            db.execute("UPDATE hourly SET category='' WHERE category LIKE '% %'")
+            db.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('error_categories_cleared', '1')")
     return db
 
 

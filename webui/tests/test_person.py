@@ -92,4 +92,24 @@ check("the Admin log says who looked at whom, and why", log and log[-1]["action"
       and log[-1]["reason"] == "Their manager asked, ticket 1234" and len(log) == 1, log)
 st, r = run("/api/person/people")
 check("the people the history knows (names only)", st == 200 and {p["user"] for p in r["people"]} == {"SCHOOL\\pat", "SCHOOL\\sam"}, r)
+
+# a certificate error is not a category: older lines had one there, newer ones put it in "error"
+from wsaweb import activity  # noqa: E402
+for line in ('{"t": 1, "client": "10.0.0.42", "sni": "a.example", "action": "bad-certificate", '
+             '"category": "invalid peer certificate: UnknownIssuer"}',
+             '{"t": 1, "client": "10.0.0.42", "sni": "a.example", "action": "bad-certificate", "category": null, '
+             '"error": "invalid peer certificate: UnknownIssuer"}'):
+    e = activity.parse_line("conn", line)
+    check("a certificate error is not read as a category", e is not None and e.category is None, e)
+check("...a real category is kept", activity.parse_line(
+    "conn", '{"t": 1, "client": "10.0.0.42", "sni": "a.example", "action": "allow", "category": "news"}').category == "news")
+db2 = history.connect()
+db2.execute("INSERT OR REPLACE INTO hourly (hour, client, site, user, category, lookups) VALUES (1, '10.0.0.9', 'x.example', "
+            "'', 'unexpected end of file', 1)")
+db2.execute("DELETE FROM meta WHERE k='error_categories_cleared'")
+db2.commit()
+db2.close()
+db3 = history.connect()
+check("...and ones already in the history are cleared once",
+      db3.execute("SELECT category FROM hourly WHERE site='x.example'").fetchone()[0] == "", None)
 sys.exit(1 if fails else 0)

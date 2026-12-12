@@ -353,11 +353,30 @@ pub struct Who<'a> {
 
 impl Who<'_> {
     fn log(&self, path: &str, action: &str, category: &Option<String>, server: Option<SocketAddr>) {
+        self.log_line(path, action, category, server, None);
+    }
+
+    /// The site's certificate failed the check: the reason goes in "error", never in the category.
+    fn log_bad_certificate(&self, why: &str, server: Option<SocketAddr>) {
+        self.log_line("", "bad-certificate", &None, server, Some(why));
+    }
+
+    fn log_line(
+        &self,
+        path: &str,
+        action: &str,
+        category: &Option<String>,
+        server: Option<SocketAddr>,
+        error: Option<&str>,
+    ) {
         let mut line = serde_json::json!({
             "t": proxy::now_secs(), "client": self.ip.to_string(), "server": server.map(|s| s.ip().to_string()),
             "port": 443, "proto": "https", "sni": self.site, "alpn": [], "ech": false,
             "group": self.group, "action": action, "category": category,
         });
+        if let Some(e) = error {
+            line["error"] = serde_json::Value::from(e.chars().take(300).collect::<String>());
+        }
         if self.log_paths {
             line["path"] = serde_json::Value::from(path.chars().take(1024).collect::<String>());
         }
@@ -438,7 +457,7 @@ pub fn serve(
     let mut s = StreamOwned::new(conn, up);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {
-            who.log("", "bad-certificate", &Some(e.to_string()), server);
+            who.log_bad_certificate(&e.to_string(), server);
             if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
                 let text = format!(
                     "{} could not be opened safely: its certificate is not valid ({e}).\n\
@@ -1697,6 +1716,10 @@ mod tests {
         assert!(!has("https", "allow", Some("/two"))); // not a page
         assert!(has("https", "block", Some("/games/x")));
         assert!(has("https", "bad-certificate", None));
+        // the reason is kept apart: a category is only ever a list's name
+        assert!(lines.iter().any(|l| l["action"] == "bad-certificate"
+            && l["category"].is_null()
+            && l["error"].as_str().is_some_and(|e| !e.is_empty())));
         assert!(has("https", "untrusted", None));
         assert!(has("https", "end", None));
     }

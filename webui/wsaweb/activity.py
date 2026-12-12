@@ -48,6 +48,10 @@ class Event:
         return {k: getattr(self, k) for k in self.__slots__}
 
 
+# actions whose lines carry no category (the reason, if any, is in "error")
+NOT_A_CATEGORY = ("bad-certificate", "untrusted")
+
+
 def parse_line(kind: str, line: str) -> Event | None:
     try:
         d = json.loads(line)
@@ -62,7 +66,10 @@ def parse_line(kind: str, line: str) -> Event | None:
                          d.get("server"), d.get("proto"), int(d.get("bytes_up", 0)),
                          int(d.get("bytes_down", 0)), int(d.get("secs", 0)))
         q = d.get("search")
-        return Event(int(d["t"]), "conn", d["client"], site, d["action"], d.get("category"),
+        cat = d.get("category")
+        if d.get("action") in NOT_A_CATEGORY or (isinstance(cat, str) and " " in cat):
+            cat = None   # older filters wrote a certificate error here; a category is a list's name (no spaces)
+        return Event(int(d["t"]), "conn", d["client"], site, d["action"], cat,
                      d.get("group"), d.get("server"), d.get("proto"),
                      search=q[:200] if isinstance(q, str) and q.strip() else None,
                      app=d.get("app") if isinstance(d.get("app"), str) else None,
