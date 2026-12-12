@@ -584,6 +584,8 @@ capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-
 
 ## 7c3. Signing the agent, updates, antivirus and Remote Desktop servers
 
+Trying it on a few PCs first: docs/AGENT-PILOT.md, step by step.
+
 **Code signing** (Settings, Agent). Upload a code-signing certificate with its private key (.pfx) and its password.
 From your own Active Directory Certificate Services: duplicate the **Code Signing** template, allow the private key
 to be exported, publish it, request a certificate as an administrator (certmgr.msc, Personal, Request New
