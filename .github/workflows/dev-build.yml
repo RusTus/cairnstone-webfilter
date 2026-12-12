@@ -55,7 +55,7 @@ jobs:
           retention-days: 1
   mac:
     # the Mac agent needs Apple's SDK (cgo), so it is built on a Mac: one universal file for Apple silicon and Intel
-    runs-on: macos-14
+    runs-on: macos-latest
     permissions:
       contents: read
     steps:

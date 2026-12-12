@@ -211,7 +211,7 @@ jobs:
   agent-mac:
     # the macOS parts on a real Mac: the C calls build and answer, and the installer sets up, starts and removes the
     # LaunchDaemon; a watcher connects and the daemon names its user from the kernel
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: agent
     defaults:
       run:
