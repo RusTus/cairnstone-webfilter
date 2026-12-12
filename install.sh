@@ -24,7 +24,7 @@ ui_step "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q -o Acquire::Retries=3 nftables iproute2 ethtool ca-certificates curl procps kmod udev kbd console-setup-linux iputils-ping \
-  python3 python3-venv openssl osslsigncode logrotate python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography \
+  python3 python3-venv openssl osslsigncode wixl logrotate python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography \
   certbot python3-certbot-dns-cloudflare python3-certbot-dns-rfc2136 suricata suricata-update
 # the clock (Settings, Time): systemd's time client, unless another one (chrony, ntpsec) is already looking after it
 if ! dpkg -s chrony >/dev/null 2>&1 && ! dpkg -s ntpsec >/dev/null 2>&1 && ! dpkg -s ntp >/dev/null 2>&1; then
@@ -67,6 +67,7 @@ rm -rf /usr/local/lib/wsa/web
 install -d -m 755 /usr/local/lib/wsa/web/wsaweb /usr/local/lib/wsa/web/static /usr/local/lib/wsa/web/static/phone
 install -m 644 "$SRC"/webui/wsaweb/*.py /usr/local/lib/wsa/web/wsaweb/
 install -m 644 "$SRC"/webui/wsaweb/*.ps1 /usr/local/lib/wsa/web/wsaweb/
+install -m 644 "$SRC"/webui/wsaweb/*.wxs /usr/local/lib/wsa/web/wsaweb/
 install -d /usr/local/lib/wsa/web/elastic
 install -m 644 "$SRC"/webui/elastic/* /usr/local/lib/wsa/web/elastic/
 find "$SRC/webui/static" -maxdepth 1 -type f -exec install -m 644 {} /usr/local/lib/wsa/web/static/ \;

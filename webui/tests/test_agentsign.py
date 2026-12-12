@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12  # noqa: E402
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 
-from wsaweb import agent, agentsign, auth  # noqa: E402
+from wsaweb import agent, agentmsi, agentsign, auth  # noqa: E402
 
 fails = 0
 
@@ -97,6 +97,7 @@ def verify(path: str, ca_pem: bytes) -> bool:
 app = FastAPI()
 app.include_router(agent.router)
 app.include_router(agentsign.router)
+app.include_router(agentmsi.router)
 app.dependency_overrides[auth.current_user] = lambda: "admin1"
 app.dependency_overrides[auth.admin_user] = lambda: "admin1"
 
@@ -119,6 +120,21 @@ async def main():
         g = (await c.get("/api/agent")).json()
         check("no certificate yet", g["signing"] is None and g["programs"]["amd64"]["signed"] is False
               and g["auto_update"] is True and g["latest"] == "1.0.42", g)
+
+        # the .msi: this box's address and token inside, the program's version, unsigned without a certificate
+        r = await c.get("/api/agent/msi")
+        with open(tmp + "/a.msi", "wb") as f:
+            f.write(r.content)
+        ca = subprocess.run(["msiinfo", "export", tmp + "/a.msi", "CustomAction"], capture_output=True, text=True).stdout
+        props = subprocess.run(["msiinfo", "export", tmp + "/a.msi", "Property"], capture_output=True, text=True).stdout
+        check("an .msi for Group Policy", r.status_code == 200 and r.content[:4] == b"\xd0\xcf\x11\xe0", r.status_code)
+        check("...it installs with this box's address and token",
+              f"install --box https://filter.example.com --token {g['token']}" in ca and "uninstall --purge" in ca, ca)
+        check("...version and upgrade code", "ProductVersion\t1.0.42" in props
+              and agentmsi.UPGRADE_CODE.upper() in props.upper(), props)
+        check("...not signed (no certificate)", not verify(tmp + "/a.msi", b""))
+        check("package versions Windows Installer takes", agentmsi.msi_version("0.1.294") == "0.1.294"
+              and agentmsi.msi_version("ci") == "0.0.0" and agentmsi.msi_version("1.300.2") == "0.0.0")
 
         st = await c.put("/api/agent/signing", json={"pfx": base64.b64encode(b"not a pfx").decode(), "password": "x"})
         check("not a .pfx: refused", st.status_code == 422, st.text)
@@ -184,6 +200,18 @@ async def main():
         check("...then offered", (st.get("update") or {}).get("version") == "1.0.43"
               and st["update"]["sha256"] != up["sha256"], st)
 
+        r = await c.get("/api/agent/msi")
+        with open(tmp + "/b.msi", "wb") as f:
+            f.write(r.content)
+        check("with a certificate, the .msi is signed by it", r.status_code == 200 and verify(tmp + "/b.msi", good_pem))
+        st2 = await c.post("/api/agent/token")
+        g2 = (await c.get("/api/agent")).json()
+        r = await c.get("/api/agent/msi")
+        with open(tmp + "/c.msi", "wb") as f:
+            f.write(r.content)
+        ca = subprocess.run(["msiinfo", "export", tmp + "/c.msi", "CustomAction"], capture_output=True, text=True).stdout
+        check("...a new token: a new package with it", st2.status_code == 200 and g2["token"] in ca and g["token"] not in ca)
+        g["token"] = g2["token"]
         # another certificate (renewed): signed again with it
         key3, renewed = cert("Example Agent Signing")
         await c.put("/api/agent/signing", json={"pfx": pfx(key3, renewed, ""), "password": "", "timestamp": ""})
@@ -202,8 +230,8 @@ async def main():
         check("...and the download is the unsigned program", r.content == tiny_pe(b"two"))
 
 
-if not shutil.which("osslsigncode"):
-    print("FAIL osslsigncode is not installed")
+if not shutil.which("osslsigncode") or not shutil.which("wixl"):
+    print("FAIL osslsigncode or wixl is not installed")
     sys.exit(1)
 asyncio.run(main())
 shutil.rmtree(tmp, ignore_errors=True)

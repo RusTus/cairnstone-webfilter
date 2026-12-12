@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the same packages the box uses
-        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl osslsigncode
+        run: apt-get update -q && apt-get install -y -q python3-fastapi python3-uvicorn python3-websockets python3-ldap3 python3-cryptography python3-venv curl openssl osslsigncode wixl msitools
       - name: Compiles
         run: python3 -m py_compile webui/wsaweb/*.py webui/tests/*.py
       - name: The box's own screen (tty1) on sample data
@@ -95,9 +95,21 @@ jobs:
       - run: |
           GOOS=windows GOARCH=amd64 go build -trimpath -o /tmp/wsa-agent-amd64.exe ./cmd/wsa-agent
           GOOS=windows GOARCH=arm64 go build -trimpath -o /tmp/wsa-agent-arm64.exe ./cmd/wsa-agent
+      - name: The .msi, as the box builds it (installed for real in agent-windows)
+        run: |
+          sudo apt-get install -y -q wixl >/dev/null
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=1.0.0" -o /tmp/msi/wsa-agent.exe ./cmd/wsa-agent
+          wixl -a x64 -D Version=1.0.0 -D Exe=/tmp/msi/wsa-agent.exe -D Box=https://filter.example.com -D Token=test-token-1234 \
+            -o /tmp/msi/cairnstone-agent.msi ../webui/wsaweb/agent.wxs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-msi
+          path: /tmp/msi/cairnstone-agent.msi
+          retention-days: 3
   agent-windows:
     # the Win32 parts on a real Windows: the calls answer, and the installer creates, starts and removes the service
     runs-on: windows-2022
+    needs: agent
     defaults:
       run:
         working-directory: agent
@@ -171,6 +183,31 @@ jobs:
           .\wsa-agent.exe uninstall --purge
           if (Get-Service wsa-agent -ErrorAction SilentlyContinue) { throw 'service still there' }
           if (Test-Path $dir) { throw 'settings still there' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-msi
+          path: agent/msi
+      - name: The .msi installs the service, and removing it removes the agent
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path msi\cairnstone-agent.msi).Path
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /l*v `"$PWD\msi-install.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 60; throw "msiexec /i: $($p.ExitCode)" }
+          Start-Sleep 5
+          $s = Get-Service wsa-agent
+          if ($s.Status -ne 'Running') { throw "service is $($s.Status)" }
+          $exe = "$env:ProgramFiles\Cairnstone\Agent\wsa-agent.exe"
+          if ((& $exe version) -ne '1.0.0') { throw 'installed version' }
+          $cfg = Get-Content "$env:ProgramData\Cairnstone\Agent\config.json" -Raw
+          if ($cfg -notmatch 'filter\.example\.com' -or $cfg -notmatch 'test-token-1234') { throw "settings: $cfg" }
+          $app = Get-CimInstance Win32_Product -Filter "Name='Cairnstone Agent'"
+          if (-not $app) { throw 'not in installed programs' }
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /l*v `"$PWD\msi-remove.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-remove.log -Tail 60; throw "msiexec /x: $($p.ExitCode)" }
+          if (Get-Service wsa-agent -ErrorAction SilentlyContinue) { throw 'service still there' }
+          if (Test-Path $exe) { throw 'program still there' }
+          if (Test-Path "$env:ProgramData\Cairnstone\Agent") { throw 'settings still there' }
+          "installed and removed by the .msi"
   dnsfilter:
     runs-on: ubuntu-24.04
     defaults:

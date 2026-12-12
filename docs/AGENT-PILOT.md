@@ -57,6 +57,11 @@ Settings, Agent:
    programs, add the publisher rule (or the path `C:\Program Files\Cairnstone\Agent\wsa-agent.exe`) now. See the
    admin guide, section 7c3.
 
+**Or with the .msi** (instead of steps 3.2 and 4.3): download **cairnstone-agent.msi** from Settings, Agent, put it on
+a share the computers can read, and in the pilot GPO: Computer Configuration, Policies, Software Settings, Software
+installation, New, Package (by its UNC path, `\\server\share\cairnstone-agent.msi`), **Assigned**. Software
+installation runs at startup, so step 4.4 matters here too.
+
 ## 5. Check each pilot PC
 
 Restart it twice (the first restart picks up the group membership, the second runs the script). Or, as an

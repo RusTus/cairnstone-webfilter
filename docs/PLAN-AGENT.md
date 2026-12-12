@@ -155,8 +155,10 @@ Off by default. When an administrator turns them on for a policy group:
    running agent's. So an unsigned agent never updates itself, and a box without the organisation's certificate cannot
    push one. The new program must answer `version` before it is swapped in; if the service does not come up it goes
    back to the old one. The install never puts an older agent over a newer one. The private key stays in
-   /etc/wsa/agent-sign (root only) and is left out of backups and rollback snapshots. The MSI is not made yet: the
-   startup script is enough so far, and an MSI can come later if Intune deployment asks for it.
+   /etc/wsa/agent-sign (root only) and is left out of backups and rollback snapshots.
+6. **The .msi**: **Done** (agentmsi.py, agent.wxs). Built on the box with wixl around the program it hands out, with
+   the box's address and token inside, signed like the program; it runs `wsa-agent.exe install` / `uninstall --purge`
+   as SYSTEM. x64 only (wixl has no ARM64). CI installs and removes it with msiexec on Windows.
 
 ## Decisions (owner and management)
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Cairnstone Agent" Manufacturer="Cairnstone" Version="$(var.Version)"
+           UpgradeCode="6f1c2b0e-8d4a-4c55-9a3e-2b7f6c1d9e41" Language="1033">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Cairnstone Agent" Comments="Reports which program is in front to the Cairnstone Web Filter"/>
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Cairnstone Agent package is already installed."/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="CairnDir" Name="Cairnstone">
+          <Directory Id="SetupDir" Name="Agent Setup">
+            <Component Id="Payload" Guid="3d0b8f62-1c7e-4e0a-b5b1-7a2c9e4f0d13" Win64="yes">
+              <File Id="SetupExe" Name="wsa-agent.exe" Source="$(var.Exe)" KeyPath="yes"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1"><ComponentRef Id="Payload"/></Feature>
+    <CustomAction Id="AgentInstall" FileKey="SetupExe" ExeCommand="install --box $(var.Box) --token $(var.Token)"
+                  Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="AgentRemove" FileKey="SetupExe" ExeCommand="uninstall --purge"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="AgentRemove" Sequence="3499">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="AgentInstall" Sequence="4001">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

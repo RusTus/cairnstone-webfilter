@@ -1103,6 +1103,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .ex-steps { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
 .ex-steps li { display: flex; gap: 12px; align-items: flex-start; }
 .ex-steps p { margin: 2px 0 0; font-size: 13.5px; }
+.ag-msi { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 10px; font-size: 13.5px; }
+.ag-msi .btn { flex: none; }
 .ex-n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; color: #fff;
   background: linear-gradient(135deg, var(--teal), var(--blue)); }
 .ex-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 8px; }

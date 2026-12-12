@@ -582,6 +582,14 @@ never kept. Tell staff first: several US states require written notice of electr
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
 capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
+**As an .msi** (instead of the startup script): **cairnstone-agent.msi** on the same page, built by the box with its
+address and the enrolment token inside, and signed with your code-signing certificate when one is uploaded. Group
+Policy: Computer Configuration, Policies, Software Settings, Software installation, New, Package, from a UNC path the
+computers can read, **Assigned**; it installs at the next restart. Intune: Apps, Windows, Line-of-business app. It
+installs the service exactly as the script does (never over a newer agent); removing the package (or *Remove* in the
+GPO, *Immediately uninstall*) removes the agent and its data. Program updates still come from the box by themselves:
+redeploy the package only after a new enrolment token. 64-bit Intel/AMD PCs; ARM PCs use the startup script.
+
 ## 7c3. Signing the agent, updates, antivirus and Remote Desktop servers
 
 Trying it on a few PCs first: docs/AGENT-PILOT.md, step by step.

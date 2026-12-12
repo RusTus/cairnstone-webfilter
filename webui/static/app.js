@@ -1628,6 +1628,11 @@ async function settingsPage(main) {
             '<span class="mono">cairnstone-agent.cmd</span>. It runs as the computer (SYSTEM), installs the agent as a service, and does nothing when it is already up to date.'],
           ['Check one PC', 'Restart it (or run the script as an administrator). It shows in the list below within two minutes. Services lists it as <b>Cairnstone Agent</b>.'],
         ].map(function (st, i) { return '<li><span class="ex-n">' + (i + 1) + '</span><div><b>' + st[0] + '</b><p>' + st[1] + '</p></div></li>'; }).join('') + '</ol>' +
+        (x.programs.amd64 ? '<div class="ag-msi"><a class="btn ghost small-btn" href="/api/agent/msi" download>' + icon('download') + 'cairnstone-agent.msi</a> ' +
+          '<span>Or deploy an .msi instead of the script: Group Policy Software Installation (Computer Configuration, Policies, Software Settings, ' +
+          'assigned, from a share) or Intune (Windows app, line-of-business). It holds this box\'s address and the enrolment token' +
+          (x.signing ? ' and is signed with your certificate' : '') + '; after a new token, download it again and redeploy. 64-bit Intel/AMD PCs; ' +
+          'updates still come from this box by themselves.</span></div>' : '') +
         '<p class="hint">The PCs must trust this box\'s certificate (as for the browser extension). The agent always checks it.</p>';
     }
     const pcs = x.pcs.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last user</th><th>Address</th><th>Version</th><th>Last report</th><th></th></tr></thead><tbody>' +
