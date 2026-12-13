@@ -190,4 +190,15 @@ async def main():
 
 
 asyncio.run(main())
+
+# the box's web service runs sandboxed (ProtectSystem=strict): every folder the web UI writes must be writable there
+# (the screenshot folder was not, and every screenshot was refused)
+import re  # noqa: E402
+unit = open(os.path.join(here, "..", "..", "systemd", "wsa-web.service")).read()
+writable = ["/var/lib/" + w for w in re.search(r"^StateDirectory=(.*)$", unit, re.M).group(1).split()] + \
+    [w.lstrip("-") for w in re.search(r"^ReadWritePaths=(.*)$", unit, re.M).group(1).split()]
+src = "".join(open(os.path.join(here, "..", "wsaweb", f)).read() for f in os.listdir(os.path.join(here, "..", "wsaweb"))
+              if f.endswith(".py"))
+for d in sorted(set(re.findall(r'"(/var/lib/wsa/[a-z-]+)[/"]', src)) - {"/var/lib/wsa/sense"}):   # sense: read only
+    check("writable in the web service's sandbox: " + d, any(d == w or d.startswith(w + "/") for w in writable), writable)
 sys.exit(1 if fails else 0)

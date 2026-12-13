@@ -12,7 +12,8 @@ ExecStart=/usr/local/lib/wsa/venv/bin/python3 -I -m uvicorn wsaweb.main:app --ap
 # WSA_WEB_PORT: the standard here; /etc/wsa/web.env (written by wsa-system web-port) can change it
 Environment=WSA_WEB_PORT=8443
 EnvironmentFile=-/etc/wsa/web.env
-StateDirectory=wsa/web
+# wsa/shots: the agent's screenshots (Settings, Agent, Screenshots), root only like wsa/web
+StateDirectory=wsa/web wsa/shots
 StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict

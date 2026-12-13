@@ -214,8 +214,11 @@ def _tally(why: str, now: float | None = None) -> None:
         if why:
             t[why] = t.get(why, 0) + 1
         d = {k: d[k] for k in sorted(d)[-8:]}
-        os.makedirs(SHOT_DIR, mode=0o700, exist_ok=True)
-        _write_json(TALLY, d)
+        try:
+            os.makedirs(SHOT_DIR, mode=0o700, exist_ok=True)
+            _write_json(TALLY, d)
+        except OSError as e:   # only the count is lost: never the upload's answer
+            print(f"screenshot tally: {e}", flush=True)
 
 
 def tally(days: int = 7, now: float | None = None) -> dict:
