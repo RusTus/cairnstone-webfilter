@@ -70,6 +70,7 @@ type shotMsg struct {
 	T     int64  `json:"t"`
 	App   string `json:"app"`
 	Title string `json:"title,omitempty"`
+	Why   string `json:"why,omitempty"` // "random", "switch"
 	JPEG  []byte `json:"jpeg"`
 }
 
@@ -124,6 +125,7 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 	perm, _ := sc.(permitter)
 	permSaid, permAt := "", time.Time{}
 	sched := &report.Schedule{}
+	var sw report.Switcher
 	noticed, asked := false, false
 	var lastErr time.Time
 	tick := time.NewTicker(time.Second)
@@ -170,14 +172,22 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		}
 		sched.Every = time.Duration(cur.Every) * time.Second
 		active := !s.Locked && s.Idle < report.IdleAfter && s.App != "" && !cur.Excluded(s.App)
+		why := ""
 		if sched.Due(now, active) {
+			why = "random"
+		}
+		// on a switch (where the box has it on): the person moved to another program or tab and stayed there
+		if sw.Due(now, report.SwitchKey(s), active && cur.Every > 0, time.Duration(cur.Switch)*time.Second, cur.SwitchCap) && why == "" {
+			why = "switch"
+		}
+		if why != "" {
 			img, err := sc.Capture(shotWidth)
 			var jpg []byte
 			if err == nil {
 				jpg, err = encode(img)
 			}
 			if err == nil {
-				b, _ := json.Marshal(shotLine{Shot: &shotMsg{T: now.Unix(), App: s.App, Title: s.Title, JPEG: jpg}})
+				b, _ := json.Marshal(shotLine{Shot: &shotMsg{T: now.Unix(), App: s.App, Title: s.Title, Why: why, JPEG: jpg}})
 				out.Write(append(b, '\n'))
 			} else if now.Sub(lastErr) > time.Hour { // into the service's log (at most once an hour)
 				lastErr = now

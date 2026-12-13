@@ -82,7 +82,7 @@ async def main():
 
     g = (await a.get("/api/shots/settings")).json()
     check("settings: each group off, every 10 minutes, kept 14 days, notice on", g["groups"]["Office"] ==
-          {"on": False, "every": 10, "keep": 14, "notice": True} and "keepass.exe" in g["exclude_apps"]
+          {"on": False, "every": 10, "keep": 14, "notice": True, "switch": False, "switch_after": 30, "switch_cap": 12} and "keepass.exe" in g["exclude_apps"]
           and "banking" in g["exclude_cats"], g)
     base = {k: g[k] for k in ("notice_text", "exclude_apps", "exclude_sites", "exclude_cats", "cap_mb")}
     st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 7}}})
@@ -97,6 +97,20 @@ async def main():
     r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
     check("the agent is told: how often, the notice, the excluded programs", r["shots"]["every"] == 900
           and "screenshot" in r["shots"]["notice"] and "keepass.exe" in r["shots"]["exclude"], r)
+    check("on a switch off: not told", "switch" not in r["shots"], r)
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 15, "switch": True, "switch_after": 45}}})
+    check("on a switch: after 15, 30 or 60 seconds only", st.status_code == 422)
+    st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 15, "keep": 14, "switch": True,
+                                                                               "switch_after": 15, "switch_cap": 20}}})
+    check("on a switch turned on", st.status_code == 200 and st.json()["groups"]["Office"]["switch"], st.text)
+    r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
+    check("the agent is told: after 15 s, up to 20 an hour", r["shots"].get("switch") == 15 and r["shots"].get("switch_cap") == 20, r)
+    check("the notice says so (the box's own words)", "move to another program" in r["shots"]["notice"], r["shots"]["notice"])
+    st = await a.put("/api/shots/settings", json={**base, "notice_text": "Our own words about screenshots.", "groups": {"Office": {
+        "on": True, "every": 15, "keep": 14, "switch": True, "switch_after": 15, "switch_cap": 20}}})
+    r = (await a.post("/api/agent/events", json=rep, headers=ha)).json()
+    check("...but never over the administrator's own words", r["shots"]["notice"] == "Our own words about screenshots.", r["shots"]["notice"])
+    await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 15, "keep": 14}}})
     r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
     check("a PC in another group: still off", r["shots"] == {}, r)
     awayblock._group_by_address = lambda ip: "Office"   # the filter says Office (its lookups go through a DC)
@@ -185,6 +199,11 @@ async def main():
     check("the Admin log has the settings, the looks with their reason, keeping times and deletes",
           {"shots-settings", "person-shots", "shots-keep", "shot-delete"} <= acts
           and any(x["action"] == "person-shots" and x["reason"] == "Manager asked, ticket 12" for x in log), acts)
+    await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 15, "keep": 14}}})
+    st = await a.post("/api/agent/shot", json={**shot(int(time.time()) - 30), "why": "switch"}, headers=ha)
+    idx = [json.loads(ln) for ln in open(os.path.join(tmp, "shots", "index.jsonl"))]
+    check("taken on a switch: kept with why", st.json() == {"kept": True} and idx[-1].get("why") == "switch"
+          and all("why" not in x for x in idx[:-1]), (st.text, idx))
     await a.aclose()
     await b.aclose()
 

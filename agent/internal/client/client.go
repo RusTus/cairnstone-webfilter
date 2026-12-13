@@ -56,7 +56,8 @@ type Shot struct {
 	User  string `json:"user"`
 	App   string `json:"app"`
 	Title string `json:"title,omitempty"`
-	JPEG  []byte `json:"jpeg"` // base64 in JSON
+	Why   string `json:"why,omitempty"` // "random" or "switch"
+	JPEG  []byte `json:"jpeg"`          // base64 in JSON
 }
 
 type EnrolAnswer struct {

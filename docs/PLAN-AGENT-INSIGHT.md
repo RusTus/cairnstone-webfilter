@@ -20,11 +20,15 @@ clipboard, files, the camera or the microphone.
 - Usage for a person, **The day**: a strip from the first to the last hour of the day, screenshots marked on it
   (click to open), and every stretch in a table, newest first.
 
-## 2. Snapshots on a switch
+## 2. Snapshots on a switch (done)
 
-When the program or tab in front changes and the person stays on the new one for a while (15 to 30 seconds), take
-one, at most one per program or site in 15 minutes and at most so many an hour per person. The random ones go on as
-now. Per group: on/off, the wait, the hourly limit. The snapshot carries why it was taken (random, switch).
+- Agent (`internal/report/switch.go`): when the program, or the browser tab (by its title), in front changes and the
+  person stays on it for the set wait at the keyboard, one screenshot; one per stay, at most one per program or tab in
+  15 minutes, and at most the hourly limit. The first program after the agent starts is not a switch. The random ones
+  go on as before; the shot carries `why` (random, switch).
+- Box: per group **On a switch** (off by default), the wait (15, 30 or 60 seconds) and the hourly limit (6, 12 or 20),
+  sent to the agent with the other screenshot settings. The default notice names switches when a group has them on.
+  The viewer, thumbnails and the pins on **The day** say which shots were taken on a switch.
 
 ## 3. Jiggler detection and how busy each minute was
 

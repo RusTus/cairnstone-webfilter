@@ -741,6 +741,9 @@ const HELP = {
       'Off unless turned on for a policy group (Settings, Agent). When on, the agent takes one screenshot at a random ' +
       'moment in each period (every 5, 10, 15 or 30 minutes), only while the person is at the keyboard: never idle, ' +
       'locked or with an excluded program in front. Every screen of the PC is in one picture, scaled down.',
+      'On a switch (per group, off unless ticked) adds one when the person moves to another program or browser tab ' +
+      'and stays on it for the wait (15, 30 or 60 seconds): at most one per program or tab in 15 minutes and at most ' +
+      'the hourly limit (6, 12 or 20). These are marked "on a switch" in the viewer and on The day.',
       'This box keeps a screenshot only when the program in front is not excluded and, with a browser in front, the ' +
       'browser extension reported the page, the page is not on the excluded sites or in an excluded category (banking ' +
       'and dating out of the box), and it is not a private window. With no page known, nothing is kept. What is not ' +

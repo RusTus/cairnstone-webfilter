@@ -580,7 +580,9 @@ person), seen only by administrators with a reason in the Admin log. Password ma
 (personal email, health portals, banking), private browser windows and browser pages the extension did not report are
 never kept. Tell staff first: several US states require written notice of electronic monitoring (for example New
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
-capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+capture on one PC: `wsa-agent.exe shot test.jpg`. **On a switch** (per group, off by default) adds one when the person
+moves to another program or browser tab and stays there 15, 30 or 60 seconds: at most one per program or tab in 15
+minutes and 6, 12 or 20 an hour; these are marked "on a switch" in the viewer and on The day. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
 **The day** (Usage for a person, for one day at a time): every change of program, window or browser tab to the
 second, as a strip coloured Work, Neutral or Not work (idle and locked apart) with the screenshots marked on it, and a

@@ -25,11 +25,16 @@ type Shots struct {
 	Every   int      `json:"every,omitempty"`   // seconds: one at a random moment in each period
 	Notice  string   `json:"notice,omitempty"`  // shown once at each sign-in while screenshots are on ("" none)
 	Exclude []string `json:"exclude,omitempty"` // programs never taken (name.exe, lower case)
+	// On a switch: one when the person moves to another program or browser tab and stays Switch seconds (0: off),
+	// at most SwitchCap an hour.
+	Switch    int `json:"switch,omitempty"`
+	SwitchCap int `json:"switch_cap,omitempty"`
 }
 
 // Equal: the same settings.
 func (s Shots) Equal(o Shots) bool {
-	if s.Every != o.Every || s.Notice != o.Notice || len(s.Exclude) != len(o.Exclude) {
+	if s.Every != o.Every || s.Notice != o.Notice || len(s.Exclude) != len(o.Exclude) || s.Switch != o.Switch ||
+		s.SwitchCap != o.SwitchCap {
 		return false
 	}
 	for i := range s.Exclude {

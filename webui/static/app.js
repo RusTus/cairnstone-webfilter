@@ -1792,6 +1792,12 @@ async function settingsPage(main) {
         '<td><select name="every:' + esc(g) + '" aria-label="How often for ' + esc(g) + '">' + x.every_choices.map(function (m) {
           return '<option value="' + m + '"' + (m === s.every ? ' selected' : '') + '>Every ' + m + ' min</option>';
         }).join('') + '</select></td><td><input type="number" min="1" max="90" name="keep:' + esc(g) + '" value="' + s.keep + '" aria-label="Days kept for ' + esc(g) + '" class="num-in"> days</td>' +
+        '<td><label class="check-row"><input type="checkbox" name="switch:' + esc(g) + '"' + (s.switch ? ' checked' : '') + '> On</label>' +
+        '<span class="sh-sw"><select name="swafter:' + esc(g) + '" aria-label="Seconds on the new program first, ' + esc(g) + '">' + x.switch_after_choices.map(function (n) {
+          return '<option value="' + n + '"' + (n === s.switch_after ? ' selected' : '') + '>after ' + n + ' s</option>';
+        }).join('') + '</select><select name="swcap:' + esc(g) + '" aria-label="At most an hour, ' + esc(g) + '">' + x.switch_cap_choices.map(function (n) {
+          return '<option value="' + n + '"' + (n === s.switch_cap ? ' selected' : '') + '>up to ' + n + ' an hour</option>';
+        }).join('') + '</select></span></td>' +
         '<td><label class="check-row"><input type="checkbox" name="notice:' + esc(g) + '"' + (s.notice ? ' checked' : '') + '> Notice at sign-in</label></td></tr>';
     }).join('');
     const on = groups.filter(function (g) { return x.groups[g].on; }).length;
@@ -1799,9 +1805,11 @@ async function settingsPage(main) {
       'each period, only while the person is at the keyboard. This box keeps it only when the program in front is not excluded and, with a browser in front, ' +
       'the browser extension reported a page that is not excluded and not in a private window: with no page known, nothing is kept. They are seen only by ' +
       'administrators, in Usage for a person, with a reason written to the Admin log, and deleted by themselves after the days below.</p>' +
+      '<p><b>On a switch</b> also takes one when the person moves to another program or browser tab and stays there a while (at most one per program or tab ' +
+      'in 15 minutes, and so many an hour), so the pictures follow what they do. Say so in the notice.</p>' +
       '<p class="form-warn">' + icon('alert') + '<span>Tell staff first. Several US states require written notice of electronic monitoring (for example New York, Connecticut and Delaware); ' +
       'the notice text below is a start, and checking it is yours (or your lawyer\'s).</span></p></div>' +
-      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>On a switch</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="card-body form-grid">' +
       '<label class="wide">Notice shown at sign-in<textarea name="notice_text" rows="3" maxlength="1500">' + esc(x.notice_text) + '</textarea></label>' +
       '<label>Programs never kept (one per line)<textarea name="exclude_apps" rows="5">' + esc(x.exclude_apps.join('\n')) + '</textarea></label>' +
@@ -1821,7 +1829,8 @@ async function settingsPage(main) {
       const err = document.getElementById('sh-err'); err.hidden = true;
       const g = {};
       groups.forEach(function (n) {
-        g[n] = { on: f.elements['on:' + n].checked, every: Number(f.elements['every:' + n].value), keep: Number(f.elements['keep:' + n].value), notice: f.elements['notice:' + n].checked };
+        g[n] = { on: f.elements['on:' + n].checked, every: Number(f.elements['every:' + n].value), keep: Number(f.elements['keep:' + n].value), notice: f.elements['notice:' + n].checked,
+          switch: f.elements['switch:' + n].checked, switch_after: Number(f.elements['swafter:' + n].value), switch_cap: Number(f.elements['swcap:' + n].value) };
       });
       const turning = groups.filter(function (n) { return g[n].on && !x.groups[n].on; });
       if (turning.length && !confirm('Turn screenshots on for ' + turning.join(', ') + '? Make sure staff have been told.')) return;
@@ -4215,7 +4224,8 @@ async function personShots(slot, q) {
   r.shots.forEach(function (x, i) {
     const d = new Date(x.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }));
     (days[d] = days[d] || []).push('<button type="button" class="shot" data-shot="' + i + '" title="' + esc(when(x.t) + ' · ' + x.app + (x.title ? ' · ' + x.title : '')) + '">' +
-      '<img loading="lazy" alt="Screenshot at ' + esc(when(x.t)) + '" src="/api/shots/' + esc(x.id) + '.jpg"><span>' + esc(when(x.t)) + ' · ' + esc(x.app) + '</span></button>');
+      '<img loading="lazy" alt="Screenshot at ' + esc(when(x.t)) + '" src="/api/shots/' + esc(x.id) + '.jpg"><span>' + esc(when(x.t)) + ' · ' + esc(x.app) +
+      (x.why === 'switch' ? ' · switch' : '') + '</span></button>');
   });
   const keeps = Object.keys(r.keep).map(function (g) { return g + ': ' + r.keep[g] + ' days'; }).join(', ');
   const opts = [['', 'The group\'s (' + (keeps || '14 days') + ')'], [3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']];
@@ -4225,7 +4235,7 @@ async function personShots(slot, q) {
     }).join('') + '</select></label></form>' +
     (r.count ? Object.keys(days).map(function (d) { return '<h3 class="shot-day">' + esc(d) + '</h3><div class="shots">' + days[d].join('') + '</div>'; }).join('')
       : '<p class="empty">No screenshots of this person in this period.</p>') +
-    '<p class="muted small">Taken at random moments while the person was at the keyboard (Settings, Agent). Looking was written to the Admin log with your reason.</p></div>',
+    '<p class="muted small">Taken at random moments while the person was at the keyboard, and, where on, when they moved to another program or tab (Settings, Agent). Looking was written to the Admin log with your reason.</p></div>',
     r.count ? esc(num(r.count)) + (r.count > r.shots.length ? ' (newest ' + r.shots.length + ')' : '') : null, 'shots');
   const sf = document.getElementById('shk-f');
   sf.days.addEventListener('change', async function () {
@@ -4271,7 +4281,7 @@ async function dayView(slot, days, q, day, page) {
     for (let h = from; h <= to; h += step) ticks += '<span data-l="' + (100 * (h - from) / span).toFixed(3) + '">' + esc(hm(h)) + '</span>';
     const pins = shots.map(function (p) {
       return '<button type="button" class="tl-pin" data-tlshot="' + p[1] + '" data-l="' + (100 * (p[0].t - from) / span).toFixed(3) + '" title="' +
-        esc('Screenshot ' + hm(p[0].t) + ' · ' + p[0].app) + '" aria-label="' + esc('Screenshot at ' + hm(p[0].t)) + '"></button>';
+        esc('Screenshot ' + (p[0].why === 'switch' ? 'on a switch ' : '') + hm(p[0].t) + ' · ' + p[0].app) + '" aria-label="' + esc('Screenshot at ' + hm(p[0].t)) + '"></button>';
     }).join('');
     const legend = '<div class="wlegend">' + ['work', 'neutral', 'not', 'idle', 'locked'].map(function (m) {
       return '<span' + (m === 'idle' || m === 'locked' ? ' class="muted"' : '') + '><i class="' + TL_MARK[m][1] + '"></i>' + esc(TL_MARK[m][0]) + ' <b>' + esc(duration(t.secs[m])) + '</b></span>';
@@ -4315,7 +4325,8 @@ function shotViewer(r, i, slot, q) {
   v.setAttribute('role', 'dialog');
   v.setAttribute('aria-label', 'Screenshot');
   v.innerHTML = '<div class="shot-bar"><span><b>' + esc(new Date(x.t * 1000).toLocaleString(...LOC({ weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))) +
-    '</b> · ' + esc(x.computer || x.ip) + ' · <span class="mono">' + esc(x.app) + '</span>' + (x.title ? ' · ' + esc(x.title) : '') + '</span><span class="btn-row">' +
+    '</b> · ' + esc(x.computer || x.ip) + ' · <span class="mono">' + esc(x.app) + '</span>' + (x.title ? ' · ' + esc(x.title) : '') +
+    (x.why === 'switch' ? ' <span class="badge b-info">On a switch</span>' : '') + '</span><span class="btn-row">' +
     '<button type="button" class="btn ghost small" data-sv="prev"' + (i + 1 >= r.shots.length ? ' disabled' : '') + '>Older</button>' +
     '<button type="button" class="btn ghost small" data-sv="next"' + (i === 0 ? ' disabled' : '') + '>Newer</button>' +
     '<button type="button" class="btn btn-danger small" data-sv="del">Delete</button>' +

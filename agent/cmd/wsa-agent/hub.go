@@ -68,7 +68,8 @@ func (h *hub) read(r io.Reader, user string) {
 		if json.Unmarshal(sc.Bytes(), &sh) == nil && sh.Shot != nil {
 			cur := h.curShots()
 			if cur.Every > 0 && !cur.Excluded(sh.Shot.App) {
-				b, _ := json.Marshal(client.Shot{T: sh.Shot.T, User: user, App: sh.Shot.App, Title: sh.Shot.Title, JPEG: sh.Shot.JPEG})
+				b, _ := json.Marshal(client.Shot{T: sh.Shot.T, User: user, App: sh.Shot.App, Title: sh.Shot.Title, Why: sh.Shot.Why,
+					JPEG: sh.Shot.JPEG})
 				if err := h.shotQ.Put(b, time.Now()); err != nil {
 					log.Printf("screenshot queue: %v", err)
 				}

@@ -37,6 +37,9 @@ SHOT_DIR = os.environ.get("WSA_SHOT_DIR", "/var/lib/wsa/shots")
 INDEX = os.path.join(SHOT_DIR, "index.jsonl")
 TALLY = os.path.join(SHOT_DIR, "tally.json")   # per day: screenshots that arrived, and why some were not kept
 EVERY = (5, 10, 15, 30)
+SWITCH_AFTER = (15, 30, 60)   # seconds on the new program or window before a snapshot on a switch
+SWITCH_CAP = (6, 12, 20)      # at most so many of those an hour per person
+WHY = ("random", "switch")    # why the agent took it
 MAX_BODY = 1 << 20
 MAX_JPEG = 600_000
 ID_RE = re.compile(r"[0-9a-f]{24}")
@@ -47,6 +50,10 @@ NOTICE = ("This computer takes an occasional screenshot of the screen while you 
           "{org} to review how work time is used. Screenshots are kept for a limited time and seen only by "
           "administrators. They are never kept of banking, health or personal email pages, private browser windows "
           "or password managers.")
+NOTICE_SWITCH = ("This computer takes an occasional screenshot of the screen while you work, at random times and when "
+                 "you move to another program or window, for {org} to review how work time is used. Screenshots are "
+                 "kept for a limited time and seen only by administrators. They are never kept of banking, health or "
+                 "personal email pages, private browser windows or password managers.")
 EXCLUDE_APPS = ["keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "lastpass.exe", "dashlane.exe",
                 "credentialuibroker.exe"]
 # Mac password managers: never taken, whatever the list says (the list came before the Mac agent)
@@ -80,7 +87,10 @@ def group_settings(group: str, d: dict | None = None) -> dict:
     g = ((d if d is not None else _load()).get("groups") or {}).get(group) or {}
     every = g.get("every") if g.get("every") in EVERY else 10
     keep = g.get("keep") if isinstance(g.get("keep"), int) and 1 <= g["keep"] <= 90 else 14
-    return {"on": bool(g.get("on")), "every": every, "keep": keep, "notice": g.get("notice", True) is not False}
+    return {"on": bool(g.get("on")), "every": every, "keep": keep, "notice": g.get("notice", True) is not False,
+            "switch": bool(g.get("switch")),
+            "switch_after": g.get("switch_after") if g.get("switch_after") in SWITCH_AFTER else 30,
+            "switch_cap": g.get("switch_cap") if g.get("switch_cap") in SWITCH_CAP else 12}
 
 
 def settings(d: dict | None = None) -> dict:
@@ -96,7 +106,7 @@ def settings(d: dict | None = None) -> dict:
             "exclude_sites": list(d.get("exclude_sites", EXCLUDE_SITES)),
             "exclude_cats": list(d.get("exclude_cats", EXCLUDE_CATS)),
             "cap_mb": d.get("cap_mb") if isinstance(d.get("cap_mb"), int) and d["cap_mb"] >= 100 else 5000,
-            "people": dict(d.get("people") or {})}
+            "people": dict(d.get("people") or {}), "org": org}
 
 
 def _group_of(ip: str) -> str:
@@ -125,8 +135,14 @@ def for_pc(ip: str, group: str | None = None) -> dict:
     if not g["on"]:
         return {}
     s = settings(d)
-    return {"every": g["every"] * 60, "notice": s["notice_text"] if g["notice"] else "",
-            "exclude": s["exclude_apps"] + [a for a in MAC_NEVER if a not in s["exclude_apps"]]}
+    notice = s["notice_text"]
+    if g["switch"] and not d.get("notice_text"):   # the words still the box's own: say so
+        notice = NOTICE_SWITCH.format(org=s["org"])
+    out = {"every": g["every"] * 60, "notice": notice if g["notice"] else "",
+           "exclude": s["exclude_apps"] + [a for a in MAC_NEVER if a not in s["exclude_apps"]]}
+    if g["switch"]:
+        out.update(switch=g["switch_after"], switch_cap=g["switch_cap"])
+    return out
 
 
 # ---- what is not kept ----
@@ -338,6 +354,8 @@ async def upload(request: Request):
         return {"kept": False, "why": why}
     e = {"id": secrets.token_hex(12), "t": t, "pc": pid, "computer": p.get("computer", ""), "user": user, "ip": ip,
          "app": app, "group": group, "size": len(jpg)}
+    if body.get("why") in WHY and body["why"] != "random":
+        e["why"] = body["why"]
     if agent.settings(d)["titles"] and (title := " ".join(str(body.get("title") or "").split())[:300]):
         e["title"] = title
     path = _path(e)
@@ -359,8 +377,12 @@ def get_settings(user: str = Depends(admin_user)):
     d = _load()
     s = settings(d)
     s.pop("people")
+    org = s.pop("org")
+    if not d.get("notice_text") and any(group_settings(g, d)["switch"] for g in _group_names()):
+        s["notice_text"] = NOTICE_SWITCH.format(org=org)
     used = sum(e.get("size", 0) for e in _index())
     return {**s, "groups": {g: group_settings(g, d) for g in _group_names()}, "every_choices": list(EVERY),
+            "switch_after_choices": list(SWITCH_AFTER), "switch_cap_choices": list(SWITCH_CAP),
             "used_mb": round(used / 1048576, 1), "count": len(_index()), "tally": tally()}
 
 
@@ -369,6 +391,9 @@ class GroupShots(BaseModel):
     every: int = 10
     keep: int = Field(14, ge=1, le=90)
     notice: bool = True
+    switch: bool = False
+    switch_after: int = 30
+    switch_cap: int = 12
 
 
 class ShotSettings(BaseModel):
@@ -389,6 +414,8 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
         raise HTTPException(422, f"No such policy group: {', '.join(bad)}")
     if bad := [g for g, x in body.groups.items() if x.every not in EVERY]:
         raise HTTPException(422, "Every 5, 10, 15 or 30 minutes.")
+    if [g for g, x in body.groups.items() if x.switch_after not in SWITCH_AFTER or x.switch_cap not in SWITCH_CAP]:
+        raise HTTPException(422, "On a switch: after 15, 30 or 60 seconds, up to 6, 12 or 20 an hour.")
     if bad := [c for c in body.exclude_cats if c not in CATEGORIES]:
         raise HTTPException(422, f"Not a category: {', '.join(bad)}")
     sites = []
@@ -402,17 +429,22 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
     for a in body.exclude_apps:
         if a.strip() and (a := clean(a)) not in apps:
             apps.append(a)
+    notice = " ".join(body.notice_text.split())
+    org = settings()["org"]
+    if notice in (NOTICE.format(org=org), NOTICE_SWITCH.format(org=org)):
+        notice = ""   # the box's own words, unchanged: kept as the box's (they follow On a switch)
     with _LOCK:
         d = _load()
         before = {g: group_settings(g, d)["on"] for g in names}
         d.update(groups={g: x.model_dump() for g, x in body.groups.items()},
-                 notice_text=" ".join(body.notice_text.split()), exclude_apps=apps, exclude_sites=sites,
+                 notice_text=notice, exclude_apps=apps, exclude_sites=sites,
                  exclude_cats=list(dict.fromkeys(body.exclude_cats)), cap_mb=body.cap_mb)
         _write_json(CONF, d)
     on = [g for g, x in body.groups.items() if x.on]
     audit(user, "shots-settings", on=",".join(on) or "none",
           changed=",".join(g for g in names if before[g] != (g in on)) or "none",
-          keep=",".join(f"{g}:{x.keep}" for g, x in body.groups.items() if x.on))
+          keep=",".join(f"{g}:{x.keep}" for g, x in body.groups.items() if x.on),
+          switch=",".join(g for g, x in body.groups.items() if x.on and x.switch) or "none")
     prune(force=True)
     return get_settings(user)
 
