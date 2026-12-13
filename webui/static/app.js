@@ -4200,12 +4200,15 @@ async function deviceExtCard(slot, ip, hours) {
 // On a device's page: the programs in front (the Windows agent's reports), only when it reports (else nothing).
 // Screenshots of one person (Usage for a person): by day, a click shows one large. Looking was logged with the reason.
 let SHOTS_SEEN = null;
-async function personShots(slot, q) {
+async function shotsOf(q) {
   const key = q.person + '|' + q.days + '|' + q.reason;
   if (!SHOTS_SEEN || SHOTS_SEEN.key !== key) {
     SHOTS_SEEN = { key: key, r: await api('/api/shots?' + new URLSearchParams({ person: q.person, days: q.days, reason: q.reason }).toString()) };
   }
-  const r = SHOTS_SEEN.r;
+  return SHOTS_SEEN.r;
+}
+async function personShots(slot, q) {
+  const r = await shotsOf(q);
   if (!r.count && !r.own_keep) { slot.innerHTML = ''; return; }
   const when = function (t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })); };
   const days = {};
@@ -4232,6 +4235,75 @@ async function personShots(slot, q) {
     } catch (x) { alert(x.message); }
   });
   slot.querySelectorAll('[data-shot]').forEach(function (b) { b.addEventListener('click', function () { shotViewer(r, Number(b.dataset.shot), slot, q); }); });
+}
+// One day to the second (the agent's timeline): a strip of what was in front, coloured by how it counts, the
+// screenshots on it, and every stretch in a table (newest first).
+const TL_MARK = { work: ['Work', 'ws-work', 'b-ok'], neutral: ['Neutral', 'ws-neutral', 'b-plain'], not: ['Not work', 'ws-not', 'b-warn'],
+  idle: ['Idle', 'tl-idle', 'b-plain'], locked: ['Locked', 'tl-locked', 'b-plain'] };
+async function dayView(slot, days, q, day, page) {
+  if (!slot) return;
+  const list = days.map(function (d) { return d.t; });
+  if (!list.length) { slot.innerHTML = ''; return; }
+  day = day || list[list.length - 1];
+  page = page || 0;
+  const t = await api('/api/person/timeline?' + new URLSearchParams({ person: q.person, day: day, reason: q.reason, group: q.group || '' }).toString());
+  let sr = null;
+  if (ME.role === 'admin') { try { sr = await shotsOf(q); } catch (e) { sr = null; } }
+  const shots = sr ? sr.shots.map(function (x, i) { return [x, i]; }).filter(function (p) { return p[0].t >= t.day && p[0].t < t.day + 86400; }) : [];
+  const hm = function (x, sec) { return new Date(x * 1000).toLocaleTimeString(...LOC(sec ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' })); };
+  const dayName = function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); };
+  const pick = '<select id="tl-day" aria-label="Day">' + list.slice().reverse().map(function (d) {
+    return '<option value="' + d + '"' + (d === t.day ? ' selected' : '') + '>' + esc(dayName(d)) + '</option>';
+  }).join('') + '</select>';
+  const segs = t.segments;
+  if (!segs.length) {
+    slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body"><p class="empty">Nothing from the agent on ' + esc(dayName(t.day)) + '.</p></div>', pick, 'timeline');
+  } else {
+    const from = Math.floor(segs[0].s / 3600) * 3600, to = Math.max(from + 3600, Math.ceil(segs[segs.length - 1].e / 3600) * 3600);
+    const span = to - from;
+    const what = function (x) { return x.mark === 'locked' ? 'Locked' : (x.app || '') + (x.site ? ' · ' + x.site : '') + (x.title ? ' · ' + x.title : ''); };
+    const bars = segs.map(function (x) {
+      return '<span class="' + TL_MARK[x.mark][1] + '" data-l="' + (100 * (x.s - from) / span).toFixed(3) + '" data-w="' + (100 * (x.e - x.s) / span).toFixed(3) + '" title="' +
+        esc(hm(x.s, true) + '–' + hm(x.e, true) + ' · ' + duration(x.e - x.s) + ' · ' + what(x) + ' · ' + TL_MARK[x.mark][0]) + '"></span>';
+    }).join('');
+    const step = span > 12 * 3600 ? 7200 : 3600;
+    let ticks = '';
+    for (let h = from; h <= to; h += step) ticks += '<span data-l="' + (100 * (h - from) / span).toFixed(3) + '">' + esc(hm(h)) + '</span>';
+    const pins = shots.map(function (p) {
+      return '<button type="button" class="tl-pin" data-tlshot="' + p[1] + '" data-l="' + (100 * (p[0].t - from) / span).toFixed(3) + '" title="' +
+        esc('Screenshot ' + hm(p[0].t) + ' · ' + p[0].app) + '" aria-label="' + esc('Screenshot at ' + hm(p[0].t)) + '"></button>';
+    }).join('');
+    const legend = '<div class="wlegend">' + ['work', 'neutral', 'not', 'idle', 'locked'].map(function (m) {
+      return '<span' + (m === 'idle' || m === 'locked' ? ' class="muted"' : '') + '><i class="' + TL_MARK[m][1] + '"></i>' + esc(TL_MARK[m][0]) + ' <b>' + esc(duration(t.secs[m])) + '</b></span>';
+    }).join('') + (shots.length ? '<span class="muted"><i class="tl-pin-key"></i>Screenshot</span>' : '') + '</div>';
+    const per = 50, rows = segs.slice().reverse(), part = rows.slice(page * per, page * per + per);
+    const table = '<div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Length</th><th>Program</th><th>Window or page</th><th>Counts as</th></tr></thead><tbody>' +
+      part.map(function (x) {
+        return '<tr><td class="mono">' + esc(hm(x.s, true)) + '</td><td class="mono">' + esc(hm(x.e, true)) + '</td><td>' + esc(duration(x.e - x.s)) + '</td><td' +
+          (x.app ? ' class="mono">' + esc(x.app) : ' class="muted">-') + '</td><td>' + (x.site ? '<b>' + esc(x.site) + '</b> ' : '') + esc(x.title || '') + '</td><td><span class="badge ' +
+          TL_MARK[x.mark][2] + '">' + esc(TL_MARK[x.mark][0]) + '</span></td></tr>';
+      }).join('') + '</tbody></table></div><div id="tl-pager"></div>';
+    const note = t.source === 'minutes' ? 'Drawn from the agent\'s minute reports: an older agent on this PC. A newer one (Settings, Agent) reports each change to the second.'
+      : 'Each change of program, window or browser tab, to the second, from the agent; browser pages from the browser extension. Counted by the settings of ' + esc(t.group) + '.';
+    slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body">' + legend +
+      '<div class="tl"><div class="tl-pins">' + pins + '</div><div class="tl-strip">' + bars + '</div><div class="tl-ticks">' + ticks + '</div></div>' +
+      '<p class="muted small">' + note + (t.more ? ' Only the latest stretches are shown.' : '') + '</p></div>' + table, pick, 'timeline');
+    slot.querySelectorAll('.tl [data-l]').forEach(function (el) {
+      el.style.left = el.dataset.l + '%';
+      if (el.dataset.w) el.style.width = 'max(1px, ' + el.dataset.w + '%)';
+    });
+    slot.querySelectorAll('[data-tlshot]').forEach(function (b) {
+      b.addEventListener('click', function () { shotViewer(sr, Number(b.dataset.tlshot), document.getElementById('pu-shots'), q); });
+    });
+    if (rows.length > per) {
+      document.getElementById('tl-pager').appendChild(pager(page, (page + 1) * per < rows.length, function (n) {
+        dayView(slot, days, q, t.day, n).catch(function (x) { alert(x.message); });
+      }));
+    }
+  }
+  document.getElementById('tl-day').addEventListener('change', function (e) {
+    dayView(slot, days, q, Number(e.target.value), 0).catch(function (x) { alert(x.message); });
+  });
 }
 function shotViewer(r, i, slot, q) {
   const old = document.getElementById('shot-view');
@@ -7400,7 +7472,7 @@ async function personPage(main) {
       ' · looked at by ' + esc(r.viewed_by) + ': ' + esc(r.reason) + '</p></div>' +
       '<div class="grid stats">' + statCard('blue', 'clock', hrs(t.hours), 'Hours with some use') + statCard('teal', 'globe', num(t.sites), 'Sites') +
       statCard('red', 'shieldx', num(t.blocks), 'Blocked or warned') + statCard('purple', 'monitor', num(t.devices), t.devices === 1 ? 'Device' : 'Devices') + '</div>' +
-      (r.work ? workCard(r.work) : '') + '<div id="pu-shots"></div>' +
+      (r.work ? workCard(r.work) : '') + '<div id="pu-day"></div><div id="pu-shots"></div>' +
       '<div class="grid two">' +
       card('blue', 'chart', 'By day', '<div class="card-body">' + bars(r.days.map(function (d) { return [d.t, d.hours]; }), hrs,
         function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); }) + '</div>') +
@@ -7418,6 +7490,7 @@ async function personPage(main) {
         return '<tr><td>' + devLink(x.ip) + (x.name ? ' <span class="muted small">' + esc(x.name) + '</span>' : '') + '</td><td>' + esc(hrs(x.hours)) + '</td></tr>';
       })));
     if (r.work) wireWork(r.work);
+    if (r.work && r.work.agent) dayView(document.getElementById('pu-day'), r.work.days, last).catch(function (x) { document.getElementById('pu-day').textContent = x.message; });
     if (ME.role === 'admin') personShots(document.getElementById('pu-shots'), last).catch(function (x) { document.getElementById('pu-shots').textContent = x.message; });
   }
   document.getElementById('pu-print').addEventListener('click', function () { window.print(); });

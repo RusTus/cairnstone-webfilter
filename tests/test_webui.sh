@@ -192,6 +192,7 @@ python3 webui/tests/test_agent.py || fail=1
 python3 webui/tests/test_agentsign.py || fail=1
 python3 webui/tests/test_agentmac.py || fail=1
 python3 webui/tests/test_shots.py || fail=1
+python3 webui/tests/test_timeline.py || fail=1
 python3 webui/tests/test_clues.py || fail=1
 if command -v node >/dev/null; then node webui/tests/test_rules.js || fail=1; fi
 echo "--- category corrections"

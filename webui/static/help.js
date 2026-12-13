@@ -664,6 +664,21 @@ const HELP = {
       'routine: follow your organisation\'s policy on monitoring staff.',
     ],
   },
+  timeline: {
+    title: 'The day',
+    short: 'One day of one person to the second: what was in front, how it counts, and the screenshots on it',
+    body: [
+      'The agent notes each change of program, window or browser tab (and when the person stops using the keyboard and ' +
+      'mouse, or locks the screen) to the second. The strip shows the day coloured by how each stretch counts: Work, ' +
+      'Neutral or Not work by the settings of the group chosen in Work time, idle and locked apart. A browser stretch ' +
+      'counts by the page the browser extension saw in front at that time.',
+      'Idle starts when the input stopped, not two minutes later when the agent counts it as idle.',
+      'Points above the strip are screenshots: click one to see it. Hover over the strip for each stretch; the table ' +
+      'below lists them all, newest first.',
+      'A PC with an older agent sends only a minute-by-minute report: the day is then drawn from that, and the card says ' +
+      'so. Looking at a day is written to the Admin log with your reason.',
+    ],
+  },
   agent: {
     title: 'Cairnstone Agent',
     short: 'Which programs are in front on each Windows PC, with idle and locked time',

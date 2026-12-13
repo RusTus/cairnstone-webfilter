@@ -88,3 +88,131 @@ def get_usage(person: str = Query(..., min_length=1, max_length=260), days: int 
     audit(user, "person-usage", person=person, days=days, reason=reason)
     out["viewed_by"], out["reason"] = user, reason
     return out
+
+
+# ---- one day to the second (the agent's timeline) ----
+MAX_SEGMENTS = 5000
+
+
+def _from_records(records: list[dict], me: str, d0: int, d1: int) -> list[dict]:
+    """A day drawn from the minute records (agents before the timeline): each minute's programs one after another."""
+    from .worktime import norm_user
+    out, at = [], {}
+    for r in sorted((r for r in records if d0 <= r.get("t", 0) < d1 and norm_user(r.get("user", "")) == me),
+                    key=lambda r: r["t"]):
+        off = max(at.get(r["t"], r["t"]), r["t"])
+        for st, n in (("a", r.get("active", 0)), ("i", r.get("idle", 0)), ("l", r.get("locked", 0))):
+            n = int(n or 0)
+            if n > 0:
+                g = {"s": off, "e": min(off + n, r["t"] + 60), "st": st, "ip": r.get("ip", "")}
+                if st != "l":
+                    g.update(app=r.get("app") or "unknown", title=r.get("title") or "", browser=bool(r.get("browser")))
+                out.append(g)
+                off = g["e"]
+        at[r["t"]] = off
+    return out
+
+
+def timeline(person: str, day: int, group: str = "", segments: list[dict] | None = None,
+             records: list[dict] | None = None, events: list[dict] | None = None) -> dict:
+    """One person's day: what was in front, when, to the second, each stretch counted as work / neutral / not work by
+    the group's settings (a browser stretch by the page the extension saw), plus idle and locked."""
+    from . import agent, appcat, extension, history, worktime
+    from .devices import site_of
+    tz = time.localtime(day).tm_gmtoff
+    d0 = ((int(day) + tz) // 86400) * 86400 - tz
+    d1 = d0 + 86400
+    me = worktime.norm_user(person)
+    segs = [g for g in (segments if segments is not None else agent._tail(agent.TIMELINE))
+            if g.get("e", 0) > d0 and g.get("s", 0) < d1 and worktime.norm_user(g.get("user", "")) == me]
+    source = "seconds" if segs else ""
+    if not segs:
+        segs = _from_records(records if records is not None else agent._tail(), me, d0, d1)
+        source = "minutes" if segs else ""
+    segs.sort(key=lambda g: g["s"])
+    ips = sorted({g.get("ip", "") for g in segs if g.get("ip")})
+    group = group or worktime.group_of(ips)
+    st = worktime.settings(group)
+    cat = appcat.table()
+    # the pages the extension saw in front (start, end, host), for the browser stretches
+    pages = []
+    ipset = set(ips)
+    for e in events if events is not None else extension._tail():
+        if e.get("k") != "active" or not d0 - 3600 <= e.get("t", 0) < d1:
+            continue
+        said = e.get("user")
+        if (worktime.norm_user(said) != me) if said else (e.get("ip") not in ipset):
+            continue
+        h = extension.host_of(e.get("url", ""))
+        if h and int(e.get("secs", 0) or 0) > 0:
+            pages.append((int(e["t"]), int(e["t"]) + int(e["secs"]), h))
+    pages.sort()
+    cats: dict[str, str] = {}
+    sites = sorted({site_of(h) for _, _, h in pages})
+    if sites:
+        with history._LOCK:
+            db = history.connect()
+            try:
+                for i in range(0, len(sites), 500):
+                    part = sites[i:i + 500]
+                    cats.update(db.execute(f"SELECT site, MAX(category) FROM hourly WHERE site IN ({','.join('?' * len(part))}) "
+                                           "AND category NOT IN ('', 'quic') GROUP BY site", part).fetchall())
+            finally:
+                db.close()
+
+    def page_of(a: int, b: int) -> str:
+        got: dict[str, int] = {}
+        for s, e, h in pages:
+            if s >= b:
+                break
+            n = min(b, e) - max(a, s)
+            if n > 0:
+                got[h] = got.get(h, 0) + n
+        return max(got.items(), key=lambda kv: kv[1])[0] if got else ""
+
+    out: list[dict] = []
+    totals = {"work": 0, "neutral": 0, "not": 0, "idle": 0, "locked": 0}
+    for g in segs:
+        a, b = max(int(g["s"]), d0), min(int(g["e"]), d1)
+        if b <= a:
+            continue
+        x = {"s": a, "e": b, "st": g["st"]}
+        app = g.get("app") or ""
+        if g["st"] == "l":
+            x["mark"] = "locked"
+        else:
+            x["app"] = app
+            if g.get("title"):
+                x["title"] = g["title"]
+            if g["st"] == "i":
+                x["mark"] = "idle"
+            elif g.get("browser") or cat.get(app) == "browser":
+                h = page_of(a, b)
+                if h:
+                    x["site"] = h
+                    x["mark"] = worktime.mark_of(h, cats.get(site_of(h), ""), st)[0]
+                else:
+                    x["mark"] = "neutral"
+            else:
+                x["mark"] = worktime.app_mark_of(app, cat.get(app, ""), st)[0]
+        p = out[-1] if out else None
+        if p and a - p["e"] <= 2 and all(p.get(k) == x.get(k) for k in ("st", "app", "title", "site", "mark")):
+            p["e"] = max(p["e"], b)
+        else:
+            out.append(x)
+    for x in out:
+        totals[x["mark"]] += x["e"] - x["s"]
+    return {"person": person, "day": d0, "group": group, "source": source, "secs": totals,
+            "segments": out[-MAX_SEGMENTS:], "more": len(out) > MAX_SEGMENTS}
+
+
+@router.get("/timeline")
+def get_timeline(person: str = Query(..., min_length=1, max_length=260), day: int = Query(..., ge=0, le=1 << 40),
+                 reason: str = Query("", max_length=300), group: str = Query("", max_length=100),
+                 user: str = Depends(current_user)):
+    reason = " ".join(reason.split())
+    if len(reason) < REASON_MIN:
+        raise HTTPException(422, "Say why you are looking (at least 10 characters): it goes in the Admin log.")
+    out = timeline(person, day, group)
+    audit(user, "person-timeline", person=person, day=out["day"], reason=reason)
+    return out

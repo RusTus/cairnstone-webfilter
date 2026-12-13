@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -19,7 +20,8 @@ import (
 // watchers' output pipes, the Mac daemon its watchers' socket connections; both hand each one to read.
 type hub struct {
 	mu      sync.Mutex
-	pending map[string][]report.Record // user -> records not yet queued
+	pending map[string][]report.Record  // user -> records not yet queued
+	segs    map[string][]report.Segment // user -> timeline segments not yet queued
 	shotQ   queue.Queue
 	shots   config.Shots      // the box's screenshot settings (a copy, for the readers)
 	titles  bool              // the box keeps window titles (passed to the Mac watchers: they need a permission)
@@ -27,7 +29,7 @@ type hub struct {
 }
 
 func newHub(shotQ queue.Queue, shots config.Shots) *hub {
-	return &hub{pending: map[string][]report.Record{}, shotQ: shotQ, shots: shots, screen: map[string]string{}}
+	return &hub{pending: map[string][]report.Record{}, segs: map[string][]report.Segment{}, shotQ: shotQ, shots: shots, screen: map[string]string{}}
 }
 
 func (h *hub) setShots(s config.Shots) {
@@ -73,6 +75,15 @@ func (h *hub) read(r io.Reader, user string) {
 			}
 			continue
 		}
+		var sg segLine
+		if json.Unmarshal(sc.Bytes(), &sg) == nil && sg.Seg != nil {
+			h.mu.Lock()
+			if len(h.segs[user]) < 10*report.MaxSegments { // the box away for a while: the minute records still count
+				h.segs[user] = append(h.segs[user], *sg.Seg)
+			}
+			h.mu.Unlock()
+			continue
+		}
 		var sl screenLine
 		if json.Unmarshal(sc.Bytes(), &sl) == nil && (sl.Screen == "on" || sl.Screen == "off") {
 			h.mu.Lock()
@@ -98,24 +109,42 @@ func (h *hub) read(r io.Reader, user string) {
 // enqueue writes what the watchers sent this minute as one batch (window titles left out unless the box wants them).
 func (h *hub) enqueue(snd *sender.Sender, titles bool, arch string) {
 	h.mu.Lock()
-	pending := h.pending
-	h.pending = map[string][]report.Record{}
+	pending, segs := h.pending, h.segs
+	h.pending, h.segs = map[string][]report.Record{}, map[string][]report.Segment{}
 	screen := map[string]string{}
 	for u, v := range h.screen {
 		screen[u] = v
 	}
 	h.mu.Unlock()
-	if len(pending) == 0 {
+	if len(pending) == 0 && len(segs) == 0 {
 		return
 	}
+	users := []string{}
+	for u := range pending {
+		users = append(users, u)
+	}
+	for u := range segs {
+		if _, ok := pending[u]; !ok {
+			users = append(users, u)
+		}
+	}
+	sort.Strings(users)
+	keep := titles && snd.Cfg.Titles
 	rep := client.Report{Computer: snd.Computer, Version: snd.Version, Arch: arch}
-	for user, recs := range pending {
-		if !titles || !snd.Cfg.Titles {
+	for _, user := range users {
+		recs, sg := pending[user], segs[user]
+		if !keep {
 			for i := range recs {
 				recs[i].Title = ""
 			}
+			for i := range sg {
+				sg[i].Title = ""
+			}
 		}
-		rep.Sessions = append(rep.Sessions, client.SessionReport{User: user, Records: recs, Screen: screen[user]})
+		if recs == nil {
+			recs = []report.Record{}
+		}
+		rep.Sessions = append(rep.Sessions, client.SessionReport{User: user, Records: recs, Segments: sg, Screen: screen[user]})
 	}
 	b, _ := json.Marshal(rep)
 	if err := snd.Q.Put(b, time.Now()); err != nil {

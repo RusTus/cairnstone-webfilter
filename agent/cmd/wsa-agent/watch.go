@@ -56,6 +56,11 @@ type shotLine struct {
 	Shot *shotMsg `json:"shot"`
 }
 
+// segLine: one stretch of the timeline (report.Segment), sent with the minute's records.
+type segLine struct {
+	Seg *report.Segment `json:"seg"`
+}
+
 // errLine: something the person's watcher could not do, for the service's log.
 type errLine struct {
 	Error string `json:"error"`
@@ -100,6 +105,7 @@ func sample(sc screen) report.Sample {
 // never with an excluded program in front. It returns when out can no longer be written.
 func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 	tr := report.NewTracker()
+	var tl report.Timeline
 	out := bufio.NewWriter(w)
 	var mu sync.Mutex
 	var set watchSettings
@@ -132,6 +138,7 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		last = now
 		s := sample(sc)
 		tr.Add(now, s, secs)
+		tl.Add(now, s)
 		mu.Lock()
 		cur, titles, have := set.Shots, set.Titles, got
 		mu.Unlock()
@@ -182,6 +189,10 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 			flushAt = now.Truncate(time.Minute).Add(time.Minute)
 			for _, r := range tr.Flush(now, false) {
 				b, _ := json.Marshal(r)
+				out.Write(append(b, '\n'))
+			}
+			for _, g := range tl.Flush(now) {
+				b, _ := json.Marshal(segLine{Seg: &g})
 				out.Write(append(b, '\n'))
 			}
 		}

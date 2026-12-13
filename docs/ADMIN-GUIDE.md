@@ -582,6 +582,12 @@ never kept. Tell staff first: several US states require written notice of electr
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
 capture on one PC: `wsa-agent.exe shot test.jpg`. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
+**The day** (Usage for a person, for one day at a time): every change of program, window or browser tab to the
+second, as a strip coloured Work, Neutral or Not work (idle and locked apart) with the screenshots marked on it, and a
+table of each stretch. A browser stretch counts by the page the browser extension saw in front. Idle starts when the
+keyboard and mouse stopped, not two minutes later. PCs with an agent older than the timeline show the day from their
+minute reports until they update. Each look goes in the Admin log with the reason.
+
 **As an .msi** (instead of the startup script): **cairnstone-agent.msi** on the same page, built by the box with its
 address and the enrolment token inside, and signed with your code-signing certificate when one is uploaded. Group
 Policy: Computer Configuration, Policies, Software Settings, Software installation, New, Package, from a UNC path the

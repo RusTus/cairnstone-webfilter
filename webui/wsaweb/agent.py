@@ -12,6 +12,10 @@ Reports: LOG_DIR/apps.jsonl (rotated with the other logs), one line per user, pr
 {t, ip, pc, computer, user, app, path, title?, active, idle, locked, browser?}. The user is the one Windows says is
 signed in to that session (the service asks Windows, not the user's own process).
 
+Timeline: LOG_DIR/timeline.jsonl (rotated too), one line per stretch of time with the same program and window in front
+and the same state, to the second: {s, e, ip, pc, computer, user, app?, title?, st: a|i|l, browser?}. Agents before
+the timeline send only the minute records; Usage for a person then draws the day from those.
+
 Same person as: a Mac's own account (MAC-0107\\pat) can be joined to the person's domain name (EXAMPLE\\psmith), kept in
 STATE_DIR/agent-same.json; every view reads the records with that name (so it can be changed or undone at any time).
 
@@ -38,6 +42,8 @@ CONF = os.path.join(STATE_DIR, "agent.json")
 PCS = os.path.join(STATE_DIR, "agent-pcs.json")
 SAME = os.path.join(STATE_DIR, "agent-same.json")
 APPS = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "apps.jsonl")
+TIMELINE = os.path.join(os.environ.get("WSA_LOG_DIR", "/var/log/wsa"), "timeline.jsonl")
+STATES = ("a", "i", "l")   # a timeline segment: at the keyboard, idle, locked
 AGENT_DIR = os.environ.get("WSA_AGENT_DIR", "/usr/local/lib/wsa/agent")
 ARCHES = ("amd64", "arm64")
 MAX_BODY = 2 << 20
@@ -415,7 +421,7 @@ async def events(request: Request):
     computer = _said(body.get("computer")) or p.get("computer", "")
     from . import shots
     told = shots.told(ip)
-    lines, last_user, users, screen = [], "", [], {}
+    lines, segs, last_user, users, screen = [], [], "", [], {}
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
             continue
@@ -442,6 +448,23 @@ async def events(request: Request):
             if r.get("browser"):
                 rec["browser"] = True
             lines.append(json.dumps(rec, separators=(",", ":")) + "\n")
+        for g in (s.get("segments") if isinstance(s.get("segments"), list) else [])[:2000]:
+            if not isinstance(g, dict) or g.get("st") not in STATES:
+                continue
+            a, b = _num(g.get("s"), 1 << 40), _num(g.get("e"), 1 << 40)
+            if not (now - 14 * 86400 < a < b <= now + 300) or b - a > 3 * 3600:
+                continue
+            app = "" if g["st"] == "l" else str(g.get("app") or "")[:100]
+            if "/" in app or "\\" in app:
+                continue
+            seg = {"s": a, "e": b, "ip": ip, "pc": pid, "computer": computer, "user": user, "st": g["st"]}
+            if app:
+                seg["app"] = APP_ODD.sub("_", app).lower()
+            if titles and app and (title := " ".join(str(g.get("title") or "").split())[:300]):
+                seg["title"] = title
+            if g.get("browser") and app:
+                seg["browser"] = True
+            segs.append(json.dumps(seg, separators=(",", ":")) + "\n")
         last_user = user or last_user
         if user and user not in users:
             users.append(user)
@@ -449,6 +472,10 @@ async def events(request: Request):
         os.makedirs(os.path.dirname(APPS), exist_ok=True)
         with _LOCK, open(APPS, "a") as f:
             f.write("".join(lines))
+    if segs:
+        os.makedirs(os.path.dirname(TIMELINE), exist_ok=True)
+        with _LOCK, open(TIMELINE, "a") as f:
+            f.write("".join(segs))
     # remember where and when it was last heard from (written when that changes, or every few minutes)
     arch = _said(body.get("arch"), 20)
     known = p.get("users", [])
@@ -490,9 +517,10 @@ def update(arch: str, request: Request):
 
 
 # ---- the views ----
-def _tail() -> list[dict]:
+def _tail(path: str = "") -> list[dict]:
+    """The newest lines of the agent's records (or, given TIMELINE, its timeline), with Same person as applied."""
     try:
-        with open(APPS, "rb") as f:
+        with open(path or APPS, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - READ_MAX))

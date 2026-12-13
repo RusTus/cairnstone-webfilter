@@ -77,6 +77,8 @@ type SessionReport struct {
 	Screen  string          `json:"screen,omitempty"` // Mac: the Screen Recording permission, "on" or "off"
 	User    string          `json:"user"`
 	Records []report.Record `json:"records"`
+	// the timeline to the second (older boxes ignore it and keep the minute records)
+	Segments []report.Segment `json:"segments,omitempty"`
 }
 
 func NewID() string {

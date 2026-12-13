@@ -71,3 +71,32 @@ func TestSettingsLineCarriesTitles(t *testing.T) {
 		t.Fatalf("%+v", ws)
 	}
 }
+
+func TestHubSendsTheTimeline(t *testing.T) {
+	dir := t.TempDir()
+	h := newHub(queue.Queue{Dir: dir + "/shots"}, config.Shots{})
+	sg, _ := json.Marshal(segLine{Seg: &report.Segment{S: 100, E: 130, App: "excel.exe", Title: "Budget", State: "a"}})
+	h.read(strings.NewReader(string(sg)+"\n"), `PC1\pat`) // segments alone (the records come a moment later)
+	for _, titles := range []bool{true, false} {
+		cfg := config.Config{Titles: titles}
+		snd := &sender.Sender{Q: queue.Queue{Dir: dir + "/q" + map[bool]string{true: "t", false: "f"}[titles]}, Cfg: &cfg}
+		h.read(strings.NewReader(string(sg)+"\n"), `PC1\pat`)
+		h.enqueue(snd, true, "amd64")
+		names := snd.Q.List()
+		if len(names) != 1 {
+			t.Fatalf("batches: %d", len(names))
+		}
+		b, _ := snd.Q.Read(names[0])
+		var rep client.Report
+		_ = json.Unmarshal(b, &rep)
+		if len(rep.Sessions) != 1 || len(rep.Sessions[0].Segments) == 0 || rep.Sessions[0].Segments[0].E != 130 {
+			t.Fatalf("titles %v: %+v", titles, rep)
+		}
+		if got := rep.Sessions[0].Segments[0].Title; (got != "") != titles {
+			t.Fatalf("titles %v: title %q", titles, got)
+		}
+		if !strings.Contains(string(b), `"records":[]`) {
+			t.Fatalf("older boxes need the records list: %s", b)
+		}
+	}
+}
