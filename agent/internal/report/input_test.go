@@ -61,6 +61,31 @@ func TestPresence(t *testing.T) {
 	if d != 9*time.Second || k {
 		t.Fatalf("remote desktop: %v %v", d, k)
 	}
+	// at the PC first (a real keyboard), then from home over Remote Desktop to the same session: the person's input
+	// now looks made, and is still theirs (the false "Kept awake" seen in a pilot)
+	var h Presence
+	h.Idle(at(0), 0, Input{Keys: 1}, true)
+	for i := 1; i < 1200; i++ {
+		in, sys := Input{Remote: true}, time.Duration(i%10)*time.Second
+		if i%10 == 0 {
+			in.Made, sys = 2, 0
+		}
+		d, k = h.Idle(at(i), sys, in, true)
+	}
+	if d != 9*time.Second || k {
+		t.Fatalf("remote desktop after a real keyboard: %v %v", d, k)
+	}
+	// ...but at the PC itself a program's input still does not count
+	for i := 1200; i < 1800; i++ {
+		in, sys := Input{}, time.Duration(i%30)*time.Second
+		if i%30 == 0 {
+			in.Made, sys = 1, 0
+		}
+		d, k = h.Idle(at(i), sys, in, true)
+	}
+	if d < IdleAfter || !k {
+		t.Fatalf("software jiggler at the PC after remote: %v %v", d, k)
+	}
 	// input the counts did not see, but the system did: the person's
 	var u Presence
 	u.Idle(at(0), 0, Input{Keys: 1}, true)

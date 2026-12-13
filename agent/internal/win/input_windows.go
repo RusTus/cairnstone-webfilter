@@ -29,14 +29,15 @@ var (
 )
 
 const (
-	wmInput        = 0x00FF
-	ridInput       = 0x10000003
-	rimTypeMouse   = 0
-	rimTypeKeybd   = 1
-	ridevInputSink = 0x00000100
-	riKeyBreak     = 0x01
-	mouseDowns     = 0x0001 | 0x0004 | 0x0010 | 0x0040 | 0x0100 // left, right, middle, X1, X2 pressed
-	mouseWheels    = 0x0400 | 0x0800                            // wheel, horizontal wheel
+	wmInput         = 0x00FF
+	ridInput        = 0x10000003
+	rimTypeMouse    = 0
+	rimTypeKeybd    = 1
+	ridevInputSink  = 0x00000100
+	riKeyBreak      = 0x01
+	smRemoteSession = 0x1000                                     // GetSystemMetrics: this session is shown through Remote Desktop
+	mouseDowns      = 0x0001 | 0x0004 | 0x0010 | 0x0040 | 0x0100 // left, right, middle, X1, X2 pressed
+	mouseWheels     = 0x0400 | 0x0800                            // wheel, horizontal wheel
 )
 
 type rawHeader struct {
@@ -102,6 +103,7 @@ func Input() (report.Input, bool) {
 		Scrolls: int(input.scrolls.Swap(0)),
 		Moved:   input.moved.Swap(0) > 0,
 		Made:    int(input.made.Swap(0)),
+		Remote:  metric(smRemoteSession) != 0,
 	}, true
 }
 

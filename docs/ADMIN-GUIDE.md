@@ -594,7 +594,8 @@ keyboard and mouse stopped, not two minutes later. PCs with an agent older than 
 minute reports until they update. Each look goes in the Admin log with the reason. The agent also counts input, as
 numbers only (key presses, clicks, wheel turns; never which keys), shown per stretch. **Kept awake**: time when only
 mouse movement (10 minutes or more with no key, click or scroll) or input made by a program kept the PC looking used,
-as a mouse jiggler does; it counts as idle and is marked in amber. **Summary** (when the Assistant is on, Settings,
+as a mouse jiggler does; it counts as idle and is marked in amber. While the PC is used through Remote Desktop, input
+made by a program counts as the person's (through Remote Desktop their own typing can look made). **Summary** (when the Assistant is on, Settings,
 Assistant): the Assistant writes a few lines on the day from its stretches and window titles, never the screenshots,
 with names hidden from it when the Assistant hides them. Written to the Admin log with your reason; check it against
 the day before acting on it.

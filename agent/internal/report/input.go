@@ -9,6 +9,7 @@ type Input struct {
 	Scrolls int  // wheel turns
 	Moved   bool // the mouse moved
 	Made    int  // input a program made (Windows: no device; Mac: posted, not from the hardware), any kind
+	Remote  bool // the session is shown on another computer (Remote Desktop): its input can all look made
 }
 
 // Any: there was some input this second, from a device or made by a program.
@@ -20,8 +21,8 @@ const MoveOnlyMax = 10 * time.Minute
 
 // Presence decides how long nobody has really been at the keyboard. The system's own idle time is reset by any
 // input, also a jiggler's: here input made by a program does not count (once the person has been seen using a real
-// keyboard or mouse in this session: on a remote desktop all input can look made), and movement alone counts for
-// MoveOnlyMax at most. Not safe for use by more than one goroutine.
+// keyboard or mouse in this session, and never while the session is shown on another computer: through Remote
+// Desktop the person's own input can look made), and movement alone counts for MoveOnlyMax at most. Not safe for use by more than one goroutine.
 type Presence struct {
 	lastAny, lastAct time.Time // real input of any kind; a real key, click or scroll
 	seen             time.Time // any counted input, made ones too
@@ -49,7 +50,7 @@ func (p *Presence) Idle(now time.Time, sys time.Duration, in Input, have bool) (
 	switch {
 	case act:
 		p.lastAny, p.lastAct = now, now
-	case in.Made > 0 && !p.real: // no real device seen yet (a remote desktop): made input is the person's
+	case in.Made > 0 && (!p.real || in.Remote): // no real device seen yet, or a remote desktop: made input is the person's
 		p.lastAny, p.lastAct = now, now
 	case in.Moved:
 		p.lastAny = now

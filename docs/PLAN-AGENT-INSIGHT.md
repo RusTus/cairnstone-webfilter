@@ -37,8 +37,9 @@ clipboard, files, the camera or the microphone.
   window (`internal/win/input_windows.go`; nothing hooked into other programs). Mac: the system's event counters,
   from the hardware and in all (`CGEventSourceCounterForEventType`; no permission).
 - `internal/report/input.go` (Presence): input made by a program (Windows: no device; Mac: posted, not from the
-  hardware) does not count as someone there, once a real keyboard or mouse has been seen in the session (on a remote
-  desktop all input can look made). Mouse movement alone, with no key, click or scroll, counts for 10 minutes at most
+  hardware) does not count as someone there, once a real keyboard or mouse has been seen in the session, and never
+  while the session is shown through Remote Desktop (`SM_REMOTESESSION`: there all input can look made, also after
+  the person sat at the PC earlier in the same session). Mouse movement alone, with no key, click or scroll, counts for 10 minutes at most
   (a hardware jiggler moves and never types). Input the system saw but the counts did not (a program run as
   administrator in front, a touch screen) counts as the person's. Such time is idle, marked `kept` on the stretch,
   dated back to the last real input (at most 11 minutes, over minutes already sent; the box lets the kept stretch
