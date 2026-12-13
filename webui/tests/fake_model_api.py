@@ -40,6 +40,9 @@ def answer(body):
     results = [b for m in msgs[qi + 1:] if m["role"] == "user" and isinstance(m["content"], list)
                for b in m["content"] if b.get("type") == "tool_result"]
     rounds = len([m for m in msgs[qi + 1:] if m["role"] == "user"])
+    if str(body.get("system", "")).startswith("You write a short summary"):
+        first = q.splitlines()[0]
+        return msg(model, [{"type": "text", "text": "A steady day. " + first + " Tools: " + str(len(body.get("tools") or []))}], "end_turn")
     if "refuse" in q:
         return msg(model, [], "refusal")
     if "loop" in q:

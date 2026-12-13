@@ -8,6 +8,7 @@ hours, not three hours of use. The page says so.
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from .auth import audit, current_user
 
@@ -257,3 +258,64 @@ def get_timeline(person: str = Query(..., min_length=1, max_length=260), day: in
     out = timeline(person, day, group)
     audit(user, "person-timeline", person=person, day=out["day"], reason=reason)
     return out
+
+
+SUMMARY_LINES = 900   # stretches sent for a day summary (the shortest left out first)
+
+
+def day_text(t: dict) -> str:
+    """One day (timeline()) as plain text for the Assistant: totals, then each stretch. Never screenshots."""
+    def hm(x):
+        return time.strftime("%H:%M:%S", time.localtime(x))
+
+    def mins(n):
+        return f"{n / 3600:.1f} h" if n >= 3600 else f"{round(n / 60)} min" if n >= 60 else f"{n} s"
+    names = {"work": "Work", "neutral": "Neutral", "not": "Not work", "idle": "Idle", "locked": "Locked"}
+    segs = t["segments"]
+    left = 0
+    if len(segs) > SUMMARY_LINES:
+        keep = set(sorted(range(len(segs)), key=lambda i: segs[i]["e"] - segs[i]["s"], reverse=True)[:SUMMARY_LINES])
+        left = len(segs) - len(keep)
+        segs = [g for i, g in enumerate(segs) if i in keep]
+    sec = t["secs"]
+    out = [f"Person: {t['person']}. Policy group: {t['group']}. Day: {time.strftime('%A %Y-%m-%d', time.localtime(t['day']))}.",
+           "Totals: " + ", ".join(f"{names[k]} {mins(sec.get(k, 0))}" for k in names) +
+           (f", of the idle time kept awake {mins(sec['kept'])}" if sec.get("kept") else "") + "."]
+    if t.get("input"):
+        i = t["input"]
+        out.append(f"Input over the day: {i['keys']} keys, {i['clicks']} clicks, {i['scrolls']} scrolls (counts only).")
+    if t.get("source") == "minutes":
+        out.append("(An older agent: drawn from minute reports, so times are rough.)")
+    out.append("\nStretches (from - to, length, program, site, window title, counts as, input):")
+    for g in segs:
+        what = "Locked" if g["mark"] == "locked" else " | ".join(x for x in (g.get("app"), g.get("site"), g.get("title")) if x)
+        mark = "Idle, kept awake" if g.get("kept") else names[g["mark"]]
+        inp = ", ".join(f"{g[k]} {k}" for k in ("keys", "clicks", "scrolls") if g.get(k))
+        out.append(f"{hm(g['s'])} - {hm(g['e'])} ({mins(g['e'] - g['s'])}) {what} [{mark}]" + (f" ({inp})" if inp else ""))
+    if left:
+        out.append(f"(and {left} shorter stretches left out)")
+    return "\n".join(out)
+
+
+class SummaryIn(BaseModel):
+    person: str = Field(min_length=1, max_length=260)
+    day: int = Field(ge=0, le=1 << 40)
+    reason: str = Field("", max_length=300)
+    group: str = Field("", max_length=100)
+
+
+@router.post("/summary")
+def post_summary(body: SummaryIn, user: str = Depends(current_user)):
+    """A written summary of one person's day by the Assistant (its model is the box's setting), from the day's
+    stretches and window titles; never the screenshots. Polled at /api/assistant/jobs/{id}."""
+    from . import assistant
+    reason = " ".join(body.reason.split())
+    if len(reason) < REASON_MIN:
+        raise HTTPException(422, "Say why you are looking (at least 10 characters): it goes in the Admin log.")
+    t = timeline(body.person, body.day, body.group)
+    if not t["segments"]:
+        raise HTTPException(404, "Nothing from the agent on that day.")
+    day = time.strftime("%Y-%m-%d", time.localtime(t["day"]))
+    job = assistant.summarize(day_text(t), user, {"person": body.person, "day": day, "reason": reason})
+    audit(user, "person-summary", person=body.person, day=t["day"], reason=reason)
+    return job

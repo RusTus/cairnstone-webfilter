@@ -129,6 +129,33 @@ r = [x["body"] for x in sent(n0)]
 check("a model without fallbacks still works", j["status"] == "done" and j["answer"] == "Hello from the stand-in."
       and "fallbacks" in r[0] and "fallbacks" not in r[1] and "output_config" not in r[1], [list(x) for x in r])
 
+# a written summary of one person's day (Usage for a person, The day): from the stretches, names hidden
+now = int(time.time())
+t0 = now - 3600
+with open(f"{tmp}/logs/timeline.jsonl", "a") as f:
+    for g in ({"s": t0, "e": t0 + 900, "app": "excel.exe", "title": "jsmith budget.xlsx", "st": "a", "keys": 300},
+              {"s": t0 + 900, "e": t0 + 1500, "app": "excel.exe", "st": "i", "kept": True, "moves": 40}):
+        f.write(json.dumps({**g, "ip": "192.0.2.10", "pc": "x", "computer": "PC-0042", "user": "EXAMPLE\\jsmith"}) + "\n")
+call("PUT", "/api/assistant", {"enabled": True, "model": "test-large", "effort": "medium", "mask": True})
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": now, "reason": "short"})
+check("a day summary needs a reason", st == 422, j)
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\nobody", "day": now, "reason": "their manager asked, ticket 7"})
+check("a day with nothing: said so", st == 404, j)
+n0 = len(sent())
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": now, "reason": "their manager asked, ticket 7"})
+for _ in range(100):
+    if st != 200 or j.get("status") != "running":
+        break
+    time.sleep(0.2)
+    st, j = call("GET", f"/api/assistant/jobs/{j['id']}")
+body = json.dumps([x["body"] for x in sent(n0)])
+check("the summary is written", st == 200 and j["status"] == "done" and j["answer"].startswith("A steady day.") and "Tools: 0" in j["answer"], j)
+check("...with the person's name put back", "jsmith" in j["answer"], j["answer"])
+check("...sent with the stretches, the name hidden", "excel.exe" in body and "kept awake" in body and "jsmith" not in body
+      and "300 keys" in body, body[:600])
+log = open(f"{tmp}/logs/admin.jsonl").read()
+check("...in the Admin log with the reason", '"day summary"' in log and "ticket 7" in log)
+
 st, s = call("PUT", "/api/assistant", {"enabled": False, "model": "old-model", "forget_key": True})
 check("removing the key turns it off", st == 200 and not s["has_key"] and not s["enabled"], s)
 log = open(f"{tmp}/logs/admin.jsonl").read()

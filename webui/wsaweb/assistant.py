@@ -447,11 +447,13 @@ user-1, device-1 or addr-1 are placeholders for real names and addresses: use th
 change anything on the box."""
 
 
-def _create(client, cfg: dict, messages: list):
+def _create(client, cfg: dict, messages: list, system: str = SYSTEM, tools: list | None = TOOLS):
     a = sdk()
     model = cfg["model"]
-    kw = {"model": model, "max_tokens": 16000, "system": SYSTEM, "tools": TOOLS, "messages": messages,
+    kw = {"model": model, "max_tokens": 16000, "system": system, "messages": messages,
           "cache_control": {"type": "ephemeral"}}
+    if tools:
+        kw["tools"] = tools
     if cfg["effort"] and model not in _NO_EFFORT:
         kw["output_config"] = {"effort": cfg["effort"]}
     if model not in _NO_FALLBACK:
@@ -652,9 +654,8 @@ def ask(body: Ask, user: str = Depends(current_user)):
     return start(body, user)
 
 
-def start(body: Ask, user: str, via: str = "") -> dict:
-    """A question, answered in the background: the Assistant page, or (via "phone: <name>") the phone app."""
-    cfg = _load()
+def _new_job(user: str, question: str, cfg: dict, via: str = "") -> dict:
+    """A job for a question answered in the background (one per person at a time, three in all)."""
     if not cfg["enabled"]:
         raise HTTPException(409, "The assistant is turned off. Turn it on under Settings.")
     if not sdk():
@@ -667,10 +668,67 @@ def start(body: Ask, user: str, via: str = "") -> dict:
         if len(running) >= 3:
             raise HTTPException(429, "Other questions are being answered. Try again in a moment.")
         jid = secrets.token_urlsafe(12)
-        job = _JOBS[jid] = {"id": jid, "user": user, "t": int(time.time()), "status": "running", "question":
-                            body.question.strip(), "steps": [], "answer": "", "error": None,
+        job = _JOBS[jid] = {"id": jid, "user": user, "t": int(time.time()), "status": "running", "question": question,
+                            "steps": [], "answer": "", "error": None,
                             "usage": {"input": 0, "cached": 0, "output": 0}, "model": cfg["model"], "hidden": cfg["mask"],
                             "via": via}
+    return job
+
+
+SUMMARY = """You write a short summary of one person's working day on their computer, for an administrator or manager \
+of a business whose staff know their work computers are monitored. You get the day's stretches: when each program, \
+window or browser site was in front, how it counts for their policy group (Work, Neutral, Not work), idle and locked \
+time, "kept awake" time (only mouse movement, or input made by a program, kept the computer looking used: a mouse \
+jiggler), and how many keys, clicks and scrolls there were (counts only: what was typed is never recorded).
+
+Write in plain language: first two or three sentences on the shape of the day (when it started and ended, how much \
+was work, the main breaks), then a short list of what the time went on, grouped by task where the window titles \
+show it (for example "quotes in Excel", "orders in the ERP"), with times and lengths, then anything worth a closer \
+look (long Not work stretches, long idle or kept awake time). No headings, no tables. Be factual and neutral: \
+describe, do not judge the person or guess at motives, and say when the data cannot tell (page contents are not \
+visible; idle can be a meeting, a phone call or reading). Names such as user-1 or device-1 are placeholders: use \
+them exactly as written."""
+
+
+def summarize(text: str, user: str, what: dict) -> dict:
+    """A day summary (Usage for a person, The day), written in the background from the day's stretches as text.
+    what: {person, day, reason, computers} for the Admin log and the placeholders."""
+    cfg = _load()
+    job = _new_job(user, "Summary of the day of " + what["person"], cfg, via="day summary")
+    threading.Thread(target=_run_summary, args=(job, cfg, text, user, what), daemon=True).start()
+    return _out(job)
+
+
+def _run_summary(job: dict, cfg: dict, text: str, user: str, what: dict) -> None:
+    us, ns = _seed_names()
+    m = Masker(cfg["mask"], [what["person"]] + us, list(what.get("computers") or []) + ns)
+    try:
+        r = _create(_client(cfg["key"]), cfg, [{"role": "user", "content": m.text(text)}], system=SUMMARY, tools=None)
+        u = r.usage
+        job["usage"]["input"] += (u.input_tokens or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+        job["usage"]["cached"] += getattr(u, "cache_read_input_tokens", 0) or 0
+        job["usage"]["output"] += u.output_tokens or 0
+        job["model"] = r.model
+        if r.stop_reason == "refusal":
+            job["error"] = "The model declined to write this summary."
+        out = "".join(b.text for b in r.content if b.type == "text")
+        if r.stop_reason == "max_tokens":
+            out += "\n\n(The summary was cut short.)"
+        job["answer"] = m.real(out).strip()
+    except Exception as e:  # noqa: BLE001 - shown on the page
+        job["error"] = _api_error(e) if sdk() else str(e)
+    job["status"] = "error" if job.get("error") and not job.get("answer") else "done"
+    job["done"] = int(time.time())
+    job["cost"] = cost(job["usage"], cfg)
+    _add_spend(job["usage"])
+    _audit(user, {"what": "day summary", "person": what["person"], "day": what["day"], "reason": what["reason"],
+                  "model": job.get("model"), "tokens": job["usage"], "hidden": cfg["mask"], "error": job.get("error")})
+
+
+def start(body: Ask, user: str, via: str = "") -> dict:
+    """A question, answered in the background: the Assistant page, or (via "phone: <name>") the phone app."""
+    cfg = _load()
+    job = _new_job(user, body.question.strip(), cfg, via)
     threading.Thread(target=_run, args=(job, cfg, body.question.strip(), [t.model_dump() for t in body.history],
                                         user), daemon=True).start()
     return _out(job)

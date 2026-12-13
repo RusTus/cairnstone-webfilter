@@ -60,7 +60,12 @@ clipboard, files, the camera or the microphone.
 - The default notice names it; the viewer, thumbnails and The day say why each was taken. The usual exclusions apply
   on arrival.
 
-## 5. A written summary of the day
+## 5. A written summary of the day (done)
 
-The Assistant (its model is the box's setting) writes a few lines from the day's stretches and window titles. Only on
-request in Usage for a person, with the same reason in the Admin log; never the screenshots themselves.
+- **Summary** on The day (shown when the Assistant is on): `POST /api/person/summary` (person, day, reason) turns the
+  day into plain text (`person.day_text`: totals, input counts, each stretch with program, site, window title, how it
+  counts, kept awake; the 900 longest when there are more) and the Assistant writes a few lines from it, with no
+  lookups (`assistant.summarize`). Its model and the hiding of names and addresses are the Assistant's settings; the
+  person's own name is hidden too. Never the screenshots.
+- Written to the Admin log twice: the look (`person-summary`, with the reason) and the Assistant's use (`day summary`,
+  with the model and tokens). Polled like the Assistant's questions (`/api/assistant/jobs/{id}`, kept an hour).

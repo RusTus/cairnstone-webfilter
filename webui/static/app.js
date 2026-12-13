@@ -4275,6 +4275,8 @@ async function dayView(slot, days, q, day, page) {
   const t = await api('/api/person/timeline?' + new URLSearchParams({ person: q.person, day: day, reason: q.reason, group: q.group || '' }).toString());
   let sr = null;
   if (ME.role === 'admin') { try { sr = await shotsOf(q); } catch (e) { sr = null; } }
+  if (q.assist === undefined) { try { q.assist = (await api('/api/assistant')).enabled; } catch (e) { q.assist = false; } }
+  const sumBtn = q.assist ? '<button type="button" class="btn ghost small" id="tl-sum-go">' + icon('message') + 'Summary</button>' : '';
   const shots = sr ? sr.shots.map(function (x, i) { return [x, i]; }).filter(function (p) { return p[0].t >= t.day && p[0].t < t.day + 86400; }) : [];
   const hm = function (x, sec) { return new Date(x * 1000).toLocaleTimeString(...LOC(sec ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' })); };
   const dayName = function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' })); };
@@ -4318,7 +4320,8 @@ async function dayView(slot, days, q, day, page) {
       : 'Each change of program, window or browser tab, to the second, from the agent; browser pages from the browser extension. Counted by the settings of ' + esc(t.group) + '.';
     slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body">' + legend +
       '<div class="tl"><div class="tl-pins">' + pins + '</div><div class="tl-strip">' + bars + '</div><div class="tl-ticks">' + ticks + '</div></div>' +
-      '<p class="muted small">' + note + (t.more ? ' Only the latest stretches are shown.' : '') + '</p></div>' + table, pick, 'day');
+      '<p class="muted small">' + note + (t.more ? ' Only the latest stretches are shown.' : '') + '</p><div id="tl-sum"></div></div>' + table,
+      '<span class="btn-row">' + sumBtn + pick + '</span>', 'day');
     slot.querySelectorAll('.tl [data-l]').forEach(function (el) {
       el.style.left = el.dataset.l + '%';
       if (el.dataset.w) el.style.width = 'max(1px, ' + el.dataset.w + '%)';
@@ -4332,9 +4335,32 @@ async function dayView(slot, days, q, day, page) {
       }));
     }
   }
+  const sb = document.getElementById('tl-sum-go');
+  if (sb) sb.addEventListener('click', function () { daySummary(sb, q, t.day); });
   document.getElementById('tl-day').addEventListener('change', function (e) {
     dayView(slot, days, q, Number(e.target.value), 0).catch(function (x) { alert(x.message); });
   });
+}
+// A written summary of the day by the Assistant (from the stretches and window titles; never the screenshots)
+async function daySummary(btn, q, day) {
+  const box = document.getElementById('tl-sum');
+  const show = function (html) { if (box) box.innerHTML = '<div class="tl-sum">' + html + '</div>'; };
+  btn.disabled = true;
+  show('<p class="muted">' + icon('message') + ' Writing a summary of the day…</p>');
+  let j;
+  try {
+    j = await api('/api/person/summary', { method: 'POST', body: { person: q.person, day: day, reason: q.reason, group: q.group || '' } });
+    for (let i = 0; i < 180 && j.status === 'running'; i++) {
+      await new Promise(function (r) { setTimeout(r, 1000); });
+      j = await api('/api/assistant/jobs/' + encodeURIComponent(j.id));
+    }
+  } catch (e) { show('<p class="form-error">' + esc(e.message) + '</p>'); btn.disabled = false; return; }
+  btn.disabled = false;
+  if (j.status === 'running') { show('<p class="form-error">No answer yet. Try again in a moment.</p>'); return; }
+  show((j.answer ? '<div class="as-answer">' + assistFormat(j.answer) + '</div>' : '') +
+    (j.error ? '<p class="form-error">' + esc(j.error) + '</p>' : '') +
+    '<p class="muted small">Written by the Assistant (' + esc(j.model || '') + ') from the stretches and window titles above, not the screenshots' +
+    (j.hidden ? ', with names and addresses hidden from it' : '') + '. Check it against the day before acting on it. Written to the Admin log with your reason.</p>');
 }
 // why a screenshot was taken, when not at random
 const SHOT_WHY = { switch: 'On a switch', 'first-not': 'First Not work today', 'long-stay': 'Long Not work', word: 'Watched word' };

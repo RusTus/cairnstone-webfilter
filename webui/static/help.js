@@ -680,6 +680,9 @@ const HELP = {
       'Input: per stretch, how many keys were pressed, clicks and wheel turns (counts only: which keys is never recorded). ' +
       'Kept awake (amber stripes): only mouse movement, 10 minutes or more with no key, click or scroll, or input made by a ' +
       'program kept the PC looking used, as a mouse jiggler does. It counts as idle.',
+      'Summary (when the Assistant is on): the Assistant writes a few lines on the day from the stretches and window ' +
+      'titles, never the screenshots. Its model and whether names are hidden from it are the Assistant\'s settings. ' +
+      'Written to the Admin log with your reason.',
     ],
   },
   agent: {

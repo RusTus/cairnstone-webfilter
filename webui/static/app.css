@@ -1266,6 +1266,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .tl-strip span { position: absolute; top: 0; bottom: 0; }
 .tl-idle { background: var(--muted); opacity: .22; }
 .tl-locked { background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 6px); opacity: .45; }
+.tl-sum { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--stripe); }
 .tl-kept { background: repeating-linear-gradient(45deg, var(--amber) 0 3px, transparent 3px 6px); }
 .tl-ticks { position: relative; height: 18px; font-size: 11px; color: var(--muted); }
 .tl-ticks span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
