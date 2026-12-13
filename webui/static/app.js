@@ -4220,8 +4220,8 @@ async function deviceExtCard(slot, ip, hours) {
 let SHOTS_SEEN = null;
 async function shotsOf(q) {
   const key = q.person + '|' + q.days + '|' + q.reason;
-  if (!SHOTS_SEEN || SHOTS_SEEN.key !== key) {
-    SHOTS_SEEN = { key: key, r: await api('/api/shots?' + new URLSearchParams({ person: q.person, days: q.days, reason: q.reason }).toString()) };
+  if (!SHOTS_SEEN || SHOTS_SEEN.key !== key || Date.now() - SHOTS_SEEN.at > 120000) {
+    SHOTS_SEEN = { key: key, at: Date.now(), r: await api('/api/shots?' + new URLSearchParams({ person: q.person, days: q.days, reason: q.reason }).toString()) };
   }
   return SHOTS_SEEN.r;
 }
@@ -7405,6 +7405,7 @@ async function personPage(main) {
     ev.preventDefault();
     const e = document.getElementById('pu-err'); e.hidden = true;
     last = { person: f.person.value.trim(), days: f.days.value, reason: f.reason.value };
+    SHOTS_SEEN = null; // Show again: the newest screenshots, not the ones seen before
     try { await load(); } catch (x) { e.textContent = x.message; e.hidden = false; }
   });
   let last = null;
