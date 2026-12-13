@@ -19,7 +19,17 @@ type macScreen struct{}
 func (macScreen) Locked() bool                     { return mac.Locked() }
 func (macScreen) Foreground() (path, title string) { return mac.Foreground() }
 func (macScreen) Idle() time.Duration              { return mac.Idle() }
-func (macScreen) Capture(int) (image.Image, error) { return nil, errNoShots }
+func (macScreen) ScreenOK() bool                   { return mac.ScreenOK() }
+func (macScreen) AskScreen()                       { mac.AskScreen() }
+
+// Capture needs the Screen Recording permission; without it the error says so.
+func (macScreen) Capture(maxW int) (image.Image, error) {
+	img, err := mac.Capture(maxW)
+	if err != nil {
+		return nil, err
+	}
+	return img, nil
+}
 func (macScreen) Notice(title, text string) {
 	// a plain system dialog; the text is passed as an argument, never as script
 	_ = exec.Command("/usr/bin/osascript", "-e", "on run argv", "-e",
