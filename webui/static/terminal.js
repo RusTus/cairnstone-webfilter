@@ -58,3 +58,9 @@
     $('t-idle-chip').classList.toggle('soon', left < 60);
   }, 1000);
 })();
+
+// The organisation's name from Branding in the browser tab
+fetch('/api/branding/public', { credentials: 'same-origin', cache: 'no-store' })
+  .then(function (r) { return r.ok ? r.json() : null; })
+  .then(function (b) { if (b && b.name) document.title = 'Terminal - ' + b.name; })
+  .catch(function () { /* keep the default title */ });

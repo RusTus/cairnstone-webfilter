@@ -193,6 +193,7 @@ async function loadBrand() {
     li.src = '/api/branding/logo?v=' + encodeURIComponent(b.v);
   } else if (li) li.remove();
   lh.querySelector('h1').textContent = b.name || PRODUCT;
+  document.title = b.name || PRODUCT;  // the browser tab
 }
 
 // ---- pages ----

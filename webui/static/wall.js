@@ -220,6 +220,25 @@ function setUpdated(ok) {
     lastOk ? 'Connection lost · showing ' + new Date(lastOk).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })) : 'Cannot reach the box';
 }
 
+// The organisation's name and logo from Branding: in the header and the browser tab
+async function loadBrand() {
+  let b;
+  try {
+    const r = await fetch('/api/branding/public', { credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) return;
+    b = await r.json();
+  } catch (e) { return; }
+  if (!b || !b.name && !b.logo) return;
+  const top = document.getElementById('brand');
+  if (b.logo) {
+    const img = top.querySelector('img');
+    img.className = 'brand-logo';
+    img.src = '/api/branding/logo?v=' + encodeURIComponent(b.v);
+  }
+  if (b.name) top.querySelector('.brand-name').textContent = b.name;
+  document.title = 'Wall screen - ' + (b.name || 'Cairnstone Web Filter');
+}
+
 async function load() {
   const key = hashParam('key');
   try {
@@ -286,6 +305,7 @@ function setup() {
   });
   window.addEventListener('hashchange', function () { fitScreen(); load(); });
   loadFormat().then(function () { tick(); setInterval(tick, 1000); load(); });
+  loadBrand();
   setInterval(function () {
     // a kiosk runs for weeks: reload now and then to pick up a newer version of this page
     if (Date.now() - started > 6 * 3600 * 1000 && lastOk && Date.now() - lastOk < REFRESH * 2) location.reload();
