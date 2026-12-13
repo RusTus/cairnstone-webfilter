@@ -5454,8 +5454,11 @@ async function idsPage(main) {
           sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
           (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : ME.role === 'admin' && !a.quiet ?
             ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
-            '" data-ssig="' + esc(a.sig) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') + '</td><td class="mono small">' +
-          esc((a.other || '') + (a.device === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + '<div class="sub">' +
+            '" data-ssig="' + esc(a.sig) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') +
+          (a.via ? '<div class="sub' + (a.match === 'name' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
+            (a.also && a.also.length ? ' · also ' + esc(a.also.map(function (ip) { return (r.names[ip] || {}).name || ip; }).join(', ')) : '') + '</div>' : '') +
+          '</td><td class="mono small">' + (a.qname ? esc(a.qname) + '<div class="sub">' : '') +
+          esc((a.other || '') + ((a.via || a.device) === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + (a.qname ? '</div>' : '') + '<div class="sub">' +
           esc([a.proto, a.app].filter(Boolean).join(' · ')) + '</div></td></tr>';
       }).join('');
       const chips = '<div class="seg text" id="ids-hours">' + [[24, '24 hours'], [168, '7 days']].map(function (x) {

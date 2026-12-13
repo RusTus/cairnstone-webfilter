@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from collections import Counter, deque
+from types import SimpleNamespace
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -187,9 +188,37 @@ def _parse(raw: bytes) -> dict | None:
         return {"t": int(t), "sid": int(al.get("signature_id", 0)), "sig": str(al.get("signature", ""))[:300],
                 "cat": str(al.get("category", ""))[:120], "sev": int(al.get("severity", 3)),
                 "src": e.get("src_ip"), "sport": e.get("src_port"), "dst": e.get("dest_ip"), "dport": e.get("dest_port"),
-                "proto": e.get("proto"), "app": e.get("app_proto"), "action": al.get("action")}
+                "proto": e.get("proto"), "app": e.get("app_proto"), "action": al.get("action"), "qname": _qname(e)}
     except (ValueError, KeyError, TypeError, IndexError):
         return None
+
+
+def _qname(e: dict) -> str | None:
+    """The name looked up, for an alert on a DNS lookup (Suricata's app-layer details: "dns" with "query" or
+    "queries", or "rrname")."""
+    d = e.get("dns")
+    if not isinstance(d, dict):
+        return None
+    for k in ("query", "queries"):
+        q = d.get(k)
+        if isinstance(q, list) and q and isinstance(q[0], dict) and isinstance(q[0].get("rrname"), str):
+            return q[0]["rrname"][:253]
+    return d["rrname"][:253] if isinstance(d.get("rrname"), str) else None
+
+
+def credit(a: dict, dev, other, rs) -> list[tuple]:
+    """Who an alert is on: [(device, via, match, gap)]. A lookup a DNS server made for others (Threat detection,
+    DNS servers that look up for others) is credited to the device(s) that connected to the name (via.py); nobody
+    matched: the server, marked unknown. Anything else: the device as it is."""
+    if not rs or dev not in rs or a.get("app") != "dns":
+        return [(dev, None, None, 0)]
+    from . import via
+    try:
+        m, _ = via.for_alert(dev, a.get("qname"), a["t"], rs)
+    except Exception as x:   # noqa: BLE001 - the alert still shows, on the server
+        print(f"wsa-web: ids via: {x!r}", flush=True)
+        m = []
+    return [(c, dev, how, gap) for c, how, gap in m] or [(dev, dev, "unknown", 0)]
 
 
 ALERTS = _Alerts()
@@ -235,6 +264,9 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         return []
     nets = _home_nets()
     quiet = silencer()
+    from .detect import resolver_set
+    from .wall import note_via
+    rs = resolver_set()
     groups: dict[str, dict] = {}
     for a in ALERTS.refresh():
         if a["t"] < since:
@@ -242,17 +274,25 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         lv = level(a)
         if not lv:
             continue
-        dev, other = _device_of(a, nets)
-        if quiet(a["sid"], dev):
+        dev0, other = _device_of(a, nets)
+        if quiet(a["sid"], dev0):
             continue
-        aid = f"ids|{dev or other}|{a['sid']}"
-        g = groups.get(aid)
-        if not g:
-            g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
-                               "device": dev, "sid": a["sid"], "signature": a["sig"], "category": "ids", "rule_category": a["cat"],
-                               "other": other, "site": other, "count": 0, "first": a["t"], "last": a["t"]}
-        g["count"] += 1
-        g["last"] = max(g["last"], a["t"])
+        for dev, via_, match, gap in credit(a, dev0, other, rs):
+            if dev != dev0 and quiet(a["sid"], dev):
+                continue
+            aid = f"ids|{dev or other}|{a['sid']}"
+            g = groups.get(aid)
+            if not g:
+                g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
+                                   "device": dev, "sid": a["sid"], "signature": a["sig"], "category": "ids",
+                                   "rule_category": a["cat"], "other": other, "site": other, "count": 0,
+                                   "first": a["t"], "last": a["t"]}
+            g["count"] += 1
+            g["last"] = max(g["last"], a["t"])
+            if a.get("qname"):
+                g["site"] = a["qname"]   # the name looked up says more than the outside DNS server's address
+            if via_:
+                note_via(g, SimpleNamespace(via=via_, match=match, gap=gap))
     return list(groups.values())
 
 
@@ -384,24 +424,33 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     since = time.time() - hours * 3600
     rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
     quiet_ = silencer()
+    from .detect import resolver_set
+    rs = resolver_set()
     for a in ALERTS.refresh():
         if a["t"] < since:
             continue
-        dev, other = _device_of(a, nets)
-        if device and dev != device:
-            continue
+        dev0, other = _device_of(a, nets)
         if not quiet and QUIET.match(a["sig"]):
+            continue
+        cr = credit(a, dev0, other, rs)
+        if device and not any(c[0] == device for c in cr) and dev0 != device:
             continue
         by_sev[a["sev"]] += 1
         if sev and a["sev"] != sev:
             continue
         sigs[(a["sid"], a["sig"], a["sev"])] += 1
+        dev, via_, match, gap = next((c for c in cr if c[0] == device), cr[0]) if device else cr[0]
         if dev:
             devs[dev] += 1
-        rows.append({**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])), "silenced": quiet_(a["sid"], dev)})
+        row = {**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])),
+               "silenced": quiet_(a["sid"], dev0) or quiet_(a["sid"], dev)}
+        if via_:   # a DNS server's lookup for others, credited (the server is kept as "via")
+            row.update(via=via_, match=match, gap=abs(gap), also=[c[0] for c in cr if c[0] != dev][:4])
+        rows.append(row)
     rows.reverse()
     names = {}
-    for ip in {r["device"] for r in rows[:limit] if r["device"]} | set(dict(devs.most_common(8))):
+    for ip in ({r["device"] for r in rows[:limit] if r["device"]} | {r["via"] for r in rows[:limit] if r.get("via")}
+               | set(dict(devs.most_common(8)))):
         names[ip] = {"name": ident.admin_name(ip) or ident.auto_name(ip), "user": ident.user(ip)}
     return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
             "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n} for (s, g, v), n in sigs.most_common(8)],

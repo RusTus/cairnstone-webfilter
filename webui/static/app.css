@@ -1323,4 +1323,4 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 
 /* Threat detection: suggested DNS servers that look up for others */
 .via-sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.alerts-table .sub.via-unsure { color: var(--warn-ink, var(--amber)); }
+.sub.via-unsure { color: var(--warn-ink, var(--amber)); }

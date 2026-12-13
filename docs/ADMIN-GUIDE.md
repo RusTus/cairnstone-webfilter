@@ -557,7 +557,10 @@ lookup answered; shared addresses make this less sure). Several devices connecti
 Nobody connecting (a name that does not exist, a lookup with nothing after it, data hidden in DNS with nothing else
 sent): the server's own row, marked **via resolver, PC unknown**. Expect that often: a PC that already knows the
 address does not ask again, and the domain controller answers a second PC from its own cache without asking out, so
-only the first lookup is seen. Only the alerts change (not the Activity log or reports). Nothing is added to the DNS
+only the first lookup is seen. Intrusion detection alerts on such a lookup (ET DNS rules: a .to or .top name, a
+dynamic-DNS service) are credited the same way, with the name looked up shown in place of the outside DNS server;
+the Intrusions page lists them on the device, via the server, with any other devices that connected ("also"). A
+rule silenced for the server stays silent. Only the alerts change (not the Activity log or reports). Nothing is added to the DNS
 path and nothing changes on the domain controllers.
 
 ## 7c. Browser extension

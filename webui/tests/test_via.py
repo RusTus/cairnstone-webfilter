@@ -131,5 +131,34 @@ sg = via.suggest(sev, {DC}, {DC: "DC1", "192.0.2.12": "DC2"}, ["192.0.2.13"])
 check("suggested: domain controllers, the box's own DNS server, a device asking many DNS servers; not one listed",
       [x["ip"] for x in sg] == [NAS, "192.0.2.12", "192.0.2.13"] and "DC2" in sg[1]["why"], sg)
 
+# ---- intrusion alerts on a resolver's lookup ----
+import json as _json  # noqa: E402
+from wsaweb import ids  # noqa: E402
+eve = {"timestamp": "2026-12-13T08:00:00.000000+0000", "event_type": "alert", "src_ip": DC, "src_port": 53001,
+       "dest_ip": "198.51.100.53", "dest_port": 53, "proto": "UDP", "app_proto": "dns",
+       "alert": {"signature_id": 2027757, "signature": "ET DNS Query for .to TLD", "category": "Potentially Bad Traffic",
+                 "severity": 2, "action": "allowed"},
+       "dns": {"query": [{"type": "query", "rrname": "files.example.to", "rrtype": "A"}]}}
+a = ids._parse(_json.dumps(eve).encode())
+check("the name looked up is read from the alert (dns.query)", a["qname"] == "files.example.to", a)
+eve3 = dict(eve, dns={"queries": [{"rrname": "x.example.to"}]})
+check("...and from the newer layout (dns.queries)", ids._parse(_json.dumps(eve3).encode())["qname"] == "x.example.to")
+T = a["t"]
+iev = [dns(T, DC, "files.example.to", ["203.0.113.40"]), conn(T + 4, PC2, "files.example.to", "203.0.113.40"),
+       dns(T + 100, DC, "only.example.to"), conn(T + 101, PC3, "203.0.113.41", "203.0.113.41")]
+br, bi = via.index(iev, RS)
+asked = {DC: sorted((e.t, e.site, e.answers) for e in iev if e.kind == "dns")}
+via._ids_state = lambda rs: (br, bi, asked)
+cr = ids.credit(a, DC, "198.51.100.53", RS)
+check("an intrusion alert on the DC's lookup: credited to the PC, by name", cr == [(PC2, DC, "name", 4)], cr)
+check("...a PC's own alert is left as it is", ids.credit(dict(a, app="dns"), PC1, "x", RS) == [(PC1, None, None, 0)])
+check("...not a DNS alert: as it is", ids.credit(dict(a, app="sip"), DC, "x", RS) == [(DC, None, None, 0)])
+b = dict(a, t=T + 100, qname=None)
+cr = ids.credit(b, DC, "198.51.100.53", RS)
+check("no name in the alert: the DC's one lookup at that moment; nobody connected: PC unknown",
+      cr == [(DC, DC, "unknown", 0)], cr)
+m, q = via.for_alert(DC, None, T + 100, RS)
+check("...the name is still found from the activity log", q == "only.example.to", q)
+
 print("all via checks passed" if not fails else f"{fails} via check(s) failed")
 sys.exit(1 if fails else 0)

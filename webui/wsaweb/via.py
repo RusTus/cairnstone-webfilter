@@ -133,6 +133,58 @@ def reset() -> None:
         _cache.update(at=0.0, key=None, out=None)
 
 
+# ---- intrusion alerts (ids.py): a resolver's lookup that tripped a rule ----
+_ids: dict = {"at": 0.0, "rs": None, "idx": None, "asked": None}
+
+
+def _ids_state(rs: frozenset):
+    """(by_reg, by_ip, asked) from the activity log, rebuilt at most every EVERY seconds. asked: the resolvers'
+    lookups {client: [(t, name, answers)]} sorted by time."""
+    now = time.monotonic()
+    with _lock:
+        if _ids["idx"] is not None and _ids["rs"] == rs and now - _ids["at"] < EVERY:
+            return _ids["idx"][0], _ids["idx"][1], _ids["asked"]
+    from .activity import STORE
+    events = STORE.snapshot()
+    by_reg, by_ip = index(events, rs)
+    asked: dict = defaultdict(list)
+    for e in events:
+        if e.kind == "dns" and e.client in rs:
+            asked[e.client].append((e.t, (e.site or "").lower().rstrip("."), e.answers))
+    for x in asked.values():
+        x.sort(key=lambda r: r[0])
+    with _lock:
+        _ids.update(at=now, rs=rs, idx=(by_reg, by_ip), asked=asked)
+    return by_reg, by_ip, asked
+
+
+def for_alert(dev: str, qname: str | None, t: int, rs: frozenset | None = None) -> tuple[list, str | None]:
+    """An intrusion alert on a resolver's lookup: ([(client, how, gap)], the name looked up). The name comes from the
+    alert (Suricata's DNS details) or, without it, from the resolver's one lookup in the activity log within 2
+    seconds; the addresses answered from the activity log."""
+    if rs is None:
+        from .detect import resolver_set
+        rs = resolver_set()
+    if dev not in rs:
+        return [], qname
+    by_reg, by_ip, asked = _ids_state(rs)
+    rows = asked.get(dev, ())
+    i = bisect_left(rows, (t - BEFORE,))
+    near = []
+    while i < len(rows) and rows[i][0] <= t + BEFORE:
+        near.append(rows[i])
+        i += 1
+    q = (qname or "").lower().rstrip(".")
+    if not q:
+        names = {r[1] for r in near}
+        if len(names) != 1:
+            return [], None
+        q = names.pop()
+    answers = tuple(a for r in near if r[1] == q for a in (r[2] or ()))
+    e = Event(t, "dns", dev, q, "pass", None, None, None, None, answers=answers or None)
+    return matches(e, by_reg, by_ip), q
+
+
 # ---- which devices look up for others ----
 SERVERS_MIN = 10          # different DNS servers asked in the day: it looks names up itself (root, TLD, the domain's)
 
