@@ -216,6 +216,7 @@ def pc_list(now: float | None = None) -> list[dict]:
                     "version": p.get("version", ""), "first": p.get("first"), "last": last or None,
                     "off": bool(p.get("off")), "os": "mac" if str(p.get("arch", "")).startswith("mac-") else "windows",
                     "behind": newer(latest, p.get("version", "")),
+                    "shots": p.get("shots") if isinstance(p.get("shots"), dict) else None,
                     "screen_off": sorted(u for u, v in (p.get("screen") or {}).items() if v == "off"),
                     "silent": not p.get("off") and now - (last or p.get("first", now)) > st["silent_days"] * 86400})
     out.sort(key=lambda x: (x["computer"].lower(), x["id"]))
@@ -412,6 +413,8 @@ async def events(request: Request):
     now = time.time()
     titles = settings(d)["titles"]
     computer = _said(body.get("computer")) or p.get("computer", "")
+    from . import shots
+    told = shots.told(ip)
     lines, last_user, users, screen = [], "", [], {}
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
@@ -453,18 +456,18 @@ async def events(request: Request):
     if now - p.get("last", 0) > 300 or p.get("ip") != ip or (last_user and p.get("user") != last_user) \
             or p.get("version") != _said(body.get("version"), 40) or p.get("computer") != computer \
             or p.get("arch", "") != arch or new_users \
-            or any((p.get("screen") or {}).get(u) != v for u, v in screen.items()):
+            or any((p.get("screen") or {}).get(u) != v for u, v in screen.items()) or p.get("shots") != told:
         with _LOCK:
             pcs = _pcs()
             if pid in pcs:
                 pcs[pid].update(last=int(now), ip=ip, computer=computer, version=_said(body.get("version"), 40),
-                                arch=arch, users=(known + new_users)[-20:], **({"user": last_user} if last_user else {}))
+                                arch=arch, users=(known + new_users)[-20:], shots=told,
+                                **({"user": last_user} if last_user else {}))
                 if screen:
                     sc = {u: v for u, v in (pcs[pid].get("screen") or {}).items() if u in pcs[pid]["users"]}
                     pcs[pid]["screen"] = {**sc, **screen}
                 _write(PCS, pcs, ".agent-pcs-")
-    from . import shots
-    out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
+    out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip, told["group"])}
     if up := offer(_said(body.get("version"), 40), str(body.get("arch") or ""), d):
         out["update"] = up
     return out

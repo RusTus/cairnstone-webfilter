@@ -1640,7 +1640,9 @@ async function settingsPage(main) {
         const state = p.off ? '<span class="badge b-plain">Off</span>' : p.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Reporting</span>';
         return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + (p.os === 'mac' ? '<span class="badge b-plain">Mac</span> ' : '') + state +
           (p.screen_off && p.screen_off.length ? ' <span class="badge b-warn" title="No window titles or screenshots from ' + esc(p.screen_off.join(', ')) +
-            ' until they turn on Screen Recording for wsa-agent (System Settings, Privacy &amp; Security)">Screen Recording off</span>' : '') + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
+            ' until they turn on Screen Recording for wsa-agent (System Settings, Privacy &amp; Security)">Screen Recording off</span>' : '') + '</td><td>' + esc(p.user || '-') +
+          (p.shots && !p.off ? '<div class="muted small" title="The policy group this box puts the PC\'s address in, and whether screenshots are on for it (Screenshots, below)">' +
+            esc(p.shots.group || 'no group') + ': screenshots ' + (p.shots.on ? 'on' : 'off') + '</div>' : '') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
           '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
           (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';

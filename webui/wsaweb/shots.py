@@ -100,14 +100,28 @@ def settings(d: dict | None = None) -> dict:
 
 
 def _group_of(ip: str) -> str:
-    from .worktime import group_of
-    return group_of([ip])
+    """The group the filter puts this address in now (it knows who is signed in there), else the group of its
+    newest lookup, else the first group. (A PC whose lookups go through a domain controller has no lookups of its
+    own here, so the filter's own answer comes first.)"""
+    from .worktime import _group_names, group_of
+    try:
+        from .awayblock import _group_by_address
+        g = _group_by_address(ip) if ip else None
+    except Exception:   # noqa: BLE001 - the filter not running: the other ways
+        g = None
+    return g if g and g in _group_names() else group_of([ip])
 
 
-def for_pc(ip: str) -> dict:
+def told(ip: str) -> dict:
+    """For the PCs list: the group the PC's address is in and whether screenshots are on for it."""
+    g = _group_of(ip)
+    return {"group": g, "on": group_settings(g)["on"]}
+
+
+def for_pc(ip: str, group: str | None = None) -> dict:
     """What the agent is told (in the answer to its reports): screenshots off ({}) or how."""
     d = _load()
-    g = group_settings(_group_of(ip), d)
+    g = group_settings(_group_of(ip) if group is None else group, d)
     if not g["on"]:
         return {}
     s = settings(d)

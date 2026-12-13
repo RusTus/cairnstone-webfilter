@@ -36,6 +36,8 @@ def check(name, ok, info=""):
 
 
 review._groups_of_clients = lambda: {"192.0.2.42": "Office", "192.0.2.200": "Everyone"}
+from wsaweb import awayblock  # noqa: E402
+awayblock._group_by_address = lambda ip: None   # no filter here: the group of the PC's lookups
 app = FastAPI()
 app.include_router(agent.router)
 app.include_router(shots.router)
@@ -97,6 +99,13 @@ async def main():
           and "screenshot" in r["shots"]["notice"] and "keepass.exe" in r["shots"]["exclude"], r)
     r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
     check("a PC in another group: still off", r["shots"] == {}, r)
+    awayblock._group_by_address = lambda ip: "Office"   # the filter says Office (its lookups go through a DC)
+    r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
+    check("the filter's own group comes first", r["shots"].get("every") == 900, r)
+    pcs = (await a.get("/api/agent")).json()["pcs"]
+    check("the PCs list shows each PC's group and screenshots", all(p["shots"] == {"group": "Office", "on": True} for p in pcs), pcs)
+    awayblock._group_by_address = lambda ip: None   # the filter not answering: the group of its lookups
+    r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
     st = await b.post("/api/agent/shot", json=shot(now - 60, user="EXAMPLE\\sam"), headers=hb)
     check("...and its screenshots refused", st.status_code == 403)
 
