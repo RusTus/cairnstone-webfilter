@@ -315,8 +315,10 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   SSL-VPN tunnel-up and tunnel-down events (log IDs 0101039947 and 0101039948). The box never connects to the firewall
   or changes it, and nothing is added to the VPN or DNS path. Pool addresses are then named by the person who had the
   tunnel at the time of each event ("VPN: pat", or "VPN user" when nobody is known), never after the firewall, in
-  Activity, alerts, reports and Usage for a person; "first use of a VPN app" follows the person, not the address.
-  Tunnels are kept 90 days, and the last 7 days are listed.
+  Activity, alerts, reports, Usage for a person and the Intrusions page. The threat checks (first use of a VPN app,
+  beaconing, big uploads, DNS tunnelling, look-alikes) and alert grouping count per person, not per address, and
+  **Silence… on this device** for a tunnel address silences that person on any address they get. Tunnels are kept
+  90 days, and the last 7 days are listed.
 - **Directory**: your Active Directory (or another LDAP directory): the servers' full names, LDAPS or StartTLS
   (always encrypted, the certificate always checked; paste your own CA's certificate, exported as Base-64 from
   certlm.msc), the base DN (found by itself on AD) and a read-only service account. **Test connection** tries what

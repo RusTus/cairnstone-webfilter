@@ -230,9 +230,14 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             from .wall import note_via
             note_via(vias.setdefault(key, {}), e)
 
+    last_ip: dict = {}   # subject -> (time, address): a VPN user's newest tunnel address
+
     for e in events:
         if e.t < since or not e.site:
             continue
+        c = subject_of(e.client, e.t)   # the address, or "vpn:<user>" on a VPN tunnel address
+        if c != e.client and e.t >= last_ip.get(c, (0,))[0]:
+            last_ip[c] = (e.t, e.client)
         if e.kind == "dns" and e.category in PERSONAL and getattr(e, "match", None) != "unknown":
             # (a resolver's own lookups for others, nobody matched, are not the resolver browsing)
             if e.client not in roles:
@@ -249,10 +254,10 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             base = base_of(e.site)
             sub = e.site.lower().rstrip(".")[:-len(base)].rstrip(".")
             if sub and _long_random(sub) and not quiet(e.site):
-                tunnel[(e.client, base)].add(sub)
-                note(("dns_tunnel", e.client, base), e)
+                tunnel[(c, base)].add(sub)
+                note(("dns_tunnel", c, base), e)
             if own or e.site.startswith("xn--") or ".xn--" in e.site:
-                k = (e.client, base)
+                k = (c, base)
                 if k not in looks:
                     why = lookalike(e.site, own)
                     looks[k] = (why, e.site, e.t) if why and not quiet(e.site) else None
@@ -260,19 +265,16 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
                     note(("lookalike",) + k, e)
         elif e.kind == "conn" and e.action in ("allow", "audit"):
             site = e.site
-            conns[(e.client, site)].append(e.t)
-            site_devices[site].add(e.client)
+            conns[(c, site)].append(e.t)
+            site_devices[site].add(c)
         elif e.kind == "end":
-            upload[(e.client, e.site)] += e.bytes_up
+            upload[(c, e.site)] += e.bytes_up
             if time.localtime(e.t).tm_hour in (22, 23, 0, 1, 2, 3, 4, 5):
-                upload_night[(e.client, e.site)] += e.bytes_up
+                upload_night[(c, e.site)] += e.bytes_up
         if e.app in vpn_apps and e.kind in ("dns", "conn"):
-            subj = subject_of(e.client, e.t)
-            v = vpn.setdefault((subj, e.app), [e.t, e.t, 0, e.action, e.client, e.t])
+            v = vpn.setdefault((c, e.app), [e.t, e.t, 0, e.action])
             v[0], v[1], v[2] = min(v[0], e.t), max(v[1], e.t), v[2] + 1
-            if e.t >= v[5]:
-                v[4], v[5] = e.client, e.t   # the newest address it was seen on
-            note(("first_vpn", subj, e.app), e)
+            note(("first_vpn", c, e.app), e)
 
     for (client, base), subs in tunnel.items():
         if len(subs) >= TUNNEL_MIN:
@@ -307,18 +309,21 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             out.append({"id": f"big_upload|{client}|{site}", "kind": "big_upload", "device": client, "site": site,
                         "bytes": n, "night": upload_night[(client, site)] >= n / 2, "count": 1, "first": since,
                         "last": now})
-    for (subj, app), (first, last, n, action, client, _) in vpn.items():
-        if first_seen(subj, app, first) is None:
-            out.append({"id": f"first_vpn|{subj}|{app}", "kind": "first_vpn", "device": client, "app": app,
+    for (client, app), (first, last, n, action) in vpn.items():
+        if first_seen(client, app, first) is None:
+            out.append({"id": f"first_vpn|{client}|{app}", "kind": "first_vpn", "device": client, "app": app,
                         "app_name": vpn_apps[app], "site": vpn_apps[app], "count": n, "first": first, "last": last,
-                        "blocked": action in ("block", "warn"), "audit": action == "audit",
-                        **({"vpn_user": subj[4:]} if subj.startswith("vpn:") else {})})
+                        "blocked": action in ("block", "warn"), "audit": action == "audit"})
     for client, b in browse.items():
         kind = "server_browse" if b["role"] == "server" else "iot_browse"
         out.append({"id": f"{kind}|{client}", "kind": kind, "device": client, "role": b["role"],
                     "site": b["sites"].most_common(1)[0][0], "sites": [x for x, _ in b["sites"].most_common(5)],
                     "category": b["cats"].most_common(1)[0][0], "count": sum(b["sites"].values()),
                     "blocked": b["blocked"], "first": b["first"], "last": b["last"]})
+    for a in out:   # a VPN user (keyed "vpn:<user>"): shown on their newest tunnel address
+        d = a["device"]
+        if d.startswith("vpn:"):
+            a["vpn_user"], a["device"] = d[4:], last_ip.get(d, (0, d))[1]
     for a in out:   # which resolver the lookups came through, and how surely they are this device's
         kind, rest = a["id"].split("|", 1)
         v = vias.get(("browse", rest) if kind in ("server_browse", "iot_browse") else (kind, *rest.split("|", 1)))

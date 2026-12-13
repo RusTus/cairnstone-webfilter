@@ -92,12 +92,19 @@ def silencer(lst: list[dict] | None = None):
     pairs = {(x["sid"], x.get("device")) for x in lst if not x.get("family")}
     fams = {(x["family"], x["device"]) for x in lst if x.get("family")}
 
-    def quiet(sid, dev, sig=""):
-        if (sid, None) in pairs or (sid, dev) in pairs:
+    from . import vpnusers
+
+    def quiet(sid, dev, sig="", t=None):
+        if (sid, None) in pairs:
+            return True
+        devs = [dev]
+        if dev and t is not None and vpnusers.is_vpn(dev):   # a VPN tunnel address: silences follow the person
+            devs.append(vpnusers.subject(dev, t))
+        if any((sid, d) in pairs for d in devs):
             return True
         if fams and dev:
             f = family(sig)
-            return bool(f) and (f, dev) in fams
+            return bool(f) and any((f, d) in fams for d in devs)
         return False
     return quiet
 
@@ -299,6 +306,7 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         return []
     nets = _home_nets()
     quiet = silencer()
+    from . import vpnusers
     from .detect import resolver_set
     from .wall import note_via
     rs = resolver_set()
@@ -310,19 +318,24 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         if not lv:
             continue
         dev0, other = _device_of(a, nets)
-        if quiet(a["sid"], dev0, a["sig"]):
+        if quiet(a["sid"], dev0, a["sig"], a["t"]):
             continue
         for dev, via_, match, gap in credit(a, dev0, other, rs, nets):
-            if dev != dev0 and quiet(a["sid"], dev, a["sig"]):
+            if dev != dev0 and quiet(a["sid"], dev, a["sig"], a["t"]):
                 continue
-            aid = f"ids|{dev or other}|{a['sid']}"
+            subj = vpnusers.subject(dev, a["t"]) if dev else other   # a VPN tunnel address: per person
+            aid = f"ids|{subj or dev or other}|{a['sid']}"
             g = groups.get(aid)
             if not g:
                 g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
                                    "device": dev, "sid": a["sid"], "signature": a["sig"], "category": "ids",
                                    "rule_category": a["cat"], "other": other, "site": other, "count": 0,
                                    "first": a["t"], "last": a["t"]}
+                if subj and subj.startswith("vpn:"):
+                    g["vpn_user"] = subj[4:]
             g["count"] += 1
+            if a["t"] >= g["last"]:
+                g["device"] = dev       # the newest address (a VPN user's can change)
             g["last"] = max(g["last"], a["t"])
             if a.get("qname"):
                 g["site"] = a["qname"]   # the name looked up says more than the outside DNS server's address
@@ -459,6 +472,7 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     since = time.time() - hours * 3600
     rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
     quiet_ = silencer()
+    from . import vpnusers
     from .detect import resolver_set
     rs = resolver_set()
     for a in ALERTS.refresh():
@@ -478,8 +492,10 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         if dev:
             devs[dev] += 1
         row = {**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])),
-               "silenced": quiet_(a["sid"], dev0, a["sig"]) or quiet_(a["sid"], dev, a["sig"]),
+               "silenced": quiet_(a["sid"], dev0, a["sig"], a["t"]) or quiet_(a["sid"], dev, a["sig"], a["t"]),
                "family": family(a["sig"])}
+        if dev and vpnusers.is_vpn(dev):   # a VPN tunnel address: whoever had it when the alert fired
+            row["vpn_user"] = vpnusers.user_at(dev, a["t"]) or ""
         if via_:   # a DNS server's lookup for others, credited (the server is kept as "via")
             row.update(via=via_, match=match, gap=abs(gap), also=[c[0] for c in cr if c[0] != dev][:4])
         rows.append(row)
@@ -497,6 +513,7 @@ class Silence(BaseModel):
     sid: int = Field(ge=1, le=2**32)
     device: str | None = Field(None, max_length=64)
     sig: str = Field("", max_length=300)
+    t: int | None = Field(None, ge=0)   # when the alert fired: on a VPN tunnel address, whose it was then
     family: bool = False   # all groups of this reputation-list rule, on this device only
 
 
@@ -521,6 +538,11 @@ def add_silence(body: Silence, user: str = Depends(admin_user)):
             ipaddress.ip_address(body.device)
         except ValueError:
             raise HTTPException(422, "Not a device address.")
+    from . import vpnusers
+    if body.device and vpnusers.is_vpn(body.device):   # a VPN tunnel address is reused: silence the person
+        u = vpnusers.user_at(body.device, body.t)
+        if u:
+            body.device = "vpn:" + u
     if body.family:
         fam = family(body.sig)
         if not fam:

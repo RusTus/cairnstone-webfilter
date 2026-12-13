@@ -118,6 +118,14 @@ def note_via(a: dict, e) -> None:
         a["match"], a["gap"] = m, gap
 
 
+def _vpn_mark(a: dict, e, subj: str) -> None:
+    """A VPN user's alert (keyed by the person, vpnusers.subject): shown on their newest tunnel address."""
+    if subj != e.client:
+        a["vpn_user"] = subj[4:]
+        if e.t >= a["last"]:
+            a["device"] = e.client
+
+
 def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
            box: dict | None = None, levels: dict | None = None, extra: list[dict] | None = None) -> list[dict]:
     levels = DEFAULT_LEVELS if levels is None else levels
@@ -130,11 +138,13 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         if not k:
             continue
         site = site_of(e.site)
-        aid = f"{k[0]}|{e.client}|{site}"
+        subj = vpnusers.subject(e.client, e.t)
+        aid = f"{k[0]}|{subj}|{site}"
         a = groups.get(aid)
         if not a:
             a = groups[aid] = {"id": aid, "kind": k[0], "level": k[1], "device": e.client, "site": site,
                                "hosts": Counter(), "category": e.category, "count": 0, "first": e.t, "last": e.t}
+        _vpn_mark(a, e, subj)
         a["count"] += 1
         note_via(a, e)
         if e.action == "audit":
@@ -160,12 +170,14 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         level = levels.get(f"search_{topic}", "off") if topic else "off"
         if level == "off":
             continue
-        aid = f"search|{e.client}|{topic}"
+        subj = vpnusers.subject(e.client, e.t)
+        aid = f"search|{subj}|{topic}"
         a = groups.get(aid)
         if not a:
             a = groups[aid] = {"id": aid, "kind": "search", "level": level, "device": e.client, "site": e.site,
                                "topic": topic, "topic_label": searches.label(topic), "terms": [], "count": 0,
                                "first": e.t, "last": e.t}
+        _vpn_mark(a, e, subj)
         a["count"] += 1
         a["last"] = max(a["last"], e.t)
         a["site"] = e.site
@@ -181,7 +193,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         for e in events:
             if e.t < since or not e.app or e.app not in risky:
                 continue
-            aid = f"remote|{e.client}|{e.app}"
+            subj = vpnusers.subject(e.client, e.t)
+            aid = f"remote|{subj}|{e.app}"
             if aid in handled and now - int(handled[aid]) < WINDOW:
                 continue
             a = groups.get(aid)
@@ -189,6 +202,7 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
                 a = groups[aid] = {"id": aid, "kind": "remote", "level": remote_level, "device": e.client,
                                    "site": e.site, "app": e.app, "app_name": risky[e.app], "hows": [], "count": 0,
                                    "first": e.t, "last": e.t, "actions": []}
+            _vpn_mark(a, e, subj)
             a["count"] += 1
             a["first"], a["last"] = min(a["first"], e.t), max(a["last"], e.t)
             if e.how and e.how not in a["hows"]:

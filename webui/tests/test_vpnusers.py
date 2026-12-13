@@ -99,6 +99,27 @@ out = detect.detections([ev(now - 300, "198.51.100.151")], now, lambda n: False,
                         subject_of=V.subject)
 check("first use: pat on a new address is not new", out == [], out)
 
+# ---- big uploads and other per-device totals follow the person ----
+up = lambda t, ip, n: Event(t, "end", ip, "files.example.org", "end", None, None, None, "tcp", bytes_up=n)  # noqa: E731
+cfg1 = {"ignore": [], "domains": [], "upload_gb": 1}
+out = detect.detections([up(now - 6000, "198.51.100.150", 6 * 10**8), up(now - 100, "198.51.100.150", 6 * 10**8)], now,
+                        lambda n: False, {}, first_seen, cfg1, subject_of=V.subject)
+check("big upload: two people on one address are not added together", out == [], out)
+out = detect.detections([up(now - 6000, "198.51.100.150", 6 * 10**8), up(now - 300, "198.51.100.151", 6 * 10**8)], now,
+                        lambda n: False, {}, first_seen, cfg1, subject_of=V.subject)
+check("big upload: one person on two addresses is", [a["id"] for a in out] == ["big_upload|vpn:pat|files.example.org"]
+      and out[0]["vpn_user"] == "pat" and out[0]["device"] == "198.51.100.151", out)
+
+# ---- intrusion silences on a tunnel address follow the person ----
+from wsaweb import ids  # noqa: E402
+q = ids.silencer([{"sid": 2400001, "device": "vpn:pat", "sig": "x", "user": "admin", "t": now}])
+check("silence: pat's alert on any of pat's addresses", q(2400001, "198.51.100.150", "x", now - 5000)
+      and q(2400001, "198.51.100.151", "x", now - 100))
+check("silence: not sam's on the same address", not q(2400001, "198.51.100.150", "x", now - 100))
+qf = ids.silencer([{"family": "ET CINS Active Threat Intelligence Poor Reputation IP", "device": "vpn:pat", "user": "a", "t": now}])
+check("family silence follows the person", qf(1, "198.51.100.151", "ET CINS Active Threat Intelligence Poor Reputation IP group 9", now - 100)
+      and not qf(1, "198.51.100.150", "ET CINS Active Threat Intelligence Poor Reputation IP group 9", now - 100))
+
 # ---- the listener in a running web interface ----
 if len(sys.argv) > 1:
     base = sys.argv[1]
@@ -142,6 +163,9 @@ if len(sys.argv) > 1:
     check("a tunnel event arrives", s["sessions"] and s["sessions"][0]["user"] == "pat" and s["events"] == 1, s)
     names = call("GET", "/api/devices/names")[1]
     check("device named by the VPN user", names["auto"].get("198.51.100.120") == "VPN: pat", names)
+    st, r = call("POST", "/api/ids/silence", {"sid": 2400001, "device": "198.51.100.120", "sig": "ET TEST", "t": int(time.time())})
+    check("silence on a tunnel address is kept for the person", st == 200 and r["silenced"][-1]["device"] == "vpn:pat", r)
+    check("...and can be undone", call("DELETE", "/api/ids/silence?sid=2400001&device=vpn:pat")[0] == 200)
     call("PUT", "/api/vpnusers", {"pools": [], "senders": [], "port": 5514})
 
 print("vpn users:", "all passed" if not fails else f"{fails} failed")
