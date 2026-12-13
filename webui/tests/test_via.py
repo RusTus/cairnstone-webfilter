@@ -151,6 +151,11 @@ asked = {DC: sorted((e.t, e.site, e.answers) for e in iev if e.kind == "dns")}
 via._ids_state = lambda rs: (br, bi, asked)
 cr = ids.credit(a, DC, "198.51.100.53", RS)
 check("an intrusion alert on the DC's lookup: credited to the PC, by name", cr == [(PC2, DC, "name", 4)], cr)
+import ipaddress as _ia  # noqa: E402
+NETS = [_ia.ip_network("192.0.2.0/24")]
+check("an inside device asking the DC itself (or the DC's answer to it): that device, directly",
+      ids.credit(dict(a, dest_ip=DC), DC, NAS + "9", RS, NETS) == [(NAS + "9", DC, "direct", 0)])
+check("...the DC asking another listed server: matched as usual", ids.credit(a, DC, NAS, RS, NETS) == [(PC2, DC, "name", 4)])
 check("...a PC's own alert is left as it is", ids.credit(dict(a, app="dns"), PC1, "x", RS) == [(PC1, None, None, 0)])
 check("...not a DNS alert: as it is", ids.credit(dict(a, app="sip"), DC, "x", RS) == [(DC, None, None, 0)])
 b = dict(a, t=T + 100, qname=None)

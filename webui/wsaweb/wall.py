@@ -103,7 +103,7 @@ def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     return kind, level
 
 
-VIA_RANK = {"name": 0, "ip": 1, "unknown": 2}
+VIA_RANK = {"direct": 0, "name": 1, "ip": 2, "unknown": 3}
 
 
 def note_via(a: dict, e) -> None:

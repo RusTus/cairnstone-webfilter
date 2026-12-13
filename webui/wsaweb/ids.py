@@ -206,12 +206,14 @@ def _qname(e: dict) -> str | None:
     return d["rrname"][:253] if isinstance(d.get("rrname"), str) else None
 
 
-def credit(a: dict, dev, other, rs) -> list[tuple]:
+def credit(a: dict, dev, other, rs, nets=()) -> list[tuple]:
     """Who an alert is on: [(device, via, match, gap)]. A lookup a DNS server made for others (Threat detection,
     DNS servers that look up for others) is credited to the device(s) that connected to the name (via.py); nobody
     matched: the server, marked unknown. Anything else: the device as it is."""
     if not rs or dev not in rs or a.get("app") != "dns":
         return [(dev, None, None, 0)]
+    if other and other not in rs and _inside(other, nets):
+        return [(other, dev, "direct", 0)]   # an inside device asking the server itself (or its answer): that device
     from . import via
     try:
         m, _ = via.for_alert(dev, a.get("qname"), a["t"], rs)
@@ -277,7 +279,7 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         dev0, other = _device_of(a, nets)
         if quiet(a["sid"], dev0):
             continue
-        for dev, via_, match, gap in credit(a, dev0, other, rs):
+        for dev, via_, match, gap in credit(a, dev0, other, rs, nets):
             if dev != dev0 and quiet(a["sid"], dev):
                 continue
             aid = f"ids|{dev or other}|{a['sid']}"
@@ -432,7 +434,7 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         dev0, other = _device_of(a, nets)
         if not quiet and QUIET.match(a["sig"]):
             continue
-        cr = credit(a, dev0, other, rs)
+        cr = credit(a, dev0, other, rs, nets)
         if device and not any(c[0] == device for c in cr) and dev0 != device:
             continue
         by_sev[a["sev"]] += 1

@@ -107,7 +107,8 @@ def describe(a: dict) -> str:
         who += f", {a['user']}"
     if a.get("via"):   # lookups a domain controller made for others (via.py)
         r = a.get("via_name") or a["via"]
-        who += (f", via {r} (matched by name, {a.get('gap', 0)} s after)" if a.get("match") == "name"
+        who += (f", asked {r} directly" if a.get("match") == "direct"
+                else f", via {r} (matched by name, {a.get('gap', 0)} s after)" if a.get("match") == "name"
                 else f", via {r} (likely: matched by address, {a.get('gap', 0)} s after)" if a.get("match") == "ip"
                 else f" (via resolver {r}, PC unknown)")
     k = a.get("kind")

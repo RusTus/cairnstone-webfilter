@@ -92,6 +92,7 @@ async function loadFormat() {
 function viaText(a) {
   if (!a.via) return '';
   const r = a.via_name || a.via;
+  if (a.match === 'direct') return 'asked ' + r + ' directly';
   if (a.match === 'name') return 'via ' + r + ' · matched by name, ' + a.gap + ' s after';
   if (a.match === 'ip') return 'via ' + r + ' · likely: matched by address, ' + a.gap + ' s after';
   return 'via resolver ' + r + ', PC unknown';

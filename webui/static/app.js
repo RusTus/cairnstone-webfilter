@@ -5455,7 +5455,7 @@ async function idsPage(main) {
           (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : ME.role === 'admin' && !a.quiet ?
             ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
             '" data-ssig="' + esc(a.sig) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device) : '<span class="muted">-</span>') +
-          (a.via ? '<div class="sub' + (a.match === 'name' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
+          (a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
             (a.also && a.also.length ? ' · also ' + esc(a.also.map(function (ip) { return (r.names[ip] || {}).name || ip; }).join(', ')) : '') + '</div>' : '') +
           '</td><td class="mono small">' + (a.qname ? esc(a.qname) + '<div class="sub">' : '') +
           esc((a.other || '') + ((a.via || a.device) === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + (a.qname ? '</div>' : '') + '<div class="sub">' +
@@ -6185,7 +6185,7 @@ async function wallPage(main) {
       t = modeTitle(a, t);
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
-      const via = a.via ? '<div class="sub' + (a.match === 'name' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>' : '';
+      const via = a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>' : '';
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
         (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + via + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
