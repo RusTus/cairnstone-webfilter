@@ -93,6 +93,22 @@ check("the Admin log says who looked at whom, and why", log and log[-1]["action"
 st, r = run("/api/person/people")
 check("the people the history knows (names only)", st == 200 and {p["user"] for p in r["people"]} == {"SCHOOL\\pat", "SCHOOL\\sam"}, r)
 
+# one person under two forms of the name (the domain controller says SCHOOL\pat, a browser SCHOOL.EXAMPLE\pat)
+db = history.connect()
+db.executemany("INSERT INTO hourly (hour, client, site, user, category, lookups, blocks, warns, continues, bytes) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                   (h - 3600, "10.0.0.42", "wiki.example", "SCHOOL.EXAMPLE\\pat", "reference", 7, 0, 0, 0, 0),
+                   (h - 3600, "10.0.0.42", "wiki.example", "SCHOOL\\pattern", "reference", 50, 0, 0, 0, 0),
+                   (h - 3600, "10.0.0.42", "wiki.example", "SCHOOL\\p_t", "reference", 60, 0, 0, 0, 0)])
+db.commit()
+db.close()
+st, r = run("/api/person/people")
+pats = [p["user"] for p in r["people"] if p["user"].lower().endswith("\\pat")]
+check("...one entry per person, whichever form of the name", st == 200 and pats == ["SCHOOL\\pat"], r)
+for who in ("SCHOOL%5Cpat", "SCHOOL.EXAMPLE%5Cpat", "pat"):
+    st, r = run(f"/api/person/usage?person={who}&days=7&reason=Their+manager+asked%2C+ticket+1234")
+    check(f"...and the same use whichever form is asked for ({who})", st == 200 and r["totals"]["lookups"] == 59, r.get("totals"))
+
 # a certificate error is not a category: older lines had one there, newer ones put it in "error"
 from wsaweb import activity  # noqa: E402
 for line in ('{"t": 1, "client": "10.0.0.42", "sni": "a.example", "action": "bad-certificate", '

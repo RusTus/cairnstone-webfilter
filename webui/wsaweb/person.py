@@ -21,19 +21,50 @@ def people(days: int = Query(90, ge=1, le=3660), q: str = Query("", max_length=1
     """The signed-in people the history knows (names only), for the person picker."""
     from . import history
     since = int(time.time()) - days * 86400
+    from .worktime import norm_user
     with history._LOCK:
         db = history.connect()
         try:
-            rows = db.execute("SELECT user, MAX(hour) FROM hourly WHERE hour >= ? AND user != '' AND user LIKE ? "
+            rows = db.execute("SELECT user, MAX(hour), SUM(lookups) FROM hourly WHERE hour >= ? AND user != '' AND user LIKE ? "
                               "GROUP BY user ORDER BY MAX(hour) DESC LIMIT 2000",
                               (since - since % 3600, f"%{q}%")).fetchall()
         finally:
             db.close()
-    return {"people": [{"user": r[0], "last": r[1]} for r in rows]}
+    # one entry per person: DOMAIN\\name, dns.domain\\name and name@domain are the same person (shown by the form
+    # seen most)
+    best: dict[str, list] = {}
+    for u, last, n in rows:
+        k = norm_user(u)
+        b = best.get(k)
+        if not b:
+            best[k] = [u, last, n or 0]
+        else:
+            if (n or 0) > b[2]:
+                b[0], b[2] = u, n or 0
+            b[1] = max(b[1], last)
+    return {"people": [{"user": b[0], "last": b[1]} for b in sorted(best.values(), key=lambda b: -b[1])]}
+
+
+def names_of(db, person: str) -> list[str]:
+    """Every form of a person's name in the history (DOMAIN\\name, dns.domain\\name, name@domain, name)."""
+    from .worktime import norm_user
+    me = norm_user(person)
+    if not me:
+        return [person]
+    rows = db.execute("SELECT DISTINCT user FROM hourly WHERE user = ? OR user LIKE ? ESCAPE '!' OR user LIKE ? ESCAPE '!'",
+                      (me, "%\\" + _like(me), _like(me) + "@%")).fetchall()
+    out = sorted({r[0] for r in rows if norm_user(r[0]) == me} | {person})
+    return out
+
+
+def _like(s: str) -> str:
+    return s.replace("!", "!!").replace("%", "!%").replace("_", "!_")
 
 
 def usage(db, person: str, since: int, until: int, top: int = 25) -> dict:
-    where, args = "user = ? AND hour >= ? AND hour < ?", [person, since - since % 3600, until]
+    names = names_of(db, person)
+    where = f"user IN ({','.join('?' * len(names))}) AND hour >= ? AND hour < ?"
+    args = [*names, since - since % 3600, until]
 
     def rows(sql, *extra):
         return db.execute(sql.format(where=where), [*args, *extra]).fetchall()
