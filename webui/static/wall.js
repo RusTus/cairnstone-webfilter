@@ -15,10 +15,10 @@ function hashParam(name) {
 
 function devName(a, names) {
   const n = a.name || (names && names[a.device]);
-  const u = a.user ? ' <span class="addr">· ' + esc(a.user) + '</span>' : '';
+  const u = (a.user ? ' <span class="addr">· ' + esc(a.user) + '</span>' : '') +
+    (a.via ? ' <span class="addr">· ' + esc(viaText(a)) + '</span>' : '');
   if (n && a.device) return '<b>' + esc(n) + '</b> <span class="addr">' + esc(a.device) + '</span>' + u;
-  if (a.device && a.user) return '<b>' + esc(a.device) + '</b>' + u;
-  if (a.device) return '<b>' + esc(a.device) + '</b>';
+  if (a.device) return '<b>' + esc(a.device) + '</b>' + u;
   return '<b>' + esc(a.mac || 'Unknown device') + '</b>';
 }
 

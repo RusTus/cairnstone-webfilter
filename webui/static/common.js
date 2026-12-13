@@ -87,6 +87,16 @@ async function loadFormat() {
     if (r.ok) Object.assign(FMT, await r.json());
   } catch (e) { /* the browser's own formats */ }
 }
+// An alert made of lookups a DNS server (a domain controller) made for others: which one, and how surely the device is
+// the one that asked (wsaweb/via.py). "" when not.
+function viaText(a) {
+  if (!a.via) return '';
+  const r = a.via_name || a.via;
+  if (a.match === 'name') return 'via ' + r + ' · matched by name, ' + a.gap + ' s after';
+  if (a.match === 'ip') return 'via ' + r + ' · likely: matched by address, ' + a.gap + ' s after';
+  return 'via resolver ' + r + ', PC unknown';
+}
+
 function num(n) { return Number(n || 0).toLocaleString(...LOC()); }
 function bytes(n) {
   n = Number(n || 0);

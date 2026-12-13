@@ -62,7 +62,35 @@ def load() -> dict:
     clean = lambda xs: [x for x in xs if isinstance(x, str)] if isinstance(xs, list) else []  # noqa: E731
     gb = d.get("upload_gb", 1)
     return {"domains": clean(d.get("domains")), "ignore": clean(d.get("ignore")),
-            "upload_gb": gb if isinstance(gb, (int, float)) and 0.1 <= gb <= 1000 else 1}
+            "upload_gb": gb if isinstance(gb, (int, float)) and 0.1 <= gb <= 1000 else 1,
+            "resolvers": [x for x in clean(d.get("resolvers")) if _ip(x)]}
+
+
+def _ip(x: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(x)
+        return True
+    except ValueError:
+        return False
+
+
+_rs: dict = {"at": 0.0, "key": None, "set": frozenset()}
+
+
+def resolver_set() -> frozenset:
+    """The DNS servers that look up for others (Threat detection settings), re-read at most every 10 seconds."""
+    now = time.monotonic()
+    if now - _rs["at"] < 10:
+        return _rs["set"]
+    _rs["at"] = now
+    try:
+        key = os.stat(CONF).st_mtime_ns
+    except OSError:
+        key = None
+    if key != _rs["key"]:
+        _rs["key"], _rs["set"] = key, frozenset(load()["resolvers"])
+    return _rs["set"]
 
 
 # ---- helpers ----
@@ -194,16 +222,25 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
     vpn: dict = {}
     browse: dict = {}
     roles: dict = {}
+    vias: dict = {}   # alert key -> {"via", "match", "gap"}: lookups through a resolver (via.py)
+
+    def note(key, e):
+        if getattr(e, "via", None):
+            from .wall import note_via
+            note_via(vias.setdefault(key, {}), e)
+
     for e in events:
         if e.t < since or not e.site:
             continue
-        if e.kind == "dns" and e.category in PERSONAL:
+        if e.kind == "dns" and e.category in PERSONAL and getattr(e, "match", None) != "unknown":
+            # (a resolver's own lookups for others, nobody matched, are not the resolver browsing)
             if e.client not in roles:
                 roles[e.client] = role_of(e.client)
             if roles[e.client]:
                 b = browse.setdefault(e.client, {"role": roles[e.client], "sites": Counter(), "cats": Counter(),
                                                  "first": e.t, "last": e.t, "blocked": 0})
                 b["sites"][base_of(e.site)] += 1
+                note(("browse", e.client), e)
                 b["cats"][e.category] += 1
                 b["first"], b["last"] = min(b["first"], e.t), max(b["last"], e.t)
                 b["blocked"] += e.action in ("block", "warn", "audit")
@@ -212,11 +249,14 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             sub = e.site.lower().rstrip(".")[:-len(base)].rstrip(".")
             if sub and _long_random(sub) and not quiet(e.site):
                 tunnel[(e.client, base)].add(sub)
+                note(("dns_tunnel", e.client, base), e)
             if own or e.site.startswith("xn--") or ".xn--" in e.site:
                 k = (e.client, base)
                 if k not in looks:
                     why = lookalike(e.site, own)
                     looks[k] = (why, e.site, e.t) if why and not quiet(e.site) else None
+                if looks[k]:
+                    note(("lookalike",) + k, e)
         elif e.kind == "conn" and e.action in ("allow", "audit"):
             site = e.site
             conns[(e.client, site)].append(e.t)
@@ -228,6 +268,7 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
         if e.app in vpn_apps and e.kind in ("dns", "conn"):
             v = vpn.setdefault((e.client, e.app), [e.t, e.t, 0, e.action])
             v[0], v[1], v[2] = min(v[0], e.t), max(v[1], e.t), v[2] + 1
+            note(("first_vpn", e.client, e.app), e)
 
     for (client, base), subs in tunnel.items():
         if len(subs) >= TUNNEL_MIN:
@@ -273,6 +314,11 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
                     "site": b["sites"].most_common(1)[0][0], "sites": [x for x, _ in b["sites"].most_common(5)],
                     "category": b["cats"].most_common(1)[0][0], "count": sum(b["sites"].values()),
                     "blocked": b["blocked"], "first": b["first"], "last": b["last"]})
+    for a in out:   # which resolver the lookups came through, and how surely they are this device's
+        kind, rest = a["id"].split("|", 1)
+        v = vias.get(("browse", rest) if kind in ("server_browse", "iot_browse") else (kind, *rest.split("|", 1)))
+        if v:
+            a.update(v)
     return out
 
 
@@ -342,13 +388,25 @@ router = APIRouter(prefix="/api/detect")
 
 @router.get("/settings")
 def get_settings(user: str = Depends(any_user)):
-    return load()
+    d = load()
+    try:
+        from . import users, via
+        from .activity import STORE
+        from .connection import _resolvers
+        with users._LOCK:
+            dcs = users._dc_addrs(users._load())
+        d["suggest"] = via.suggest(STORE.snapshot(), set(d["resolvers"]), dcs, _resolvers())
+    except Exception as e:   # noqa: BLE001 - the settings still show
+        print(f"wsa-web: resolver suggestions: {e!r}", flush=True)
+        d["suggest"] = []
+    return d
 
 
 class SettingsIn(BaseModel):
     domains: list[str] = Field(default_factory=list, max_length=200)
     ignore: list[str] = Field(default_factory=list, max_length=1000)
     upload_gb: float = Field(1, ge=0.1, le=1000)
+    resolvers: list[str] | None = Field(None, max_length=50)
 
 
 HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}$")
@@ -370,9 +428,16 @@ def _hosts(xs: list[str], what: str) -> list[str]:
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, user: str = Depends(admin_user)):
-    d = {"domains": _hosts(body.domains, "Your domains"), "ignore": _hosts(body.ignore, "Ignore"),
-         "upload_gb": body.upload_gb}
     before = load()
+    rs = before["resolvers"] if body.resolvers is None else []
+    for x in body.resolvers or ():
+        x = x.strip()
+        if not _ip(x):
+            raise HTTPException(422, f"DNS servers that look up for others: {x[:60]!r} is not an address (example: 192.0.2.10).")
+        if x not in rs:
+            rs.append(x)
+    d = {"domains": _hosts(body.domains, "Your domains"), "ignore": _hosts(body.ignore, "Ignore"),
+         "upload_gb": body.upload_gb, "resolvers": rs}
     os.makedirs(os.path.dirname(CONF) or ".", exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CONF) or ".", prefix=".detect-")
     with os.fdopen(fd, "w") as f:
@@ -383,4 +448,7 @@ def put_settings(body: SettingsIn, user: str = Depends(admin_user)):
     if changed:
         audit(user, "settings", what="threat-detection", changed=changed)
     reset_cache()
-    return load()
+    _rs["at"] = 0
+    from . import via
+    via.reset()
+    return get_settings(user)

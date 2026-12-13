@@ -105,6 +105,11 @@ def describe(a: dict) -> str:
         who = f"{a['name']} ({a['device']})"
     if a.get("user"):
         who += f", {a['user']}"
+    if a.get("via"):   # lookups a domain controller made for others (via.py)
+        r = a.get("via_name") or a["via"]
+        who += (f", via {r} (matched by name, {a.get('gap', 0)} s after)" if a.get("match") == "name"
+                else f", via {r} (likely: matched by address, {a.get('gap', 0)} s after)" if a.get("match") == "ip"
+                else f" (via resolver {r}, PC unknown)")
     k = a.get("kind")
     n = f" ({a['count']}×)" if a.get("count", 1) > 1 else ""
     if k in ("security", "adult", "bypass", "blocked"):

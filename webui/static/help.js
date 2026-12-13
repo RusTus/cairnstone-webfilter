@@ -1326,6 +1326,10 @@ const HELP = {
       'Big upload: one device sends more than the limit to one site in a day. Protected apps (OneDrive, Google ' +
       'Drive...) are left out.',
       'First VPN use: a device uses a VPN, proxy, Tor or tunnel for the first time in 30 days.',
+      'DNS servers that look up for others: list your domain controllers here. PCs ask them and they ask the internet, ' +
+      'so their lookups would name the domain controller. Each one is credited to the device that connected to that ' +
+      'name within 30 seconds, shown "via" the server with how it was matched (by name; or likely, by address). ' +
+      'Nobody matched: "via resolver, PC unknown" (often: PCs and the domain controller keep answers for a while).',
     ],
   },
   apps: {

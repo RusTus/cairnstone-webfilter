@@ -154,11 +154,22 @@ def call(method, path, body=None):
 check("settings need sign-in", call("GET", "/api/detect/settings")[0] == 401)
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 st, d = call("GET", "/api/detect/settings")
-check("default settings", st == 200 and d == {"domains": [], "ignore": [], "upload_gb": 1}, d)
+sug = d.pop("suggest", None)
+check("default settings", st == 200 and d == {"domains": [], "ignore": [], "upload_gb": 1, "resolvers": []}, d)
+check("...with resolvers suggested (domain controllers that report, the box's own DNS servers)", isinstance(sug, list), sug)
 st, d = call("PUT", "/api/detect/settings", {"domains": ["https://Example.com/login", "*.examplebank.co.uk"],
                                              "ignore": ["backup.example.net"], "upload_gb": 2.5})
+d.pop("suggest", None)
 check("settings saved and cleaned up", st == 200 and d == {"domains": ["example.com", "examplebank.co.uk"],
-                                                           "ignore": ["backup.example.net"], "upload_gb": 2.5}, d)
+                                                           "ignore": ["backup.example.net"], "upload_gb": 2.5,
+                                                           "resolvers": []}, d)
+st, d = call("PUT", "/api/detect/settings", {"upload_gb": 2.5, "resolvers": [" 192.0.2.10", "192.0.2.10", "2001:db8::53"]})
+check("DNS servers that look up for others saved (addresses, once each)", st == 200
+      and d["resolvers"] == ["192.0.2.10", "2001:db8::53"], d)
+st, d = call("PUT", "/api/detect/settings", {"upload_gb": 2.5})
+check("...kept when a save leaves them out", st == 200 and d["resolvers"] == ["192.0.2.10", "2001:db8::53"], d)
+check("...not an address: refused", call("PUT", "/api/detect/settings", {"resolvers": ["dc1.example.com"]})[0] == 422)
+call("PUT", "/api/detect/settings", {"resolvers": []})
 check("bad domain refused", call("PUT", "/api/detect/settings", {"domains": ["not a domain"]})[0] == 422)
 check("bad limit refused", call("PUT", "/api/detect/settings", {"upload_gb": 0})[0] == 422)
 st, feed = call("GET", "/api/wall/feed")

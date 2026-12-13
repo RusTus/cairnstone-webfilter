@@ -544,6 +544,22 @@ checks over the last day of traffic; none of them blocks anything:
 
 A handled detection stays quiet for a day. The checks run every few minutes.
 
+**DNS servers that look up for others** (same card). PCs on a Windows network ask a domain controller, and the domain
+controller asks the internet, so the filter sees the domain controller's lookups, not the PC's: Data hidden in DNS,
+look-alike names, newly registered sites and the other lookup alerts would all name the domain controller. List the
+domain controllers (and a NAS or other server that answers DNS for others) here; the card suggests the ones it can
+tell (domain controllers that report, the box's own DNS servers, a device that asks many DNS servers itself). Each
+lookup through one is then credited to the device that connected to that name within 30 seconds (2 seconds before
+counts too), or to a parent or child of it, never above the registrable domain (example.co.uk, not co.uk;
+someone.cloudns.net, not cloudns.net: the Public Suffix List). An alert row shows **via** the server and the
+evidence: *matched by name* and the seconds after, or *likely: matched by address* (a connection to an address the
+lookup answered; shared addresses make this less sure). Several devices connecting: each is credited (up to 5).
+Nobody connecting (a name that does not exist, a lookup with nothing after it, data hidden in DNS with nothing else
+sent): the server's own row, marked **via resolver, PC unknown**. Expect that often: a PC that already knows the
+address does not ask again, and the domain controller answers a second PC from its own cache without asking out, so
+only the first lookup is seen. Only the alerts change (not the Activity log or reports). Nothing is added to the DNS
+path and nothing changes on the domain controllers.
+
 ## 7c. Browser extension
 
 An extension for Chrome and Edge, built and signed by the box and put on the PCs by Group Policy (**Settings, Browser

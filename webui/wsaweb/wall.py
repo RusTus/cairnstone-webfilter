@@ -103,6 +103,21 @@ def event_kind(e: Event, levels: dict) -> tuple[str, str] | None:
     return kind, level
 
 
+VIA_RANK = {"name": 0, "ip": 1, "unknown": 2}
+
+
+def note_via(a: dict, e) -> None:
+    """An alert made of lookups through a DNS server that looks up for others (via.py): which resolver, the surest
+    match seen (name, then ip, then unknown: the PC is not known) and its smallest gap in seconds."""
+    if not getattr(e, "via", None):
+        return
+    a["via"] = e.via
+    m, gap = e.match or "unknown", abs(int(e.gap or 0))
+    old = a.get("match")
+    if old is None or VIA_RANK[m] < VIA_RANK[old] or (m == old and gap < a.get("gap", gap)):
+        a["match"], a["gap"] = m, gap
+
+
 def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
            box: dict | None = None, levels: dict | None = None, extra: list[dict] | None = None) -> list[dict]:
     levels = DEFAULT_LEVELS if levels is None else levels
@@ -121,6 +136,7 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a = groups[aid] = {"id": aid, "kind": k[0], "level": k[1], "device": e.client, "site": site,
                                "hosts": Counter(), "category": e.category, "count": 0, "first": e.t, "last": e.t}
         a["count"] += 1
+        note_via(a, e)
         if e.action == "audit":
             a["audit"] = True  # would have been blocked (enforcement off)
         elif e.action == "warn":
@@ -208,6 +224,8 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             continue
         if "hosts" in a:
             a["hosts"] = [h for h, _ in a["hosts"].most_common(3)]
+        if a.get("via"):
+            a["via_name"] = ident.admin_name(a["via"]) or ident.auto_name(a["via"])
         if a.get("device"):
             a["name"] = ident.admin_name(a["device"]) or ident.auto_name(a["device"])
             who = getattr(ident, "user", None)
@@ -302,9 +320,11 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     from . import ids
     from . import requests
     from . import detect
+    from . import via
+    mine = via.credited(events)   # lookups through a domain controller credited to the PC that asked
     extra = (ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
-             + detect.wall_groups(events, now, d["levels"], d["handled"]))
-    al = alerts(events, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
+             + detect.wall_groups(mine, now, d["levels"], d["handled"]))
+    al = alerts(mine, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
     from . import scan, health
     # an alert not seen again for the chosen hours goes by itself (problems with the box stay until fixed)
     keep = d["keep_hours"] * 3600

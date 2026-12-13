@@ -43,6 +43,10 @@ class Event:
     how: str | None = None  # how: "name" (site name), "greeting" (protocol), "port" (rough)
     file: str | None = None  # a download a rule caught: its file name
     virus: str | None = None  # a file the virus scanner caught: the virus's name
+    answers: tuple | None = None  # DNS, a resolver's lookup only (detect.py "resolvers"): the addresses answered
+    via: str | None = None  # a resolver's lookup credited to the device that asked (via.py): the resolver
+    match: str | None = None  # ...how: "name" (it connected to that name), "ip" (to an address answered), "unknown"
+    gap: int = 0  # ...seconds from the lookup to that connection
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__slots__}
@@ -52,14 +56,32 @@ class Event:
 NOT_A_CATEGORY = ("bad-certificate", "untrusted")
 
 
+def _resolvers() -> frozenset:
+    from .detect import resolver_set
+    return resolver_set()
+
+
+def _is_ip(a: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(a)
+        return True
+    except ValueError:
+        return False
+
+
 def parse_line(kind: str, line: str) -> Event | None:
     try:
         d = json.loads(line)
         if kind == "dns":
             app = d.get("app")
+            ans = None
+            if d["client"] in _resolvers() and isinstance(d.get("answers"), list):
+                ans = tuple(a for a in d["answers"][:16] if isinstance(a, str) and _is_ip(a))[:8] or None
             return Event(int(d["t"]), "dns", d["client"], d["name"], d["action"], d.get("category"),
                          d.get("group"), d.get("server"), d.get("type"),
-                         app=app if isinstance(app, str) else None, how="name" if isinstance(app, str) else None)
+                         app=app if isinstance(app, str) else None, how="name" if isinstance(app, str) else None,
+                         answers=ans)
         site = d.get("sni") or d.get("server") or "?"
         if d.get("action") == "end":
             return Event(int(d["t"]), "end", d["client"], site, "end", None, d.get("group"),

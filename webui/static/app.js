@@ -6182,8 +6182,9 @@ async function wallPage(main) {
       t = modeTitle(a, t);
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
+      const via = a.via ? '<div class="sub' + (a.match === 'name' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>' : '';
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
-        (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + '</td><td class="site">' + who + '</td><td class="num">' +
+        (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + via + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
           esc(a.id) + '">' + icon('check') + 'Handled</button>' + (a.kind === 'ids' && a.sid && ME.role === 'admin' ?
@@ -6293,15 +6294,32 @@ async function wallPage(main) {
       '<label>Ignore these sites<textarea id="dt-ignore" rows="3" spellcheck="false" placeholder="backup.example.com"' + ro + '>' +
       esc(d.ignore.join('\n')) + '</textarea><span class="hint">For any of the checks: your own backup service, a monitoring ' +
       'tool that checks in every minute, an antivirus that makes long lookups.</span></label>' +
+      '<label>DNS servers that look up for others<textarea id="dt-res" rows="3" spellcheck="false" class="mono" placeholder="192.0.2.10"' +
+      ro + '>' + esc((d.resolvers || []).join('\n')) + '</textarea><span class="hint">Addresses, one per line: your domain ' +
+      'controllers, a NAS that answers DNS. PCs ask them and they ask the internet, so the filter sees their lookups. A lookup ' +
+      'through one is credited to the device that connected to that name within 30 seconds (shown "via" the server, with the ' +
+      'match: by name, or likely by address). Nobody matched: "PC unknown". Only the alerts change; nothing is added to the ' +
+      'DNS path.</span>' + ((d.suggest || []).length && !ro ? '<span class="via-sug">' + d.suggest.map(function (x) {
+        return '<button type="button" class="btn ghost small-btn" data-addres="' + esc(x.ip) + '" title="' + esc(x.why) + '">' +
+          icon('plus') + esc(x.ip) + ' <span class="muted small">' + esc(x.why) + '</span></button>';
+      }).join('') + '</span>' : '') + '</label>' +
       '<p class="form-error" id="dt-err" hidden></p>' + (ro ? '' : '<div class="btn-row"><button type="button" class="btn" id="dt-save">' +
       icon('check') + 'Save</button><span class="save-msg" id="dt-msg"></span></div>') + '</div>';
+    el.querySelectorAll('[data-addres]').forEach(function (x) {
+      x.addEventListener('click', function () {
+        const ta = document.getElementById('dt-res');
+        const have = ta.value.split(/[\s,]+/).filter(Boolean);
+        if (have.indexOf(x.dataset.addres) < 0) ta.value = have.concat([x.dataset.addres]).join('\n');
+        x.remove();
+      });
+    });
     const b = document.getElementById('dt-save');
     if (b) b.addEventListener('click', async function () {
       const er = document.getElementById('dt-err'); er.hidden = true;
       const lines = function (id) { return document.getElementById(id).value.split(/[\s,]+/).filter(Boolean); };
       try {
         await api('/api/detect/settings', { method: 'PUT', body: { domains: lines('dt-domains'), ignore: lines('dt-ignore'),
-          upload_gb: Number(document.getElementById('dt-gb').value) } });
+          upload_gb: Number(document.getElementById('dt-gb').value), resolvers: lines('dt-res') } });
         const m = document.getElementById('dt-msg'); m.textContent = 'Saved.'; m.className = 'save-msg ok';
         drawAlerts();
       } catch (e) { er.textContent = e.message; er.hidden = false; }

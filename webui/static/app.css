@@ -1320,3 +1320,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .shot-view .shot-bar .btn-row { margin: 0; }
 .shot-view img { flex: 1; min-height: 0; max-width: 100%; object-fit: contain; }
 @media print { .shot-view { display: none; } }
+
+/* Threat detection: suggested DNS servers that look up for others */
+.via-sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.alerts-table .sub.via-unsure { color: var(--warn-ink, var(--amber)); }
