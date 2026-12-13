@@ -348,6 +348,11 @@ const HELP = {
       'both use the same phone-call protocol (SIP). Once you have checked an alert and know it is harmless, silence its rule.',
       'On this device: only that device\'s alerts for the rule go quiet, so the same rule still warns about any other ' +
       'device. Everywhere: the rule is never raised.',
+      'All groups on this device: the reputation-list rules (CINS, Dshield, Spamhaus DROP, Tor, Compromised hosts) come ' +
+      'in dozens of numbered groups. For a public server that the whole internet scans, this silences every group of ' +
+      'that list on that server at once, new group numbers included. Inbound and outbound are kept apart, so the server ' +
+      'connecting out to a listed address is still raised. If the device is your firewall, silencing it silences ' +
+      'every machine behind it.',
       'Silenced alerts are still listed on this page (marked Silenced), so nothing is hidden for good. Undo puts the ' +
       'rule back.',
     ],

@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 base, tmp = sys.argv[1], sys.argv[2]
@@ -111,6 +112,44 @@ for sid, dev in ((2027865, "192.0.2.99"), (2027865, "192.0.2.10"), (2100498, Non
     check(f"undo {sid} {dev}", call("DELETE", q)[0] == 200)
 check("undo: raised again", "ET MALWARE Test Trojan Checkin" in walls())
 check("undo twice: not found", call("DELETE", "/api/ids/silence?sid=2100498")[0] == 404)
+
+# a whole reputation-list family on one device: every group number, inbound only; outbound and other devices still raised
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    t0 = int(time.time())
+    for line in (eve(t0, 2403381, "ET CINS Active Threat Intelligence Poor Reputation IP group 182", 2, "203.0.113.40", "192.0.2.20"),
+                 eve(t0, 2403350, "ET CINS Active Threat Intelligence Poor Reputation IP group 151", 2, "203.0.113.41", "192.0.2.20"),
+                 eve(t0, 2403350, "ET CINS Active Threat Intelligence Poor Reputation IP group 151", 2, "203.0.113.41", "192.0.2.21"),
+                 eve(t0, 2400001, "ET DROP Spamhaus DROP Listed Traffic Inbound group 2", 2, "203.0.113.42", "192.0.2.20"),
+                 eve(t0, 2400002, "ET DROP Spamhaus DROP Listed Traffic Outbound group 2", 2, "192.0.2.20", "203.0.113.42")):
+        f.write(line + "\n")
+
+
+def wall_keys():
+    return {(a["device"], a["signature"]) for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "ids"}
+
+
+CINS = "ET CINS Active Threat Intelligence Poor Reputation IP"
+check("family: three CINS groups raised", {("192.0.2.20", CINS + " group 182"), ("192.0.2.20", CINS + " group 151"),
+                                          ("192.0.2.21", CINS + " group 151")} <= wall_keys(), wall_keys())
+check("family: only for group rules", call("POST", "/api/ids/silence", {"sid": 2027865, "device": "192.0.2.10",
+      "sig": "ET MALWARE Test Trojan Checkin", "family": True})[0] == 422)
+check("family: needs a device", call("POST", "/api/ids/silence", {"sid": 2403381, "sig": CINS + " group 182", "family": True})[0] == 422)
+st, r = call("POST", "/api/ids/silence", {"sid": 2403381, "device": "192.0.2.20", "sig": CINS + " group 182", "family": True})
+check("family silenced", st == 200 and {"family": CINS, "device": "192.0.2.20"}.items() <= r["silenced"][-1].items(), r)
+call("POST", "/api/ids/silence", {"sid": 2400001, "device": "192.0.2.20", "sig": "ET DROP Spamhaus DROP Listed Traffic Inbound group 2", "family": True})
+k = wall_keys()
+check("family: every group off on that device", not any(d == "192.0.2.20" and s.startswith(CINS) for d, s in k), k)
+check("family: other devices still raised", ("192.0.2.21", CINS + " group 151") in k, k)
+check("family: inbound off, outbound still raised", ("192.0.2.20", "ET DROP Spamhaus DROP Listed Traffic Outbound group 2") in k
+      and ("192.0.2.20", "ET DROP Spamhaus DROP Listed Traffic Inbound group 2") not in k, k)
+a = [x for x in call("GET", "/api/ids/alerts")[1]["alerts"] if x["sid"] == 2403350]
+check("family: still listed, marked on that device only", {x["device"]: x["silenced"] for x in a} == {"192.0.2.20": True, "192.0.2.21": False}
+      and a[0]["family"] == CINS, a)
+check("family: listed with the firewall addresses", "firewall" in call("GET", "/api/ids/silence")[1])
+check("family undo", call("DELETE", "/api/ids/silence?family=" + urllib.parse.quote(CINS) + "&device=192.0.2.20")[0] == 200
+      and ("192.0.2.20", CINS + " group 182") in wall_keys())
+check("undo needs a rule or a family", call("DELETE", "/api/ids/silence?device=192.0.2.20")[0] == 422)
+call("DELETE", "/api/ids/silence?family=" + urllib.parse.quote("ET DROP Spamhaus DROP Listed Traffic Inbound") + "&device=192.0.2.20")
 
 # keeping up: Suricata's stats once a minute (packets seen, packets the kernel dropped because it fell behind)
 def stats(drops_per_min, minutes=60, packets_per_min=5000):

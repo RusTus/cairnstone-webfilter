@@ -423,6 +423,10 @@ controller. `-Install` removes every other copy for the same box, under its name
 - **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory). It watches a copy
   of the traffic, so it never slows browsing; when the box is too busy it misses packets instead. **Keeping up**
   (Settings card) shows how many it missed in the last hour, and more than 5% raises a warning on the wall screen.
+  **Silence…** on an alert stops a known false positive being raised: on this device, everywhere, or (reputation-list
+  rules whose names end in "group" and a number: CINS, Dshield, Spamhaus DROP, Tor, Compromised) **All groups on this
+  device**, for a public server the internet scans all day. Inbound and outbound stay separate families. Silenced
+  alerts are still listed, marked, and the Silenced rules card has Undo.
 - **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
 - **Admin log**: who changed what, and every sign-in (administrators only). Each policy change has an **Undo** button: it puts back
   what that change did (for lists, only the entries it added or took off) and keeps anything changed since. A removed group

@@ -5364,22 +5364,40 @@ function timeShort(t) {
   return (Date.now() - d < 86400000 ? '' : d.toLocaleDateString(...LOC({ month: 'short', day: 'numeric' })) + ' ') +
     d.toLocaleTimeString(...LOC({ hour: 'numeric', minute: '2-digit' }));
 }
-// silence an intrusion rule (a known false positive): on this device or everywhere. Replaces the button with the choices.
+// silence an intrusion rule (a known false positive): on this device or everywhere, or (reputation-list rules, names
+// ending in "group N") every group of that rule on this device. Replaces the button with the choices.
+function idsFamily(sig) {
+  const m = /^(ET \S.{2,250}?\S)\s+group\s+\d+$/.exec(String(sig || '').trim());
+  return m ? m[1] : null;
+}
+let FIREWALLS = null;   // this box's gateways: one address standing for many machines
 function silenceChooser(btn, sid, device, sig, done) {
+  const fam = device ? idsFamily(sig) : null;
   const box = document.createElement('span');
   box.className = 'silence-pick';
   box.innerHTML = '<span class="muted small">Silence:</span>' + (device ? '<button type="button" class="btn ghost small-btn" data-w="dev">' +
     'This device</button>' : '') + '<button type="button" class="btn ghost small-btn" data-w="all">Everywhere</button>' +
-    '<button type="button" class="link-btn small" data-w="no">Cancel</button>';
+    (fam ? '<button type="button" class="btn ghost small-btn" data-w="fam" title="Every ' + esc(fam) + ' rule (all group numbers) ' +
+      'on this device">All groups on this device</button>' : '') +
+    '<button type="button" class="link-btn small" data-w="no">Cancel</button><span class="silence-warn" hidden></span>';
   btn.parentNode.style.position = 'relative';
   btn.after(box);
   btn.disabled = true;
+  const warn = box.querySelector('.silence-warn');
+  (FIREWALLS ? Promise.resolve(FIREWALLS) : api('/api/ids/silence').then(function (r) { FIREWALLS = r.firewall || []; return FIREWALLS; }, function () { return []; }))
+    .then(function (fw) {
+      if (device && fw.indexOf(device) >= 0) {
+        warn.hidden = false;
+        warn.textContent = device + ' is the firewall: it stands for every machine behind it, so silencing it here silences them all.';
+      }
+    });
   box.querySelectorAll('button').forEach(function (b) {
     b.addEventListener('click', async function (ev) {
       ev.stopPropagation();
       if (b.dataset.w === 'no') { box.remove(); btn.disabled = false; return; }
       try {
-        await api('/api/ids/silence', { method: 'POST', body: { sid: Number(sid), device: b.dataset.w === 'dev' ? device : null, sig: sig || '' } });
+        await api('/api/ids/silence', { method: 'POST', body: { sid: Number(sid), device: b.dataset.w === 'all' ? null : device,
+          sig: sig || '', family: b.dataset.w === 'fam' } });
       } catch (e) { alert(e.message); return; }
       done();
     });
@@ -5443,10 +5461,11 @@ async function idsPage(main) {
       const sl = (s.silenced || []);
       const silencedCard = card('amber', 'belloff', 'Silenced rules', '<div class="card-body">' + (sl.length ? '<ul class="silenced-list">' +
         sl.map(function (x) {
-          return '<li><div><b>' + esc(x.sig || 'Rule ' + x.sid) + '</b><div class="sub">Rule ' + esc(x.sid) + ' · ' +
+          return '<li><div><b>' + esc(x.family || x.sig || 'Rule ' + x.sid) + '</b><div class="sub">' +
+            (x.family ? '<span class="badge b-plain">All groups</span> ' : 'Rule ' + esc(x.sid) + ' · ') +
             (x.device ? 'on ' + esc((r.names[x.device] || {}).name || x.device) : 'everywhere') + ' · by ' + esc(x.user) + ', ' +
             esc(ago(x.t).toLowerCase()) + '</div></div>' + (ME.role === 'admin' ? '<button type="button" class="btn ghost small-btn" data-unsilence="' +
-            esc(x.sid) + '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
+            esc(x.family ? '' : x.sid) + '" data-ufam="' + esc(x.family || '') + '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
         }).join('') + '</ul>' : '<p class="muted">None. Known false positives (a phone system tripping a router rule) can be ' +
         'silenced from an alert: still listed here, never raised as an alert.</p>') + '</div>', null, 'ids_silence');
       const rows = r.alerts.map(function (a) {
@@ -5512,7 +5531,8 @@ async function idsPage(main) {
     document.querySelectorAll('[data-unsilence]').forEach(function (b) {
       b.addEventListener('click', async function () {
         try {
-          await api('/api/ids/silence?sid=' + encodeURIComponent(b.dataset.unsilence) + (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
+          await api('/api/ids/silence?' + (b.dataset.ufam ? 'family=' + encodeURIComponent(b.dataset.ufam) : 'sid=' + encodeURIComponent(b.dataset.unsilence)) +
+            (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
             { method: 'DELETE' });
         } catch (e) { alert(e.message); }
         draw();

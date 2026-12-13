@@ -43,12 +43,31 @@ _LOCK = threading.Lock()
 
 
 # ---- silenced rules: known false positives (a SIP trunk tripping a router exploit rule). Still listed on the
-# Intrusions page, marked; never raised as an alert. [{sid, device (None: everywhere), sig, user, t}] ----
+# Intrusions page, marked; never raised as an alert. [{sid, device (None: everywhere), sig, user, t}], or a whole
+# reputation-list family on one device: [{family, device, user, t}] ----
+_FAMILY = re.compile(r"^(ET \S.{2,250}?\S)\s+group\s+\d+$")
+
+
+def family(sig: str) -> str | None:
+    """A reputation-list rule's name without its group number ("ET CINS ... Poor Reputation IP group 182" ->
+    "ET CINS ... Poor Reputation IP"); None for any other rule. Inbound and Outbound stay separate families."""
+    m = _FAMILY.match((sig or "").strip())
+    return m.group(1) if m else None
+
+
+def _entry_ok(x) -> bool:
+    if not isinstance(x, dict):
+        return False
+    if isinstance(x.get("family"), str):
+        return isinstance(x.get("device"), str)
+    return isinstance(x.get("sid"), int)
+
+
 def silenced() -> list[dict]:
     try:
         with open(SILENCE) as f:
             d = json.load(f)
-        return [x for x in d if isinstance(x, dict) and isinstance(x.get("sid"), int)] if isinstance(d, list) else []
+        return [x for x in d if _entry_ok(x)] if isinstance(d, list) else []
     except (OSError, ValueError):
         return []
 
@@ -63,10 +82,24 @@ def _save_silenced(lst: list[dict]) -> None:
     os.replace(tmp, SILENCE)
 
 
+def _key(x: dict) -> tuple:
+    return ("f", x["family"], x.get("device")) if x.get("family") else ("s", x.get("sid"), x.get("device"))
+
+
 def silencer(lst: list[dict] | None = None):
-    """A function (sid, device) -> silenced?"""
-    pairs = {(x["sid"], x.get("device")) for x in (silenced() if lst is None else lst)}
-    return lambda sid, dev: (sid, None) in pairs or (sid, dev) in pairs
+    """A function (sid, device, sig) -> silenced?"""
+    lst = silenced() if lst is None else lst
+    pairs = {(x["sid"], x.get("device")) for x in lst if not x.get("family")}
+    fams = {(x["family"], x["device"]) for x in lst if x.get("family")}
+
+    def quiet(sid, dev, sig=""):
+        if (sid, None) in pairs or (sid, dev) in pairs:
+            return True
+        if fams and dev:
+            f = family(sig)
+            return bool(f) and (f, dev) in fams
+        return False
+    return quiet
 
 
 def _ctl(*args: str) -> subprocess.CompletedProcess:
@@ -277,10 +310,10 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         if not lv:
             continue
         dev0, other = _device_of(a, nets)
-        if quiet(a["sid"], dev0):
+        if quiet(a["sid"], dev0, a["sig"]):
             continue
         for dev, via_, match, gap in credit(a, dev0, other, rs, nets):
-            if dev != dev0 and quiet(a["sid"], dev):
+            if dev != dev0 and quiet(a["sid"], dev, a["sig"]):
                 continue
             aid = f"ids|{dev or other}|{a['sid']}"
             g = groups.get(aid)
@@ -445,7 +478,8 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         if dev:
             devs[dev] += 1
         row = {**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])),
-               "silenced": quiet_(a["sid"], dev0) or quiet_(a["sid"], dev)}
+               "silenced": quiet_(a["sid"], dev0, a["sig"]) or quiet_(a["sid"], dev, a["sig"]),
+               "family": family(a["sig"])}
         if via_:   # a DNS server's lookup for others, credited (the server is kept as "via")
             row.update(via=via_, match=match, gap=abs(gap), also=[c[0] for c in cr if c[0] != dev][:4])
         rows.append(row)
@@ -463,11 +497,21 @@ class Silence(BaseModel):
     sid: int = Field(ge=1, le=2**32)
     device: str | None = Field(None, max_length=64)
     sig: str = Field("", max_length=300)
+    family: bool = False   # all groups of this reputation-list rule, on this device only
 
 
 @router.get("/silence")
 def get_silence(user: str = Depends(current_user)):
-    return {"silenced": silenced()}
+    return {"silenced": silenced(), "firewall": sorted(_firewalls())}
+
+
+def _firewalls() -> set[str]:
+    """Addresses that stand for many machines (this box's default gateways): silencing one silences them all."""
+    try:
+        from .devices import gateways
+        return gateways()
+    except Exception:
+        return set()
 
 
 @router.post("/silence")
@@ -477,21 +521,34 @@ def add_silence(body: Silence, user: str = Depends(admin_user)):
             ipaddress.ip_address(body.device)
         except ValueError:
             raise HTTPException(422, "Not a device address.")
+    if body.family:
+        fam = family(body.sig)
+        if not fam:
+            raise HTTPException(422, "Only reputation-list rules (names ending in \"group\" and a number) can be silenced as a family.")
+        if body.device is None:
+            raise HTTPException(422, "A family of rules can only be silenced on one device.")
+        entry = {"family": fam, "device": body.device, "user": user, "t": int(time.time())}
+    else:
+        entry = {"sid": body.sid, "device": body.device, "sig": body.sig[:300], "user": user, "t": int(time.time())}
     with _LOCK:
-        lst = [x for x in silenced() if (x["sid"], x.get("device")) != (body.sid, body.device)]
-        lst.append({"sid": body.sid, "device": body.device, "sig": body.sig[:300], "user": user, "t": int(time.time())})
+        lst = [x for x in silenced() if _key(x) != _key(entry)]
+        lst.append(entry)
         _save_silenced(lst[-500:])
-    _audit(user, {"what": "silence", "sid": body.sid, "device": body.device})
+    _audit(user, {"what": "silence", **({"family": entry["family"]} if body.family else {"sid": body.sid}), "device": body.device})
     return {"silenced": silenced()}
 
 
 @router.delete("/silence")
-def del_silence(sid: int = Query(ge=1), device: str | None = Query(None, max_length=64), user: str = Depends(admin_user)):
+def del_silence(sid: int | None = Query(None, ge=1), family_: str | None = Query(None, alias="family", max_length=300),
+                device: str | None = Query(None, max_length=64), user: str = Depends(admin_user)):
+    if (sid is None) == (family_ is None):
+        raise HTTPException(422, "Give a rule number or a family.")
+    key = ("f", family_, device) if family_ else ("s", sid, device)
     with _LOCK:
         lst = silenced()
-        new = [x for x in lst if (x["sid"], x.get("device")) != (sid, device)]
+        new = [x for x in lst if _key(x) != key]
         if len(new) == len(lst):
             raise HTTPException(404, "That rule is not silenced.")
         _save_silenced(new)
-    _audit(user, {"what": "unsilence", "sid": sid, "device": device})
+    _audit(user, {"what": "unsilence", **({"family": family_} if family_ else {"sid": sid}), "device": device})
     return {"silenced": new}
