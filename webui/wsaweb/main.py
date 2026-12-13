@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import agent, agentmac, agentmsi, agentsign, appcat, shots, connection, worktime  # noqa: F401 (routers)
-from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, wall, webconf
+from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, vpnusers, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
 
@@ -28,6 +28,7 @@ app.include_router(status.router)
 app.include_router(policy.router)
 app.include_router(devices.router)
 app.include_router(wall.router)
+app.include_router(vpnusers.router)
 app.include_router(lists.router)
 app.include_router(users.router)
 app.include_router(users.logons)
@@ -82,6 +83,7 @@ summary.start()
 manager.start()
 siem.start()
 users.start()
+vpnusers.start()
 limits.start()
 tempallow.start()
 staffstatus.start()

@@ -154,7 +154,8 @@ def describe(a: dict) -> str:
         sites = ", ".join(a.get("sites") or [a.get("site") or ""])
         return f"{what} is browsing personal sites: {who} → {sites} ({a.get('count')} lookups)"
     if k == "first_vpn":
-        return f"First use of {a.get('app_name')} on this device: {who}"
+        return (f"First use of {a.get('app_name')} by this VPN user: {who}" if a.get("vpn_user")
+                else f"First use of {a.get('app_name')} on this device: {who}")
     if k == "ids":
         return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
     if k == "request":

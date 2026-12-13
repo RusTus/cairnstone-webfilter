@@ -219,17 +219,28 @@ class Ident:
             for ip, t in (rec.get("ips") or {}).items():
                 if t >= seen.get(ip, -1):
                     seen[ip], self.mac_of[ip] = t, mac
+        # VPN tunnel addresses reach the bridge from the firewall, so they carry its hardware address: never name
+        # them after it (vpnusers.py names them by the person who had the tunnel)
+        from . import vpnusers
+        self.vpn = vpnusers
+        self.vpn_ips = {ip for ip in self.mac_of if vpnusers.is_vpn(ip)} | set(vpnusers._index())
+        for ip in self.vpn_ips & set(self.mac_of):
+            del self.mac_of[ip]
         self.saved = load_saved()
         self._binds: dict | None = None
         self._pcs: dict | None = None
 
     def user(self, ip: str) -> str | None:
         """Who signed in at this address (from the domain controllers), while it is current."""
+        if self.vpn.is_vpn(ip):
+            return self.vpn.user_at(ip)
         if self._binds is None:
             self._binds = users.bindings()
         return users.user_at(self._binds.get(ip))
 
     def admin_name(self, ip: str) -> str | None:
+        if self.vpn.is_vpn(ip):
+            return None
         mac = self.mac_of.get(ip)
         return (self.saved.get(mac) if mac else None) or self.saved.get(ip)
 
@@ -244,6 +255,8 @@ class Ident:
         """The computer's name in the domain while it is fresh (it signs in at start-up and about every 10 hours,
         so a renamed computer shows its new name within hours); else a name the device gave itself; else an
         older domain name; else a description (maker and kind)."""
+        if self.vpn.is_vpn(ip):
+            return self.vpn.label(ip)
         mac = self.mac_of.get(ip)
         rec = self.sense.get(mac) if mac else None
         pc = self.computers().get(ip)
@@ -263,9 +276,9 @@ class Ident:
                 for ip in rec.get("ips") or {}:
                     if self.mac_of.get(ip) == key:
                         admin[ip] = name
-            else:
+            elif not self.vpn.is_vpn(key):
                 admin.setdefault(key, name)
-        for ip in set(self.mac_of) | set(self.computers()):
+        for ip in set(self.mac_of) | set(self.computers()) | self.vpn_ips:
             n = self.auto_name(ip)
             if n:
                 auto[ip] = n

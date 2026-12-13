@@ -201,10 +201,11 @@ def lookalike(name: str, own: list[str]) -> str | None:
 
 # ---- the checks ----
 def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, settings: dict,
-               role_of=lambda ip: None) -> list[dict]:
+               role_of=lambda ip: None, subject_of=lambda ip, t: ip) -> list[dict]:
     """Alerts (wall.alerts groups) from the last day of events. `protected_names(name)` -> True for protected apps'
     site names; `vpn_apps` {id: name}; `first_seen(client, app)` -> first hour seen before today, or None;
-    `role_of(ip)` -> "server", "iot" or None (What it is)."""
+    `role_of(ip)` -> "server", "iot" or None (What it is); `subject_of(ip, t)` -> what a first use is judged for
+    (vpnusers.subject: "vpn:<user>" on a VPN tunnel address, else the address)."""
     since = now - WINDOW
     ignore = set(settings["ignore"])
     own = [d.lower() for d in settings["domains"]]
@@ -266,9 +267,12 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             if time.localtime(e.t).tm_hour in (22, 23, 0, 1, 2, 3, 4, 5):
                 upload_night[(e.client, e.site)] += e.bytes_up
         if e.app in vpn_apps and e.kind in ("dns", "conn"):
-            v = vpn.setdefault((e.client, e.app), [e.t, e.t, 0, e.action])
+            subj = subject_of(e.client, e.t)
+            v = vpn.setdefault((subj, e.app), [e.t, e.t, 0, e.action, e.client, e.t])
             v[0], v[1], v[2] = min(v[0], e.t), max(v[1], e.t), v[2] + 1
-            note(("first_vpn", e.client, e.app), e)
+            if e.t >= v[5]:
+                v[4], v[5] = e.client, e.t   # the newest address it was seen on
+            note(("first_vpn", subj, e.app), e)
 
     for (client, base), subs in tunnel.items():
         if len(subs) >= TUNNEL_MIN:
@@ -303,11 +307,12 @@ def detections(events, now: int, protected_names, vpn_apps: dict, first_seen, se
             out.append({"id": f"big_upload|{client}|{site}", "kind": "big_upload", "device": client, "site": site,
                         "bytes": n, "night": upload_night[(client, site)] >= n / 2, "count": 1, "first": since,
                         "last": now})
-    for (client, app), (first, last, n, action) in vpn.items():
-        if first_seen(client, app, first) is None:
-            out.append({"id": f"first_vpn|{client}|{app}", "kind": "first_vpn", "device": client, "app": app,
+    for (subj, app), (first, last, n, action, client, _) in vpn.items():
+        if first_seen(subj, app, first) is None:
+            out.append({"id": f"first_vpn|{subj}|{app}", "kind": "first_vpn", "device": client, "app": app,
                         "app_name": vpn_apps[app], "site": vpn_apps[app], "count": n, "first": first, "last": last,
-                        "blocked": action in ("block", "warn"), "audit": action == "audit"})
+                        "blocked": action in ("block", "warn"), "audit": action == "audit",
+                        **({"vpn_user": subj[4:]} if subj.startswith("vpn:") else {})})
     for client, b in browse.items():
         kind = "server_browse" if b["role"] == "server" else "iot_browse"
         out.append({"id": f"{kind}|{client}", "kind": kind, "device": client, "role": b["role"],
@@ -339,15 +344,29 @@ def _first_seen_db():
     before `before`?"""
     from . import history
 
+    from . import vpnusers
+
     def f(client: str, app: str, before: int):
+        lo, hi = before - 30 * 86400, before - before % 3600
         with history._LOCK:
             db = history.connect()
             try:
-                r = db.execute("SELECT MIN(hour) FROM apps_seen WHERE client = ? AND app = ? AND hour >= ? AND hour < ?",
-                               (client, app, before - 30 * 86400, before - before % 3600)).fetchone()
+                if client.startswith("vpn:"):   # a VPN user: the hours any tunnel address they had used the app
+                    rows = db.execute("SELECT client, hour FROM apps_seen WHERE app = ? AND hour >= ? AND hour < ? "
+                                      "ORDER BY hour", (app, lo, hi)).fetchall()
+                else:
+                    r = db.execute("SELECT MIN(hour) FROM apps_seen WHERE client = ? AND app = ? AND hour >= ? "
+                                   "AND hour < ?", (client, app, lo, hi)).fetchone()
+                    rows = None
             finally:
                 db.close()
-        return r[0] if r else None
+        if rows is None:
+            return r[0] if r else None
+        who = client[4:]
+        for ip, hour in rows:
+            if vpnusers.is_vpn(ip) and who in vpnusers.users_in(ip, hour, hour + 3600):
+                return hour
+        return None
     return f
 
 
@@ -361,8 +380,9 @@ def wall_groups(events, now: int, levels: dict, handled: dict) -> list[dict]:
             prot = [n for x in a if x["protected"] for n in x["names"]]
             vpn_apps = {x["id"]: x["name"] for x in a if x["kind"] == "vpn_proxy"}
             try:
+                from . import vpnusers
                 _cache["out"] = detections(events, now, lambda n: _under(n, prot), vpn_apps,
-                                           _first_seen_db(), load(), _roles())
+                                           _first_seen_db(), load(), _roles(), vpnusers.subject)
             except Exception as e:  # a detection must never take the wall screen down
                 print(f"wsa-web: detection failed: {e!r}", flush=True)
                 _cache["out"] = []

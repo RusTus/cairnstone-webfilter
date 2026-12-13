@@ -232,6 +232,10 @@ def who_at(ip: str, t: int, binds: dict, service: dict, dcs: dict | None = None)
     lookups are made for other devices."""
     if dcs and ip in dcs:
         return {"dc_self": dcs[ip]}
+    from . import vpnusers
+    if vpnusers.is_vpn(ip):   # a VPN tunnel address: the person who had the tunnel then (not whoever had it last)
+        u = vpnusers.user_at(ip, t)
+        return {"user": u, "domain": "", "vpn": True} if u else {"vpn": True}
     svc = service.get(ip, [])
     if svc and svc[0].get("server"):  # a server: whoever signed in through it lately, nobody in particular
         near = [{"user": x["user"], "dc": x.get("dc")} for x in svc if -60 <= t - x["t"] <= SERVICE_NEAR]

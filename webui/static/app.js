@@ -387,6 +387,11 @@ function actUser(e) {
       'for other devices (it is their DNS server); their connections show the real device.">' + esc(e.dc_self) + ' · domain controller</span>';
   }
   const dc = function (x) { return x ? ' <span class="badge b-plain mono small" title="Reported by this domain controller">' + esc(x) + '</span>' : ''; };
+  if (e.vpn) {  // a VPN tunnel address: the person who had the tunnel at that time (Settings, VPN users)
+    return '<span class="badge b-info" title="Had this VPN tunnel address at the time (from the firewall)">VPN</span> ' +
+      (e.user ? '<button class="link-btn plain-link" data-filter-who="' + esc(e.user) + '" title="Show only ' + esc(e.user) + '">' +
+        esc(e.user) + '</button>' : '<span class="muted">user not known</span>') + (thru ? ' ' + thru : '');
+  }
   if (e.at_server) {  // on the Servers list (not e.server: that is the address the device talked to): who signed in through it around then, nobody in particular
     const who = (e.also || []).map(function (a) {
       return '<button class="link-btn plain-link" data-filter-who="' + esc(a.user) + '" title="Show only ' + esc(a.user) + '">' + esc(a.user) + '</button>';
@@ -545,10 +550,10 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'agent', 'phone', 'web', 'directory', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'agent', 'phone', 'web', 'directory', 'vpn', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
-    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
+    [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['vpn', 'VPN users'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
       .concat(admin ? [['extension', 'Browser extension'], ['agent', 'Agent'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
@@ -1017,6 +1022,59 @@ async function settingsPage(main) {
   const UPD_RUNNING = '<p><span class="badge b-info">Updating…</span> The box is installing the new version: the log below ' +
     'follows it. Filtering pauses for a few seconds while the services restart, and this page reloads by itself when the ' +
     'new version answers.</p>';
+  // VPN users: who had which VPN tunnel address, from the firewall's SSL-VPN tunnel-up / tunnel-down syslog (vpnusers.py)
+  async function drawVpn(body) {
+    let v;
+    try { v = await api('/api/vpnusers'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const lock = admin ? '' : ' disabled';
+    const on = v.senders.length > 0;
+    const state = !on ? '<span class="badge b-plain">Off</span> <span class="muted">List the firewall’s address to start listening.</span>'
+      : v.listen ? '<span class="badge b-ok">Listening</span> on <b class="mono">' + esc(v.listen[0]) + '</b> UDP port <b class="mono">' + esc(v.listen[1]) + '</b>'
+      : '<span class="badge b-bad">Not listening</span> <span class="muted">' + esc(v.error || '') + '</span>';
+    const last = v.last ? 'Last tunnel event ' + esc(ago(v.last).toLowerCase()) + ' (' + esc(num(v.events)) + ' since the web interface started).' :
+      on ? 'No tunnel events yet.' : '';
+    const unknown = (v.unknown || []).length ? '<p class="hint">Packets from addresses not listed above were dropped: ' +
+      v.unknown.map(function (u) { return '<span class="mono">' + esc(u.ip) + '</span> (' + esc(num(u.count)) + ', ' + esc(ago(u.last).toLowerCase()) + ')'; }).join(', ') +
+      '. If one of them is the firewall, add it.</p>' : '';
+    const sugg = v.suggest && admin ? '<div class="via-sug"><span class="muted small">Tunnel addresses seen:</span> <button type="button" class="btn ghost small-btn" id="vpn-sug">' +
+      icon('plus') + esc(v.suggest) + '</button></div>' : '';
+    const rows = (v.sessions || []).map(function (s) {
+      return '<tr><td>' + esc(s.user) + '</td><td class="mono">' + esc(s.ip) + '</td><td class="nowrap">' + esc(timeShort(s.from)) + '</td><td class="nowrap">' +
+        (s.open ? '<span class="badge b-ok">Connected</span>' : s.to ? esc(timeShort(s.to)) : '<span class="muted">-</span>') + '</td></tr>';
+    }).join('');
+    body.innerHTML = '<form id="st-vpn"><div class="grid two">' +
+      card('blue', 'lock', 'Firewall syslog', '<div class="card-body form-grid"><div>' + state + '</div>' + (last ? '<p class="hint">' + last + '</p>' : '') +
+        '<label>Firewall addresses that send it, one per line<textarea name="senders" rows="2" class="mono" spellcheck="false" placeholder="192.0.2.1"' + lock + '>' +
+        esc(v.senders.join('\n')) + '</textarea><span class="hint">Only packets from these addresses are kept. The box listens on its management ' +
+        'address only (' + esc(v.address || 'not known yet') + '), never on the bridge.</span></label>' + unknown +
+        '<label>UDP port<input name="port" type="number" min="1024" max="65535" class="mono" value="' + esc(v.port) + '"' + lock + '></label>' +
+        '<p class="hint">On the firewall, send its SSL-VPN tunnel-up and tunnel-down events (FortiGate: a second syslog server, log IDs ' +
+        '0101039947 and 0101039948) to this address and port. The box only listens: it never connects to the firewall or changes it.</p></div>', null, 'vpn_users') +
+      card('teal', 'users', 'VPN address pools', '<div class="card-body form-grid">' +
+        '<label>Ranges, one per line<textarea name="pools" rows="3" class="mono" spellcheck="false" placeholder="192.0.2.100-192.0.2.200&#10;198.51.100.0/24"' + lock + '>' +
+        esc(v.pools.join('\n')) + '</textarea><span class="hint">The addresses the firewall gives VPN users. Devices there are named by the person who had ' +
+        'the tunnel at the time ("VPN: pat"), or "VPN user" when nobody is known, never after the firewall. Activity, reports and alerts follow the person, ' +
+        'so a reused address is not mixed up with someone else.</span></label>' + sugg + '</div>', null, null) +
+      '</div>' + saveRow('vpn-save') + '</form>' +
+      card('purple', 'clock', 'VPN tunnels, last 7 days', rows ? '<div class="table-wrap"><table><thead><tr><th>User</th><th>Tunnel address</th><th>From</th><th>To</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>' : '<div class="card-body"><p class="muted">None yet.</p></div>', null, null);
+    const f = document.getElementById('st-vpn');
+    const sb = document.getElementById('vpn-sug');
+    if (sb) sb.addEventListener('click', function () {
+      const have = f.pools.value.split(/[\s,]+/).filter(Boolean);
+      f.pools.value = have.concat([v.suggest]).join('\n'); sb.remove();
+    });
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('vpn-save-msg');
+      const lines = function (x) { return x.split(/[\s,]+/).filter(Boolean); };
+      try {
+        await api('/api/vpnusers', { method: 'PUT', body: { senders: lines(f.senders.value), pools: lines(f.pools.value), port: Number(f.port.value) } });
+        await drawVpn(body);
+        const m = document.getElementById('vpn-save-msg'); m.className = 'save-msg ok'; m.textContent = 'Saved.';
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
   async function drawUpdates(body) {
     clearTimeout(updTimer);
     let u, bk;
@@ -2169,7 +2227,7 @@ async function settingsPage(main) {
     else if (tab === 'extension') await drawExtension(body);
     else if (tab === 'agent') await drawAgent(body);
     else if (tab === 'phone') await drawPhone(body);
-    else if (tab === 'directory') await drawDir(body); else if (tab === 'language') await drawLang(body);
+    else if (tab === 'directory') await drawDir(body); else if (tab === 'vpn') await drawVpn(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'lansweeper') await drawLansweeper(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);
@@ -6121,7 +6179,7 @@ const ALERT_TITLES = {
   beacon: function (a) { return 'Regular check-ins every ' + everyText(a.every) + ' for ' + a.hours + ' h'; },
   lookalike: function (a) { return 'Look-alike site (' + a.why + ')'; },
   big_upload: function (a) { return 'Big upload: ' + bytes(a.bytes) + (a.night ? ', mostly at night' : ''); },
-  first_vpn: function (a) { return 'First use of ' + a.app_name + ' on this device'; },
+  first_vpn: function (a) { return 'First use of ' + a.app_name + (a.vpn_user ? ' by this VPN user' : ' on this device'); },
   server_browse: function (a) { return 'A server is browsing: ' + (a.sites || [a.site]).slice(0, 3).join(', '); },
   iot_browse: function (a) { return 'An IoT device is browsing: ' + (a.sites || [a.site]).slice(0, 3).join(', '); },
   download: function (a) { return catName(a.category) + ' blocked' + (a.files && a.files.length ? ': ' + a.files[0] : ''); },

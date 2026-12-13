@@ -306,6 +306,17 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   certificate (moved here from the Status page).
   Locked out anyway? From a console: `rm /etc/wsa/web.json` opens it to every address again;
   `wsa-system web-revert` undoes a port change on trial.
+- **VPN users**: remote users on the firewall's SSL-VPN get addresses from a pool, and their traffic reaches the
+  filter from the firewall, so without this they all look like the firewall. List the **firewall addresses** that may
+  send syslog and the **VPN address pools** (`192.0.2.100-192.0.2.200` or `192.0.2.0/24`; tunnel addresses already
+  seen are offered with one click). The box listens on its management address only (UDP 5514 unless changed) and keeps
+  packets only from the listed addresses; the card shows the address and port to give the firewall, and any address
+  whose packets were dropped. On a FortiGate, add a second syslog server (`config log syslogd2 setting`) for the
+  SSL-VPN tunnel-up and tunnel-down events (log IDs 0101039947 and 0101039948). The box never connects to the firewall
+  or changes it, and nothing is added to the VPN or DNS path. Pool addresses are then named by the person who had the
+  tunnel at the time of each event ("VPN: pat", or "VPN user" when nobody is known), never after the firewall, in
+  Activity, alerts, reports and Usage for a person; "first use of a VPN app" follows the person, not the address.
+  Tunnels are kept 90 days, and the last 7 days are listed.
 - **Directory**: your Active Directory (or another LDAP directory): the servers' full names, LDAPS or StartTLS
   (always encrypted, the certificate always checked; paste your own CA's certificate, exported as Base-64 from
   certlm.msc), the base DN (found by itself on AD) and a read-only service account. **Test connection** tries what

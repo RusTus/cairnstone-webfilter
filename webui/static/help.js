@@ -340,6 +340,20 @@ const HELP = {
       'Counted by the filter as connections cross the box; nothing is scanned and nothing is blocked.'
     ]
   },
+  vpn_users: {
+    title: 'VPN users',
+    short: 'Remote users on the firewall\'s VPN, by name',
+    body: [
+      'Remote users on the firewall\'s SSL-VPN get addresses from a pool, and their traffic reaches the filter from the ' +
+      'firewall, so without this every one of them looks like the firewall. The firewall can send its own "tunnel up" and ' +
+      '"tunnel down" events to the box by syslog: who, which tunnel address, from when to when.',
+      'With that, devices in the VPN pools are named by the person who had the tunnel at the time of each event ' +
+      '("VPN: pat"), in Activity, alerts, reports and Usage for a person. A reused address is not mixed up with the person ' +
+      'who had it before, and "first use" alerts follow the person, not the address. The address stays on every row.',
+      'The box only listens, on its management address, and keeps packets only from the firewall addresses listed. It never ' +
+      'connects to the firewall or changes anything on it, and nothing is added to the VPN or DNS path. Tunnels are kept 90 days.',
+    ],
+  },
   ids_silence: {
     title: 'Silenced rules',
     short: 'Known false positives, never raised as alerts',

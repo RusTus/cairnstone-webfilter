@@ -58,7 +58,7 @@ chmod +x "$tmp/fake-update"
 export WSA_GITHUB_API="http://127.0.0.1:$ghport" WSA_GITHUB="http://127.0.0.1:$ghport" WSA_UPDATE_EVERY=0 WSA_UPDATE_NIGHT=0-24 \
   WSA_UPDATE_RUN="python3 $PWD/webui/tests/fake_systemd_run.py" WSA_UPDATER="$tmp/fake-update"
 export WSA_DNS_SOCKET="$tmp/dns.sock" WSA_TERMINAL_CMD=sh WSA_TERMINAL_IDLE=6 WSA_TEMPALLOW_EVERY=1 WSA_STAFF_EVERY=1
-WSA_DEV=1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
+WSA_DEV=1 WSA_VPN_BIND=127.0.0.1 WSA_STATE_DIR="$tmp/state" WSA_LISTS_DIR="$tmp/lists" WSA_FILTER="$tmp/filter.toml" WSA_RELOAD=true \
   WSA_DNS_BIN="${WSA_DNS_BIN:-$PWD/webui/tests/fake_wsa_dns.py}" python3 -m uvicorn wsaweb.main:app --app-dir webui --host 127.0.0.1 --port "$port" >"$tmp/log" 2>&1 &
 pid=$!
 u="http://127.0.0.1:$port"
@@ -195,6 +195,7 @@ python3 webui/tests/test_shots.py || fail=1
 python3 webui/tests/test_timeline.py || fail=1
 python3 webui/tests/test_onscreen.py || fail=1
 python3 webui/tests/test_via.py || fail=1
+python3 webui/tests/test_vpnusers.py "$u" || fail=1
 python3 webui/tests/test_clues.py || fail=1
 # each help entry once (a second one with the same name hides the first)
 dup=$(grep -oE "^  [a-z_0-9]+: \{" webui/static/help.js | sort | uniq -d)

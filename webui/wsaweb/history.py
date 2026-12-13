@@ -83,6 +83,14 @@ def keep_days(db) -> int:
         return DEFAULT_KEEP
 
 
+def _who(binds: dict, ip: str, t: int) -> str:
+    """Who was at an address at time t: the VPN user for a tunnel address (vpnusers.py), else from the logons."""
+    from . import vpnusers
+    if vpnusers.is_vpn(ip):
+        return vpnusers.user_at(ip, t) or ""
+    return _user_then(binds.get(ip), t)
+
+
 def _user_then(b: dict | None, t: int) -> str:
     """Who was signed in at an address at time t (from the newest logon and the one before it)."""
     from .users import USER_TTL
@@ -136,11 +144,11 @@ class Ingest:
                 a[0] += 1
                 a[1] += e.action in BLOCKED
             if e.search:
-                found.append((e.t, e.client, _user_then(binds.get(e.client), e.t), e.site, e.search,
+                found.append((e.t, e.client, _who(binds, e.client, e.t), e.site, e.search,
                               searches.concern(e.search) or ""))
             hour = e.t - e.t % 3600
             site = site_of(e.site) if e.site and e.site != "?" else (e.server or "?")
-            key = (hour, e.client, site, _user_then(binds.get(e.client), e.t))
+            key = (hour, e.client, site, _who(binds, e.client, e.t))
             r = rows.setdefault(key, ["", 0, 0, 0, 0, 0])
             if e.category and e.category not in ("quic",):
                 r[0] = e.category
@@ -182,7 +190,7 @@ class Ingest:
             for b in got:
                 t = have.get((b["client"], searches._norm(b["search"])))
                 if t is None or abs(t - b["t"]) > 120:
-                    found.append((b["t"], b["client"], _user_then(binds.get(b["client"]), b["t"]) or b["user"], b["site"], b["search"],
+                    found.append((b["t"], b["client"], _who(binds, b["client"], b["t"]) or b["user"], b["site"], b["search"],
                                   searches.concern(b["search"]) or ""))
             db.execute("INSERT OR REPLACE INTO meta VALUES ('pos:pages', ?)", (mark,))
             db.executemany("INSERT INTO searches (t, client, user, site, term, concern) VALUES (?,?,?,?,?,?)", found)
