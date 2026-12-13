@@ -41,7 +41,18 @@ def program() -> dict | None:
                 for b in iter(lambda: f.read(1 << 20), b""):
                     h.update(b)
             _SUM.update(key=key, sha256=h.hexdigest())
-        return {"version": agent.program_version(), "size": st.st_size, "sha256": _SUM["sha256"]}
+        return {"version": agent.program_version(), "size": st.st_size, "sha256": _SUM["sha256"], "signed": signing()}
+
+
+def signing() -> str:
+    """How CI signed the Mac program: "certificate" (our fixed one: Macs keep their permission and update themselves)
+    or "ad hoc" (no certificate yet: Macs do not update themselves)."""
+    try:
+        with open(program_file() + ".signing") as f:
+            v = f.read().strip()
+        return v if v in ("certificate", "ad hoc") else ""
+    except OSError:
+        return ""
 
 
 def _fail(text: str) -> PlainTextResponse:

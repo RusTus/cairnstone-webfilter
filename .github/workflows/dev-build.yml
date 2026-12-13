@@ -76,7 +76,44 @@ jobs:
           mkdir ../out
           lipo -create -output ../out/wsa-agent-mac /tmp/wsa-agent-arm64 /tmp/wsa-agent-amd64
           codesign --force --sign - --identifier com.cairnstone.agent ../out/wsa-agent-mac
-          cd ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-unsigned
+          path: out/
+          retention-days: 1
+  mac-sign:
+    # signs with our fixed certificate when the secrets are set (else it stays signed ad hoc); runs no project code
+    # but the small signing script, so the key is never near the build
+    needs: mac
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: agent/mac-sign.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-unsigned
+          path: out
+      - name: Sign
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+        run: |
+          cd out
+          if [ -n "$MAC_SIGN_P12" ]; then
+            umask 077
+            printf '%s' "$MAC_SIGN_P12" | base64 -D > "$RUNNER_TEMP/sign.p12"
+            sh ../agent/mac-sign.sh wsa-agent-mac "$RUNNER_TEMP/sign.p12" "$MAC_SIGN_PASSWORD"
+            rm -f "$RUNNER_TEMP/sign.p12"
+            echo certificate > wsa-agent-mac.signing
+          else
+            echo "No MAC_SIGN_P12 secret: the Mac agent stays signed ad hoc"
+            echo "ad hoc" > wsa-agent-mac.signing
+          fi
           shasum -a 256 wsa-agent-mac > wsa-agent-mac.sha256
           echo "$GITHUB_SHA" > wsa-agent-mac.commit
       - uses: actions/upload-artifact@v4
@@ -85,7 +122,7 @@ jobs:
           path: out/
           retention-days: 1
   publish:
-    needs: [build, mac]
+    needs: [build, mac-sign]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -109,4 +146,4 @@ jobs:
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."
           gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit \
             wsa-agent-*.exe wsa-agent-*.exe.sha256 wsa-agent-*.exe.commit wsa-agent.version \
-            wsa-agent-mac wsa-agent-mac.sha256 wsa-agent-mac.commit --clobber
+            wsa-agent-mac wsa-agent-mac.sha256 wsa-agent-mac.commit wsa-agent-mac.signing --clobber

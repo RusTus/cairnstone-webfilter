@@ -30,12 +30,18 @@ func (macScreen) Notice(title, text string) {
 func newScreen() screen { return macScreen{} }
 
 // watch is the LaunchAgent, one per signed-in person: it connects to the daemon's socket and sends what is in
-// front. When the agent has been removed it ends with success, so launchd does not start it again.
+// front. When the agent has been removed it ends with success, so launchd does not start it again; when the program
+// has been updated it ends with an error, so launchd starts the new one.
 func watch() error {
 	exe, _ := os.Executable()
+	first, _ := os.Stat(exe)
 	for {
-		if _, err := os.Stat(exe); err != nil {
+		st, err := os.Stat(exe)
+		if err != nil {
 			return nil // removed
+		}
+		if first != nil && !os.SameFile(first, st) {
+			return errors.New("updated: starting the new program")
 		}
 		if _, err := os.Stat("/Library/LaunchAgents/" + watchLabel + ".plist"); errors.Is(err, os.ErrNotExist) {
 			return nil

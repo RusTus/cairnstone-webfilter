@@ -649,16 +649,23 @@ minutes. One file runs on Apple silicon and Intel, macOS 13 or later. The Mac mu
 public one such as Let's Encrypt is trusted already).
 
 - **What it sends**: the app in front (by its name, `microsoft excel.app`), time at the keyboard, idle and locked time,
-  and the Mac's account. Time locked, or switched to another person (fast user switching), counts as locked. Window
-  titles and screenshots need the Mac's Screen Recording permission and come with a later update. The App catalogue
-  knows the common Mac apps.
+  and the Mac's account. Time locked, or switched to another person (fast user switching), counts as locked. The App
+  catalogue knows the common Mac apps.
+- **Window titles and screenshots** need the Mac's **Screen Recording** permission. When titles are kept, or
+  screenshots are on for the person's group, the Mac shows the notice and then asks the person once; they turn it on
+  in System Settings, Privacy & Security, Screen Recording (wsa-agent), and can turn it off there. Until then the Mac
+  sends the app without its title and takes no screenshots, and the PCs list shows **Screen Recording off**. Mac
+  password managers are never taken.
 - **Same person as**: a Mac's own account (`MAC-07\patsmith`) is not the person's domain name. Join the two in the
   Macs card so Usage for a person and the work score include the Mac's time. It applies to earlier reports too, and
   Undo takes it back. Names that differ only before the backslash (`MAC-07\pat` and `EXAMPLE\pat`) match already.
 - **Check on the Mac**: `/Library/Cairnstone/Agent/wsa-agent now` (as the person) shows what the agent sees;
   the log is `/Library/Application Support/Cairnstone/Agent/agent.log` (readable with sudo).
 - **Remove**: `sudo /Library/Cairnstone/Agent/wsa-agent uninstall --purge`, then Forget the Mac in the list.
-- **Updates**: run the command again for now; Macs update themselves from this box with a later update.
+- **Updates**: Macs take a newer agent from this box by themselves (Update PCs by themselves), only one signed with
+  the same certificate as the agent they run, so macOS keeps the Screen Recording permission. The Macs card shows the
+  program as *Signed* or *Not signed*; a Mac running a not-signed agent keeps working but needs the install command
+  again for a newer one.
 
 ## 8. Alerts, reports and logs elsewhere
 

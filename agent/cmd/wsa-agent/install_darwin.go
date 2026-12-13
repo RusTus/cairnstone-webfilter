@@ -196,9 +196,3 @@ func uninstall(args []string) error {
 	fmt.Println("Cairnstone Agent removed.")
 	return nil
 }
-
-// Signed updates come with Mac part 2 (our own fixed certificate); until then the box offers a Mac none.
-func verifyCmd([]string) error {
-	return errors.New("on a Mac: codesign -dv /Library/Cairnstone/Agent/wsa-agent")
-}
-func updateFinish() error { return errors.New("not on a Mac yet") }

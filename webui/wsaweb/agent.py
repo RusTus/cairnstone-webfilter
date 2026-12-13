@@ -186,7 +186,13 @@ def newer(a: str, b: str) -> bool:
 
 def offer(pc_version: str, arch: str, d: dict) -> dict | None:
     """The update to offer a PC: only a signed program (the agent takes no other), only a newer one."""
-    if not settings(d)["auto_update"] or arch not in ARCHES or not newer(program_version(), pc_version):
+    if not settings(d)["auto_update"] or not newer(program_version(), pc_version):
+        return None
+    if arch.startswith("mac-"):   # a Mac checks the signature itself (the same certificate as its own)
+        from . import agentmac
+        m = agentmac.program()
+        return {"version": m["version"], "arch": "mac", "sha256": m["sha256"], "size": m["size"]} if m and m["version"] else None
+    if arch not in ARCHES:
         return None
     r = signed_ready(arch)
     if not r:
@@ -209,7 +215,8 @@ def pc_list(now: float | None = None) -> list[dict]:
         out.append({"id": pid, "computer": p.get("computer", ""), "user": p.get("user", ""), "ip": p.get("ip", ""),
                     "version": p.get("version", ""), "first": p.get("first"), "last": last or None,
                     "off": bool(p.get("off")), "os": "mac" if str(p.get("arch", "")).startswith("mac-") else "windows",
-                    "behind": newer(latest, p.get("version", "")) and not str(p.get("arch", "")).startswith("mac-"),
+                    "behind": newer(latest, p.get("version", "")),
+                    "screen_off": sorted(u for u, v in (p.get("screen") or {}).items() if v == "off"),
                     "silent": not p.get("off") and now - (last or p.get("first", now)) > st["silent_days"] * 86400})
     out.sort(key=lambda x: (x["computer"].lower(), x["id"]))
     return out
@@ -405,11 +412,13 @@ async def events(request: Request):
     now = time.time()
     titles = settings(d)["titles"]
     computer = _said(body.get("computer")) or p.get("computer", "")
-    lines, last_user, users = [], "", []
+    lines, last_user, users, screen = [], "", [], {}
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
             continue
         user = _said(s.get("user"))
+        if user and s.get("screen") in ("on", "off"):
+            screen[user] = s["screen"]
         for r in s["records"][:5000]:
             if not isinstance(r, dict):
                 continue
@@ -443,12 +452,16 @@ async def events(request: Request):
     new_users = [u for u in users if u not in known]
     if now - p.get("last", 0) > 300 or p.get("ip") != ip or (last_user and p.get("user") != last_user) \
             or p.get("version") != _said(body.get("version"), 40) or p.get("computer") != computer \
-            or p.get("arch", "") != arch or new_users:
+            or p.get("arch", "") != arch or new_users \
+            or any((p.get("screen") or {}).get(u) != v for u, v in screen.items()):
         with _LOCK:
             pcs = _pcs()
             if pid in pcs:
                 pcs[pid].update(last=int(now), ip=ip, computer=computer, version=_said(body.get("version"), 40),
                                 arch=arch, users=(known + new_users)[-20:], **({"user": last_user} if last_user else {}))
+                if screen:
+                    sc = {u: v for u, v in (pcs[pid].get("screen") or {}).items() if u in pcs[pid]["users"]}
+                    pcs[pid]["screen"] = {**sc, **screen}
                 _write(PCS, pcs, ".agent-pcs-")
     from . import shots
     out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip)}
@@ -462,6 +475,11 @@ def update(arch: str, request: Request):
     """The signed agent program, for a PC updating itself (it checks the checksum and the signature)."""
     pid, p, d = authed(request)
     _rate("upd:" + pid, 6)
+    if arch == "mac":
+        from . import agentmac
+        if not agentmac.program():
+            raise HTTPException(404, "No Mac agent on this box.")
+        return FileResponse(agentmac.program_file(), media_type="application/octet-stream", filename="wsa-agent")
     r = signed_ready(arch)
     if not r:
         raise HTTPException(404, "No signed update.")

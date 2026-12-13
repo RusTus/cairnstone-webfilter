@@ -54,6 +54,19 @@ minute records there, one JSON line each, as the Windows watcher writes to its p
 name from the kernel (the socket's peer user), never from the watcher, and reports it as `COMPUTER\name`. A Mac
 reports its processor as `mac-arm64` or `mac-amd64`, so the box never offers it the Windows program.
 
+## Signing in CI (part 2)
+
+The dev build signs the Mac agent in its own job (`mac-sign`, which runs only `agent/mac-sign.sh`) with the
+certificate in the repository's Actions secrets `MAC_SIGN_P12` (the .p12, base64) and `MAC_SIGN_PASSWORD`. Without
+them the agent stays signed ad hoc and the box shows it as *Not signed*: Macs keep working but do not update
+themselves. The certificate is self-made, named `Cairnstone Agent`, with the code-signing use; made once and kept
+(a new one means each Mac asks for Screen Recording again and takes updates only after the install command is run
+again). macOS keeps the permission by the program's designated requirement: identifier `com.cairnstone.agent` and
+that certificate.
+
+The screenshot uses CoreGraphics' display image, found at run time (newer SDKs point to ScreenCaptureKit; macOS still
+answers it). If a future macOS stops answering, ScreenCaptureKit is the replacement.
+
 ## Build and test
 
 Built and tested on GitHub's macOS runners (the Objective-C bridge needs cgo and Apple's SDK, so not cross-compiled
@@ -65,5 +78,5 @@ the pilot Mac.
 
 1. **Mac, part 1** (Done): the watcher and the daemon, the Terminal install from the box, programs in front, idle and locked;
    Mac programs in the App catalogue; the Mac section in Settings, Agent; **Same person as**.
-2. **Mac, part 2**: window titles and screenshots with the Screen Recording permission, its state shown on the box;
+2. **Mac, part 2** (Done): window titles and screenshots with the Screen Recording permission, its state shown on the box;
    signing with our fixed certificate; updates from the box.

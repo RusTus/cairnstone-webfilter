@@ -69,8 +69,8 @@ func runService() error {
 	if err != nil {
 		log.Printf("no settings (%v): run the installer with --box and --token", err)
 	}
-	// screenshots and titles need the Screen Recording permission: not asked for yet, so none are passed on
-	h := newHub(queue.Queue{Dir: filepath.Join(dataDir(), "shots"), MaxAge: 3 * 24 * time.Hour, MaxFiles: 300}, config.Shots{})
+	h := newHub(queue.Queue{Dir: filepath.Join(dataDir(), "shots"), MaxAge: 3 * 24 * time.Hour, MaxFiles: 300}, cfg.Shots)
+	h.setTitles(cfg.Titles)
 	snd := &sender.Sender{Q: queue.Queue{Dir: filepath.Join(dataDir(), "queue")}, Shots: h.shotQ, C: client.New(cfg.Box), Cfg: &cfg,
 		Save: func(c config.Config) error { return config.Save(configPath(), c) }, Computer: computerName(), Version: version}
 	ln, err := listen()
@@ -79,7 +79,9 @@ func runService() error {
 	}
 	defer ln.Close()
 	log.Printf("started, version %s, box %s", version, cfg.Box)
+	cleanAfterUpdate()
 	go accept(ln, h)
+	var upd updater
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	minute := time.NewTicker(time.Minute)
@@ -95,6 +97,12 @@ func runService() error {
 			if cfg.Box != "" {
 				if res := snd.Round(time.Now(), 60); res.Err != nil {
 					log.Printf("sending: %v (%d waiting)", res.Err, res.Left)
+				}
+				h.setShots(cfg.Shots)
+				h.setTitles(cfg.Titles)
+				if upd.maybe(snd.Offer, snd.C, &cfg) {
+					log.Printf("updated: starting the new program")
+					return nil // launchd starts the new program at once (KeepAlive)
 				}
 			}
 		}
@@ -146,8 +154,32 @@ func accept(ln net.Listener, h *hub) {
 				n--
 				mu.Unlock()
 			}()
+			stop := make(chan struct{})
+			go passSettings(c, h, stop)
 			h.read(c, who)
+			close(stop)
 		}()
+	}
+}
+
+// passSettings tells a watcher the screenshot and title settings, and again whenever they change.
+func passSettings(c net.Conn, h *hub, stop <-chan struct{}) {
+	var last string
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		if b := h.settingsLine(); string(b) != last {
+			_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+			last = string(b)
+		}
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
 	}
 }
 

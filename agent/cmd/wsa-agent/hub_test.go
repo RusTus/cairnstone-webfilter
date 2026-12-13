@@ -18,7 +18,7 @@ func TestHubGathersPerPersonAndQueuesOneBatch(t *testing.T) {
 	r1, _ := json.Marshal(report.Record{T: 60, App: "safari.app", Title: "Example", Active: 30})
 	shot, _ := json.Marshal(shotLine{Shot: &shotMsg{T: 61, App: "safari.app", JPEG: []byte{1}}})
 	h.read(strings.NewReader(string(r1)+"\n"+string(shot)+"\nnot json\n{\"error\":\"screenshot: no screen\"}\n"), `MAC1\pat`)
-	h.read(strings.NewReader(string(r1)+"\n"), `MAC1\sam`)
+	h.read(strings.NewReader(string(r1)+"\n{\"screen\":\"off\"}\n"), `MAC1\sam`)
 	if n := len(h.shotQ.List()); n != 0 {
 		t.Fatalf("screenshots are off, yet %d kept", n)
 	}
@@ -38,6 +38,9 @@ func TestHubGathersPerPersonAndQueuesOneBatch(t *testing.T) {
 		t.Fatalf("report: %+v", rep)
 	}
 	for _, s := range rep.Sessions {
+		if want := map[string]string{`MAC1\sam`: "off"}[s.User]; s.Screen != want {
+			t.Fatalf("%s: permission %q", s.User, s.Screen)
+		}
 		if len(s.Records) != 1 || s.Records[0].Title != "" {
 			t.Fatalf("%s: titles off, records %+v", s.User, s.Records)
 		}
@@ -51,5 +54,20 @@ func TestHubGathersPerPersonAndQueuesOneBatch(t *testing.T) {
 	h.read(strings.NewReader(string(shot)+"\n"), `MAC1\pat`)
 	if n := len(h.shotQ.List()); n != 1 {
 		t.Fatalf("screenshot kept: %d", n)
+	}
+}
+
+func TestSettingsLineCarriesTitles(t *testing.T) {
+	h := newHub(queue.Queue{Dir: t.TempDir()}, config.Shots{Every: 300, Notice: "hello"})
+	h.setTitles(true)
+	var ws watchSettings
+	if err := json.Unmarshal(h.settingsLine(), &ws); err != nil || ws.Every != 300 || ws.Notice != "hello" || !ws.Titles {
+		t.Fatalf("%+v %v", ws, err)
+	}
+	// the Windows service passes config.Shots alone: read the same way
+	b, _ := json.Marshal(config.Shots{Every: 600})
+	ws = watchSettings{}
+	if json.Unmarshal(b, &ws) != nil || ws.Every != 600 || ws.Titles {
+		t.Fatalf("%+v", ws)
 	}
 }

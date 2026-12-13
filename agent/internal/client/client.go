@@ -74,6 +74,7 @@ type Report struct {
 }
 
 type SessionReport struct {
+	Screen  string          `json:"screen,omitempty"` // Mac: the Screen Recording permission, "on" or "off"
 	User    string          `json:"user"`
 	Records []report.Record `json:"records"`
 }

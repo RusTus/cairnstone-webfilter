@@ -21,17 +21,33 @@ type hub struct {
 	mu      sync.Mutex
 	pending map[string][]report.Record // user -> records not yet queued
 	shotQ   queue.Queue
-	shots   config.Shots // the box's screenshot settings (a copy, for the readers)
+	shots   config.Shots      // the box's screenshot settings (a copy, for the readers)
+	titles  bool              // the box keeps window titles (passed to the Mac watchers: they need a permission)
+	screen  map[string]string // user -> the Screen Recording permission ("on", "off"; Mac only)
 }
 
 func newHub(shotQ queue.Queue, shots config.Shots) *hub {
-	return &hub{pending: map[string][]report.Record{}, shotQ: shotQ, shots: shots}
+	return &hub{pending: map[string][]report.Record{}, shotQ: shotQ, shots: shots, screen: map[string]string{}}
 }
 
 func (h *hub) setShots(s config.Shots) {
 	h.mu.Lock()
 	h.shots = s
 	h.mu.Unlock()
+}
+
+func (h *hub) setTitles(on bool) {
+	h.mu.Lock()
+	h.titles = on
+	h.mu.Unlock()
+}
+
+// settingsLine: what the watchers are told (screenshots, titles), one JSON line.
+func (h *hub) settingsLine() []byte {
+	h.mu.Lock()
+	b, _ := json.Marshal(watchSettings{Shots: h.shots, Titles: h.titles})
+	h.mu.Unlock()
+	return append(b, '\n')
 }
 
 func (h *hub) curShots() config.Shots {
@@ -57,6 +73,13 @@ func (h *hub) read(r io.Reader, user string) {
 			}
 			continue
 		}
+		var sl screenLine
+		if json.Unmarshal(sc.Bytes(), &sl) == nil && (sl.Screen == "on" || sl.Screen == "off") {
+			h.mu.Lock()
+			h.screen[user] = sl.Screen
+			h.mu.Unlock()
+			continue
+		}
 		var el errLine
 		if json.Unmarshal(sc.Bytes(), &el) == nil && el.Error != "" {
 			log.Printf("watcher for %s: %.300s", user, el.Error)
@@ -77,6 +100,10 @@ func (h *hub) enqueue(snd *sender.Sender, titles bool, arch string) {
 	h.mu.Lock()
 	pending := h.pending
 	h.pending = map[string][]report.Record{}
+	screen := map[string]string{}
+	for u, v := range h.screen {
+		screen[u] = v
+	}
 	h.mu.Unlock()
 	if len(pending) == 0 {
 		return
@@ -88,7 +115,7 @@ func (h *hub) enqueue(snd *sender.Sender, titles bool, arch string) {
 				recs[i].Title = ""
 			}
 		}
-		rep.Sessions = append(rep.Sessions, client.SessionReport{User: user, Records: recs})
+		rep.Sessions = append(rep.Sessions, client.SessionReport{User: user, Records: recs, Screen: screen[user]})
 	}
 	b, _ := json.Marshal(rep)
 	if err := snd.Q.Put(b, time.Now()); err != nil {

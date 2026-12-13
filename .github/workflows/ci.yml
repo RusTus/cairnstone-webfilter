@@ -236,8 +236,40 @@ jobs:
           lipo -archs wsa-agent | grep -q 'x86_64 arm64'
           arch -x86_64 ./wsa-agent version 2>/dev/null | grep -qx 1.0.0 || echo "(no Rosetta here: the Intel half not run)"
           ./wsa-agent version | grep -qx 1.0.0
-      - name: What the watcher sees
-        run: ./wsa-agent now | tee now.json && grep -q '"locked"' now.json
+      - name: What the watcher sees; a screenshot only with the Screen Recording permission
+        run: |
+          ./wsa-agent now | tee now.json
+          grep -q '"locked"' now.json
+          if grep -q '"screen_recording": "on"' now.json; then
+            ./wsa-agent shot x.jpg
+            test "$(head -c 3 x.jpg | xxd -p)" = ffd8ff
+            echo "screenshot: $(wc -c < x.jpg) bytes"
+          else
+            grep -q '"screen_recording": "off"' now.json
+            if ./wsa-agent shot x.jpg 2> shot.err; then exit 1; fi
+            cat shot.err
+            grep -q 'Screen Recording' shot.err
+          fi
+      - name: Signing and updates (two throwaway certificates of the same name)
+        run: |
+          set -eux
+          ossl="$(brew --prefix openssl@3)/bin/openssl"
+          mk() {
+            "$ossl" req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Cairnstone Agent" \
+              -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
+              -keyout "$RUNNER_TEMP/$1.key" -out "$RUNNER_TEMP/$1.crt"
+            "$ossl" pkcs12 -export -inkey "$RUNNER_TEMP/$1.key" -in "$RUNNER_TEMP/$1.crt" -out "$RUNNER_TEMP/$1.p12" \
+              -passout pass:test -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          }
+          mk a; mk b
+          CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 go build -trimpath -ldflags "-X main.version=1.0.1" -o /tmp/new ./cmd/wsa-agent
+          cp wsa-agent /tmp/a1 && sh mac-sign.sh /tmp/a1 "$RUNNER_TEMP/a.p12" test
+          cp /tmp/new /tmp/a2 && sh mac-sign.sh /tmp/a2 "$RUNNER_TEMP/a.p12" test
+          cp /tmp/new /tmp/b2 && sh mac-sign.sh /tmp/b2 "$RUNNER_TEMP/b.p12" test
+          /tmp/a1 verify /tmp/a2 | tee v1; grep -q 'it would take it as an update' v1
+          /tmp/a1 verify /tmp/b2 | tee v2; grep -q 'Not signed as this agent is' v2
+          /tmp/a1 verify ./wsa-agent | tee v3; grep -q 'ad hoc' v3
+          /tmp/a2 version | grep -qx 1.0.1
       - name: Install, a watcher connects, remove
         run: |
           set -eux

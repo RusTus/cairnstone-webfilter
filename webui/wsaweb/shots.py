@@ -49,6 +49,9 @@ NOTICE = ("This computer takes an occasional screenshot of the screen while you 
           "or password managers.")
 EXCLUDE_APPS = ["keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "lastpass.exe", "dashlane.exe",
                 "credentialuibroker.exe"]
+# Mac password managers: never taken, whatever the list says (the list came before the Mac agent)
+MAC_NEVER = ["1password.app", "1password 7.app", "bitwarden.app", "keepassxc.app", "lastpass.app", "dashlane.app",
+             "passwords.app", "keychain access.app", "enpass.app", "strongbox.app"]
 EXCLUDE_SITES = ["mail.google.com", "outlook.live.com", "mail.yahoo.com", "mail.aol.com", "proton.me",
                  "icloud.com", "mychart.org", "mychart.com", "healthcare.gov"]
 EXCLUDE_CATS = ["banking", "dating", "adult"]
@@ -108,7 +111,8 @@ def for_pc(ip: str) -> dict:
     if not g["on"]:
         return {}
     s = settings(d)
-    return {"every": g["every"] * 60, "notice": s["notice_text"] if g["notice"] else "", "exclude": s["exclude_apps"]}
+    return {"every": g["every"] * 60, "notice": s["notice_text"] if g["notice"] else "",
+            "exclude": s["exclude_apps"] + [a for a in MAC_NEVER if a not in s["exclude_apps"]]}
 
 
 # ---- what is not kept ----
@@ -146,7 +150,7 @@ def why_not(app: str, t: int, user: str, ip: str, s: dict, events: list[dict] | 
     """'' when the screenshot may be kept, else why not."""
     from . import appcat, extension
     from .worktime import norm_user
-    if app in s["exclude_apps"]:
+    if app in s["exclude_apps"] or app in MAC_NEVER:
         return "excluded program"
     if appcat.category_of(app) != "browser":
         return ""

@@ -33,6 +33,24 @@ type screen interface {
 
 var errNoShots = errors.New("screenshots are not taken on this system yet")
 
+// permitter: a system where titles and screenshots need the person's permission (the Mac's Screen Recording).
+type permitter interface {
+	ScreenOK() bool // the permission is on
+	AskScreen()     // show the system's request (the system shows it once)
+}
+
+// watchSettings is what the service passes to the watcher (one JSON line each time it changes): the screenshot
+// settings, and whether the box keeps window titles (on a Mac both need the person's permission).
+type watchSettings struct {
+	config.Shots
+	Titles bool `json:"titles,omitempty"`
+}
+
+// screenLine: the Screen Recording permission's state ("on", "off"), sent when it changes.
+type screenLine struct {
+	Screen string `json:"screen"`
+}
+
 // shotLine is a screenshot as the watcher hands it on (one JSON line).
 type shotLine struct {
 	Shot *shotMsg `json:"shot"`
@@ -84,20 +102,23 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 	tr := report.NewTracker()
 	out := bufio.NewWriter(w)
 	var mu sync.Mutex
-	var shots config.Shots
+	var set watchSettings
+	got := false
 	go func() {
 		rd := bufio.NewScanner(in)
 		for rd.Scan() {
-			var s config.Shots
+			var s watchSettings
 			if json.Unmarshal(rd.Bytes(), &s) == nil {
 				mu.Lock()
-				shots = s
+				set, got = s, true
 				mu.Unlock()
 			}
 		}
 	}()
+	perm, _ := sc.(permitter)
+	permSaid, permAt := "", time.Time{}
 	sched := &report.Schedule{}
-	noticed := false
+	noticed, asked := false, false
 	var lastErr time.Time
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -112,11 +133,33 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		s := sample(sc)
 		tr.Add(now, s, secs)
 		mu.Lock()
-		cur := shots
+		cur, titles, have := set.Shots, set.Titles, got
 		mu.Unlock()
-		if cur.Every > 0 && cur.Notice != "" && !noticed {
-			noticed = true
-			go sc.Notice("Cairnstone Agent", cur.Notice)
+		if perm != nil && now.Sub(permAt) >= time.Minute { // the permission: at the start, then each minute
+			permAt = now
+			st := "off"
+			if perm.ScreenOK() {
+				st = "on"
+			}
+			if st != permSaid {
+				permSaid = st
+				b, _ := json.Marshal(screenLine{Screen: st})
+				out.Write(append(b, '\n'))
+			}
+		}
+		// the notice first (when screenshots are on), then, where the system needs it, its permission request
+		ask := perm != nil && have && !asked && permSaid == "off" && (cur.Every > 0 || titles)
+		if (cur.Every > 0 && cur.Notice != "" && !noticed) || ask {
+			show := cur.Every > 0 && cur.Notice != "" && !noticed
+			noticed, asked = noticed || show, asked || ask
+			go func(text string) {
+				if show {
+					sc.Notice("Cairnstone Agent", text)
+				}
+				if ask {
+					perm.AskScreen()
+				}
+			}(cur.Notice)
 		}
 		sched.Every = time.Duration(cur.Every) * time.Second
 		active := !s.Locked && s.Idle < report.IdleAfter && s.App != "" && !cur.Excluded(s.App)
@@ -158,8 +201,12 @@ func nowCmd() error {
 		return errors.New("the agent runs on Windows and macOS only")
 	}
 	s := sample(sc)
-	b, _ := json.MarshalIndent(map[string]any{"locked": s.Locked, "app": s.App, "path": s.Path, "title": s.Title,
-		"idle_seconds": int(s.Idle / time.Second)}, "", "  ")
+	m := map[string]any{"locked": s.Locked, "app": s.App, "path": s.Path, "title": s.Title,
+		"idle_seconds": int(s.Idle / time.Second)}
+	if p, ok := sc.(permitter); ok {
+		m["screen_recording"] = map[bool]string{true: "on", false: "off"}[p.ScreenOK()]
+	}
+	b, _ := json.MarshalIndent(m, "", "  ")
 	fmt.Println(string(b))
 	return nil
 }

@@ -1638,7 +1638,9 @@ async function settingsPage(main) {
     const pcs = x.pcs.length ? '<div class="table-wrap"><table><thead><tr><th>Computer</th><th>Last user</th><th>Address</th><th>Version</th><th>Last report</th><th></th></tr></thead><tbody>' +
       x.pcs.map(function (p) {
         const state = p.off ? '<span class="badge b-plain">Off</span>' : p.silent ? '<span class="badge b-warn">Agent silent</span>' : '<span class="badge b-ok">Reporting</span>';
-        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + (p.os === 'mac' ? '<span class="badge b-plain">Mac</span> ' : '') + state + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
+        return '<tr><td>' + esc(p.computer || p.id.slice(0, 8)) + ' ' + (p.os === 'mac' ? '<span class="badge b-plain">Mac</span> ' : '') + state +
+          (p.screen_off && p.screen_off.length ? ' <span class="badge b-warn" title="No window titles or screenshots from ' + esc(p.screen_off.join(', ')) +
+            ' until they turn on Screen Recording for wsa-agent (System Settings, Privacy &amp; Security)">Screen Recording off</span>' : '') + '</td><td>' + esc(p.user || '-') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
           '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
           (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';
@@ -1695,9 +1697,11 @@ async function settingsPage(main) {
       'The Mac needs to reach this box at ' + esc(x.box) + '.</p>' +
       '<div class="ag-cmd"><code class="mono">' + esc(cmd) + '<span class="ex-token">' + esc(x.token) + '</span></code>' +
       '<button type="button" class="btn ghost small-btn" id="ag-mac-copy">' + icon('copy') + 'Copy</button></div>' +
-      '<dl class="kv ex-kv"><dt>Program</dt><dd>Version ' + esc(x.mac.version || '?') + ' <span class="muted small">one file for Apple silicon and Intel, macOS 13 or later</span></dd>' +
-      '<dt>What it sends</dt><dd>The app in front, time at the keyboard, idle and locked time, the Mac\'s account name. Window titles and screenshots come with a later ' +
-      'update (they need the Mac\'s Screen Recording permission, which the person gives).</dd>' +
+      '<dl class="kv ex-kv"><dt>Program</dt><dd>Version ' + esc(x.mac.version || '?') + ' ' + (x.mac.signed === 'certificate' ? '<span class="badge b-ok">Signed</span>' :
+        '<span class="badge b-warn" title="Built without the Mac signing certificate: Macs keep working, but do not update themselves and ask for Screen Recording again after a new install">Not signed</span>') +
+        ' <span class="muted small">one file for Apple silicon and Intel, macOS 13 or later; Macs update themselves from this box</span></dd>' +
+      '<dt>What it sends</dt><dd>The app in front, time at the keyboard, idle and locked time, the Mac\'s account name. Window titles and screenshots (when on for the group) ' +
+      'need the Mac\'s <b>Screen Recording</b> permission: the Mac asks the person once, and the list above shows a Mac where it is off.</dd>' +
       '<dt>Remove</dt><dd><span class="mono">sudo /Library/Cairnstone/Agent/wsa-agent uninstall</span>, then Forget the Mac in the list.</dd></dl>'
       : '<p><span class="badge b-warn">Not on this box yet</span> <span class="muted small">update the box (Settings, Updates) to get the Mac agent.</span></p>';
     const rows = x.same.length ? '<div class="table-wrap"><table><thead><tr><th>Mac account</th><th>Same person as</th><th></th></tr></thead><tbody>' +

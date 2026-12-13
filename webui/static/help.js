@@ -693,8 +693,13 @@ const HELP = {
       'The box\'s certificate must be one the Mac trusts (a public one, such as Let\'s Encrypt, is). The agent always ' +
       'checks it.',
       'A Mac counts the time locked or switched to another person (fast user switching) as locked. Window titles and ' +
-      'screenshots need the Mac\'s Screen Recording permission and come with a later update; until then the Mac sends ' +
-      'the app without its title.',
+      'screenshots need the Mac\'s Screen Recording permission. When titles are kept or screenshots are on for the ' +
+      'person\'s group, the Mac asks them once (after the notice); they can turn it on or off in System Settings, Privacy ' +
+      '& Security, Screen Recording (wsa-agent). Without it the Mac sends the app without its title and takes no screenshots; ' +
+      'the PCs list shows Screen Recording off.',
+      'Updates: Macs take a newer agent from this box by themselves, only one signed with the same certificate as the one ' +
+      'they run (so macOS keeps the permission). A program shown as Not signed was built without that certificate: Macs ' +
+      'running it keep working but do not update themselves.',
       'Same person as: a Mac\'s own account (MAC-07\\patsmith) is not the person\'s domain name. Join the two so Usage ' +
       'for a person and the work score include the Mac. It applies to past reports too, and Undo takes it back.',
     ],

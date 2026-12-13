@@ -90,7 +90,7 @@ b=wsa-agent-mac
 if curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b" "$base/$b" 2>/dev/null \
     && curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b.sha256" "$base/$b.sha256" 2>/dev/null \
     && ( cd "$tmp" && echo "$(cut -d' ' -f1 "$b.sha256")  $b" | sha256sum -c --quiet ) 2>/dev/null; then
-  :
+  curl -fsSL --proto =https --tlsv1.2 --retry 3 -o "$tmp/$b.signing" "$base/$b.signing" 2>/dev/null || true
 else
   rm -f "$tmp/$b"
 fi

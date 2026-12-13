@@ -65,7 +65,10 @@ async def main():
         r = subprocess.run(["sh", "-s", "bad;token"], input=s, text=True, capture_output=True)
         check("a token with odd characters stops it", r.returncode == 1 and "enrolment token" in r.stderr, r.stderr)
         m = (await c.get("/api/agent")).json()["mac"]
-        check("the page shows the Mac program", m and m["version"] == "1.0.42" and m["size"] == len(prog), m)
+        check("the page shows the Mac program", m and m["version"] == "1.0.42" and m["size"] == len(prog) and m["signed"] == "", m)
+        with open(tmp + "/agent/wsa-agent-mac.signing", "w") as f:
+            f.write("certificate\n")
+        check("and how CI signed it", (await c.get("/api/agent")).json()["mac"]["signed"] == "certificate")
 
         st = await c.get("/api/agent/mac/program")
         check("the program needs the token", st.status_code == 403)
@@ -81,16 +84,28 @@ async def main():
             {"user": "MAC-07\\patsmith", "records": [
                 {"t": t, "app": "microsoft excel.app", "path": "/Applications/Microsoft Excel.app", "active": 50, "idle": 0, "locked": 0},
                 {"t": t, "app": "pat's tool & co.app", "active": 5, "idle": 0, "locked": 0}]},
-            {"user": "MAC-07\\sam", "records": [{"t": t, "app": "safari.app", "active": 30, "idle": 0, "locked": 0, "browser": True}]}]}
+            {"user": "MAC-07\\sam", "screen": "off", "records": [{"t": t, "app": "safari.app", "active": 30, "idle": 0, "locked": 0, "browser": True}]}]}
         st = await c.post("/api/agent/events", json=body, headers=hdr)
         check("a Mac report is kept", st.status_code == 200 and st.json()["kept"] == 3, st.text)
-        check("a Mac is never offered the Windows program", "update" not in st.json(), st.json())
+        up = st.json().get("update")
+        check("a Mac is offered the Mac program, never the Windows one", up == {"version": "1.0.42", "arch": "mac",
+              "sha256": hashlib.sha256(prog).hexdigest(), "size": len(prog)}, st.json())
+        dl = await c.get("/api/agent/update/mac", headers=hdr)
+        check("the Mac update downloads with the Mac's key", dl.status_code == 200 and dl.content == prog, dl.status_code)
+        dl = await c.get("/api/agent/update/mac")
+        check("not without it", dl.status_code == 401)
         recs = agent._tail()
         check("an odd character in a Mac app's name is tidied, the time kept",
               any(r["app"] == "pat_s tool _ co.app" and r["active"] == 5 for r in recs), [r["app"] for r in recs])
         g = (await c.get("/api/agent")).json()
         pc = next(p for p in g["pcs"] if p["id"] == e["id"])
-        check("the PC shows as a Mac, not as older", pc["os"] == "mac" and pc["behind"] is False, pc)
+        check("the PC shows as a Mac, older than the box's", pc["os"] == "mac" and pc["behind"] is True, pc)
+        check("the Screen Recording permission off for one person", pc["screen_off"] == ["MAC-07\\sam"], pc)
+        body2 = {**body, "sessions": [{"user": "MAC-07\\sam", "screen": "on", "records": [
+            {"t": t + 60, "app": "safari.app", "active": 30, "idle": 0, "locked": 0}]}]}
+        await c.post("/api/agent/events", json=body2, headers=hdr)
+        pc = next(p for p in (await c.get("/api/agent")).json()["pcs"] if p["id"] == e["id"])
+        check("turned on by the person: no longer shown", pc["screen_off"] == [], pc)
         check("the Mac's accounts are offered to join", g["mac_users"] == ["MAC-07\\patsmith", "MAC-07\\sam"], g["mac_users"])
 
         # same person as
@@ -116,6 +131,8 @@ async def main():
           and cat.get("google chrome.app") == "browser" and cat.get("adobe photoshop 2026.app") == "design", len(cat))
     check("a Mac app named by its path", appcat.clean("/Applications/Figma.app") == "figma.app")
     check("a Windows name still gets .exe", appcat.clean("ERP") == "erp.exe")
+    from wsaweb import shots
+    check("Mac password managers are never kept", shots.why_not("1password.app", 0, "", "", shots.settings({})) == "excluded program")
 
 
 asyncio.run(main())
