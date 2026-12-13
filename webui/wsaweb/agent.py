@@ -421,7 +421,7 @@ async def events(request: Request):
     computer = _said(body.get("computer")) or p.get("computer", "")
     from . import shots
     told = shots.told(ip)
-    lines, segs, last_user, users, screen = [], [], "", [], {}
+    lines, segs, last_user, users, screen, mine = [], [], "", [], {}, {}
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
             continue
@@ -470,6 +470,8 @@ async def events(request: Request):
                 if n := _num(g.get(k), 100_000):
                     seg[k] = n
             segs.append(json.dumps(seg, separators=(",", ":")) + "\n")
+            if user:
+                mine.setdefault(user, []).append(seg)
         last_user = user or last_user
         if user and user not in users:
             users.append(user)
@@ -500,6 +502,13 @@ async def events(request: Request):
                     pcs[pid]["screen"] = {**sc, **screen}
                 _write(PCS, pcs, ".agent-pcs-")
     out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip, told["group"])}
+    if mine and out["shots"]:   # screenshots by what is on screen (per group, off unless turned on)
+        from . import onscreen
+        try:
+            if ask := onscreen.asks(ip, told["group"], shots.group_settings(told["group"]), mine, now):
+                out["shoot"] = ask
+        except Exception as x:   # noqa: BLE001 - never lose the report over it
+            print(f"onscreen: {x}", flush=True)
     if up := offer(_said(body.get("version"), 40), str(body.get("arch") or ""), d):
         out["update"] = up
     return out

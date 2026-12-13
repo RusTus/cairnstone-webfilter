@@ -51,6 +51,16 @@ type watchSettings struct {
 	Titles bool `json:"titles,omitempty"`
 }
 
+// shootLine: the box asks for one screenshot now, while `App` is in front (passed on by the service).
+type shootLine struct {
+	Shoot *shootMsg `json:"shoot"`
+}
+
+type shootMsg struct {
+	App string `json:"app"`
+	Why string `json:"why"`
+}
+
 // screenLine: the Screen Recording permission's state ("on", "off"), sent when it changes.
 type screenLine struct {
 	Screen string `json:"screen"`
@@ -116,9 +126,18 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 	var mu sync.Mutex
 	var set watchSettings
 	got := false
+	var boxAsk shootMsg // a screenshot the box asked for, and when
+	var boxAt time.Time
 	go func() {
 		rd := bufio.NewScanner(in)
 		for rd.Scan() {
+			var sh shootLine
+			if json.Unmarshal(rd.Bytes(), &sh) == nil && sh.Shoot != nil {
+				mu.Lock()
+				boxAsk, boxAt = *sh.Shoot, time.Now()
+				mu.Unlock()
+				continue
+			}
 			var s watchSettings
 			if json.Unmarshal(rd.Bytes(), &s) == nil {
 				mu.Lock()
@@ -157,6 +176,7 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		tl.Add(now, s)
 		mu.Lock()
 		cur, titles, have := set.Shots, set.Titles, got
+		want, wantAt := boxAsk, boxAt
 		mu.Unlock()
 		if perm != nil && now.Sub(permAt) >= time.Minute { // the permission: at the start, then each minute
 			permAt = now
@@ -193,6 +213,17 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		// on a switch (where the box has it on): the person moved to another program or tab and stayed there
 		if sw.Due(now, report.SwitchKey(s), active && cur.Every > 0, time.Duration(cur.Switch)*time.Second, cur.SwitchCap) && why == "" {
 			why = "switch"
+		}
+		// what the box asked for (what is on screen): taken while that program is still in front, within 2 minutes
+		if want.Why != "" && why == "" && active && cur.Every > 0 && (want.App == "" || want.App == s.App) && now.Sub(wantAt) < 2*time.Minute {
+			why = want.Why
+		}
+		if want.Why != "" && (why == want.Why || now.Sub(wantAt) >= 2*time.Minute) {
+			mu.Lock()
+			if boxAt.Equal(wantAt) {
+				boxAsk = shootMsg{}
+			}
+			mu.Unlock()
 		}
 		if why != "" {
 			img, err := sc.Capture(shotWidth)

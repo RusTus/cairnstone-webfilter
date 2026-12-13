@@ -100,6 +100,7 @@ func runService() error {
 				}
 				h.setShots(cfg.Shots)
 				h.setTitles(cfg.Titles)
+				h.setShoot(snd.TakeShoot())
 				if upd.maybe(snd.Offer, snd.C, &cfg) {
 					log.Printf("updated: starting the new program")
 					return nil // launchd starts the new program at once (KeepAlive)
@@ -155,7 +156,7 @@ func accept(ln net.Listener, h *hub) {
 				mu.Unlock()
 			}()
 			stop := make(chan struct{})
-			go passSettings(c, h, stop)
+			go passSettings(c, h, who, stop)
 			h.read(c, who)
 			close(stop)
 		}()
@@ -163,7 +164,7 @@ func accept(ln net.Listener, h *hub) {
 }
 
 // passSettings tells a watcher the screenshot and title settings, and again whenever they change.
-func passSettings(c net.Conn, h *hub, stop <-chan struct{}) {
+func passSettings(c net.Conn, h *hub, who string, stop <-chan struct{}) {
 	var last string
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
@@ -174,6 +175,12 @@ func passSettings(c net.Conn, h *hub, stop <-chan struct{}) {
 				return
 			}
 			last = string(b)
+		}
+		if b := h.shootLine(who); b != nil { // a screenshot the box asked for
+			_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if _, err := c.Write(b); err != nil {
+				return
+			}
 		}
 		select {
 		case <-stop:

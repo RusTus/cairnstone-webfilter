@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from .auth import STATE_DIR, admin_user, audit
+from .onscreen import STAY
 
 router = APIRouter()
 CONF = os.path.join(STATE_DIR, "shots.json")
@@ -39,7 +40,7 @@ TALLY = os.path.join(SHOT_DIR, "tally.json")   # per day: screenshots that arriv
 EVERY = (5, 10, 15, 30)
 SWITCH_AFTER = (15, 30, 60)   # seconds on the new program or window before a snapshot on a switch
 SWITCH_CAP = (6, 12, 20)      # at most so many of those an hour per person
-WHY = ("random", "switch")    # why the agent took it
+WHY = ("random", "switch", "first-not", "long-stay", "word")   # why the agent took it (onscreen.py: the last three)
 MAX_BODY = 1 << 20
 MAX_JPEG = 600_000
 ID_RE = re.compile(r"[0-9a-f]{24}")
@@ -50,6 +51,10 @@ NOTICE = ("This computer takes an occasional screenshot of the screen while you 
           "{org} to review how work time is used. Screenshots are kept for a limited time and seen only by "
           "administrators. They are never kept of banking, health or personal email pages, private browser windows "
           "or password managers.")
+NOTICE_WHAT = ("This computer takes an occasional screenshot of the screen while you work, at random times{switch} and "
+               "when a program or site not used for work, or a watched word, is on screen, for {org} to review how work "
+               "time is used. Screenshots are kept for a limited time and seen only by administrators. They are never "
+               "kept of banking, health or personal email pages, private browser windows or password managers.")
 NOTICE_SWITCH = ("This computer takes an occasional screenshot of the screen while you work, at random times and when "
                  "you move to another program or window, for {org} to review how work time is used. Screenshots are "
                  "kept for a limited time and seen only by administrators. They are never kept of banking, health or "
@@ -83,6 +88,17 @@ def _write_json(path: str, d: dict) -> None:
     os.replace(tmp, path)
 
 
+def notice_default(org: str, switch: bool = False, what: bool = False) -> str:
+    """The box's own notice words, saying when screenshots are taken."""
+    if what:
+        return NOTICE_WHAT.format(org=org, switch=", when you move to another program or window," if switch else "")
+    return (NOTICE_SWITCH if switch else NOTICE).format(org=org)
+
+
+def _what(g: dict) -> bool:
+    return bool(g["first_not"] or g["stay"] or g["words"])
+
+
 def group_settings(group: str, d: dict | None = None) -> dict:
     g = ((d if d is not None else _load()).get("groups") or {}).get(group) or {}
     every = g.get("every") if g.get("every") in EVERY else 10
@@ -90,7 +106,9 @@ def group_settings(group: str, d: dict | None = None) -> dict:
     return {"on": bool(g.get("on")), "every": every, "keep": keep, "notice": g.get("notice", True) is not False,
             "switch": bool(g.get("switch")),
             "switch_after": g.get("switch_after") if g.get("switch_after") in SWITCH_AFTER else 30,
-            "switch_cap": g.get("switch_cap") if g.get("switch_cap") in SWITCH_CAP else 12}
+            "switch_cap": g.get("switch_cap") if g.get("switch_cap") in SWITCH_CAP else 12,
+            "first_not": bool(g.get("first_not")), "stay": g.get("stay") if g.get("stay") in STAY else 0,
+            "words": bool(g.get("words"))}
 
 
 def settings(d: dict | None = None) -> dict:
@@ -136,8 +154,8 @@ def for_pc(ip: str, group: str | None = None) -> dict:
         return {}
     s = settings(d)
     notice = s["notice_text"]
-    if g["switch"] and not d.get("notice_text"):   # the words still the box's own: say so
-        notice = NOTICE_SWITCH.format(org=s["org"])
+    if (g["switch"] or _what(g)) and not d.get("notice_text"):   # the words still the box's own: say so
+        notice = notice_default(s["org"], g["switch"], _what(g))
     out = {"every": g["every"] * 60, "notice": notice if g["notice"] else "",
            "exclude": s["exclude_apps"] + [a for a in MAC_NEVER if a not in s["exclude_apps"]]}
     if g["switch"]:
@@ -354,7 +372,7 @@ async def upload(request: Request):
         return {"kept": False, "why": why}
     e = {"id": secrets.token_hex(12), "t": t, "pc": pid, "computer": p.get("computer", ""), "user": user, "ip": ip,
          "app": app, "group": group, "size": len(jpg)}
-    if body.get("why") in WHY and body["why"] != "random":
+    if body.get("why") in WHY and body["why"] != "random":   # (any agent may say so: it only labels the shot)
         e["why"] = body["why"]
     if agent.settings(d)["titles"] and (title := " ".join(str(body.get("title") or "").split())[:300]):
         e["title"] = title
@@ -378,11 +396,12 @@ def get_settings(user: str = Depends(admin_user)):
     s = settings(d)
     s.pop("people")
     org = s.pop("org")
-    if not d.get("notice_text") and any(group_settings(g, d)["switch"] for g in _group_names()):
-        s["notice_text"] = NOTICE_SWITCH.format(org=org)
+    gs = [group_settings(g, d) for g in _group_names()]
+    if not d.get("notice_text"):
+        s["notice_text"] = notice_default(org, any(g["switch"] for g in gs), any(_what(g) for g in gs))
     used = sum(e.get("size", 0) for e in _index())
     return {**s, "groups": {g: group_settings(g, d) for g in _group_names()}, "every_choices": list(EVERY),
-            "switch_after_choices": list(SWITCH_AFTER), "switch_cap_choices": list(SWITCH_CAP),
+            "switch_after_choices": list(SWITCH_AFTER), "switch_cap_choices": list(SWITCH_CAP), "stay_choices": list(STAY),
             "used_mb": round(used / 1048576, 1), "count": len(_index()), "tally": tally()}
 
 
@@ -394,6 +413,9 @@ class GroupShots(BaseModel):
     switch: bool = False
     switch_after: int = 30
     switch_cap: int = 12
+    first_not: bool = False
+    stay: int = 0
+    words: bool = False
 
 
 class ShotSettings(BaseModel):
@@ -416,6 +438,8 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
         raise HTTPException(422, "Every 5, 10, 15 or 30 minutes.")
     if [g for g, x in body.groups.items() if x.switch_after not in SWITCH_AFTER or x.switch_cap not in SWITCH_CAP]:
         raise HTTPException(422, "On a switch: after 15, 30 or 60 seconds, up to 6, 12 or 20 an hour.")
+    if [g for g, x in body.groups.items() if x.stay not in STAY]:
+        raise HTTPException(422, "Not work in front: after 10, 20 or 30 minutes, or off.")
     if bad := [c for c in body.exclude_cats if c not in CATEGORIES]:
         raise HTTPException(422, f"Not a category: {', '.join(bad)}")
     sites = []
@@ -431,7 +455,7 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
             apps.append(a)
     notice = " ".join(body.notice_text.split())
     org = settings()["org"]
-    if notice in (NOTICE.format(org=org), NOTICE_SWITCH.format(org=org)):
+    if notice in {notice_default(org, a, b) for a in (False, True) for b in (False, True)}:
         notice = ""   # the box's own words, unchanged: kept as the box's (they follow On a switch)
     with _LOCK:
         d = _load()
@@ -444,7 +468,9 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
     audit(user, "shots-settings", on=",".join(on) or "none",
           changed=",".join(g for g in names if before[g] != (g in on)) or "none",
           keep=",".join(f"{g}:{x.keep}" for g, x in body.groups.items() if x.on),
-          switch=",".join(g for g, x in body.groups.items() if x.on and x.switch) or "none")
+          switch=",".join(g for g, x in body.groups.items() if x.on and x.switch) or "none",
+          onscreen=",".join(f"{g}:" + "+".join(w for w, on in (("first", x.first_not), (f"stay{x.stay}", x.stay), ("words", x.words)) if on)
+                            for g, x in body.groups.items() if x.on and (x.first_not or x.stay or x.words)) or "none")
     prune(force=True)
     return get_settings(user)
 

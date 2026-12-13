@@ -100,3 +100,24 @@ func TestHubSendsTheTimeline(t *testing.T) {
 		}
 	}
 }
+
+func TestHubPassesWhatTheBoxAskedFor(t *testing.T) {
+	h := newHub(queue.Queue{}, config.Shots{})
+	h.setShoot([]client.Shoot{{User: `EXAMPLE\pat`, App: "game.exe", Why: "first-not"}, {User: "", Why: "word"}})
+	if b := h.shootLine(`EXAMPLE\sam`); b != nil {
+		t.Fatalf("not for another person: %s", b)
+	}
+	b := h.shootLine(`EXAMPLE\pat`)
+	var sl shootLine
+	if json.Unmarshal(b, &sl) != nil || sl.Shoot == nil || sl.Shoot.App != "game.exe" || sl.Shoot.Why != "first-not" {
+		t.Fatalf("passed on: %s", b)
+	}
+	if b := h.shootLine(`EXAMPLE\pat`); b != nil {
+		t.Fatalf("passed once: %s", b)
+	}
+	// a watcher reading it does not take it for new settings
+	var ws watchSettings
+	if json.Unmarshal(b, &ws) != nil || ws.Every != 0 {
+		t.Fatalf("decoded")
+	}
+}

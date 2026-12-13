@@ -582,7 +582,10 @@ never kept. Tell staff first: several US states require written notice of electr
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
 capture on one PC: `wsa-agent.exe shot test.jpg`. **On a switch** (per group, off by default) adds one when the person
 moves to another program or browser tab and stays there 15, 30 or 60 seconds: at most one per program or tab in 15
-minutes and 6, 12 or 20 an hour; these are marked "on a switch" in the viewer and on The day. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+minutes and 6, 12 or 20 an hour; these are marked "on a switch" in the viewer and on The day. **What is on screen** (per group, each off by default): one when a program or site that counts
+as Not work is in front for the first time that day, when one stays in front 10, 20 or 30 minutes (and again each time
+as long), or when a window title holds a word from the Search terms list; the box asks the agent, which takes it only
+while the same program is still in front. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
 **The day** (Usage for a person, for one day at a time): every change of program, window or browser tab to the
 second, as a strip coloured Work, Neutral or Not work (idle and locked apart) with the screenshots marked on it, and a

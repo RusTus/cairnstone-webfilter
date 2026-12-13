@@ -1109,6 +1109,7 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
   background: color-mix(in srgb, var(--green) 6%, var(--card)); }
 .ag-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .ag-cmd .btn { flex: none; }
+".sh-what { display:flex; flex-direction:column; gap:6px; min-width:15rem; }
 .sh-sw { display: inline-flex; gap: 6px; margin-left: 8px; flex-wrap: wrap; }
 .sh-tally { margin: 8px 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px;
   background: color-mix(in srgb, var(--blue) 6%, var(--card)); }

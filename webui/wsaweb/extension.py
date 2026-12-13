@@ -796,6 +796,9 @@ async def events(request: Request, listener_away: bool):
                 r["secs"] = max(0, min(3600, int(e.get("secs", 0))))
             except (TypeError, ValueError):
                 continue
+            if not away:   # for screenshots by what is on screen (onscreen.py)
+                from .onscreen import note_page
+                note_page(meta.get("user", ""), ip, t, r["secs"], host_of(url), r["title"])
         lines.append(json.dumps(r, separators=(",", ":")) + "\n")
     if lines:
         os.makedirs(os.path.dirname(PAGES), exist_ok=True)

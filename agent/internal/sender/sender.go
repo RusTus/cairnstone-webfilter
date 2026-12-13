@@ -22,6 +22,15 @@ type Sender struct {
 	Version  string
 	// Offer: the newer agent the box last offered (nil: none), for the service to fetch and check.
 	Offer *client.Offer
+	// Shoot: the screenshots the box asked for in its answers since the service last took them (Take).
+	Shoot []client.Shoot
+}
+
+// TakeShoot returns the screenshots the box asked for, and forgets them.
+func (s *Sender) TakeShoot() []client.Shoot {
+	out := s.Shoot
+	s.Shoot = nil
+	return out
 }
 
 // Result of one round.
@@ -81,6 +90,9 @@ func (s *Sender) Round(now time.Time, max int) Result {
 		_ = s.Q.Remove(name)
 		r.Sent++
 		s.Offer = st.Update
+		if len(s.Shoot) < 20 {
+			s.Shoot = append(s.Shoot, st.Shoot...)
+		}
 		if st.Titles != s.Cfg.Titles || !st.Shots.Equal(s.Cfg.Shots) {
 			s.Cfg.Titles, s.Cfg.Shots = st.Titles, st.Shots
 			_ = s.Save(*s.Cfg)

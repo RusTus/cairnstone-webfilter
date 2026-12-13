@@ -40,6 +40,14 @@ type Settings struct {
 	Titles bool         `json:"titles"`
 	Shots  config.Shots `json:"shots"`
 	Update *Offer       `json:"update,omitempty"`
+	Shoot  []Shoot      `json:"shoot,omitempty"` // screenshots the box asks for now (what is on screen)
+}
+
+// Shoot: the box asks for one screenshot of a person's screen, while the program it saw is still in front.
+type Shoot struct {
+	User string `json:"user"`
+	App  string `json:"app"`
+	Why  string `json:"why"` // "first-not", "long-stay", "word"
 }
 
 // Offer: a newer agent the box has (signed with the customer's certificate), for this PC's architecture.
@@ -56,7 +64,7 @@ type Shot struct {
 	User  string `json:"user"`
 	App   string `json:"app"`
 	Title string `json:"title,omitempty"`
-	Why   string `json:"why,omitempty"` // "random" or "switch"
+	Why   string `json:"why,omitempty"` // "random", "switch", or what the box asked for
 	JPEG  []byte `json:"jpeg"`          // base64 in JSON
 }
 

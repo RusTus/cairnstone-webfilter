@@ -46,10 +46,19 @@ clipboard, files, the camera or the microphone.
 - Box: the counts and the flag kept with the timeline; **The day** shows the input per stretch, the day's input,
   and **Kept awake** stretches (striped amber, counted as idle) with a warning line.
 
-## 4. Snapshots by what is on screen
+## 4. Snapshots by what is on screen (done)
 
-Per group, each on its own: the first time in a day a person opens a Not work program or site; every N minutes while
-a Not work one stays in front longer than M minutes; a watched word (the search-term list) in a window title.
+- The box decides (it knows what counts as Not work, and the browser's page from the extension): `onscreen.py` looks
+  at each minute report's newest stretch and, in its answer, asks the agent for one screenshot (`shoot`: person,
+  program, why). The agent passes it to that person's watcher, which takes it only while the same program is still
+  in front and the person at the keyboard, within 2 minutes.
+- Per group, each off unless turned on, and only where screenshots are on: the first Not work program or site of the
+  day (`first-not`); Not work in front for 10, 20 or 30 minutes, and again each time as long (`long-stay`); a window
+  title with a word from the Search terms list (`word`; the same title once in 30 minutes, at most 6 an hour). One ask
+  per person in 2 minutes. A browser's site: the extension's page whose title the window title starts with, else its
+  last page (the extension reports a page in front at least every 5 minutes).
+- The default notice names it; the viewer, thumbnails and The day say why each was taken. The usual exclusions apply
+  on arrival.
 
 ## 5. A written summary of the day
 

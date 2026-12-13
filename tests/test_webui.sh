@@ -193,6 +193,7 @@ python3 webui/tests/test_agentsign.py || fail=1
 python3 webui/tests/test_agentmac.py || fail=1
 python3 webui/tests/test_shots.py || fail=1
 python3 webui/tests/test_timeline.py || fail=1
+python3 webui/tests/test_onscreen.py || fail=1
 python3 webui/tests/test_clues.py || fail=1
 # each help entry once (a second one with the same name hides the first)
 dup=$(grep -oE "^  [a-z_0-9]+: \{" webui/static/help.js | sort | uniq -d)

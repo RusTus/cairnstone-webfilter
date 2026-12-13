@@ -82,7 +82,8 @@ async def main():
 
     g = (await a.get("/api/shots/settings")).json()
     check("settings: each group off, every 10 minutes, kept 14 days, notice on", g["groups"]["Office"] ==
-          {"on": False, "every": 10, "keep": 14, "notice": True, "switch": False, "switch_after": 30, "switch_cap": 12} and "keepass.exe" in g["exclude_apps"]
+          {"on": False, "every": 10, "keep": 14, "notice": True, "switch": False, "switch_after": 30, "switch_cap": 12,
+           "first_not": False, "stay": 0, "words": False} and "keepass.exe" in g["exclude_apps"]
           and "banking" in g["exclude_cats"], g)
     base = {k: g[k] for k in ("notice_text", "exclude_apps", "exclude_sites", "exclude_cats", "cap_mb")}
     st = await a.put("/api/shots/settings", json={**base, "groups": {"Office": {"on": True, "every": 7}}})

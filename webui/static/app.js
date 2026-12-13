@@ -1798,6 +1798,11 @@ async function settingsPage(main) {
         }).join('') + '</select><select name="swcap:' + esc(g) + '" aria-label="At most an hour, ' + esc(g) + '">' + x.switch_cap_choices.map(function (n) {
           return '<option value="' + n + '"' + (n === s.switch_cap ? ' selected' : '') + '>up to ' + n + ' an hour</option>';
         }).join('') + '</select></span></td>' +
+        '<td><span class="sh-what"><label class="check-row"><input type="checkbox" name="first:' + esc(g) + '"' + (s.first_not ? ' checked' : '') + '> First Not work of the day</label>' +
+        '<select name="stay:' + esc(g) + '" aria-label="Not work in front for a long time, ' + esc(g) + '">' + x.stay_choices.map(function (n) {
+          return '<option value="' + n + '"' + (n === s.stay ? ' selected' : '') + '>' + (n ? 'Not work for ' + n + ' min, and each ' + n + ' min after' : 'Long Not work: off') + '</option>';
+        }).join('') + '</select>' +
+        '<label class="check-row"><input type="checkbox" name="words:' + esc(g) + '"' + (s.words ? ' checked' : '') + '> A watched word in a title</label></span></td>' +
         '<td><label class="check-row"><input type="checkbox" name="notice:' + esc(g) + '"' + (s.notice ? ' checked' : '') + '> Notice at sign-in</label></td></tr>';
     }).join('');
     const on = groups.filter(function (g) { return x.groups[g].on; }).length;
@@ -1807,9 +1812,12 @@ async function settingsPage(main) {
       'administrators, in Usage for a person, with a reason written to the Admin log, and deleted by themselves after the days below.</p>' +
       '<p><b>On a switch</b> also takes one when the person moves to another program or browser tab and stays there a while (at most one per program or tab ' +
       'in 15 minutes, and so many an hour), so the pictures follow what they do. Say so in the notice.</p>' +
+      '<p><b>What is on screen</b> takes one when a program or site that counts as Not work for the group (Usage for a person, What counts as work) is in front for ' +
+      'the first time that day, when one stays in front for the minutes chosen (and again each time as long), or when a window title holds a word from the Search ' +
+      'terms list. The agent takes it within a minute or two, only if the same program is still in front.</p>' +
       '<p class="form-warn">' + icon('alert') + '<span>Tell staff first. Several US states require written notice of electronic monitoring (for example New York, Connecticut and Delaware); ' +
       'the notice text below is a start, and checking it is yours (or your lawyer\'s).</span></p></div>' +
-      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>On a switch</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>On a switch</th><th>What is on screen</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="card-body form-grid">' +
       '<label class="wide">Notice shown at sign-in<textarea name="notice_text" rows="3" maxlength="1500">' + esc(x.notice_text) + '</textarea></label>' +
       '<label>Programs never kept (one per line)<textarea name="exclude_apps" rows="5">' + esc(x.exclude_apps.join('\n')) + '</textarea></label>' +
@@ -1830,7 +1838,8 @@ async function settingsPage(main) {
       const g = {};
       groups.forEach(function (n) {
         g[n] = { on: f.elements['on:' + n].checked, every: Number(f.elements['every:' + n].value), keep: Number(f.elements['keep:' + n].value), notice: f.elements['notice:' + n].checked,
-          switch: f.elements['switch:' + n].checked, switch_after: Number(f.elements['swafter:' + n].value), switch_cap: Number(f.elements['swcap:' + n].value) };
+          switch: f.elements['switch:' + n].checked, switch_after: Number(f.elements['swafter:' + n].value), switch_cap: Number(f.elements['swcap:' + n].value),
+          first_not: f.elements['first:' + n].checked, stay: Number(f.elements['stay:' + n].value), words: f.elements['words:' + n].checked };
       });
       const turning = groups.filter(function (n) { return g[n].on && !x.groups[n].on; });
       if (turning.length && !confirm('Turn screenshots on for ' + turning.join(', ') + '? Make sure staff have been told.')) return;
@@ -4225,7 +4234,7 @@ async function personShots(slot, q) {
     const d = new Date(x.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }));
     (days[d] = days[d] || []).push('<button type="button" class="shot" data-shot="' + i + '" title="' + esc(when(x.t) + ' · ' + x.app + (x.title ? ' · ' + x.title : '')) + '">' +
       '<img loading="lazy" alt="Screenshot at ' + esc(when(x.t)) + '" src="/api/shots/' + esc(x.id) + '.jpg"><span>' + esc(when(x.t)) + ' · ' + esc(x.app) +
-      (x.why === 'switch' ? ' · switch' : '') + '</span></button>');
+      (SHOT_WHY[x.why] ? ' · ' + SHOT_WHY[x.why].toLowerCase() : '') + '</span></button>');
   });
   const keeps = Object.keys(r.keep).map(function (g) { return g + ': ' + r.keep[g] + ' days'; }).join(', ');
   const opts = [['', 'The group\'s (' + (keeps || '14 days') + ')'], [3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']];
@@ -4289,7 +4298,7 @@ async function dayView(slot, days, q, day, page) {
     for (let h = from; h <= to; h += step) ticks += '<span data-l="' + (100 * (h - from) / span).toFixed(3) + '">' + esc(hm(h)) + '</span>';
     const pins = shots.map(function (p) {
       return '<button type="button" class="tl-pin" data-tlshot="' + p[1] + '" data-l="' + (100 * (p[0].t - from) / span).toFixed(3) + '" title="' +
-        esc('Screenshot ' + (p[0].why === 'switch' ? 'on a switch ' : '') + hm(p[0].t) + ' · ' + p[0].app) + '" aria-label="' + esc('Screenshot at ' + hm(p[0].t)) + '"></button>';
+        esc('Screenshot ' + hm(p[0].t) + (SHOT_WHY[p[0].why] ? ' (' + SHOT_WHY[p[0].why].toLowerCase() + ')' : '') + ' · ' + p[0].app) + '" aria-label="' + esc('Screenshot at ' + hm(p[0].t)) + '"></button>';
     }).join('');
     const legend = '<div class="wlegend">' + ['work', 'neutral', 'not', 'idle', 'locked'].map(function (m) {
       return '<span' + (m === 'idle' || m === 'locked' ? ' class="muted"' : '') + '><i class="' + TL_MARK[m][1] + '"></i>' + esc(TL_MARK[m][0]) + ' <b>' + esc(duration(t.secs[m])) + '</b></span>';
@@ -4327,6 +4336,8 @@ async function dayView(slot, days, q, day, page) {
     dayView(slot, days, q, Number(e.target.value), 0).catch(function (x) { alert(x.message); });
   });
 }
+// why a screenshot was taken, when not at random
+const SHOT_WHY = { switch: 'On a switch', 'first-not': 'First Not work today', 'long-stay': 'Long Not work', word: 'Watched word' };
 function shotViewer(r, i, slot, q) {
   const old = document.getElementById('shot-view');
   if (old) old.remove();
@@ -4338,7 +4349,7 @@ function shotViewer(r, i, slot, q) {
   v.setAttribute('aria-label', 'Screenshot');
   v.innerHTML = '<div class="shot-bar"><span><b>' + esc(new Date(x.t * 1000).toLocaleString(...LOC({ weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))) +
     '</b> · ' + esc(x.computer || x.ip) + ' · <span class="mono">' + esc(x.app) + '</span>' + (x.title ? ' · ' + esc(x.title) : '') +
-    (x.why === 'switch' ? ' <span class="badge b-info">On a switch</span>' : '') + '</span><span class="btn-row">' +
+    (SHOT_WHY[x.why] ? ' <span class="badge ' + (x.why === 'switch' ? 'b-info' : 'b-warn') + '">' + esc(SHOT_WHY[x.why]) + '</span>' : '') + '</span><span class="btn-row">' +
     '<button type="button" class="btn ghost small" data-sv="prev"' + (i + 1 >= r.shots.length ? ' disabled' : '') + '>Older</button>' +
     '<button type="button" class="btn ghost small" data-sv="next"' + (i === 0 ? ' disabled' : '') + '>Newer</button>' +
     '<button type="button" class="btn btn-danger small" data-sv="del">Delete</button>' +

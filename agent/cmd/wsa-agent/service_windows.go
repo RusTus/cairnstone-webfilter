@@ -108,6 +108,7 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 				}
 				upd.maybe(snd.Offer, snd.C, &cfg) // (if it starts an update, that stops this service in a moment)
 				a.hub.setShots(cfg.Shots)
+				a.hub.setShoot(snd.TakeShoot())
 			}
 		}
 	}
@@ -124,6 +125,9 @@ func (a *agentService) watchAll(exe string) {
 		a.mu.Unlock()
 		if w != nil && w.proc.Running() {
 			a.passSettings(w)
+			if b := a.hub.shootLine(w.user); b != nil {
+				_, _ = w.proc.In.Write(b)
+			}
 			continue
 		}
 		if w != nil {

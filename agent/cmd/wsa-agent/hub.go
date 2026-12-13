@@ -23,19 +23,45 @@ type hub struct {
 	pending map[string][]report.Record  // user -> records not yet queued
 	segs    map[string][]report.Segment // user -> timeline segments not yet queued
 	shotQ   queue.Queue
-	shots   config.Shots      // the box's screenshot settings (a copy, for the readers)
-	titles  bool              // the box keeps window titles (passed to the Mac watchers: they need a permission)
-	screen  map[string]string // user -> the Screen Recording permission ("on", "off"; Mac only)
+	shots   config.Shots            // the box's screenshot settings (a copy, for the readers)
+	titles  bool                    // the box keeps window titles (passed to the Mac watchers: they need a permission)
+	screen  map[string]string       // user -> the Screen Recording permission ("on", "off"; Mac only)
+	ask     map[string]client.Shoot // user -> a screenshot the box asked for, not yet passed to the watcher
 }
 
 func newHub(shotQ queue.Queue, shots config.Shots) *hub {
-	return &hub{pending: map[string][]report.Record{}, segs: map[string][]report.Segment{}, shotQ: shotQ, shots: shots, screen: map[string]string{}}
+	return &hub{pending: map[string][]report.Record{}, segs: map[string][]report.Segment{}, shotQ: shotQ, shots: shots, screen: map[string]string{},
+		ask: map[string]client.Shoot{}}
 }
 
 func (h *hub) setShots(s config.Shots) {
 	h.mu.Lock()
 	h.shots = s
 	h.mu.Unlock()
+}
+
+// setShoot notes the screenshots the box asked for (the latest one per person).
+func (h *hub) setShoot(list []client.Shoot) {
+	h.mu.Lock()
+	for _, s := range list {
+		if s.User != "" {
+			h.ask[s.User] = s
+		}
+	}
+	h.mu.Unlock()
+}
+
+// shootLine: the line that passes a screenshot the box asked for to the person's watcher ("" when there is none).
+func (h *hub) shootLine(user string) []byte {
+	h.mu.Lock()
+	s, ok := h.ask[user]
+	delete(h.ask, user)
+	h.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	b, _ := json.Marshal(shootLine{Shoot: &shootMsg{App: s.App, Why: s.Why}})
+	return append(b, '\n')
 }
 
 func (h *hub) setTitles(on bool) {
