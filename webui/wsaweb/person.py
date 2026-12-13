@@ -113,6 +113,31 @@ def _from_records(records: list[dict], me: str, d0: int, d1: int) -> list[dict]:
     return out
 
 
+COUNTS = ("keys", "clicks", "scrolls", "moves")
+
+
+def _kept_wins(segs: list[dict]) -> list[dict]:
+    """A stretch kept looking used (a jiggler) reaches back over minutes the agent had already sent as at the
+    keyboard: there, it wins. Sorted by start in, and out."""
+    kept = [(g["s"], g["e"]) for g in segs if g.get("kept")]
+    if not kept:
+        return segs
+    out = []
+    for g in segs:
+        parts = [(g["s"], g["e"])]
+        if not g.get("kept"):
+            for ks, ke in kept:
+                parts = [p for a, b in parts for p in ((a, min(b, ks)), (max(a, ke), b)) if p[1] > p[0]]
+        for i, (a, b) in enumerate(parts):
+            x = dict(g, s=a, e=b)
+            if i:   # the counts stay with the first piece
+                for k in COUNTS:
+                    x.pop(k, None)
+            out.append(x)
+    out.sort(key=lambda g: g["s"])
+    return out
+
+
 def timeline(person: str, day: int, group: str = "", segments: list[dict] | None = None,
              records: list[dict] | None = None, events: list[dict] | None = None) -> dict:
     """One person's day: what was in front, when, to the second, each stretch counted as work / neutral / not work by
@@ -130,6 +155,7 @@ def timeline(person: str, day: int, group: str = "", segments: list[dict] | None
         segs = _from_records(records if records is not None else agent._tail(), me, d0, d1)
         source = "minutes" if segs else ""
     segs.sort(key=lambda g: g["s"])
+    segs = _kept_wins(segs)
     ips = sorted({g.get("ip", "") for g in segs if g.get("ip")})
     group = group or worktime.group_of(ips)
     st = worktime.settings(group)
@@ -186,6 +212,8 @@ def timeline(person: str, day: int, group: str = "", segments: list[dict] | None
                 x["title"] = g["title"]
             if g["st"] == "i":
                 x["mark"] = "idle"
+                if g.get("kept"):
+                    x["kept"] = True
             elif g.get("browser") or cat.get(app) == "browser":
                 h = page_of(a, b)
                 if h:
@@ -195,14 +223,27 @@ def timeline(person: str, day: int, group: str = "", segments: list[dict] | None
                     x["mark"] = "neutral"
             else:
                 x["mark"] = worktime.app_mark_of(app, cat.get(app, ""), st)[0]
+        for k in COUNTS:
+            if g.get(k):
+                x[k] = int(g[k])
         p = out[-1] if out else None
-        if p and a - p["e"] <= 2 and all(p.get(k) == x.get(k) for k in ("st", "app", "title", "site", "mark")):
+        if p and a - p["e"] <= 2 and all(p.get(k) == x.get(k) for k in ("st", "app", "title", "site", "mark", "kept")):
             p["e"] = max(p["e"], b)
+            for k in COUNTS:
+                if x.get(k):
+                    p[k] = p.get(k, 0) + x[k]
         else:
             out.append(x)
+    counts = dict.fromkeys(COUNTS, 0)
+    totals["kept"] = 0
     for x in out:
         totals[x["mark"]] += x["e"] - x["s"]
+        if x.get("kept"):
+            totals["kept"] += x["e"] - x["s"]
+        for k in COUNTS:
+            counts[k] += x.get(k, 0)
     return {"person": person, "day": d0, "group": group, "source": source, "secs": totals,
+            "input": counts if any(counts.values()) else None,
             "segments": out[-MAX_SEGMENTS:], "more": len(out) > MAX_SEGMENTS}
 
 

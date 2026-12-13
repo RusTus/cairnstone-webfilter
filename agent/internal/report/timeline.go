@@ -11,6 +11,20 @@ type Segment struct {
 	Title   string `json:"title,omitempty"`
 	State   string `json:"st"`                // "a" at the keyboard, "i" idle, "l" locked
 	Browser bool   `json:"browser,omitempty"` // a web browser: the extension knows the page
+	Kept    bool   `json:"kept,omitempty"`    // idle, though input kept the PC looking used (a jiggler)
+	Keys    int    `json:"keys,omitempty"`    // key presses, clicks and wheel turns in the stretch (counts only)
+	Clicks  int    `json:"clicks,omitempty"`
+	Scrolls int    `json:"scrolls,omitempty"`
+	Moves   int    `json:"moves,omitempty"` // seconds the mouse moved
+}
+
+func (g *Segment) count(in Input) {
+	g.Keys += in.Keys
+	g.Clicks += in.Clicks
+	g.Scrolls += in.Scrolls
+	if in.Moved {
+		g.Moves++
+	}
 }
 
 // MaxSegments in one flush (one minute); a flood of window changes keeps the first ones.
@@ -50,24 +64,36 @@ func (tl *Timeline) Add(t time.Time, s Sample) {
 		tl.close()
 		c = nil
 	}
-	if c != nil && c.App == app && c.Title == title && c.State == st {
+	kept := st == "i" && s.Kept
+	if c != nil && c.App == app && c.Title == title && c.State == st && c.Kept == kept {
 		c.E = now
+		c.count(s.In)
 		return
 	}
 	start := now
 	if c != nil {
 		if st == "i" && c.State == "a" { // idle began when the input stopped, not when it was noticed
-			if b := now - int64(s.Idle/time.Second); b > c.S {
+			b := now - int64(s.Idle/time.Second)
+			switch {
+			case kept && b < c.S:
+				// kept looking used: back to the last real input, over minutes already sent (the box lets this
+				// stretch win over them); at most MaxKeptBack
+				start = max(b, now-int64(MaxKeptBack/time.Second))
+			case b > c.S:
 				start = b
-			} else {
+			default:
 				start = c.S
 			}
 		}
-		c.E = start
+		c.E = max(start, c.S)
 		tl.close()
 	}
-	tl.cur = &Segment{S: start, E: now, App: app, Title: title, State: st, Browser: browsers[app]}
+	tl.cur = &Segment{S: start, E: now, App: app, Title: title, State: st, Browser: browsers[app], Kept: kept}
+	tl.cur.count(s.In)
 }
+
+// MaxKeptBack: how far back a kept-looking-used idle stretch may reach over what was already sent.
+const MaxKeptBack = MoveOnlyMax + time.Minute
 
 // Flush returns the segments finished so far and the current one up to `now` (which goes on from there).
 func (tl *Timeline) Flush(now time.Time) []Segment {

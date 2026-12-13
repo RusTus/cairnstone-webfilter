@@ -30,13 +30,21 @@ clipboard, files, the camera or the microphone.
   sent to the agent with the other screenshot settings. The default notice names switches when a group has them on.
   The viewer, thumbnails and the pins on **The day** say which shots were taken on a switch.
 
-## 3. Jiggler detection and how busy each minute was
+## 3. Jiggler detection and how busy each stretch was (done)
 
-- Per minute: how many keys were pressed and how many clicks and mouse movements, as counts only (never which keys).
-  Windows: raw input on the watcher's hidden window. Mac: the system's event counters (no extra permission).
-- Input made by software (a jiggler program) is told apart from the keyboard and mouse: Windows marks it (no device),
-  the Mac counts it apart. A hardware jiggler is told by its pattern: small movements at regular times, no keys, no
-  clicks, for a long time. Such time counts as idle, and the person's day shows it with a flag.
+- Counts only, never which keys: key presses (a held key once), clicks, wheel turns and the seconds the mouse moved,
+  per stretch of the timeline (`keys`, `clicks`, `scrolls`, `moves`). Windows: raw input on a hidden message-only
+  window (`internal/win/input_windows.go`; nothing hooked into other programs). Mac: the system's event counters,
+  from the hardware and in all (`CGEventSourceCounterForEventType`; no permission).
+- `internal/report/input.go` (Presence): input made by a program (Windows: no device; Mac: posted, not from the
+  hardware) does not count as someone there, once a real keyboard or mouse has been seen in the session (on a remote
+  desktop all input can look made). Mouse movement alone, with no key, click or scroll, counts for 10 minutes at most
+  (a hardware jiggler moves and never types). Input the system saw but the counts did not (a program run as
+  administrator in front, a touch screen) counts as the person's. Such time is idle, marked `kept` on the stretch,
+  dated back to the last real input (at most 11 minutes, over minutes already sent; the box lets the kept stretch
+  win over them). The minute records for the totals are not corrected backwards (at most those minutes).
+- Box: the counts and the flag kept with the timeline; **The day** shows the input per stretch, the day's input,
+  and **Kept awake** stretches (striped amber, counted as idle) with a warning line.
 
 ## 4. Snapshots by what is on screen
 

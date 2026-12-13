@@ -588,7 +588,10 @@ minutes and 6, 12 or 20 an hour; these are marked "on a switch" in the viewer an
 second, as a strip coloured Work, Neutral or Not work (idle and locked apart) with the screenshots marked on it, and a
 table of each stretch. A browser stretch counts by the page the browser extension saw in front. Idle starts when the
 keyboard and mouse stopped, not two minutes later. PCs with an agent older than the timeline show the day from their
-minute reports until they update. Each look goes in the Admin log with the reason.
+minute reports until they update. Each look goes in the Admin log with the reason. The agent also counts input, as
+numbers only (key presses, clicks, wheel turns; never which keys), shown per stretch. **Kept awake**: time when only
+mouse movement (10 minutes or more with no key, click or scroll) or input made by a program kept the PC looking used,
+as a mouse jiggler does; it counts as idle and is marked in amber.
 
 **As an .msi** (instead of the startup script): **cairnstone-agent.msi** on the same page, built by the box with its
 address and the enrolment token inside, and signed with your code-signing certificate when one is uploaded. Group

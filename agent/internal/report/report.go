@@ -21,6 +21,8 @@ type Sample struct {
 	Title  string        // the window title ("" when titles are off)
 	Idle   time.Duration // time since the last keyboard or mouse input
 	Locked bool          // the screen is locked (or the session is not on the screen)
+	In     Input         // this second's keyboard and mouse input (counts only)
+	Kept   bool          // idle, though input kept the PC looking used (a jiggler; see Presence)
 }
 
 // Record is one minute of one app, as sent to the box.

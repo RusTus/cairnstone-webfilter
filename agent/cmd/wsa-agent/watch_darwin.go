@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cairnstone/agent/internal/mac"
+	"cairnstone/agent/internal/report"
 )
 
 type macScreen struct{}
@@ -19,6 +20,7 @@ type macScreen struct{}
 func (macScreen) Locked() bool                     { return mac.Locked() }
 func (macScreen) Foreground() (path, title string) { return mac.Foreground() }
 func (macScreen) Idle() time.Duration              { return mac.Idle() }
+func (macScreen) Input() (report.Input, bool)      { return mac.Input() }
 func (macScreen) ScreenOK() bool                   { return mac.ScreenOK() }
 func (macScreen) AskScreen()                       { mac.AskScreen() }
 

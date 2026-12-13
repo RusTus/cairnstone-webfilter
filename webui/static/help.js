@@ -244,7 +244,7 @@ const HELP = {
       'gives every matching hourly row for a spreadsheet.',
     ],
   },
-  sites: {
+  thissite: {
     title: 'Sites',
     short: 'With a box at each site: which one this is, and what only passes through',
     body: [
@@ -664,7 +664,7 @@ const HELP = {
       'routine: follow your organisation\'s policy on monitoring staff.',
     ],
   },
-  timeline: {
+  day: {
     title: 'The day',
     short: 'One day of one person to the second: what was in front, how it counts, and the screenshots on it',
     body: [
@@ -677,6 +677,9 @@ const HELP = {
       'below lists them all, newest first.',
       'A PC with an older agent sends only a minute-by-minute report: the day is then drawn from that, and the card says ' +
       'so. Looking at a day is written to the Admin log with your reason.',
+      'Input: per stretch, how many keys were pressed, clicks and wheel turns (counts only: which keys is never recorded). ' +
+      'Kept awake (amber stripes): only mouse movement, 10 minutes or more with no key, click or scroll, or input made by a ' +
+      'program kept the PC looking used, as a mouse jiggler does. It counts as idle.',
     ],
   },
   agent: {

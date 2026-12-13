@@ -62,3 +62,37 @@ func TestTimelineCap(t *testing.T) {
 		t.Errorf("got %d, want %d", len(g), MaxSegments)
 	}
 }
+
+func TestTimelineKept(t *testing.T) {
+	var tl Timeline
+	t0 := time.Unix(1_800_000_000, 0)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+	var got []Segment
+	for i := 0; i < 900; i++ {
+		s := Sample{App: "excel.exe", In: Input{Moved: i%20 == 0}}
+		if i < 5 {
+			s.In.Keys = 2
+		}
+		if i >= 605 { // no key, click or scroll for MoveOnlyMax: idle since the last key, kept looking used
+			s.Idle, s.Kept = time.Duration(i-4)*time.Second, true
+		}
+		tl.Add(at(i), s)
+		if i%60 == 59 {
+			got = append(got, tl.Flush(at(i))...)
+		}
+	}
+	got = append(got, tl.Flush(at(900))...)
+	var last Segment
+	for _, g := range got {
+		if g.Kept {
+			last = g
+			break
+		}
+	}
+	if !last.Kept || last.State != "i" || last.S != t0.Unix()+4 {
+		t.Fatalf("kept stretch: %+v", last)
+	}
+	if got[0].Keys != 10 || got[0].Moves != 3 {
+		t.Fatalf("counts: %+v", got[0])
+	}
+}

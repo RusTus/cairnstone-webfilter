@@ -1196,7 +1196,7 @@ async function settingsPage(main) {
       card('blue', 'server', 'This box\'s site', '<div class="card-body form-grid">' +
         '<p class="muted">With a box at each site, every other site\'s traffic passes through here unfiltered: never blocked or ' +
         'changed, and left out of reports, alerts and Users. Its lookups are still listed in Activity, under ' +
-        '<i>Show traffic passing through</i>.</p>' + siteCard + '</div>', null, 'sites') +
+        '<i>Show traffic passing through</i>.</p>' + siteCard + '</div>', null, 'thissite') +
       card('amber', 'lock', 'Don\'t filter these', '<div class="card-body form-grid">' +
         '<p class="muted">Addresses or subnets that pass through the same way: a remote office without its own box, a ' +
         'backup link, a server. The note is shown in Activity.</p><div class="table-wrap"><table class="st-through"><thead><tr>' +
@@ -4249,7 +4249,14 @@ async function personShots(slot, q) {
 // One day to the second (the agent's timeline): a strip of what was in front, coloured by how it counts, the
 // screenshots on it, and every stretch in a table (newest first).
 const TL_MARK = { work: ['Work', 'ws-work', 'b-ok'], neutral: ['Neutral', 'ws-neutral', 'b-plain'], not: ['Not work', 'ws-not', 'b-warn'],
-  idle: ['Idle', 'tl-idle', 'b-plain'], locked: ['Locked', 'tl-locked', 'b-plain'] };
+  idle: ['Idle', 'tl-idle', 'b-plain'], locked: ['Locked', 'tl-locked', 'b-plain'], kept: ['Kept awake', 'tl-kept', 'b-warn'] };
+const TL_KEPT = 'Idle: only mouse movement, or input made by a program, kept the PC looking used (a mouse jiggler)';
+// the input in a stretch, as counts (never which keys)
+function tlInput(x) {
+  const n = function (v, one, many) { return v ? num(v) + ' ' + (v === 1 ? one : many) : ''; };
+  return [n(x.keys, 'key', 'keys'), n(x.clicks, 'click', 'clicks'), n(x.scrolls, 'scroll', 'scrolls')].filter(Boolean).join(' · ') ||
+    (x.moves ? 'mouse only' : '');
+}
 async function dayView(slot, days, q, day, page) {
   if (!slot) return;
   const list = days.map(function (d) { return d.t; });
@@ -4267,14 +4274,15 @@ async function dayView(slot, days, q, day, page) {
   }).join('') + '</select>';
   const segs = t.segments;
   if (!segs.length) {
-    slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body"><p class="empty">Nothing from the agent on ' + esc(dayName(t.day)) + '.</p></div>', pick, 'timeline');
+    slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body"><p class="empty">Nothing from the agent on ' + esc(dayName(t.day)) + '.</p></div>', pick, 'day');
   } else {
     const from = Math.floor(segs[0].s / 3600) * 3600, to = Math.max(from + 3600, Math.ceil(segs[segs.length - 1].e / 3600) * 3600);
     const span = to - from;
     const what = function (x) { return x.mark === 'locked' ? 'Locked' : (x.app || '') + (x.site ? ' · ' + x.site : '') + (x.title ? ' · ' + x.title : ''); };
+    const mk = function (x) { return TL_MARK[x.kept ? 'kept' : x.mark]; };
     const bars = segs.map(function (x) {
-      return '<span class="' + TL_MARK[x.mark][1] + '" data-l="' + (100 * (x.s - from) / span).toFixed(3) + '" data-w="' + (100 * (x.e - x.s) / span).toFixed(3) + '" title="' +
-        esc(hm(x.s, true) + '–' + hm(x.e, true) + ' · ' + duration(x.e - x.s) + ' · ' + what(x) + ' · ' + TL_MARK[x.mark][0]) + '"></span>';
+      return '<span class="' + mk(x)[1] + '" data-l="' + (100 * (x.s - from) / span).toFixed(3) + '" data-w="' + (100 * (x.e - x.s) / span).toFixed(3) + '" title="' +
+        esc(hm(x.s, true) + '–' + hm(x.e, true) + ' · ' + duration(x.e - x.s) + ' · ' + what(x) + ' · ' + (x.kept ? TL_KEPT : mk(x)[0]) + (tlInput(x) ? ' · ' + tlInput(x) : '')) + '"></span>';
     }).join('');
     const step = span > 12 * 3600 ? 7200 : 3600;
     let ticks = '';
@@ -4285,19 +4293,23 @@ async function dayView(slot, days, q, day, page) {
     }).join('');
     const legend = '<div class="wlegend">' + ['work', 'neutral', 'not', 'idle', 'locked'].map(function (m) {
       return '<span' + (m === 'idle' || m === 'locked' ? ' class="muted"' : '') + '><i class="' + TL_MARK[m][1] + '"></i>' + esc(TL_MARK[m][0]) + ' <b>' + esc(duration(t.secs[m])) + '</b></span>';
-    }).join('') + (shots.length ? '<span class="muted"><i class="tl-pin-key"></i>Screenshot</span>' : '') + '</div>';
+    }).join('') + (t.secs.kept ? '<span title="' + esc(TL_KEPT) + '"><i class="tl-kept"></i>Kept awake <b>' + esc(duration(t.secs.kept)) + '</b></span>' : '') +
+      (shots.length ? '<span class="muted"><i class="tl-pin-key"></i>Screenshot</span>' : '') + '</div>' +
+      (t.secs.kept ? '<p class="small warn-text">' + icon('alert') + '<span>' + esc(duration(t.secs.kept)) + ' counted as idle: only mouse movement, or input made by a program, ' +
+        'kept the PC looking used, with no key, click or scroll (a mouse jiggler, or a program that presses keys). Look at the stretches marked Kept awake.</span></p>' : '') +
+      (t.input ? '<p class="muted small">Input this day: ' + esc(tlInput(t.input) || 'none') + ' (counts only; which keys is never recorded).</p>' : '');
     const per = 50, rows = segs.slice().reverse(), part = rows.slice(page * per, page * per + per);
-    const table = '<div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Length</th><th>Program</th><th>Window or page</th><th>Counts as</th></tr></thead><tbody>' +
+    const table = '<div class="table-wrap"><table><thead><tr><th>From</th><th>To</th><th>Length</th><th>Program</th><th>Window or page</th><th>Input</th><th>Counts as</th></tr></thead><tbody>' +
       part.map(function (x) {
         return '<tr><td class="mono">' + esc(hm(x.s, true)) + '</td><td class="mono">' + esc(hm(x.e, true)) + '</td><td>' + esc(duration(x.e - x.s)) + '</td><td' +
-          (x.app ? ' class="mono">' + esc(x.app) : ' class="muted">-') + '</td><td>' + (x.site ? '<b>' + esc(x.site) + '</b> ' : '') + esc(x.title || '') + '</td><td><span class="badge ' +
-          TL_MARK[x.mark][2] + '">' + esc(TL_MARK[x.mark][0]) + '</span></td></tr>';
+          (x.app ? ' class="mono">' + esc(x.app) : ' class="muted">-') + '</td><td>' + (x.site ? '<b>' + esc(x.site) + '</b> ' : '') + esc(x.title || '') + '</td><td class="muted small">' + esc(tlInput(x)) +
+          '</td><td><span class="badge ' + mk(x)[2] + '"' + (x.kept ? ' title="' + esc(TL_KEPT) + '"' : '') + '>' + esc(mk(x)[0]) + '</span></td></tr>';
       }).join('') + '</tbody></table></div><div id="tl-pager"></div>';
     const note = t.source === 'minutes' ? 'Drawn from the agent\'s minute reports: an older agent on this PC. A newer one (Settings, Agent) reports each change to the second.'
       : 'Each change of program, window or browser tab, to the second, from the agent; browser pages from the browser extension. Counted by the settings of ' + esc(t.group) + '.';
     slot.innerHTML = card('blue', 'clock', 'The day', '<div class="card-body">' + legend +
       '<div class="tl"><div class="tl-pins">' + pins + '</div><div class="tl-strip">' + bars + '</div><div class="tl-ticks">' + ticks + '</div></div>' +
-      '<p class="muted small">' + note + (t.more ? ' Only the latest stretches are shown.' : '') + '</p></div>' + table, pick, 'timeline');
+      '<p class="muted small">' + note + (t.more ? ' Only the latest stretches are shown.' : '') + '</p></div>' + table, pick, 'day');
     slot.querySelectorAll('.tl [data-l]').forEach(function (el) {
       el.style.left = el.dataset.l + '%';
       if (el.dataset.w) el.style.width = 'max(1px, ' + el.dataset.w + '%)';

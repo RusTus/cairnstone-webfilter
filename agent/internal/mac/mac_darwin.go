@@ -41,6 +41,26 @@ static int pid_path(int pid, char *buf, unsigned int len) {
 	return proc_pidpath(pid, buf, len);
 }
 
+// input_counts: how many events of each kind there have been since the system started, from the hardware (hid) and
+// in all (also posted by programs): keys pressed, mouse buttons pressed, wheel turns, mouse movements. Counts only;
+// no permission is needed.
+static void input_counts(unsigned int *out) {
+	static const CGEventType keys[] = {kCGEventKeyDown};
+	static const CGEventType clicks[] = {kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown};
+	static const CGEventType scrolls[] = {kCGEventScrollWheel};
+	static const CGEventType moves[] = {kCGEventMouseMoved, kCGEventLeftMouseDragged, kCGEventRightMouseDragged,
+		kCGEventOtherMouseDragged};
+	const CGEventType *kinds[] = {keys, clicks, scrolls, moves};
+	const int n[] = {1, 3, 1, 4};
+	const CGEventSourceStateID states[] = {kCGEventSourceStateHIDSystemState, kCGEventSourceStateCombinedSessionState};
+	for (int s = 0; s < 2; s++)
+		for (int k = 0; k < 4; k++) {
+			unsigned int c = 0;
+			for (int i = 0; i < n[k]; i++) c += CGEventSourceCounterForEventType(states[s], kinds[k][i]);
+			out[s * 4 + k] = c;
+		}
+}
+
 static double idle_seconds(void) {
 	return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
 }
@@ -141,6 +161,34 @@ func Foreground() (path, title string) {
 // Idle: time since the last keyboard or mouse input in this session.
 func Idle() time.Duration {
 	return time.Duration(float64(C.idle_seconds()) * float64(time.Second))
+}
+
+var counts struct {
+	last [8]uint32
+	have bool
+}
+
+// Input returns the input since the last call: from the hardware, and apart from it what programs posted (the
+// counters are the session's; the first call only starts them). Not safe for use by more than one goroutine.
+func Input() (report.Input, bool) {
+	var c [8]C.uint
+	C.input_counts(&c[0])
+	var d [8]uint32
+	for i := range c {
+		d[i] = uint32(c[i]) - counts.last[i] // the counters wrap around
+		counts.last[i] = uint32(c[i])
+	}
+	if !counts.have {
+		counts.have = true
+		return report.Input{}, true
+	}
+	in := report.Input{Keys: int(d[0]), Clicks: int(d[1]), Scrolls: int(d[2]), Moved: d[3] > 0}
+	for i := 0; i < 4; i++ {
+		if d[4+i] > d[i] {
+			in.Made += int(d[4+i] - d[i])
+		}
+	}
+	return in, true
 }
 
 // Locked: the lock screen is up, or this session is not on the screen.

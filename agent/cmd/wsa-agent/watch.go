@@ -39,6 +39,11 @@ type permitter interface {
 	AskScreen()     // show the system's request (the system shows it once)
 }
 
+// counter: a system that counts keyboard and mouse input (counts only), telling apart what programs made.
+type counter interface {
+	Input() (report.Input, bool) // since the last call; false: the counts are not to be had
+}
+
 // watchSettings is what the service passes to the watcher (one JSON line each time it changes): the screenshot
 // settings, and whether the box keeps window titles (on a Mac both need the person's permission).
 type watchSettings struct {
@@ -123,6 +128,8 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		}
 	}()
 	perm, _ := sc.(permitter)
+	cn, _ := sc.(counter)
+	var pres report.Presence
 	permSaid, permAt := "", time.Time{}
 	sched := &report.Schedule{}
 	var sw report.Switcher
@@ -139,6 +146,13 @@ func watchLoop(in io.Reader, w io.Writer, sc screen) error {
 		}
 		last = now
 		s := sample(sc)
+		if cn != nil {
+			in, have := cn.Input()
+			if !s.Locked {
+				s.In = in
+				s.Idle, s.Kept = pres.Idle(now, s.Idle, in, have)
+			}
+		}
 		tr.Add(now, s, secs)
 		tl.Add(now, s)
 		mu.Lock()

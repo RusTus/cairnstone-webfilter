@@ -7,6 +7,8 @@ import (
 	"errors"
 	"image"
 	"time"
+
+	"cairnstone/agent/internal/report"
 )
 
 var ErrNoPermission = errors.New("no Screen Recording permission")
@@ -17,3 +19,4 @@ func Locked() bool                     { return true }
 func ScreenOK() bool                   { return false }
 func AskScreen()                       {}
 func Capture(int) (*image.RGBA, error) { return nil, ErrNoPermission }
+func Input() (report.Input, bool)      { return report.Input{}, false }

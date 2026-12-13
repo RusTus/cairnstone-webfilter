@@ -464,6 +464,11 @@ async def events(request: Request):
                 seg["title"] = title
             if g.get("browser") and app:
                 seg["browser"] = True
+            if g.get("kept") and g["st"] == "i":
+                seg["kept"] = True   # idle, though input kept the PC looking used (a jiggler)
+            for k in ("keys", "clicks", "scrolls", "moves"):   # counts only, never which keys
+                if n := _num(g.get(k), 100_000):
+                    seg[k] = n
             segs.append(json.dumps(seg, separators=(",", ":")) + "\n")
         last_user = user or last_user
         if user and user not in users:
