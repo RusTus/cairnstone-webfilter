@@ -96,7 +96,7 @@ def _ctx(ca: str) -> ssl.SSLContext:
 
 
 def _search(c: dict, body: dict) -> dict:
-    url = c["url"].rstrip("/") + "/" + c["index"] + "/_search?ignore_unavailable=true"
+    url = c["url"].rstrip("/") + "/" + c["index"] + "/_search"   # (no query string: a door in front may allow only this)
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": "ApiKey " + c["key"],
                                           "User-Agent": "web-filter-dnslog"})
@@ -164,7 +164,7 @@ def _worker() -> None:
 
 def _why(x: Exception) -> str:
     if isinstance(x, urllib.error.HTTPError):
-        return {401: "The API key was refused (401).", 403: "The API key may not read that index (403)."}.get(
+        return {401: "The API key was refused (401).", 403: "Refused (403): the key may not read that index, or the node does not accept this box's address."}.get(
             x.code, f"Elasticsearch said {x.code}.")
     if isinstance(x, urllib.error.URLError) and isinstance(x.reason, ssl.SSLError):
         return f"The node's certificate could not be verified ({x.reason.reason or x.reason}). Paste its CA certificate."

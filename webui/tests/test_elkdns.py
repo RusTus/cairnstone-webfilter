@@ -137,7 +137,7 @@ async def main():
         check("test: questions in the last 5 minutes, per DC, and who asked for a name", t["ok"] and t["questions"] >= 0
               and t["dcs"][0]["ip"] == DC1 and t["name"]["ips"][0] == ["192.0.2.55", 4], t)
         check("the API key goes in the header, only to the index", seen[-1]["auth"] == "ApiKey abc123=="
-              and seen[-1]["path"].startswith("/logs-dnsquery-*/_search"), seen[-1])
+              and seen[-1]["path"] == "/logs-dnsquery-*/_search", seen[-1])
     log = open(os.path.join(tmp, "logs", "admin.jsonl")).read()
     check("changes in the Admin log, never the key", '"elk-dns-log"' in log and "abc123" not in log, log[-300:])
 
