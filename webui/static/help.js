@@ -795,6 +795,23 @@ const HELP = {
       'wins, and Built-in kind puts it back. The list shows the programs reported in the last 14 days.',
     ],
   },
+  agentdash: {
+    title: 'Agents',
+    short: 'Every PC with the agent at a glance: work share, programs, busy hours, agent health; each view needs a reason',
+    body: [
+      'One page for all PCs with the Windows or Mac agent. Each PC\'s time at the keyboard is counted as Work, Neutral or Not ' +
+      'work by the settings of the policy group the PC is in (the same rules as Usage for a person), and the PCs are ranked by ' +
+      'their share of work: most productive first, or least. A PC needs an hour at the keyboard in the period to be ranked.',
+      'The ranking is by PC, not by person: a shared PC mixes the people who use it. Click the main user for Usage for a ' +
+      'person, or the PC for its Devices page. A low share can simply mean the work programs are not marked as work yet: ' +
+      'mark them in Usage for a person (What counts as work) or the app catalogue (Settings, Agent).',
+      'Also shown: the programs used most across all PCs, the not-work programs and sites that take the most time, the busy ' +
+      'hours, each PC\'s usual first and last activity, idle time, time kept looking used while nobody was there (a mouse ' +
+      'jiggler), and agents that are silent, turned off, out of date or (on a Mac) without Screen Recording.',
+      'Each view goes in the Admin log with who looked and why. Comparing staff is not routine: follow your ' +
+      'organisation\'s policy on monitoring staff.',
+    ],
+  },
   worktime: {
     title: 'Work time',
     short: 'How much of the time in front went on work, neutral or not-work sites and programs',

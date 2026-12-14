@@ -1333,3 +1333,18 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 /* Threat detection: suggested DNS servers that look up for others */
 .via-sug { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .sub.via-unsure { color: var(--warn-ink, var(--amber)); }
+/* Agents page (every PC with the agent at a glance) */
+.seg-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.ad-pcs td { vertical-align: middle; }
+.ad-pcs .ad-track { min-width: 140px; width: 22%; }
+.ad-ends { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.ad-end ol { margin: 0; padding: 4px 18px 14px 36px; }
+.ad-end li { padding: 5px 0; display: flex; gap: 8px; align-items: baseline; }
+.ad-end li .right { margin-left: auto; white-space: nowrap; }
+.ad-hours { display: flex; align-items: stretch; gap: 3px; height: 140px; margin: 6px 0 4px; }
+.ad-hour { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
+.ad-col { display: block; background: var(--blue); border-radius: 4px 4px 0 0; min-height: 2px; }
+.ad-hl { display: block; height: 16px; margin-top: 4px; font-size: 11px; color: var(--muted); text-align: center; white-space: nowrap; }
+@media (max-width: 760px) { .ad-ends { grid-template-columns: 1fr; } }
+.ad-stack > *, #ad-out > *, #ad-out .grid > * { min-width: 0; }
+.ad-pcs td.small { white-space: nowrap; }

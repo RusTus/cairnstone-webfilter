@@ -220,7 +220,7 @@ function route() {
   const page = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const pages = { dashboard: dashboard, activity: activity, devices: devicesPage, device: devicePage,
     policy: policyPage, status: statusPage, wall: wallPage, users: usersPage, reports: reportsPage, sites: sitesPage, intrusions: idsPage, review: reviewPage, assistant: assistantPage,
-    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage, allow: allowPage, person: personPage };
+    backup: backupPage, alerts: alertsPage, requests: requestsPage, accounts: accountsPage, adminlog: adminLogPage, setup: setupPage, branding: brandingPage, settings: settingsPage, allow: allowPage, person: personPage, agents: agentsPage };
   const fn = pages[page] || dashboard;
   document.querySelectorAll('.sidebar a').forEach(function (a) {
     a.classList.toggle('active', a.dataset.page === (page === 'device' ? 'devices' : pages[page] ? page : 'dashboard'));
@@ -7665,6 +7665,158 @@ async function personPage(main) {
   }
   document.getElementById('pu-print').addEventListener('click', function () { window.print(); });
   if (q.get('user')) f.reason.focus(); else f.person.focus();
+}
+
+// ---- Agents: every PC with the agent at a glance (agentdash.py); each view needs a reason, as Usage for a person ----
+async function agentsPage(main) {
+  main.innerHTML = '<div class="page-head"><h1>Agents' + helpTip('agentdash') + '</h1><div class="head-actions">' +
+    '<button type="button" class="btn ghost" id="ad-print" hidden>' + icon('download') + 'Print or save as PDF</button></div></div>' +
+    '<div class="stack ad-stack"><div id="ad-form"></div><div id="ad-out"></div></div>';
+  let saved = {};
+  try { saved = JSON.parse(sessionStorage.getItem('agentdash') || '{}'); } catch (e) { /* none */ }
+  document.getElementById('ad-form').innerHTML = card('purple', 'monitor', 'Period, and why', '<form class="card-body form-grid pu-form" id="ad-f">' +
+    '<label>Period<select name="days">' + [[1, 'Today'], [7, 'Last 7 days'], [14, 'Last 14 days'], [30, 'Last 30 days']].map(function (o) {
+      return '<option value="' + o[0] + '"' + (String(saved.days || 7) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>';
+    }).join('') + '</select></label>' +
+    '<label class="wide">Why you are looking<input name="reason" required minlength="10" maxlength="300" value="' + esc(saved.reason || '') +
+    '" placeholder="For example: monthly review with department heads"></label>' +
+    '<div class="btn-row wide"><button class="btn" type="submit">' + icon('search') + 'Show</button></div>' +
+    '<p class="muted small wide">Each view goes in the Admin log with your name and the reason. PCs are ranked by the share of their time at the ' +
+    'keyboard that counts as work, by the settings of the policy group each PC is in (Usage for a person, What counts as work).</p>' +
+    '<p class="form-error wide" id="ad-err" hidden></p></form>', null, 'agentdash');
+  const f = document.getElementById('ad-f');
+  let order = 'most', last = null;
+  async function load() {
+    const e = document.getElementById('ad-err'); e.hidden = true;
+    last = { days: f.days.value, reason: f.reason.value.trim() };
+    try { sessionStorage.setItem('agentdash', JSON.stringify(last)); } catch (x) { /* fine */ }
+    try { draw(await api('/api/agentdash?' + new URLSearchParams(last).toString())); }
+    catch (x) { e.textContent = x.message; e.hidden = false; }
+  }
+  f.addEventListener('submit', function (ev) { ev.preventDefault(); load(); });
+  const MARK = { work: ['Work', 'b-ok'], neutral: ['Neutral', 'b-plain'], not: ['Not work', 'b-warn'], browser: ['Browser', 'b-info'] };
+  function clock(s) {
+    if (s === null || s === undefined) return '';
+    return new Date(2000, 0, 1, 0, 0, s).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' }));
+  }
+  function pctBadge(p) {
+    if (p.pct === null) return '<span class="muted">-</span>';
+    return '<span class="badge ' + (p.pct >= 60 ? 'b-ok' : p.pct >= 35 ? 'b-plain' : 'b-warn') + '">' + esc(p.pct) + '%</span>';
+  }
+  function track(s, max) {
+    const seg = function (m) { return s[m] ? '<span class="ws-' + m + '" data-w="' + (100 * s[m] / max).toFixed(1) + '" title="' + esc(MARK[m][0] + ': ' + duration(s[m])) + '"></span>' : ''; };
+    return '<span class="wtrack">' + seg('work') + seg('neutral') + seg('not') + '</span>';
+  }
+  function pcRows(r) {
+    const ranked = r.pcs.filter(function (p) { return p.ranked; });
+    if (order === 'least') ranked.reverse();
+    const rest = r.pcs.filter(function (p) { return !p.ranked; });
+    const max = Math.max.apply(null, r.pcs.map(function (p) { return p.total; }).concat([1]));
+    const groups = manyGroups(r);
+    const row = function (p) {
+      const who = p.user ? '<a href="#/person?user=' + encodeURIComponent(p.user) + '">' + esc(p.user.split('\\').pop()) + '</a>' +
+        (p.users > 1 ? ' <span class="muted small">+' + esc(p.users - 1) + '</span>' : '') : '<span class="muted">-</span>';
+      const flags = (p.kept >= 600 ? ' <span class="badge b-warn" title="Idle, but something kept the PC looking used (a mouse jiggler?)">Kept awake ' + esc(duration(p.kept)) + '</span>' : '') +
+        (p.silent ? ' <span class="badge b-warn">Agent silent</span>' : '') + (p.off ? ' <span class="badge b-plain">Agent off</span>' : '');
+      const top = p.top.length ? '<span class="mono small">' + esc(p.top[0].app) + '</span>' : '';
+      return '<tr><td class="num">' + (p.rank ? esc(p.rank) : '') + '</td><td>' + (p.ip ? '<a href="#/device?ip=' + encodeURIComponent(p.ip) + '">' + esc(p.computer || p.ip) + '</a>' : esc(p.computer)) +
+        (p.os === 'mac' ? ' <span class="muted small">Mac</span>' : '') + flags + '</td><td>' + who + '</td>' + (groups ? '<td class="muted small">' + esc(p.group) + '</td>' : '') +
+        '<td>' + (p.ranked ? pctBadge(p) : '<span class="muted small" title="Under ' + esc(duration(r.rank_min)) + ' at the keyboard: too little to rank">Too little</span>') + '</td>' +
+        '<td class="ad-track">' + track(p.secs, max) + '</td><td class="num">' + esc(duration(p.active)) + '<div class="muted small">' + esc(duration(p.per_day)) + ' a day</div></td>' +
+        '<td class="num muted">' + esc(duration(p.idle)) + '</td><td class="small">' + (p.start !== null ? esc(clock(p.start)) + '–' + esc(clock(p.end)) : '') + '</td><td>' + top + '</td></tr>';
+    };
+    return ranked.map(row).join('') + rest.map(row).join('');
+  }
+  function manyGroups(r) { return r.pcs.some(function (p) { return p.group !== r.pcs[0].group; }); }
+  function pcsCard(r) {
+    const sw = '<span class="seg-btns"><button type="button" class="btn small' + (order === 'most' ? '' : ' ghost') + '" data-order="most">Most productive first</button>' +
+      '<button type="button" class="btn small' + (order === 'least' ? '' : ' ghost') + '" data-order="least">Least productive first</button></span>';
+    if (!r.pcs.length) return card('green', 'monitor', 'PCs by work share', '<div class="card-body"><p class="empty">No agent reports in this period.</p></div>', null, 'agentdash');
+    return card('green', 'monitor', 'PCs by work share', '<div class="table-wrap"><table class="ad-pcs"><thead><tr><th class="num">#</th><th>PC</th><th>Main user</th>' + (manyGroups(r) ? '<th>Group</th>' : '') +
+      '<th>Work</th><th>Work · neutral · not work</th><th class="num">At keyboard</th><th class="num">Idle</th><th>Usual day</th><th>Top program</th></tr></thead><tbody id="ad-rows">' +
+      pcRows(r) + '</tbody></table></div><p class="muted small pad">Ranked by the share of time in front that counts as work. A PC needs ' + esc(duration(r.rank_min)) +
+      ' at the keyboard in the period to be ranked. A shared PC mixes the people who use it: open the main user for one person.</p>', sw, 'agentdash');
+  }
+  function appsCard(r) {
+    const max = r.apps.length ? r.apps[0].secs : 1;
+    return card('teal', 'apps', 'Programs used most, all PCs', '<div class="card-body">' + (r.apps.length ? '<ul class="bars">' + r.apps.map(function (x) {
+      const m = MARK[x.mark] || MARK.neutral;
+      return '<li><div class="row"><span class="name"><span class="mono">' + esc(x.app) + '</span> <span class="badge ' + m[1] + '">' + esc(m[0]) + '</span>' +
+        (x.category && !x.browser ? ' <span class="muted small">' + esc(appKind(x.category)) + '</span>' : '') + '</span><span class="num">' + esc(duration(x.secs)) +
+        ' <span class="muted small">' + esc(x.pcs) + ' PC' + (x.pcs === 1 ? '' : 's') + '</span></span></div><div class="track"><div class="fill" data-w="' +
+        (100 * x.secs / max).toFixed(1) + '"></div></div></li>';
+    }).join('') + '</ul>' : '<p class="empty">Nothing yet.</p>') + '</div>', null, 'agentdash');
+  }
+  function notCard(r) {
+    const rows = r.not_apps.map(function (x) { return ['<span class="mono">' + esc(x.app) + '</span>', x.category ? appKind(x.category) : 'Program', x]; })
+      .concat(r.not_sites.map(function (x) { return [esc(x.site), x.category ? catName(x.category) : 'Site', x]; }))
+      .sort(function (a, b) { return b[2].secs - a[2].secs; }).slice(0, 12);
+    return card('amber', 'clock', 'Not work that takes the most time', rows.length ? '<div class="table-wrap"><table><thead><tr><th>Program or site</th><th>Kind</th>' +
+      '<th class="num">Time</th><th class="num">PCs</th></tr></thead><tbody>' + rows.map(function (x) {
+        return '<tr><td>' + x[0] + '</td><td class="muted small">' + esc(x[1]) + '</td><td class="num">' + esc(duration(x[2].secs)) + '</td><td class="num">' + esc(x[2].pcs) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="card-body"><p class="empty">No not-work time in this period.</p></div>', null, 'worktime');
+  }
+  function hoursCard(r) {
+    const max = Math.max.apply(null, r.hours.concat([1]));
+    let a = r.hours.findIndex(function (h) { return h > 0; }), b = 23 - r.hours.slice().reverse().findIndex(function (h) { return h > 0; });
+    if (a < 0) { a = 7; b = 18; }
+    a = Math.min(a, 7); b = Math.max(b, 18);
+    const cols = [];
+    for (let h = a; h <= b; h++) {
+      cols.push('<div class="ad-hour" title="' + esc(clock(h * 3600) + ': ' + duration(r.hours[h]) + ' a day, all PCs') + '"><span class="ad-col" data-h="' + (100 * r.hours[h] / max).toFixed(1) +
+        '"></span><span class="ad-hl">' + (h % 3 === 0 ? esc(clock(h * 3600).replace(/:00$/, '')) : '') + '</span></div>');
+    }
+    return card('blue', 'chart', 'Busy hours', '<div class="card-body"><div class="ad-hours">' + cols.join('') + '</div><p class="muted small">Time at the keyboard by hour of the day, all PCs, ' +
+      'per day on average.</p></div>', null, 'agentdash');
+  }
+  function daysCard(r) {
+    if (r.days.length < 2) return '';
+    const max = Math.max.apply(null, r.days.map(function (d) { return d.work + d.neutral + d.not; })) || 1;
+    return card('green', 'chart', 'Work share by day, all PCs', '<div class="card-body"><ul class="wbars">' + r.days.map(function (d) {
+      const all = d.work + d.neutral + d.not;
+      return '<li><span class="name">' + esc(new Date(d.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }))) + '</span>' +
+        track(d, max) + '<span class="num">' + esc(duration(all)) + (all ? ' · ' + esc(Math.round(100 * d.work / all)) + '%' : '') + '</span></li>';
+    }).join('') + '</ul></div>', null, 'worktime');
+  }
+  function healthCard(r) {
+    const h = r.health;
+    const line = function (label, list, cls) {
+      return list.length ? '<dt>' + esc(label) + '</dt><dd><span class="badge ' + cls + '">' + esc(list.length) + '</span> ' + list.slice(0, 12).map(esc).join(', ') +
+        (list.length > 12 ? ' …' : '') + '</dd>' : '';
+    };
+    const issues = line('Silent', h.silent, 'b-warn') + line('Turned off', h.off, 'b-plain') + line('Older version', h.behind, 'b-info') +
+      line('Mac without Screen Recording', h.screen_off, 'b-warn');
+    return card(issues ? 'amber' : 'green', 'server', 'Agent health', '<div class="card-body"><dl class="kv"><dt>Reporting now</dt><dd>' + esc(h.reporting) + ' of ' + esc(h.pcs) +
+      ' PCs (in the last hour)</dd><dt>Seen in this period</dt><dd>' + esc(h.in_period) + '</dd>' + issues + '</dl>' + (issues ? '' : '<p class="muted small">No silent, turned-off or out-of-date agents.</p>') +
+      (ME.role === 'admin' ? '<div class="btn-row"><a class="btn ghost small" href="#/settings?tab=agent">' + icon('settings') + 'Settings, Agent</a></div>' : '') + '</div>', null, 'agent');
+  }
+  function draw(r) {
+    const out = document.getElementById('ad-out');
+    document.getElementById('ad-print').hidden = false;
+    const t = r.totals;
+    const ranked = r.pcs.filter(function (p) { return p.ranked; });
+    const dt = function (x) { return new Date(x * 1000).toLocaleDateString(...LOC({ year: 'numeric', month: 'short', day: 'numeric' })); };
+    out.innerHTML = '<div class="pu-head"><p class="muted">' + esc(dt(r.since)) + ' to ' + esc(dt(r.until)) + ' · looked at by ' + esc(r.viewed_by) + ': ' + esc(r.reason) +
+      (r.enabled ? '' : ' · <span class="badge b-plain">The agent is turned off in Settings, Agent</span>') + '</p></div>' +
+      '<div class="grid stats">' + statCard('blue', 'monitor', r.health.reporting + ' of ' + r.health.pcs, 'PCs reporting now') +
+      statCard('teal', 'clock', duration(t.active), 'At the keyboard, all PCs') +
+      statCard('green', 'check', t.pct === null ? '-' : t.pct + '%', 'Of it work') +
+      statCard(t.kept ? 'amber' : 'purple', 'alert', duration(t.kept), 'Kept awake while idle', 'agentdash') + '</div>' +
+      (ranked.length >= 2 ? '<div class="ad-ends">' + endCard('Most productive', ranked.slice(0, 3), 'green') + endCard('Least productive', ranked.slice(-3).reverse(), 'amber') + '</div>' : '') +
+      pcsCard(r) + '<div class="grid two">' + appsCard(r) + notCard(r) + '</div><div class="grid two">' + hoursCard(r) + healthCard(r) + '</div>' + daysCard(r);
+    out.querySelectorAll('[data-order]').forEach(function (b) {
+      b.addEventListener('click', function () { order = b.dataset.order; draw(r); });
+    });
+    out.querySelectorAll('[data-h]').forEach(function (el) { el.style.height = Math.max(1, 0.85 * Number(el.dataset.h)) + '%'; });
+  }
+  function endCard(title, list, accent) {
+    return '<section class="card accent-' + accent + ' ad-end"><div class="card-head"><h2>' + esc(title) + '</h2></div><ol>' + list.map(function (p) {
+      return '<li><a href="#/device?ip=' + encodeURIComponent(p.ip) + '">' + esc(p.computer || p.ip) + '</a> <span class="muted small">' + esc((p.user || '').split('\\').pop()) +
+        '</span><span class="right">' + pctBadge(p) + ' <span class="muted small">' + esc(duration(p.active)) + '</span></span></li>';
+    }).join('') + '</ol></section>';
+  }
+  document.getElementById('ad-print').addEventListener('click', function () { window.print(); });
+  if (saved.reason && saved.reason.length >= 10) load(); else f.reason.focus();
 }
 
 // ---- sign-in: two-step sign-in for your own account; who can sign in (administrators) ----

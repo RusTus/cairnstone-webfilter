@@ -623,6 +623,14 @@ as Not work is in front for the first time that day, when one stays in front 10,
 as long), or when a window title holds a word from the Search terms list; the box asks the agent, which takes it only
 while the same program is still in front. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
 
+**Agents** (in the menu): every PC with the agent at a glance, for today or the last 7, 14 or 30 days. Each PC's
+time at the keyboard counts as Work, Neutral or Not work by the settings of its policy group (as in Usage for a person),
+and the PCs are ranked by their share of work, most or least productive first (a PC needs an hour at the keyboard in
+the period to be ranked). The page also shows the programs used most across all PCs, the not-work programs and sites
+that take the most time, the busy hours, each PC's usual first and last activity, idle time, time kept awake while
+idle, and agents that are silent, turned off, out of date or (Macs) without Screen Recording. The ranking is by PC: a
+shared PC mixes people. Each view needs a reason and goes in the Admin log.
+
 **The day** (Usage for a person, for one day at a time): every change of program, window or browser tab to the
 second, as a strip coloured Work, Neutral or Not work (idle and locked apart) with the screenshots marked on it, and a
 table of each stretch. A browser stretch counts by the page the browser extension saw in front. Idle starts when the

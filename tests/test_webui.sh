@@ -188,6 +188,7 @@ python3 webui/tests/test_phone.py || fail=1
 python3 webui/tests/test_signin.py || fail=1
 python3 webui/tests/test_person.py || fail=1
 python3 webui/tests/test_worktime.py || fail=1
+python3 webui/tests/test_agentdash.py || fail=1
 python3 webui/tests/test_agent.py || fail=1
 python3 webui/tests/test_agentsign.py || fail=1
 python3 webui/tests/test_agentmac.py || fail=1
