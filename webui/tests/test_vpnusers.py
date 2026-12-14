@@ -157,7 +157,7 @@ if len(sys.argv) > 1:
     sk.close()
     for _ in range(40):
         s = call("GET", "/api/vpnusers")[1]
-        if s["sessions"]:
+        if s["sessions"] and s["events"]:   # the count goes up just after the tunnel is saved
             break
         time.sleep(0.25)
     check("a tunnel event arrives", s["sessions"] and s["sessions"][0]["user"] == "pat" and s["events"] == 1, s)
