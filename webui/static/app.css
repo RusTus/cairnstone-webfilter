@@ -904,6 +904,13 @@ a.btn.ghost:hover { color: var(--link); }
 .u-setup { margin-top: 18px; }
 @media (max-width: 1100px) { .u-det { grid-template-columns: 1fr; gap: 8px; } .u-open td { padding-left: 16px; } }
 
+/* an intrusion row's outside addresses (newest first) */
+details.others summary { cursor: pointer; list-style: none; }
+details.others summary::-webkit-details-marker { display: none; }
+details.others summary::before { content: '\25B8 '; }
+details.others[open] summary::before { content: '\25BE '; }
+.others-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; display: grid; gap: 2px; }
+
 /* intrusion rules silenced as known false positives */
 .silence-pick { position: absolute; right: 8px; top: calc(100% - 6px); z-index: 5; display: flex; gap: 6px; align-items: center;
   flex-wrap: wrap; justify-content: flex-end; max-width: min(380px, 80vw); white-space: nowrap; background: var(--card);

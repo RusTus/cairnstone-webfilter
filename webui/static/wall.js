@@ -121,7 +121,8 @@ function alertHtml(a, names, now) {
   const d = describe(a);
   const fresh = !a.box && now - a.last < NEW_FOR;
   const who = a.kind === 'new_device' || d.what ? '<div class="who">' + devName(a, names) +
-    (d.what ? ' <span class="arrow">→</span> <span class="site">' + esc(a.site) + '</span>' : '') + '</div>' : '';
+    (d.what ? ' <span class="arrow">→</span> <span class="site">' + esc(a.site) + '</span>' : '') +
+    '</div>' + (a.kind === 'ids' && othersText(a) ? '<div class="who others-line">' + esc(othersText(a)) + '</div>' : '') : '';
   const meta = a.box ? '<span class="lvl">' + esc(LEVEL_TEXT[a.level]) + '</span><span class="muted">Now</span>'
     : '<span class="lvl">' + esc(LEVEL_TEXT[a.level]) + '</span>' +
       (a.count > 1 ? '<span class="count">×' + esc(num(a.count)) + '</span>' : '') +

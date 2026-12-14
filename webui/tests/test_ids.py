@@ -151,6 +151,42 @@ check("family undo", call("DELETE", "/api/ids/silence?family=" + urllib.parse.qu
 check("undo needs a rule or a family", call("DELETE", "/api/ids/silence?device=192.0.2.20")[0] == 422)
 call("DELETE", "/api/ids/silence?family=" + urllib.parse.quote("ET DROP Spamhaus DROP Listed Traffic Inbound") + "&device=192.0.2.20")
 
+# a row keeps every outside address, newest shown (the first one may be blocked by now); Handled reopens on a new hit
+RCE = "ET WEB_SPECIFIC_APPS Test Unauthenticated Remote Code Execution"
+time.sleep(5)   # newer than any "mark all handled" earlier
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    t0 = int(time.time()) - 4
+    for i, src in enumerate(("198.51.100.66", "198.51.100.66", "198.51.100.51", "203.0.113.77")):
+        f.write(eve(t0 + i, 2071908, RCE, 1, src, "192.0.2.30", "Attempted Administrator Privilege Gain") + "\n")
+
+
+def row():
+    return next((a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a.get("signature") == RCE), None)
+
+
+r = row()
+check("row: the newest outside address", r and r["other"] == "203.0.113.77" and r["count"] == 4,
+      r or [(a["kind"], a.get("signature")) for a in call("GET", "/api/wall/feed")[1]["alerts"]])
+check("row: every address, newest first", r and [x["ip"] for x in r["others"]] == ["203.0.113.77", "198.51.100.51", "198.51.100.66"]
+      and r["others_total"] == 3 and r["others"][2]["count"] == 2, r and r.get("others"))
+check("row: two in one /24", r and r["others_nets"] == [{"net": "198.51.100.0/24", "count": 2}], r and r.get("others_nets"))
+call("POST", "/api/wall/handled", {"id": r and r["id"]})
+check("handled: gone", row() is None)
+time.sleep(1.1)
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    f.write(eve(int(time.time()) + 1, 2071908, RCE, 1, "198.51.100.52", "192.0.2.30") + "\n")
+r = row()
+check("handled: a new hit reopens it, from the new address", r and r["other"] == "198.51.100.52" and r["others_total"] == 4, r)
+check("handled: the new address marked", r and r["others_new"] == 1 and r["others"][0]["new"] and not r["others"][1]["new"], r and r.get("others"))
+os.environ.setdefault("WSA_STATE_DIR", f"{tmp}/x-state")
+os.environ.setdefault("WSA_LOG_DIR", f"{tmp}/x-log")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from wsaweb import alerts as AL  # noqa: E402
+check("email text names the others", "198.51.100.52 and 3 other addresses, 3 in 198.51.100.0/24; 1 new since marked handled"
+      in AL.describe(r), AL.describe(r))
+tr = next(x for x in call("GET", "/api/ids/alerts")[1]["top_rules"] if x["sid"] == 2071908)
+check("top rules count the addresses", tr["addresses"] == 4, tr)
+
 # keeping up: Suricata's stats once a minute (packets seen, packets the kernel dropped because it fell behind)
 def stats(drops_per_min, minutes=60, packets_per_min=5000):
     now = time.time()

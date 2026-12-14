@@ -117,3 +117,6 @@ body.wall { min-height: 100vh; display: flex; flex-direction: column; font-size:
   .alert { grid-template-columns: auto minmax(0, 1fr); }
   .a-meta { grid-column: 2; flex-direction: row; align-items: center; gap: 10px; }
 }
+
+/* an intrusion row's other outside addresses (the newest is on the line above) */
+.others-line { color: var(--muted); font-size: .85em; white-space: normal; }

@@ -5557,7 +5557,8 @@ async function idsPage(main) {
         : '<p class="empty">' + (s.state === 'active' ? 'No alerts in this time.' : 'No alerts yet.') + '</p>';
       const tops = '<div class="card-body"><h3 class="sub-head">Rules seen most</h3><ol class="top-list">' +
         (r.top_rules.map(function (x) {
-          return '<li><span class="badge ' + (SEV[x.sev] || SEV[3])[1] + '">' + esc(num(x.count)) + '</span> ' + esc(x.sig) + '</li>';
+          return '<li><span class="badge ' + (SEV[x.sev] || SEV[3])[1] + '">' + esc(num(x.count)) + '</span> ' + esc(x.sig) +
+            (x.addresses > 1 ? ' <span class="muted small">' + esc(num(x.addresses)) + ' addresses</span>' : '') + '</li>';
         }).join('') || '<li class="muted">None</li>') + '</ol><h3 class="sub-head">Devices</h3><ol class="top-list">' +
         (r.top_devices.map(function (x) {
           return '<li><button type="button" class="link-btn" data-dev="' + esc(x.ip) + '">' +
@@ -6270,8 +6271,11 @@ async function wallPage(main) {
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
       const via = a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>' : '';
+      const ot = a.kind === 'ids' ? othersText(a) : '';
+      const others = ot ? '<details class="others"><summary class="sub">' + esc(ot) + '</summary>' + othersList(a, function (t) { return ago(t); }) +
+        '</details>' : '';
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
-        (a.site ? '<div class="sub">' + esc(a.site) + '</div>' : '') + via + '</td><td class="site">' + who + '</td><td class="num">' +
+        (a.site ? '<div class="sub">' + esc(a.site) + (a.site !== a.other && a.kind === 'ids' && a.other ? ' · ' + esc(a.other) : '') + '</div>' : '') + others + via + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
           esc(a.id) + '">' + icon('check') + 'Handled</button>' + (a.kind === 'ids' && a.sid && ME.role === 'admin' ?

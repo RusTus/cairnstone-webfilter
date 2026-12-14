@@ -98,6 +98,24 @@ function viaText(a) {
   return 'via resolver ' + r + ', PC unknown';
 }
 
+// An intrusion row's outside side: the newest address and how many others, never one as if it were the only one
+function othersText(a) {
+  const total = a.others_total || (a.other ? 1 : 0);
+  if (total < 2) return '';
+  let t = '+' + (total - 1) + ' more';
+  if (a.others_nets && a.others_nets.length) t += ' · ' + a.others_nets.slice(0, 2).map(function (x) { return x.count + ' in ' + x.net; }).join(', ');
+  if (a.others_new) t += ' · ' + a.others_new + ' new since handled';
+  return t;
+}
+// ...and the list behind it (newest first; at most 20 kept, the total said)
+function othersList(a, when) {
+  if (!a.others || a.others_total < 2) return '';
+  return '<ul class="others-list">' + a.others.map(function (x) {
+    return '<li><span class="mono">' + esc(x.ip) + '</span>' + (x.new ? ' <span class="badge b-warn">New</span>' : '') + ' <span class="muted">' +
+      num(x.count) + ' time' + (x.count === 1 ? '' : 's') + ', ' + esc(when(x.first)) + (x.last !== x.first ? ' to ' + esc(when(x.last)) : '') + '</span></li>';
+  }).join('') + (a.others_total > a.others.length ? '<li class="muted">and ' + num(a.others_total - a.others.length) + ' more</li>' : '') + '</ul>';
+}
+
 function num(n) { return Number(n || 0).toLocaleString(...LOC()); }
 function bytes(n) {
   n = Number(n || 0);

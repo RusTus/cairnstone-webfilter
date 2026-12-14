@@ -337,11 +337,46 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
             if a["t"] >= g["last"]:
                 g["device"] = dev       # the newest address (a VPN user's can change)
             g["last"] = max(g["last"], a["t"])
+            if other:   # every outside address on the row, not only the first (one may be blocked by now)
+                o = g.setdefault("_o", {}).setdefault(other, [0, a["t"], a["t"]])
+                o[0] += 1
+                o[1], o[2] = min(o[1], a["t"]), max(o[2], a["t"])
             if a.get("qname"):
                 g["site"] = a["qname"]   # the name looked up says more than the outside DNS server's address
             if via_:
                 note_via(g, SimpleNamespace(via=via_, match=match, gap=gap))
+    for g in groups.values():
+        others(g)
     return list(groups.values())
+
+
+def _net(ip: str) -> str | None:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    return str(ipaddress.ip_network(f"{ip}/{24 if a.version == 4 else 48}", strict=False))
+
+
+def others(g: dict, cap: int = 20) -> None:
+    """A row's outside addresses (from its "_o": ip -> [count, first, last]): "other" becomes the newest; "others"
+    lists up to `cap`, newest first; "others_total" counts them all; "others_nets" the /24s (IPv4) or /48s (IPv6)
+    holding two or more, a hint to block the range."""
+    o = g.pop("_o", None)
+    if not o:
+        return
+    ranked = sorted(o.items(), key=lambda x: -x[1][2])
+    g["other"] = ranked[0][0]
+    if not g.get("site") or g["site"] in o:   # (a looked-up name stays: it says more than an address)
+        g["site"] = g["other"]
+    g["others"] = [{"ip": ip, "count": c, "first": f, "last": la} for ip, (c, f, la) in ranked[:cap]]
+    g["others_total"] = len(ranked)
+    nets: dict = {}
+    for ip in o:
+        n = _net(ip)
+        if n:
+            nets[n] = nets.get(n, 0) + 1
+    g["others_nets"] = [{"net": n, "count": c} for n, c in sorted(nets.items(), key=lambda x: -x[1]) if c >= 2]
 
 
 # ---- keeping up: packets the kernel dropped because Suricata fell behind (stats.json, one record a minute) ----
@@ -471,6 +506,7 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     nets = _home_nets()
     since = time.time() - hours * 3600
     rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
+    sig_others: dict = {}
     quiet_ = silencer()
     from . import vpnusers
     from .detect import resolver_set
@@ -488,6 +524,8 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         if sev and a["sev"] != sev:
             continue
         sigs[(a["sid"], a["sig"], a["sev"])] += 1
+        if other:
+            sig_others.setdefault(a["sid"], set()).add(other)
         dev, via_, match, gap = next((c for c in cr if c[0] == device), cr[0]) if device else cr[0]
         if dev:
             devs[dev] += 1
@@ -505,7 +543,8 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
                | set(dict(devs.most_common(8)))):
         names[ip] = {"name": ident.admin_name(ip) or ident.auto_name(ip), "user": ident.user(ip)}
     return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
-            "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n} for (s, g, v), n in sigs.most_common(8)],
+            "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n, "addresses": len(sig_others.get(s, ()))}
+                          for (s, g, v), n in sigs.most_common(8)],
             "top_devices": [{"ip": ip, "count": n} for ip, n in devs.most_common(8)], "names": names}
 
 

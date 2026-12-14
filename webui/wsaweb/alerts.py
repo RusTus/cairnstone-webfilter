@@ -99,6 +99,21 @@ def _every(secs: int) -> str:
     return f"{round(secs / 60)} minutes" if secs >= 90 else f"{secs} seconds"
 
 
+def others_text(a: dict) -> str:
+    """The outside side of an intrusion row: the newest address and how many others ("203.0.113.9 and 2 other
+    addresses, 2 in 203.0.113.0/24"), never one address as if it were the only one."""
+    total = a.get("others_total") or (1 if a.get("other") else 0)
+    out = str(a.get("other") or "?")
+    if total > 1:
+        out += f" and {total - 1} other address{'es' if total > 2 else ''}"
+        nets = a.get("others_nets") or []
+        if nets:
+            out += ", " + ", ".join(f"{x['count']} in {x['net']}" for x in nets[:2])
+    if a.get("others_new"):
+        out += f"; {a['others_new']} new since marked handled"
+    return out
+
+
 def describe(a: dict) -> str:
     who = a.get("name") or a.get("device") or "a device"
     if a.get("device") and a.get("name") and a["name"] != a["device"]:
@@ -157,7 +172,7 @@ def describe(a: dict) -> str:
         return (f"First use of {a.get('app_name')} by this VPN user: {who}" if a.get("vpn_user")
                 else f"First use of {a.get('app_name')} on this device: {who}")
     if k == "ids":
-        return f"Intrusion alert: {a.get('signature')} ({who} ↔ {a.get('other')}){n}"
+        return f"Intrusion alert: {a.get('signature')} ({who} ↔ {others_text(a)}){n}"
     if k == "request":
         return (f"Access request: {a.get('who') + ' at ' if a.get('who') else ''}{who} asks for {a.get('site')}"
                 + (f": \u201c{a['why']}\u201d" if a.get("why") else "") + " (answer it on the Requests page)")
@@ -261,7 +276,8 @@ def send_webhook(w: dict, subject: str, body: str, alerts: list[dict]) -> None:
         payload = {"box": socket.gethostname(), "subject": subject, "text": body,
                    "alerts": [{k: v for k, v in a.items() if k in ("id", "kind", "level", "device", "name", "user",
                                                                   "site", "category", "count", "first", "last",
-                                                                  "signature", "service", "state", "resolved")}
+                                                                  "signature", "service", "state", "resolved", "other", "others",
+                                                                  "others_total", "others_nets", "others_new")}
                               for a in alerts]}
     req = urllib.request.Request(w["url"], data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "web-filter-alerts"})

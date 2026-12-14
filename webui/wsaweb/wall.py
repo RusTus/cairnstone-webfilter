@@ -234,8 +234,13 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
         groups[a["id"]] = a
     out = []
     for a in groups.values():
-        if a["last"] <= max(handled_all, int(handled.get(a["id"], 0))):
-            continue
+        was = max(handled_all, int(handled.get(a["id"], 0)))
+        if a["last"] <= was:
+            continue     # (a new hit after Handled brings the row back)
+        if was and a.get("others"):   # reopened: which outside addresses are new since it was marked handled
+            for x in a["others"]:
+                x["new"] = x["first"] > was
+            a["others_new"] = sum(1 for x in a["others"] if x["new"])
         if "hosts" in a:
             a["hosts"] = [h for h, _ in a["hosts"].most_common(3)]
         if a.get("via"):
