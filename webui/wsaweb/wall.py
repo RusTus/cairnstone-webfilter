@@ -16,7 +16,7 @@ from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from . import policy, status, vpnusers
+from . import elkdns, policy, status, vpnusers
 from .activity import BLOCKED, STORE, Event
 from .auth import STATE_DIR, admin_user, current_user, session_user
 from .devices import Ident, site_of
@@ -245,6 +245,12 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["hosts"] = [h for h, _ in a["hosts"].most_common(3)]
         if a.get("via"):
             a["via_name"] = ident.admin_name(a["via"]) or ident.auto_name(a["via"])
+            w = elkdns.wanted(a)
+            res = elkdns.cached(w[0], w[1], a["last"]) if w else None
+            if res:   # the PC that asked, from the DCs' DNS log (only what is known already: never waits)
+                elkdns.apply(a, res, ident)
+                out.append(a)
+                continue
         if a.get("device") and vpnusers.is_vpn(a["device"]):   # a VPN tunnel address: whoever had it then
             a["vpn_user"] = a.get("vpn_user") or vpnusers.user_at(a["device"], a["last"])
             a["name"] = f"VPN: {a['vpn_user']}" if a["vpn_user"] else "VPN user"

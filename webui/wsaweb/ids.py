@@ -538,10 +538,16 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
             row.update(via=via_, match=match, gap=abs(gap), also=[c[0] for c in cr if c[0] != dev][:4])
         rows.append(row)
     rows.reverse()
+    from . import elkdns
+    elkdns.enrich(rows[:limit], ident)   # the PC behind a DC's lookup, from the DNS log (what is known already)
     names = {}
     for ip in ({r["device"] for r in rows[:limit] if r["device"]} | {r["via"] for r in rows[:limit] if r.get("via")}
                | set(dict(devs.most_common(8)))):
         names[ip] = {"name": ident.admin_name(ip) or ident.auto_name(ip), "user": ident.user(ip)}
+    for r in rows[:limit]:
+        for x in r.get("dnslog") or ():
+            if x.get("relay"):   # a DNS relay that is not a PC (Settings, Elk DNS log)
+                names[x["ip"]] = {"name": x["relay"], "user": None}
     return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
             "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n, "addresses": len(sig_others.get(s, ()))}
                           for (s, g, v), n in sigs.most_common(8)],

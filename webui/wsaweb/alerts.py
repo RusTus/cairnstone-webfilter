@@ -122,7 +122,9 @@ def describe(a: dict) -> str:
         who += f", {a['user']}"
     if a.get("via"):   # lookups a domain controller made for others (via.py)
         r = a.get("via_name") or a["via"]
-        who += (f", asked {r} directly" if a.get("match") == "direct"
+        more = (a.get("dnslog_total") or 1) - 1
+        who += (f", via {r} (from DNS log{f', +{more} more' if more > 0 else ''})" if a.get("match") == "dnslog"
+                else f", asked {r} directly" if a.get("match") == "direct"
                 else f", via {r} (matched by name, {a.get('gap', 0)} s after)" if a.get("match") == "name"
                 else f", via {r} (likely: matched by address, {a.get('gap', 0)} s after)" if a.get("match") == "ip"
                 else f" (via resolver {r}, PC unknown)")
@@ -277,7 +279,8 @@ def send_webhook(w: dict, subject: str, body: str, alerts: list[dict]) -> None:
                    "alerts": [{k: v for k, v in a.items() if k in ("id", "kind", "level", "device", "name", "user",
                                                                   "site", "category", "count", "first", "last",
                                                                   "signature", "service", "state", "resolved", "other", "others",
-                                                                  "others_total", "others_nets", "others_new")}
+                                                                  "others_total", "others_nets", "others_new", "via", "via_name", "match",
+                                                                  "dnslog", "dnslog_total", "relay")}
                               for a in alerts]}
     req = urllib.request.Request(w["url"], data=json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "web-filter-alerts"})
@@ -358,6 +361,13 @@ def check(now: int | None = None, feed: dict | None = None) -> dict:
             s["skipped"] = s.get("skipped", 0) + len(new)
             _save_state(s)
             return {"sent": 0, "skipped": len(new)}
+        try:   # the PC behind a DC's lookup, from the DNS log: waits a moment at most
+            from . import elkdns
+            if elkdns.on() and any(elkdns.wanted(a) for a in new):
+                from .devices import Ident
+                elkdns.enrich(new, Ident(), elkdns.WAIT)
+        except Exception as x:   # noqa: BLE001 - the alert goes out as it is
+            print(f"alerts: dns log: {x}", flush=True)
         subject, body = _message(new, resolved, s.get("skipped", 0))
         errors = _send(d, subject, body, new + resolved)
         _last.update({"time": now, "ok": not errors, "error": "; ".join(errors) or None,

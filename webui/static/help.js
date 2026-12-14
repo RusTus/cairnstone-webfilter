@@ -795,6 +795,22 @@ const HELP = {
       'wins, and Built-in kind puts it back. The list shows the programs reported in the last 14 days.',
     ],
   },
+  elkdns: {
+    title: 'Elk DNS log',
+    short: 'Name the PC behind a domain controller\'s lookup from the DNS questions the DCs log to Elasticsearch',
+    body: [
+      'PCs ask the domain controller for names, so the filter sees the DC\'s lookup, not the PC\'s. It matches most of them to the ' +
+      'connection that followed; the rest show "via resolver, PC unknown". When the DCs log every DNS question they receive to ' +
+      'an Elasticsearch (Elk) node, the box asks it which addresses asked that DC for the name from 2 minutes before the alert to ' +
+      '30 seconds after (questions another DC forwarded are left out) and names the PC that asked most: "from DNS log", the others counted.',
+      'This is used for alerts that would otherwise say "PC unknown" or only "likely: matched by address", on the wall, the ' +
+      'Intrusions page and in emails and webhooks. It never holds them up: a name not looked up yet shows a refresh later, and ' +
+      'an email waits 2 seconds at most. If the node is slow or unreachable, alerts read as before.',
+      'The box needs an API key that can only read the DNS log index (no other rights). The connection is always verified; ' +
+      'paste the node\'s CA certificate if it uses its own. DNS relays that are not PCs (a router asking for the devices ' +
+      'behind it) are listed with a name, so they are never shown as a PC.',
+    ],
+  },
   agentdash: {
     title: 'Agents',
     short: 'Every PC with the agent at a glance: work share, programs, busy hours, agent health; each view needs a reason',

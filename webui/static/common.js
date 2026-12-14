@@ -92,6 +92,7 @@ async function loadFormat() {
 function viaText(a) {
   if (!a.via) return '';
   const r = a.via_name || a.via;
+  if (a.match === 'dnslog') return 'via ' + r + ' · from DNS log' + (a.dnslog_total > 1 ? ' (+' + (a.dnslog_total - 1) + ' more)' : '');
   if (a.match === 'direct') return 'asked ' + r + ' directly';
   if (a.match === 'name') return 'via ' + r + ' · matched by name, ' + a.gap + ' s after';
   if (a.match === 'ip') return 'via ' + r + ' · likely: matched by address, ' + a.gap + ' s after';
@@ -114,6 +115,15 @@ function othersList(a, when) {
     return '<li><span class="mono">' + esc(x.ip) + '</span>' + (x.new ? ' <span class="badge b-warn">New</span>' : '') + ' <span class="muted">' +
       num(x.count) + ' time' + (x.count === 1 ? '' : 's') + ', ' + esc(when(x.first)) + (x.last !== x.first ? ' to ' + esc(when(x.last)) : '') + '</span></li>';
   }).join('') + (a.others_total > a.others.length ? '<li class="muted">and ' + num(a.others_total - a.others.length) + ' more</li>' : '') + '</ul>';
+}
+
+// ...the PCs the DCs' DNS log says asked (elkdns.py), most first
+function dnslogList(a) {
+  if (!a.dnslog || a.dnslog_total < 2) return '';
+  return '<ul class="others-list">' + a.dnslog.map(function (x) {
+    return '<li>' + esc(x.name || x.ip) + (x.name ? ' <span class="mono">' + esc(x.ip) + '</span>' : '') + (x.user ? ' · ' + esc(x.user) : '') +
+      ' <span class="muted">' + num(x.count) + ' question' + (x.count === 1 ? '' : 's') + '</span></li>';
+  }).join('') + (a.dnslog_total > a.dnslog.length ? '<li class="muted">and ' + num(a.dnslog_total - a.dnslog.length) + ' more</li>' : '') + '</ul>';
 }
 
 function num(n) { return Number(n || 0).toLocaleString(...LOC()); }

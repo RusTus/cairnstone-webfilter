@@ -319,6 +319,17 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   beaconing, big uploads, DNS tunnelling, look-alikes) and alert grouping count per person, not per address, and
   **Silence… on this device** for a tunnel address silences that person on any address they get. Tunnels are kept
   90 days, and the last 7 days are listed.
+- **Elk DNS log** (administrators): when the domain controllers log every DNS question they receive to an
+  Elasticsearch (Elk) node, alerts on a DC's lookup that would say "PC unknown" or only "likely: matched by address"
+  name the PC from that log instead: the address that asked that DC for the name from 2 minutes before to 30 seconds
+  after (questions another DC forwarded, tagged `forwarded`, are left out), shown "from DNS log", with "+N more" and the
+  list when several asked. On the wall, the Intrusions page and in emails and webhooks (fields `match: "dnslog"`,
+  `dnslog`, `dnslog_total`). It never holds them up: the wall shows a name not looked up yet a refresh later, an
+  email waits 2 seconds at most, and a slow or unreachable node leaves the wording as before. Give the Elasticsearch
+  address, an API key that can only read the DNS log index (created with `POST /_security/api_key`, no cluster
+  rights, `read` on `logs-dnsquery-*`; the key is never shown again), and the node's CA certificate if it uses its
+  own (the connection is always verified). List **DNS relays that are not PCs** with a name: they show by that name,
+  never as a PC. **Test** asks for the last 5 minutes and, with a name, who asked for it.
 - **Directory**: your Active Directory (or another LDAP directory): the servers' full names, LDAPS or StartTLS
   (always encrypted, the certificate always checked; paste your own CA's certificate, exported as Base-64 from
   certlm.msc), the base DN (found by itself on AD) and a read-only service account. **Test connection** tries what

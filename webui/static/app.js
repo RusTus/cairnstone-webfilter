@@ -550,11 +550,11 @@ async function dirFinder(ta) {
 
 async function settingsPage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'agent', 'phone', 'web', 'directory', 'vpn', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
+  let tab = ['network', 'sites', 'updates', 'terminal', 'extension', 'agent', 'phone', 'web', 'directory', 'vpn', 'elk', 'lansweeper', 'language', 'proxy', 'inspection'].indexOf(q.get('tab')) >= 0 ? q.get('tab') : 'time';
   const admin = ME.role === 'admin';
   main.innerHTML = '<div class="page-head"><h1>Settings' + helpTip('settings') + '</h1></div><div class="tabs" id="st-tabs">' +
     [['time', 'Time'], ['network', 'Network'], ['sites', 'Sites'], ['updates', 'Updates'], ['web', 'Web interface'], ['directory', 'Directory'], ['vpn', 'VPN users'], ['lansweeper', 'Lansweeper'], ['language', 'Language'], ['proxy', 'Proxy'], ['inspection', 'HTTPS inspection']]
-      .concat(admin ? [['extension', 'Browser extension'], ['agent', 'Agent'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
+      .concat(admin ? [['elk', 'Elk DNS log'], ['extension', 'Browser extension'], ['agent', 'Agent'], ['phone', 'Phone app'], ['terminal', 'Terminal']] : []).map(function (t) {
       return '<button type="button" class="tab' + (t[0] === tab ? ' on' : '') + '" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div><div id="st-body"><p class="muted">Loading…</p></div>';
   main.querySelectorAll('#st-tabs .tab').forEach(function (b) {
@@ -1072,6 +1072,58 @@ async function settingsPage(main) {
         await api('/api/vpnusers', { method: 'PUT', body: { senders: lines(f.senders.value), pools: lines(f.pools.value), port: Number(f.port.value) } });
         await drawVpn(body);
         const m = document.getElementById('vpn-save-msg'); m.className = 'save-msg ok'; m.textContent = 'Saved.';
+      } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
+    });
+  }
+  // the PC behind a domain controller's lookup, from an Elk node's DNS question log (elkdns.py)
+  async function drawElk(body) {
+    let v;
+    try { v = await api('/api/elkdns'); } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+    const st = v.status || {};
+    const state = !v.enabled ? '<span class="badge b-plain">Off</span>' : st.error ? '<span class="badge b-bad">Not working</span> <span class="muted">' + esc(st.error) + '</span>' :
+      st.ok_at ? '<span class="badge b-ok">On</span> <span class="muted">last answer ' + esc(ago(st.ok_at).toLowerCase()) + '</span>' : '<span class="badge b-ok">On</span> <span class="muted">no questions asked yet</span>';
+    const relRows = (v.relays || []).map(function (r) { return r.ip + (r.label ? ' ' + r.label : ''); }).join('\n');
+    body.innerHTML = '<form id="st-elk"><div class="grid two">' +
+      card('blue', 'server', 'Elk DNS log', '<div class="card-body form-grid"><div>' + state + '</div>' +
+        '<label class="check-row"><input type="checkbox" name="enabled"' + (v.enabled ? ' checked' : '') + '> Name the PC behind a domain controller\'s lookup from the DNS log</label>' +
+        '<label>Elasticsearch address<input name="url" class="mono" placeholder="https://elk.example.com:9200" value="' + esc(v.url) + '" spellcheck="false"></label>' +
+        '<label>API key (the encoded value)<input name="key" type="password" class="mono" autocomplete="off" spellcheck="false" placeholder="' +
+          (v.key_set ? 'Saved: leave empty to keep it' : 'Paste the key') + '"><span class="hint">A key that can only read the DNS log index. It is never shown again.</span></label>' +
+        '<label>Index or pattern<input name="index" class="mono" value="' + esc(v.index) + '" spellcheck="false"></label>' +
+        '<label>The node\'s CA certificate (PEM), if it uses its own<textarea name="ca" rows="4" class="mono" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----">' +
+          esc(v.ca) + '</textarea><span class="hint">The connection is always verified. With this, the box also trusts that CA, for this connection only.</span></label></div>', null, 'elkdns') +
+      card('teal', 'network', 'DNS relays that are not PCs', '<div class="card-body form-grid">' +
+        '<label>One per line: address, then a name<textarea name="relays" rows="3" class="mono" spellcheck="false" placeholder="192.0.2.20 Warehouse relay">' +
+          esc(relRows) + '</textarea><span class="hint">Something that asks the domain controller for other devices (a small office router, a NAS). ' +
+          'When the log says it asked, the alert shows this name and address, not a PC.</span></label>' +
+        '<div class="btn-row"><input id="elk-tname" class="mono" placeholder="fonts.gstatic.com" aria-label="A name to look up">' +
+        '<button type="button" class="btn ghost" id="elk-test">' + icon('play') + 'Test</button></div><div id="elk-out"></div>' +
+        '<p class="hint">Test asks the node how many DNS questions it has from the last 5 minutes and, with a name, which addresses asked for it.</p></div>', null, null) +
+      '</div>' + saveRow('elk-save') + '</form>';
+    const f = document.getElementById('st-elk');
+    document.getElementById('elk-test').addEventListener('click', async function () {
+      const out = document.getElementById('elk-out');
+      out.innerHTML = '<p class="muted">Asking…</p>';
+      let r;
+      try { r = await api('/api/elkdns/test', { method: 'POST', body: { name: document.getElementById('elk-tname').value.trim() } }); }
+      catch (e) { out.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+      if (!r.ok) { out.innerHTML = '<p class="form-error">' + esc(r.error) + '</p>'; return; }
+      out.innerHTML = '<p class="form-ok">' + icon('check') + esc(num(r.questions)) + ' questions in the last 5 minutes' + (r.dcs.length ? ', from ' +
+        esc(r.dcs.map(function (d) { return d.ip + ' (' + num(d.count) + ')'; }).join(', ')) : '') + '.</p>' + (r.name ? '<p>' + esc(r.name.name) + ': ' +
+        (r.name.ips.length ? esc(r.name.ips.slice(0, 8).map(function (x) { return x[0] + ' (' + x[1] + ')'; }).join(', ')) + (r.name.total > 8 ? ' and ' + esc(r.name.total - 8) + ' more' : '')
+          : '<span class="muted">nobody asked for it in the last few minutes</span>') + '</p>' : '');
+    });
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      const msg = document.getElementById('elk-save-msg');
+      const relays = f.relays.value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).map(function (l) {
+        const i = l.search(/\s/); return i < 0 ? { ip: l, label: '' } : { ip: l.slice(0, i), label: l.slice(i).trim() };
+      });
+      try {
+        await api('/api/elkdns', { method: 'PUT', body: { enabled: f.enabled.checked, url: f.url.value.trim(), key: f.key.value.trim() || null,
+          index: f.index.value.trim(), ca: f.ca.value, relays: relays } });
+        await drawElk(body);
+        const m = document.getElementById('elk-save-msg'); m.className = 'save-msg ok'; m.textContent = 'Saved.';
       } catch (e) { msg.className = 'save-msg bad'; msg.textContent = e.message; }
     });
   }
@@ -2227,7 +2279,7 @@ async function settingsPage(main) {
     else if (tab === 'extension') await drawExtension(body);
     else if (tab === 'agent') await drawAgent(body);
     else if (tab === 'phone') await drawPhone(body);
-    else if (tab === 'directory') await drawDir(body); else if (tab === 'vpn') await drawVpn(body); else if (tab === 'language') await drawLang(body);
+    else if (tab === 'directory') await drawDir(body); else if (tab === 'vpn') await drawVpn(body); else if (tab === 'elk') await drawElk(body); else if (tab === 'language') await drawLang(body);
     else if (tab === 'lansweeper') await drawLansweeper(body);
     else if (tab === 'proxy') await drawProxy(body); else if (tab === 'inspection') await drawInspect(body);
     else await drawTime(body);
@@ -5538,8 +5590,9 @@ async function idsPage(main) {
           (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : ME.role === 'admin' && !a.quiet ?
             ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
             '" data-ssig="' + esc(a.sig) + '" data-st="' + esc(a.t) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device, a) : '<span class="muted">-</span>') +
-          (a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
-            (a.also && a.also.length ? ' · also ' + esc(a.also.map(function (ip) { return (r.names[ip] || {}).name || ip; }).join(', ')) : '') + '</div>' : '') +
+          (a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' || a.match === 'dnslog' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
+            (a.also && a.also.length && a.match !== 'dnslog' ? ' · also ' + esc(a.also.map(function (ip) { return (r.names[ip] || {}).name || ip; }).join(', ')) : '') + '</div>' +
+            (dnslogList(a) ? '<details class="others"><summary class="sub">Who asked</summary>' + dnslogList(a) + '</details>' : '') : '') +
           '</td><td class="mono small">' + (a.qname ? esc(a.qname) + '<div class="sub">' : '') +
           esc((a.other || '') + ((a.via || a.device) === a.src ? ':' + (a.dport || '') : ':' + (a.sport || ''))) + (a.qname ? '</div>' : '') + '<div class="sub">' +
           esc([a.proto, a.app].filter(Boolean).join(' · ')) + '</div></td></tr>';
@@ -6270,7 +6323,9 @@ async function wallPage(main) {
       t = modeTitle(a, t);
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
         (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
-      const via = a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>' : '';
+      const dl = dnslogList(a);
+      const via = a.via ? (dl ? '<details class="others"><summary class="sub">' + esc(viaText(a)) + '</summary>' + dl + '</details>' :
+        '<div class="sub' + (a.match === 'name' || a.match === 'direct' || a.match === 'dnslog' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>') : '';
       const ot = a.kind === 'ids' ? othersText(a) : '';
       const others = ot ? '<details class="others"><summary class="sub">' + esc(ot) + '</summary>' + othersList(a, function (t) { return ago(t); }) +
         '</details>' : '';
