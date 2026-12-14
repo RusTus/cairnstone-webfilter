@@ -50,6 +50,11 @@ app.dependency_overrides[auth.current_user] = lambda: who["user"]
 app.dependency_overrides[auth.admin_user] = lambda: who["user"]
 
 now = int(time.time())
+# Time is counted per local day: keep every made-up event on one day (just before midnight in the first hours)
+_tz = time.localtime(now).tm_gmtoff
+_since_midnight = (now + _tz) % 86400
+if _since_midnight < 3 * 3600:
+    now -= _since_midnight + 60
 h = now - now % 3600
 db = history.connect()
 db.executemany("INSERT INTO hourly (hour, client, site, user, category, lookups) VALUES (?,?,?,?,?,?)", [
