@@ -132,17 +132,20 @@ check("a model without fallbacks still works", j["status"] == "done" and j["answ
 # a written summary of one person's day (Usage for a person, The day): from the stretches, names hidden
 now = int(time.time())
 t0 = now - 3600
+_tz = time.localtime(t0).tm_gmtoff
+_next = (t0 + _tz) // 86400 * 86400 + 86400 - _tz
+t0 = min(t0, _next - 1600)   # the stretches and the day asked for stay on one local day, even just after midnight
 with open(f"{tmp}/logs/timeline.jsonl", "a") as f:
     for g in ({"s": t0, "e": t0 + 900, "app": "excel.exe", "title": "jsmith budget.xlsx", "st": "a", "keys": 300},
               {"s": t0 + 900, "e": t0 + 1500, "app": "excel.exe", "st": "i", "kept": True, "moves": 40}):
         f.write(json.dumps({**g, "ip": "192.0.2.10", "pc": "x", "computer": "PC-0042", "user": "EXAMPLE\\jsmith"}) + "\n")
 call("PUT", "/api/assistant", {"enabled": True, "model": "test-large", "effort": "medium", "mask": True})
-st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": now, "reason": "short"})
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": t0, "reason": "short"})
 check("a day summary needs a reason", st == 422, j)
-st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\nobody", "day": now, "reason": "their manager asked, ticket 7"})
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\nobody", "day": t0, "reason": "their manager asked, ticket 7"})
 check("a day with nothing: said so", st == 404, j)
 n0 = len(sent())
-st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": now, "reason": "their manager asked, ticket 7"})
+st, j = call("POST", "/api/person/summary", {"person": "EXAMPLE\\jsmith", "day": t0, "reason": "their manager asked, ticket 7"})
 for _ in range(100):
     if st != 200 or j.get("status") != "running":
         break
