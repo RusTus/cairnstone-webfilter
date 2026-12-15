@@ -31,6 +31,9 @@ ip -n wsa-f link set wan master br0
 for i in lan wan br0; do ip -n wsa-f link set "$i" up; done
 ip -n wsa-c addr add 10.9.0.5/24 dev c0 && ip -n wsa-c link set c0 up
 ip -n wsa-r addr add 10.9.0.1/24 dev r0 && ip -n wsa-r link set r0 up
+# an internet address too (TEST-NET-1): apps are only detected on connections to the internet, never to internal ones
+ip -n wsa-c addr add 192.0.2.5/24 dev c0
+ip -n wsa-r addr add 192.0.2.1/24 dev r0
 ip netns exec wsa-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
 ip netns exec wsa-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 # forget finished connections quickly, so their usage is reported within the test
@@ -89,7 +92,7 @@ class E(socketserver.BaseRequestHandler):
         if d: self.request.sendall(d)
 socketserver.ThreadingTCPServer.allow_reuse_address = True
 for p in (6881, 2222):
-    threading.Thread(target=socketserver.ThreadingTCPServer(('10.9.0.1', p), E).serve_forever).start()" </dev/null >/dev/null 2>&1 &
+    threading.Thread(target=socketserver.ThreadingTCPServer(('', p), E).serve_forever).start()" </dev/null >/dev/null 2>&1 &
 ECHO_PID=$!
 
 cat > "$T/gambling.txt" <<EOF
@@ -126,11 +129,11 @@ quic() {
   ip netns exec wsa-c python3 -c "import socket;s=socket.socket(2,2);[s.sendto(b'quic',('10.9.0.1',443)) for _ in range(3)]"
   wait "$rp" 2>/dev/null || true; cat "$T/quic"
 }
-# send bytes over TCP and say what came back: "reply", "reset" or "nothing"
+# send bytes over TCP to the internet address (or to $3) and say what came back: "reply", "reset" or "nothing"
 talk() {
   ip netns exec wsa-c python3 -c "
 import socket, sys
-s = socket.create_connection(('10.9.0.1', $1), timeout=3)
+s = socket.create_connection(('${3:-192.0.2.1}', $1), timeout=3)
 try:
     s.sendall(bytes.fromhex('$2')); print('reply' if s.recv(99) else 'reset')
 except ConnectionResetError: print('reset')
@@ -175,6 +178,7 @@ check "app block is logged with how it was recognised" \
   "$(grep '"app":"bittorrent"' "$T/flows.jsonl" | grep -o '"how":"greeting"' | head -1)" '"how":"greeting"'
 check "VNC viewer's version line is stopped" "$(talk 2222 '524642203030332e3030380a')" "reset"
 check "port alone is not used unless turned on" "$(talk 6881 '68656c6c6f')" "reply"
+check "...but not to an internal address (another site, a server in the building)" "$(talk 2222 "$BT_HELLO" 10.9.0.1)" "reply"
 check "connections are logged" \
   "$(grep '"sni":"fine.example"' "$T/flows.jsonl" | grep -o '"action":"allow"' | head -1)" '"action":"allow"'
 check "blocked connection is logged with category" \
