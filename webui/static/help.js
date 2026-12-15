@@ -250,6 +250,9 @@ const HELP = {
       'installed may not be identified yet; this usually fills in within an hour or two.',
       '"Clues from its lookups" are guesses from the addresses it checks when it connects (for example, Windows ' +
       'checks msftconnecttest.com and Apple devices check captive.apple.com).',
+      '"Group from" says which policy group the filter puts it in now, and why. The group follows the device, not the ' +
+      'address: another device at this address never gets the name or person of the one before, and a device with a ' +
+      'new address keeps its own. On a VPN address it follows the tunnel there now.',
     ],
   },
   reports: {

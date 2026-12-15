@@ -2988,11 +2988,38 @@ function groupCopy(g) {
   return ng;
 }
 
+// Where this device's policy group comes from (devices._group_now, users.why_assigned): it follows the device
+// (its network card, or the VPN tunnel), not the address
+const HOW_PC = { here: 'from this address', moved: 'with this network card at its previous address', vpn: 'during this VPN tunnel' };
+const NOT_USED = { old: 'no sign-in from it in the last day', other: 'another device (network card) is at this address now',
+  vpn_ended: 'the VPN tunnel it signed in on has ended', saved: 'the saved name is used instead' };
+function groupFrom(d) {
+  const f = d.group_from;
+  if (!d.group) return '';
+  const g = '<b>' + esc(d.group) + '</b>' + (d.group_live ? '' : ' <span class="muted small">(on its last request: the filter is not answering)</span>');
+  if (!f) return g;
+  const when = function (t) { return t ? ', ' + esc(ago(t).toLowerCase()) : ''; };
+  let why;
+  if (f.iot) why = 'marked IoT';
+  else if (f.waiting) why = 'a new device, waiting to be let in';
+  else if (f.how === 'assigned' && f.name_match && f.saved_name) why = 'its saved name <b>' + esc(f.saved_name) + '</b>';
+  else if (f.how === 'assigned' && f.name_match && f.pc) why = 'domain sign-in by <b>' + esc(f.pc) + '</b> ' + esc(HOW_PC[f.pc_how] || '') + when(f.pc_t);
+  else if (f.how === 'assigned' && f.ad_match && f.ad_match.length && f.user) why = 'signed-in user <b>' + esc(f.user) + '</b> (AD group ' +
+    esc(f.ad_match[0]) + ') ' + esc(HOW_PC[f.user_how] || '') + when(f.user_t);
+  else why = 'its address (no group chosen by who matched)';
+  const notes = [];
+  if (NOT_USED[f.pc_how] && d.domain_pc && f.pc_how !== 'saved') notes.push('The name in the domain (' + esc(d.domain_pc.name) + ') is not used: ' + NOT_USED[f.pc_how] + '.');
+  if (f.pc_how === 'saved' && d.domain_pc) notes.push('Groups by device name use the saved name, not the name in the domain (' + esc(d.domain_pc.name) + ').');
+  if (NOT_USED[f.user_how] && d.user_logon) notes.push('The person who signed in here (' + esc(d.user_logon.user) + ') is not used: ' + NOT_USED[f.user_how] + '.');
+  return g + ' <span class="muted">from ' + why + '</span>' + (notes.length ? '<div class="muted small">' + notes.join(' ') + '</div>' : '');
+}
+
 function aboutHtml(d) {
   const a = d.about, rows = [];
   const row = function (k, v) { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
   const day = function (t) { return new Date(t * 1000).toLocaleDateString(...LOC()); };
   const pc = d.domain_pc;
+  row('Group from', groupFrom(d));
   const sc = d.scanner;
   if (sc || ME.role === 'admin') {
     // a trusted vulnerability scanner: its scans of the inside raise no intrusion alerts (scanners.py)
@@ -3009,13 +3036,6 @@ function aboutHtml(d) {
     // the computer's own account signing in to the domain, as the domain controllers saw it
     row('Name in the domain', '<b>' + esc(pc.name) + '</b> <span class="muted small">(signed in ' + esc(ago(pc.t).toLowerCase()) +
       (pc.dc ? ', reported by ' + esc(pc.dc) : '') + ')</span>');
-    // which name policy groups by device name go by (users.domain_name_use)
-    row('Policy groups', d.domain_use === 'saved' ? '<b>Group by saved name</b>: groups by device name use <b>' + esc(d.name || '') +
-      '</b>, not the name in the domain.'
-      : d.domain_use === 'old' ? '<span class="muted">The name in the domain is not used: no sign-in from here in the last day ' +
-        '(the address may now be another device\'s).</span>'
-      : d.domain_use === 'other' ? '<span class="muted">The name in the domain is not used: another device (network card) is at ' +
-        'this address now.</span>' : '');
     row('Earlier names', (pc.earlier || []).map(function (x) {
       return esc(x.name) + ' <span class="muted small">(' + esc(day(x.first) === day(x.last) ? day(x.last) : day(x.first) + ' – ' + day(x.last)) + ')</span>';
     }).join('<br>'));

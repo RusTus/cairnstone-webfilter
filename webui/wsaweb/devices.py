@@ -236,7 +236,10 @@ class Ident:
             return self.vpn.user_at(ip)
         if self._binds is None:
             self._binds = users.bindings()
-        return users.user_at(self._binds.get(ip))
+        b = self._binds.get(ip)
+        if b and b.get("mac") and self.mac_of.get(ip) and self.mac_of[ip] != b["mac"]:
+            return None   # another device (network card) is at the address now: not that person's
+        return users.user_at(b)
 
     def admin_name(self, ip: str) -> str | None:
         if self.vpn.is_vpn(ip):
@@ -748,13 +751,33 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "scanner": scanners.for_ip(ip, ident),
         "domain_use": users.domain_name_use(ip, users.computer_at(ip), ident, {ip: 1} if ident.admin_name(ip) else {},
                                             int(time.time())) if users.computer_at(ip) else None,
-        **_clues(ip, mine, lookups), "group": group, "since": since, "bucket_secs": span,
+        **_clues(ip, mine, lookups), **_group_now(ip, group), "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": max(mine[-1].t if mine else 0, int((ident.record(ip) or {}).get("last") or 0)) or None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),
         "hours": buckets, "data_sites": data_site.most_common(8), "blocked_sites": blocked_site.most_common(8),
         "blocked_categories": blocked_cat.most_common(8), **_timeline_page(mine, tl_page, tl_until),
         "searches": searches.recent(searches.merged(mine, since, ip), since, limit=100),
     }
+
+
+def _group_now(ip: str, last: str | None) -> dict:
+    """The policy group the filter puts this address in now ("group"; the one on its last logged request when the
+    filter is not answering, "group_live" false) and where it comes from ("group_from": users.why_assigned)."""
+    from .explain import _socket
+    try:
+        d = _socket(f"explain {ip} wsa-rules.invalid")
+    except HTTPException:
+        d = {}
+    live = "group" in d
+    out = {"group": d.get("group") if live else last, "group_live": live, "group_last": last}
+    try:
+        w = users.why_assigned(ip)
+        out["group_from"] = {**w["source"], "how": d.get("how"), "iot": bool(w.get("iot")), "waiting": bool(w.get("waiting")),
+                             "name_match": next((g["name_match"] for g in w["groups"] if g["chosen"]), None),
+                             "ad_match": next((g["ad_match"] for g in w["groups"] if g["chosen"]), None)}
+    except Exception as e:   # noqa: BLE001 - the page still shows the rest
+        print(f"device page: group from: {e!r}", flush=True)
+    return out
 
 
 def _timeline_page(mine: list[Event], page: int, until: int) -> dict:

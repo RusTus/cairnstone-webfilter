@@ -99,5 +99,61 @@ check("the network card noted at a sign-in: the one heard at the address last", 
       {"10.9.0.1": "aa:bb:cc:00:00:01", "10.9.0.8": "aa:bb:cc:00:00:01"}, users._macs_now())
 devices.sense_devices = _sd
 
+# the group follows the device (its network card, or its VPN tunnel), never the address
+from wsaweb import vpnusers  # noqa: E402
+A, B, M = "aa:bb:cc:00:01:0a", "aa:bb:cc:00:01:0b", "aa:bb:cc:00:01:0c"
+V, V2, V3, V4 = "198.51.100.10", "198.51.100.11", "198.51.100.12", "198.51.100.13"   # VPN tunnel addresses
+
+
+class Ident2:
+    mac_of = {"192.0.2.10": B,      # was A at the sign-ins: an address reused by a new device (a phone)
+              "192.0.2.21": M}      # M signed in at 192.0.2.20, then got a new address
+    sense = {B: {"first": now - 86400}, M: {"first": now - 30 * 86400}}
+
+    def name_maps(self):
+        return {}, {}
+
+
+_ident, _idx, _isv = devices.Ident, vpnusers._index, vpnusers.is_vpn
+devices.Ident = Ident2
+vpnusers._index = lambda: {V: [[now - 7200, None, "alice"]],                 # alice's tunnel, still up
+                           V2: [[now - 7200, now - 3600, "alice"], [now - 600, None, "bob"]],   # now bob's
+                           V3: [[now - 7200, now - 3000, "alice"]]}          # ended
+vpnusers.is_vpn = lambda ip: ip.startswith("198.51.100.")
+users._load()["computers"].update({
+    "192.0.2.10": {"name": "WS-20", "t": now - 600, "mac": A},
+    "192.0.2.20": {"name": "WS-21", "t": now - 900, "mac": M},
+    V: {"name": "WS-30", "t": now - 3600},
+    V3: {"name": "WS-31", "t": now - 6000},
+    V4: {"name": "WS-32", "t": now - 600},            # no tunnel events for this address: the time rules
+})
+binds2 = {"192.0.2.10": {"user": "pat", "t": now - 600, "groups": ["Mechanical Engineers"], "mac": A},
+          "192.0.2.20": {"user": "sam", "t": now - 900, "groups": ["Mechanical Engineers"], "mac": M},
+          V: {"user": "alice", "t": now - 3600, "groups": ["Mechanical Engineers"]},
+          V2: {"user": "alice", "t": now - 5000, "groups": ["Mechanical Engineers"]},
+          V3: {"user": "alice", "t": now - 6000, "groups": ["Mechanical Engineers"]}}
+users._load()["bindings"].update(binds2)
+dn = users.device_names(Ident2(), now)
+a = users.assignments(binds2, now)
+check("an address reused by a new network card: the old device's name in the domain is dropped at once",
+      "192.0.2.10" not in dn, dn)
+check("...and the person who signed in there, and the group, at once", "192.0.2.10" not in a, a)
+check("the same network card at a new address keeps its name in the domain straight away",
+      dn.get("192.0.2.21") == {"ws-21"}, dn)
+check("...and its signed-in person and group", a.get("192.0.2.21") == "Engineers", a)
+check("...and the old address keeps it too while the card is last heard there", a.get("192.0.2.20") == "Engineers", a)
+check("a VPN address: the name and person signed in during the tunnel there now count", dn.get(V) == {"ws-30"}
+      and a.get(V) == "Engineers", (dn.get(V), a.get(V)))
+check("a VPN address reused by another person: the earlier person is dropped", V2 not in a, a)
+check("a VPN tunnel that has ended: name and person dropped", V3 not in dn and V3 not in a, (dn.get(V3), a.get(V3)))
+check("a VPN address without tunnel events: the time rules", dn.get(V4) == {"ws-32"}, dn)
+w = users.why_assigned("192.0.2.21", now)
+check("where the group comes from, for the device page", w["chosen"] == "Engineers" and w["source"]["pc"] == "WS-21"
+      and w["source"]["pc_how"] == "moved" and w["source"]["user"] == "sam" and w["source"]["user_how"] == "moved", w["source"])
+w = users.why_assigned("192.0.2.10", now)
+check("...and why the old device's is not used", w["chosen"] is None and w["source"]["pc_how"] == "other"
+      and w["source"]["user_how"] == "other", w["source"])
+devices.Ident, vpnusers._index, vpnusers.is_vpn = _ident, _idx, _isv
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

@@ -135,8 +135,14 @@ malware and phishing sites are never offered. Clear the list of what people need
   then only limit where it applies (empty, or 0.0.0.0/0 and ::/0, means everywhere; a site's subnet means only
   there). Example: Kiosks (`KIOSK-*`), Mechanical engineers (AD group). A device's name for this is the name saved
   on the Devices page when there is one (only that), else its name in the domain while current: signed in within the
-  last day from the network card at the address now. Names a device announces itself never count. The device page
-  says which ("Group by saved name", or why the domain's name is not used).
+  last day. Names a device announces itself never count.
+  **The group follows the device, never the address.** On the LAN the device is its network card: when another card
+  turns up at an address, the name in the domain and the person signed in there are dropped for it at once; when a
+  known card gets a new address (DHCP), its name and person go with it straight away, until a newer sign-in says
+  otherwise. On a VPN tunnel address (with the FortiGate tunnel events, Settings, VPN users), only a sign-in during the
+  tunnel there now counts, and it ends with the tunnel; without tunnel events, the time rules alone. The device page
+  shows the group the filter uses now and **Group from** (for example "domain sign-in by PC-0042 with this network
+  card at its previous address, 3 hours ago"), with why a name or person seen there is not used.
 - **By address**: no AD groups or names, only addresses or subnets. Example: Printers 172.16.1.0/24, Phones
   172.16.2.0/24. The most specific match wins.
 

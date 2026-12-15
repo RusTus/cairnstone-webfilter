@@ -323,10 +323,89 @@ def domain_name_use(ip: str, c: dict | None, ident, admin: dict, now: int) -> st
     return "yes"
 
 
+def _tunnel(ip: str, now: float):
+    """A VPN tunnel address with tunnel events (FortiGate syslog): (start, user) of the tunnel there now, or False
+    when none is up there; None when there are no tunnel events for it (the time rules alone then)."""
+    from . import vpnusers
+    if not vpnusers.is_vpn(ip):
+        return None
+    rows = vpnusers._index().get(ip)
+    if not rows:
+        return None
+    for row in reversed(rows):
+        if row[0] - 5 <= now <= vpnusers._end_of(row) + 60:
+            return row[0], row[2]
+        if row[0] < now - vpnusers.OPEN_MAX:
+            break
+    return False
+
+
+def _by_mac(recs: dict) -> dict[str, tuple[str, dict]]:
+    """Network card -> (address, record): the newest record noted with that card (a sign-in, a logon)."""
+    out: dict[str, tuple[str, dict]] = {}
+    for ip, r in recs.items():
+        m = r.get("mac")
+        if m and (m not in out or r["t"] > out[m][1]["t"]):
+            out[m] = (ip, r)
+    return out
+
+
+def pc_for(ip: str, ident, admin: dict, pcs: dict, bymac: dict, now: int) -> tuple[dict | None, str | None]:
+    """The computer's name in the domain that counts for this address now, and how: "here" (signed in from this
+    address, from the network card there now), "moved" (signed in from another address with the network card
+    that is here now: a new DHCP address), "vpn" (signed in during the VPN tunnel there now); else None and why
+    not ("saved", "old", "other", "vpn_ended") or None when nothing is known."""
+    c = pcs.get(ip)
+    use = domain_name_use(ip, c, ident, admin, now) if c else None
+    if use == "saved":
+        return None, "saved"
+    tun = _tunnel(ip, now)
+    if tun is not None:   # a tunnel address: only a sign-in during the tunnel there now
+        if c and use == "yes" and tun and int(c["t"]) >= tun[0] - 300:
+            return c, "vpn"
+        return None, ("vpn_ended" if c else None)
+    best: tuple[dict | None, str | None] = (c, "here") if use == "yes" else (None, use)
+    cur = ident.mac_of.get(ip)
+    if cur and cur in bymac:
+        oip, oc = bymac[cur]
+        if oip != ip and now - int(oc["t"]) <= GROUP_FRESH and (best[0] is None or oc["t"] > best[0]["t"]):
+            best = (oc, "moved")
+    return best
+
+
+def user_for(ip: str, ident, binds: dict, bymac: dict, now: int) -> tuple[dict | None, str | None]:
+    """The person signed in that counts for this address now, and how: "here", "moved" (signed in with the
+    network card that is here now, at another address), "vpn" (signed in during the VPN tunnel there now); else
+    None and why not ("other": another network card is here now; "vpn_ended") or None."""
+    b = binds.get(ip)
+    ok = is_current(b, now)
+    tun = _tunnel(ip, now)
+    if tun is not None:
+        if ok and tun and (b.get("how") == "signin" or int(b["t"]) >= tun[0] - 300):
+            return b, "vpn"
+        return None, ("vpn_ended" if ok else None)
+    why = None
+    cur = ident.mac_of.get(ip)
+    if ok and cur:
+        if b.get("mac") and b["mac"] != cur:
+            ok, why = False, "other"
+        elif not b.get("mac"):   # (a logon noted before network cards were): a device first heard after it
+            first = int((ident.sense.get(cur) or {}).get("first") or 0)
+            if first > int(b["t"]):
+                ok, why = False, "other"
+    best: tuple[dict | None, str | None] = (b, "here") if ok else (None, why)
+    if cur and cur in bymac:
+        oip, ob = bymac[cur]
+        if oip != ip and is_current(ob, now) and (best[0] is None or ob["t"] > best[0]["t"]):
+            best = (ob, "moved")
+    return best
+
+
 def device_names(ident, now: int | None = None) -> dict[str, set[str]]:
     """address -> the device's names that its user cannot choose, lower-cased, for policy groups by device name. The
     name an admin gave it (Devices) when there is one - only that; else the computer's name in the domain while it
-    is current (signed in within GROUP_FRESH, from the network card at the address now: see domain_name_use).
+    is current (pc_for: signed in within GROUP_FRESH with the network card there now - at this address or, after
+    a new DHCP address, another one - or during the VPN tunnel there now).
     Names a device announces itself (DHCP, NetBIOS, mDNS) are left out: anyone could rename a laptop "KIOSK-1" to
     get a kinder policy group."""
     now = now or int(time.time())
@@ -336,8 +415,12 @@ def device_names(ident, now: int | None = None) -> dict[str, set[str]]:
         out.setdefault(ip, set()).add(n.lower())
     with _LOCK:
         pcs = {ip: dict(c) for ip, c in _load()["computers"].items()}
-    for ip, c in pcs.items():
-        if domain_name_use(ip, c, ident, admin, now) == "yes":
+    bymac = _by_mac(pcs)
+    for ip in set(pcs) | set(ident.mac_of):
+        if ip in admin:
+            continue
+        c, _ = pc_for(ip, ident, admin, pcs, bymac, now)
+        if c:
             out.setdefault(ip, set()).add(c["name"].lower())
     return out
 
@@ -373,19 +456,19 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     iot = {**iot, **waiting}
     if not pg:
         return out
+    from .devices import Ident  # (devices imports this module)
+    ident = Ident()
     if names is None and any(g["dev"] for g in pg):
-        from .devices import Ident  # (devices imports this module)
-        names = device_names(Ident())
+        names = device_names(ident, now)
     names = names or {}
-    users = {ip: {x.lower() for x in b.get("groups") or []} for ip, b in binds.items() if is_current(b, now)}
-    # the sign-in page: only for the device that signed in (its network card), not whoever gets its address next
-    held = {ip: b["mac"] for ip, b in binds.items() if ip in users and b.get("how") == "signin" and b.get("mac")}
-    if held:
-        from .devices import Ident  # (devices imports this module)
-        mac_of = Ident().mac_of
-        for ip, mac in held.items():
-            if mac_of.get(ip) and mac_of[ip] != mac:
-                users.pop(ip, None)
+    # who is signed in follows the device (its network card), not the address: another card at the address drops
+    # the person at once; the same card at a new address keeps them (user_for)
+    bymac = _by_mac(binds)
+    users = {}
+    for ip in set(binds) | set(ident.mac_of):
+        b, _ = user_for(ip, ident, binds, bymac, now)
+        if b:
+            users[ip] = {x.lower() for x in b.get("groups") or []}
     for ip in set(users) | set(names):
         if ip in iot:
             continue
@@ -403,17 +486,23 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
     import fnmatch
     from .devices import Ident
     now = now or int(time.time())
-    with _LOCK:
-        b = dict(_load()["bindings"]).get(ip)
-    current = b if is_current(b, now) else None
-    mine = {x.lower() for x in (current or {}).get("groups") or []}
     ident = Ident()
-    mynames = sorted(device_names(ident).get(ip, set()))
     with _LOCK:
-        pc = dict(_load()["computers"].get(ip) or {})
+        binds = {k: dict(v) for k, v in _load()["bindings"].items()}
+        pcs = {k: dict(v) for k, v in _load()["computers"].items()}
+    current, user_how = user_for(ip, ident, binds, _by_mac(binds), now)
+    mine = {x.lower() for x in (current or {}).get("groups") or []}
+    mynames = sorted(device_names(ident).get(ip, set()))
+    pc = pcs.get(ip) or {}
     admin, _ = ident.name_maps()
     names_by = "saved" if ip in admin else "domain" if mynames else None
     domain_use = domain_name_use(ip, pc, ident, admin, now) if pc else None
+    pcrec, pc_how = pc_for(ip, ident, admin, pcs, _by_mac(pcs), now)
+    # where the group comes from, for the device page ("Group from: ...")
+    source = {"user": user_at(current, now), "user_how": user_how, "user_t": (current or {}).get("t"),
+              "user_dc": (current or {}).get("dc"), "pc": (pcrec or {}).get("name"), "pc_how": pc_how,
+              "pc_t": (pcrec or {}).get("t"), "pc_dc": (pcrec or {}).get("dc"), "saved_name": admin.get(ip),
+              "mac": ident.mac_of.get(ip)}
     groups, chosen = [], None
     for g in _policy_groups():
         ad = sorted(mine & g["ad"])
@@ -431,7 +520,8 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
     except Exception:   # noqa: BLE001 - the trail still shows the rest
         waiting = None
     return {"user": user_at(current, now), "user_groups": sorted((current or {}).get("groups") or []),
-            "names": mynames, "names_by": names_by, "domain_name": pc.get("name"), "domain_use": domain_use, "groups": groups, "chosen": iot or waiting or chosen, "iot": iot, "waiting": waiting}
+            "names": mynames, "names_by": names_by, "domain_name": pc.get("name"), "domain_use": domain_use, "groups": groups, "chosen": iot or waiting or chosen, "iot": iot, "waiting": waiting,
+            "source": source}
 
 
 def write_assign() -> None:
@@ -602,6 +692,10 @@ def report(body: Report, request: Request):
             if old and old["t"] > e.t:
                 continue
             new = {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t, "how": e.how, "dc": body.dc}
+            if macs is None:
+                macs = _macs_now()
+            if macs.get(ip):   # the network card at the address then: a later device there is not this person's
+                new["mac"] = macs[ip]
             if e.groups is not None:
                 new["groups"] = sorted({" ".join(g.split())[:256] for g in e.groups if g.strip()}, key=str.lower)[:300]
             elif old and old["user"].lower() == user.lower() and old.get("groups"):
