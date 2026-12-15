@@ -405,7 +405,7 @@ def run_tool(name: str, inp: dict, user: str) -> tuple[object, str]:
     if name == "list_devices":
         h = _int(inp.get("hours"), 1, 744, 168)
         return devices.get_devices(hours=h, within=_int(inp.get("seen_within_days"), 0, 3650, 0), away=0,
-                                   user=user), "#/devices"
+                                   ca="", user=user), "#/devices"
     if name == "device_detail":
         dev = _s(inp.get("device"), 64)
         return devices.get_device(addr=dev, hours=_int(inp.get("hours"), 1, 744, 24), tl_page=0, tl_until=0, user=user), \

@@ -634,7 +634,7 @@ def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), within: int = Quer
         out = [d for d in out if d["last"] and d["last"] >= now - within * 86400]
     if away:
         out = [d for d in out if not d["last"] or d["last"] < now - away * 86400]
-    if ca:   # the agent's check of the inspection CA: missing (not installed, or the chain incomplete), yes, old
+    if isinstance(ca, str) and ca:   # (called from Python, e.g. the Assistant: the Query default) the agent's check of the inspection CA: missing (not installed, or the chain incomplete), yes, old
         out = [d for d in out if d["ca"] in (("no", "incomplete") if ca == "missing" else (ca,))]
     return out
 
