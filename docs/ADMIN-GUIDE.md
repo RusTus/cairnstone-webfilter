@@ -323,8 +323,10 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   Elasticsearch (Elk) node, alerts on a DC's lookup that would say "PC unknown" or only "likely: matched by address"
   name the PC from that log instead: the address that asked that DC for the name from 2 minutes before to 30 seconds
   after (questions another DC forwarded, tagged `forwarded`, are left out), shown "from DNS log", with "+N more" and the
-  list when several asked. On the wall, the Intrusions page and in emails and webhooks (fields `match: "dnslog"`,
-  `dnslog`, `dnslog_total`). It never holds them up: the wall shows a name not looked up yet a refresh later, an
+  list when several asked. The DC's own questions do not count: when only the DC asked, the alert stays the DC's.
+  Remote-control programs (which ask for many of their servers) are looked up by their whole domain. On the wall
+  (alerts and Latest blocks), the Intrusions page and in emails and webhooks (fields `match: "dnslog"`, `dnslog`,
+  `dnslog_total`). It never holds them up: the wall shows a name not looked up yet a refresh later, an
   email waits 2 seconds at most, and a slow or unreachable node leaves the wording as before. Give the Elasticsearch
   address, an API key that can only read the DNS log index (created with `POST /_security/api_key`, no cluster
   rights, `read` on `logs-dnsquery-*`; the key is never shown again), and the node's CA certificate if it uses its

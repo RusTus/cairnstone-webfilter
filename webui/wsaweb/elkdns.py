@@ -44,7 +44,7 @@ CACHE_MAX = 5000
 SHOW = 20
 URL_RE = re.compile(r"^https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?/?$")
 INDEX_RE = re.compile(r"^[a-z0-9][a-z0-9_.\-*]{0,99}$")
-NAME_RE = re.compile(r"^[a-z0-9_.\-]{1,253}$")
+NAME_RE = re.compile(r"^(\*\.)?[a-z0-9_.\-]{1,253}$")   # "*.example.com": any name under the domain
 _LOCK = threading.Lock()
 _cache: dict = {}            # (name, dc, minute) -> (at, result or None)
 _pending: set = set()
@@ -117,19 +117,23 @@ def _body(field: str, name: str, dc: str | None, t: int) -> dict:
 
 
 def query(name: str, dc: str | None, t: int, c: dict | None = None) -> dict | None:
-    """Which addresses asked `dc` (any DC when None) for `name` around `t`: {"ips": [[ip, count]], "total": distinct
-    addresses, "questions", "by": "name" or "domain"}, or None when none did. Raises on errors."""
+    """Which addresses asked `dc` (any DC when None) for `name` around `t`, most questions first: {"ips": [[ip, count]],
+    "total": distinct addresses, "questions", "by": "name" or "domain"}, or None when none did. "*.example.com" asks
+    for any name under the domain at once. Raises on errors."""
     from .psl import registrable
     c = c or _conf()
-    tries = [("dns.question.name", name)]
-    reg = registrable(name)
-    if reg and reg != name:
-        tries.append(("dns.question.registered_domain", reg))
+    if name.startswith("*."):
+        tries = [("dns.question.registered_domain", registrable(name[2:]) or name[2:])]
+    else:
+        tries = [("dns.question.name", name)]
+        reg = registrable(name)
+        if reg and reg != name:
+            tries.append(("dns.question.registered_domain", reg))
     for field, value in tries:
         r = _search(c, _body(field, value, dc, t))
         buckets = ((r.get("aggregations") or {}).get("ips") or {}).get("buckets") or []
         if buckets:
-            ips = [[str(b["key"]), int(b["doc_count"])] for b in buckets if b.get("key")]
+            ips = sorted(([str(b["key"]), int(b["doc_count"])] for b in buckets if b.get("key")), key=lambda x: -x[1])
             total = int((((r.get("aggregations") or {}).get("n") or {}).get("value")) or len(ips))
             hits = (r.get("hits") or {}).get("total") or {}
             return {"ips": ips, "total": max(total, len(ips)), "questions": int(hits.get("value", 0) if isinstance(hits, dict) else hits),
@@ -223,14 +227,22 @@ def wanted(a: dict) -> tuple[str, str] | None:
         return None   # an address, not a name looked up
     except ValueError:
         pass
+    if name and a.get("kind") == "remote":   # a program that asks for many of its servers: any name under its domain
+        from .psl import registrable
+        name = "*." + (registrable(name.lower().rstrip(".")) or name)
     return (name, a["via"]) if name else None
 
 
-def apply(a: dict, res: dict, ident) -> None:
-    """Names the alert's device from the DNS log: the address that asked most, the others listed."""
+def apply(a: dict, res: dict, ident) -> bool:
+    """Names the alert's device from the DNS log: the address that asked most, the others listed. The DC's own
+    questions do not count: when only the DC asked, the alert stays the DC's (False)."""
     rel = relays()
+    dc = a.get("via")
+    ips = [x for x in res["ips"] if x[0] != dc]
+    if not ips:
+        return False
     out = []
-    for ip, n in res["ips"][:SHOW]:
+    for ip, n in ips[:SHOW]:
         x = {"ip": ip, "count": n}
         if ip in rel:
             x["relay"], x["name"] = rel[ip], rel[ip]
@@ -242,9 +254,11 @@ def apply(a: dict, res: dict, ident) -> None:
     top = out[0]
     a["match"], a["device"] = "dnslog", top["ip"]
     a["name"], a["user"] = top.get("name"), top.get("user")
-    a["dnslog"], a["dnslog_total"], a["dnslog_by"] = out, res["total"], res["by"]
+    a["dnslog"], a["dnslog_by"] = out, res["by"]
+    a["dnslog_total"] = max(len(ips), res["total"] - (len(ips) < len(res["ips"])))
     if top.get("relay"):
         a["relay"] = top["relay"]
+    return True
 
 
 def enrich(rows: list[dict], ident, wait: float = 0.0) -> int:
@@ -259,8 +273,7 @@ def enrich(rows: list[dict], ident, wait: float = 0.0) -> int:
         if not w:
             continue
         res = cached(w[0], w[1], int(a.get("last") or a.get("t") or 0), max(0.0, end - time.monotonic()))
-        if res:
-            apply(a, res, ident)
+        if res and apply(a, res, ident):
             named += 1
     return named
 

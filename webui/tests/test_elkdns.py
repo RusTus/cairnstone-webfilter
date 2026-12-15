@@ -70,6 +70,11 @@ class Fake(BaseHTTPRequestHandler):
                        {"key": "192.0.2.66", "doc_count": 1}]
         elif terms.get("dns.question.registered_domain") == "example.org":
             buckets = [{"key": "192.0.2.77", "doc_count": 1}]
+        elif terms.get("dns.question.registered_domain") == "remoteapp.com":   # (out of order: sorted by the box)
+            buckets = [{"key": "192.0.2.19", "doc_count": 4}, {"key": DC1, "doc_count": 50},
+                       {"key": "192.0.2.55", "doc_count": 147}]
+        elif terms.get("dns.question.name") == "dconly.example.net":
+            buckets = [{"key": DC1, "doc_count": 3}]
         elif terms.get("dns.question.name") == "relayed.example.net":
             buckets = [{"key": "192.0.2.20", "doc_count": 9}]
         out = {"hits": {"total": {"value": sum(b["doc_count"] for b in buckets)}},
@@ -103,6 +108,8 @@ class FakeIdent:
 
     def user(self, ip):
         return {"192.0.2.55": "EXAMPLE\\pat"}.get(ip)
+
+    sense: dict = {}
 
 
 app = FastAPI()
@@ -189,6 +196,46 @@ elkdns.enrich([{"via": DC1, "match": "unknown", "site": "evil.example.net", "dev
 check("asked once per name, DC and minute (kept)", len(seen) == calls, len(seen) - calls)
 txt = alerts.describe({**row, "kind": "security", "category": "malware", "count": 1})
 check("the email says so", "via 192.0.2.10 (from DNS log, +2 more)" in txt and "PC-0042 (192.0.2.55)" in txt, txt)
+
+# ---- the DC's own questions; a program's many servers ----
+row4 = {"via": DC1, "match": "unknown", "site": "dconly.example.net", "device": DC1, "last": t0}
+check("only the DC itself asked: the row stays the DC's, not from DNS log",
+      elkdns.enrich([row4], FakeIdent(), wait=2) == 0 and row4["match"] == "unknown" and row4["device"] == DC1
+      and "dnslog" not in row4, row4)
+check("a remote-control program: any name under its domain",
+      elkdns.wanted({"via": DC1, "match": "unknown", "kind": "remote", "site": "router13.remoteapp.com"})
+      == ("*.remoteapp.com", DC1))
+seen.clear()
+row5 = {"via": DC1, "match": "unknown", "kind": "remote", "site": "router13.remoteapp.com", "device": DC1, "last": t0}
+elkdns.enrich([row5], FakeIdent(), wait=2)
+check("...asked once, by registered domain", len(seen) == 1 and "dns.question.registered_domain" in json.dumps(seen[0]["body"])
+      and "dns.question.name" not in json.dumps(seen[0]["body"]), seen)
+check("...the PC with the most questions first, the DC left out, +N more",
+      row5["device"] == "192.0.2.55" and [x["ip"] for x in row5["dnslog"]] == ["192.0.2.55", "192.0.2.19"]
+      and row5["dnslog_total"] == 2, row5)
+
+# ---- the wall: remote-control rows and Latest blocks through a DC ----
+from wsaweb import apps, wall  # noqa: E402
+from wsaweb.activity import Event  # noqa: E402
+apps.abused = lambda: {"tv": "RemoteApp"}
+evs = [Event(t0 - 30 + i, "dns", DC1, "router13.remoteapp.com", "pass", None, None, None, "A", app="tv", how="name",
+             via=DC1, match="unknown") for i in range(3)]
+evs.append(Event(t0 - 5, "dns", DC1, "dconly.example.net", "block", "malware", None, None, "A", via=DC1, match="unknown"))
+evs.append(Event(t0, "dns", DC1, "evil.example.net", "block", "malware", None, None, "A", via=DC1, match="unknown"))
+for i in range(2):   # the wall reads what is known (never waits): a second read has it
+    al = wall.alerts(evs, t0 + 10, FakeIdent(), {}, 0, {}, None)
+    rb = wall.recent_blocks(evs, t0 + 10, FakeIdent())
+    time.sleep(0.5 if i == 0 else 0)
+rem = next((a for a in al if a["kind"] == "remote"), {})
+check("wall: a remote-control row through a DC is named from the DNS log",
+      rem.get("via") == DC1 and rem.get("match") == "dnslog" and rem.get("device") == "192.0.2.55"
+      and rem.get("name") == "PC-0042" and rem.get("dnslog_total") == 2, rem)
+check("wall: Latest blocks on the PC that asked, the DC-only one stays the DC's",
+      [(r["site"], r["device"], r.get("via"), r.get("match")) for r in rb]
+      == [("evil.example.net", "192.0.2.55", DC1, "dnslog"), ("dconly.example.net", DC1, DC1, "unknown")], rb)
+check("wall: one row per lookup credited to several PCs",
+      len(wall.recent_blocks([evs[4], Event(t0, "dns", "192.0.2.30", "evil.example.net", "block", "malware", None, None, "A",
+                                            via=DC1, match="ip")], t0 + 10, FakeIdent())) == 1)
 
 # ---- never holds anything up ----
 elkdns.reset()

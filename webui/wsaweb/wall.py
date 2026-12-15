@@ -204,6 +204,9 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
                                    "first": e.t, "last": e.t, "actions": []}
             _vpn_mark(a, e, subj)
             a["count"] += 1
+            note_via(a, e)
+            if e.t >= a["last"] and e.site:
+                a["site"] = e.site
             a["first"], a["last"] = min(a["first"], e.t), max(a["last"], e.t)
             if e.how and e.how not in a["hows"]:
                 a["hows"].append(e.how)
@@ -247,8 +250,7 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["via_name"] = ident.admin_name(a["via"]) or ident.auto_name(a["via"])
             w = elkdns.wanted(a)
             res = elkdns.cached(w[0], w[1], a["last"]) if w else None
-            if res:   # the PC that asked, from the DCs' DNS log (only what is known already: never waits)
-                elkdns.apply(a, res, ident)
+            if res and elkdns.apply(a, res, ident):   # the PC that asked, from the DCs' DNS log (known already: never waits)
                 out.append(a)
                 continue
         if a.get("device") and vpnusers.is_vpn(a["device"]):   # a VPN tunnel address: whoever had it then
@@ -336,6 +338,37 @@ def stats(events: list[Event], now: int) -> dict:
                        for e in recent[-8:][::-1]]}
 
 
+def recent_blocks(mine: list[Event], now: int, ident=None, n: int = 8) -> list[dict]:
+    """The newest blocks, each on the device that asked: lookups through a DC credited to the PC (via.py), or named
+    from the DCs' DNS log when that answer is known already (never waits). One row per lookup."""
+    since = now - WINDOW
+    out: list[dict] = []
+    seen = set()
+    for e in reversed(mine):
+        if e.t < since:
+            break
+        if e.action not in BLOCKED:
+            continue
+        k = (e.t, e.site, getattr(e, "via", None) or e.client)
+        if k in seen:
+            continue    # (one lookup credited to several PCs: the surest one, listed first)
+        seen.add(k)
+        r = {"t": e.t, "device": e.client, "site": e.site, "category": e.category}
+        if getattr(e, "via", None):
+            r["via"], r["match"] = e.via, e.match or "unknown"
+            a = {"via": e.via, "match": r["match"], "site": e.site}
+            w = elkdns.wanted(a)
+            res = elkdns.cached(w[0], w[1], e.t) if w else None
+            if res and elkdns.apply(a, res, ident):
+                r["device"], r["match"] = a["device"], "dnslog"
+                if a.get("relay"):
+                    r["relay"] = a["relay"]
+        out.append(r)
+        if len(out) >= n:
+            break
+    return out
+
+
 def feed(now: int | None = None, box: dict | None = None) -> dict:
     now = now or int(time.time())
     events = STORE.snapshot()
@@ -360,9 +393,12 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     al = [a for a in al if a.get("box") or now - int(a.get("last") or now) <= keep]
     al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
+    s["recent"] = recent_blocks(mine, now, ident)
     names = {}
     for r in s["recent"]:
         names[r["device"]] = ident.admin_name(r["device"]) or ident.auto_name(r["device"])
+        if r.get("via"):
+            names[r["via"]] = ident.admin_name(r["via"]) or ident.auto_name(r["via"])
     level = min((LEVELS[a["level"]] for a in al), default=9)
     return {"time": now, "alerts": al, "stats": s, "names": {k: v for k, v in names.items() if v}, "keep_hours": d["keep_hours"],
             "state": "critical" if level <= 1 else "warning" if level == 2 else "ok",

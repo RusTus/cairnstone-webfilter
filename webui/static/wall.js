@@ -182,7 +182,8 @@ function recentHtml(f) {
   return '<ul class="recent">' + f.stats.recent.slice(0, 7).map(function (r) {
     return '<li><span class="r-time">' + esc(new Date(r.t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' }))) +
       '</span><span class="r-main"><span class="r-site">' + esc(r.site) + '</span><span class="r-dev">' +
-      esc(f.names[r.device] || r.device) + ' · ' + esc(catName(r.category)) + '</span></span></li>';
+      esc(f.names[r.device] || r.device) + ' · ' + esc(catName(r.category)) + (r.via && r.via !== r.device ? ' · via ' +
+        esc(f.names[r.via] || r.via) + (r.match === 'dnslog' ? ' (DNS log)' : '') : '') + '</span></span></li>';
   }).join('') + '</ul>';
 }
 
