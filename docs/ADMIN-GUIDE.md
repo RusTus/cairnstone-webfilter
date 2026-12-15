@@ -157,7 +157,9 @@ kind (file sharing, remote access, VPNs, games, messaging, video and social, wor
 - its **websites**, by site name (in DNS and in the HTTPS/QUIC handshake), and
 - the **connections the program makes itself**, recognised by how it starts talking (its protocol greeting):
   BitTorrent, SSH, Remote Desktop, OpenVPN, WireGuard, TeamViewer, Minecraft. Not by port, so another program on the
-  same port keeps working, and an app moved to an unusual port is still caught.
+  same port keeps working, and an app moved to an unusual port is still caught. Only connections to the internet
+  count: to private and internal addresses (10.x, 172.16-31.x, 192.168.x, 100.64.x, IPv6 unique-local), such as
+  another site over a site-to-site VPN or a server in the building, apps are not detected or blocked this way.
 
 Each app says how it is recognised and what else may stop working when it is blocked. **What would this break?**
 (also opened when you tick an app) shows what the filter saw from that group in the last 7 days: connections, which
@@ -710,6 +712,12 @@ every group, straight away, and stays through the nightly list downloads. The wh
 correction decided a category, and offer administrators a *Wrong category?* link. To let one group in without changing
 the category, use that group's Always allow list instead. Pages under the site that a security list names (malware,
 phishing and the like) stay blocked: correcting a hosting site does not open the bad pages people put on it.
+
+The filter also ships a short list of **built-in exceptions** (`dnsfilter/exceptions.txt`): ordinary services the
+public lists catch, each taken out of one category only. Examples: Yahoo and AOL mail, Akamai's DNS names and Apple's
+Safe Browsing out of Encrypted DNS; the Play Store, App Store, avatars and NVIDIA driver updates out of Games;
+Microsoft sign-in and Office web apps out of File hosting; Yammer out of Social networks. Real encrypted-DNS services
+(iCloud Private Relay, Google and Cloudflare DNS) stay caught. Your own corrections come after them.
 
 **Status, Look inside the lists** searches every downloaded list for part of a name: which list names it, on which
 line, with a *Wrong category?* link beside each.

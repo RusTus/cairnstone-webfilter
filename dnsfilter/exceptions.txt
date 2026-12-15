@@ -1,0 +1,33 @@
+# Built-in exceptions to the downloaded category lists: sites a list puts in a category they do not belong to.
+# Each line: <category> <site>. The site and everything under it leave that category only (other categories,
+# the security lists above all, are untouched). Kept small and checked by hand: ordinary services the lists catch.
+# An administrator's own corrections (Policy page) still come after these.
+
+# Encrypted DNS: mail and CDN names, not DoH/DoT servers
+# (still caught: iCloud Private Relay, mask.icloud.com and apple-dns.net; dns.google; cloudflare-dns.com)
+doh mail.yahoo.com
+doh imap.mail.yahoo.com
+doh imap.aol.com
+doh yahoodns.net
+doh yimg.com
+doh news-edge.apple.com
+doh akadns.net
+doh safebrowsing.apple
+
+# Games: app stores, avatars and graphics drivers
+games gravatar.com
+games play.google.com
+games apps.apple.com
+games mzstatic.com
+games services.gfe.nvidia.com
+games ngx.download.nvidia.com
+
+# File hosting: Microsoft sign-in and Office web apps (onedrive.live.com stays)
+filehosting login.live.com
+filehosting officeapps.live.com
+
+# Illegal downloads: movie tickets
+warez fandango.com
+
+# Social networks: Microsoft Viva Engage (Yammer), part of Microsoft 365
+social_networks yammer.com

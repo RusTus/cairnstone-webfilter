@@ -709,6 +709,10 @@ impl Config {
                 Err(e) => warn(format!("list {} not loaded: {e}", l.path.display())),
             }
         }
+        let n = lists.exempt(&crate::lists::builtin_exceptions());
+        if n > 0 {
+            warn(format!("built-in exceptions: {n} list entries changed"));
+        }
         lists.correct(
             &self
                 .corrections

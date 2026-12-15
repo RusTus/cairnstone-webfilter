@@ -130,6 +130,7 @@ impl Flows {
             return (Decision::Accept, None);
         };
         let hit = match policy.apps.by_greeting(Proto::Udp, pkt.payload) {
+            _ if internal(pkt.dst) => None,
             Some(app) => Some(app_decision(policy, group, app, "greeting", pkt.dst)),
             None => app_by_port(Proto::Udp, pkt.dst_port, pkt.dst, group, policy),
         };
@@ -213,6 +214,9 @@ impl Flows {
         let other_port = seg.dst_port != 443 && seg.dst_port != 853;
         // a rough app match by port, decided at the first packet (only where the admin turned it on)
         if seg.syn && other_port {
+            if internal(seg.dst) {
+                return (Decision::Accept, None);
+            }
             if let Some((d, note)) = app_by_port(Proto::Tcp, seg.dst_port, seg.dst, group, policy)
                 && note.action != "allow"
             {
@@ -278,6 +282,7 @@ impl Flows {
                 self.done.insert(key, now);
                 // not TLS: a program's own protocol?
                 let hit = match policy.apps.by_greeting(Proto::Tcp, &first) {
+                    _ if internal(seg.dst) => None,
                     Some(app) => Some(app_decision(policy, group, app, "greeting", seg.dst)),
                     // (a port match the group turned on was decided at the first packet: this is for the log)
                     None if other_port => {
@@ -581,6 +586,30 @@ fn app_decision(
     }
     // warn mode too: a program's own protocol cannot show a warning page
     (Decision::Block { reset: true }, note("block", Some(rule)))
+}
+
+/// An address inside an organisation's own networks, never "the internet": private (RFC 1918), shared (RFC 6598,
+/// 100.64/10), link-local, loopback and IPv6 unique-local / link-local. A program's connection to one (another
+/// site over a site-to-site VPN, a server in the building) is not an app reaching out, so apps are not detected or
+/// blocked by greeting or port there.
+pub fn internal(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            a.is_private()
+                || a.is_loopback()
+                || a.is_link_local()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(a) => {
+            let s = a.segments()[0];
+            a.is_loopback()
+                || (s & 0xfe00) == 0xfc00
+                || (s & 0xffc0) == 0xfe80
+                || a.to_ipv4_mapped()
+                    .is_some_and(|v4| internal(IpAddr::V4(v4)))
+        }
+    }
 }
 
 /// The first app listed for this port whose port match the group turned on; otherwise the first app listed
@@ -966,6 +995,32 @@ mod tests {
         );
         let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&http).unwrap(), &p, Instant::now());
         assert_eq!((d, ev), (Decision::Accept, None));
+    }
+
+    #[test]
+    fn apps_not_detected_to_internal_addresses() {
+        // another site over a site-to-site VPN, a server in the building: not "the internet"
+        let bt = b"\x13BitTorrent protocol\0\0\0\0\0\0\0\0";
+        let p = app_policy(&["app:bittorrent"]);
+        for server in [
+            [172, 20, 5, 9],
+            [10, 20, 0, 4],
+            [192, 168, 1, 2],
+            [100, 64, 0, 7],
+        ] {
+            let b = v4_tcp([10, 0, 0, 5], server, 40000, 7000, 1, bt);
+            let (d, ev) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+            assert_eq!((d, ev), (Decision::Accept, None), "{server:?}");
+        }
+        let b = v4_tcp([10, 0, 0, 5], [203, 0, 113, 9], 40000, 7000, 1, bt);
+        let (d, _) = Flows::default().tcp(&packet::parse_tcp(&b).unwrap(), &p, Instant::now());
+        assert_eq!(d, Decision::Block { reset: true });
+        assert!(internal("fd00::1".parse().unwrap()) && internal("fe80::1".parse().unwrap()));
+        assert!(
+            internal("::ffff:192.168.0.1".parse().unwrap())
+                && !internal("2001:db8::1".parse().unwrap())
+        );
+        assert!(!internal("100.128.0.1".parse().unwrap()) && !internal("8.8.8.8".parse().unwrap()));
     }
 
     #[test]

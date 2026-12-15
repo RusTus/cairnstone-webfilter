@@ -10,6 +10,22 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
 
+/// The built-in exceptions shipped with the filter (dnsfilter/exceptions.txt): (category, site).
+pub fn builtin_exceptions() -> Vec<(String, String)> {
+    include_str!("../exceptions.txt")
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter_map(|l| {
+            let mut p = l.split_whitespace();
+            let (c, s) = (p.next()?, p.next()?);
+            Some((
+                c.to_string(),
+                s.trim_start_matches("*.").to_ascii_lowercase(),
+            ))
+        })
+        .collect()
+}
+
 #[derive(Default, Debug)]
 pub struct DomainLists {
     categories: Vec<String>,
@@ -124,6 +140,38 @@ impl DomainLists {
         }
     }
 
+    /// Built-in exceptions (dnsfilter/exceptions.txt), after the lists are loaded and before an administrator's
+    /// corrections: each (category, site) takes the site and everything under it out of that category only. Entries
+    /// of that category for the site or names under it are dropped; when a parent domain still puts the site in it,
+    /// the site is listed in no category. Other categories (the security lists) are never touched.
+    pub fn exempt(&mut self, rules: &[(String, String)]) -> usize {
+        let mut n = 0;
+        for (cat, site) in rules {
+            let Some(id) = self
+                .categories
+                .iter()
+                .position(|c| c == cat)
+                .map(|i| i as u16)
+            else {
+                continue;
+            };
+            let Some(site) = parse_line(site) else {
+                continue;
+            };
+            let under = format!(".{site}");
+            let before = self.map.len();
+            self.map
+                .retain(|name, i| *i != id || (name != &site && !name.ends_with(&under)));
+            n += before - self.map.len();
+            if self.lookup(&site) == Some(cat.as_str()) {
+                let none = self.category_id("");
+                self.map.insert(site, none);
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Whether an administrator's correction decides this name's category (the name or a parent domain).
     pub fn is_corrected(&self, name: &str) -> bool {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
@@ -188,6 +236,67 @@ impl DomainLists {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_exceptions() {
+        let mut l = DomainLists::default();
+        l.add_list(
+            "games",
+            "nvidia.com\nplay.google.com\nm.play.google.com\n".as_bytes(),
+        )
+        .unwrap();
+        l.add_list("phishing", "bad.play.google.com\n".as_bytes())
+            .unwrap();
+        l.add_list("doh", "akadns.net\ndns.google\n".as_bytes())
+            .unwrap();
+        let rules: Vec<(String, String)> = [
+            ("games", "play.google.com"),
+            ("games", "services.gfe.nvidia.com"),
+            ("doh", "*.akadns.net"),
+            ("adult", "example.com"),
+        ]
+        .iter()
+        .map(|(c, s)| (c.to_string(), s.trim_start_matches("*.").to_string()))
+        .collect();
+        l.exempt(&rules);
+        assert_eq!(l.lookup("play.google.com"), None);
+        assert_eq!(l.lookup("m.play.google.com"), None);
+        assert_eq!(
+            l.lookup("bad.play.google.com"),
+            Some("phishing"),
+            "security lists stay"
+        );
+        assert_eq!(
+            l.lookup("services.gfe.nvidia.com"),
+            None,
+            "under a listed parent: in no category"
+        );
+        assert_eq!(
+            l.lookup("www.nvidia.com"),
+            Some("games"),
+            "the rest of the parent stays"
+        );
+        assert_eq!(l.lookup("e123.akadns.net"), None);
+        assert_eq!(l.lookup("dns.google"), Some("doh"));
+        assert!(
+            !l.is_corrected("play.google.com"),
+            "not an administrator's correction"
+        );
+        // the shipped list parses: categories and sites
+        for (c, s) in builtin_exceptions() {
+            assert!(!c.is_empty() && parse_line(&s).is_some(), "{c} {s}");
+        }
+        assert!(
+            builtin_exceptions()
+                .iter()
+                .any(|(c, s)| c == "doh" && s == "akadns.net")
+        );
+        assert!(
+            !builtin_exceptions()
+                .iter()
+                .any(|(_, s)| s.contains("icloud") || s == "dns.google")
+        );
+    }
 
     #[test]
     fn corrections() {
