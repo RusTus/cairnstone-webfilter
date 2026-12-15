@@ -745,6 +745,8 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
+        "domain_use": users.domain_name_use(ip, users.computer_at(ip), ident, {ip: 1} if ident.admin_name(ip) else {},
+                                            int(time.time())) if users.computer_at(ip) else None,
         **_clues(ip, mine, lookups), "group": group, "since": since, "bucket_secs": span,
         "first": mine[0].t if mine else None, "last": max(mine[-1].t if mine else 0, int((ident.record(ip) or {}).get("last") or 0)) or None,
         "lookups": lookups, "blocks": blocks, "bytes_up": up, "bytes_down": down, "sites": len(sites),

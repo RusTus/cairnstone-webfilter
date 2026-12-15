@@ -133,7 +133,9 @@ const HELP = {
     title: 'Group templates',
     short: 'Start a new group from a copy of this one, or from Guests, Lockdown or Staff',
     body: [
-      'Copy: the same categories and switches as the group you are looking at.',
+      'Copy: everything the group you are looking at does: each category\'s and app\'s action (Block, Warn, Monitor), Always allow and ' +
+      'Always block, schedules, limits and switches. Only who it is for starts empty (the whole network), and it is never the IoT group ' +
+      'or a sign-in network.',
       'Guests: for guest Wi-Fi. Security categories, adult (if downloaded), gambling, dating, illegal downloads, VPNs and ' +
       'newly registered sites blocked; SafeSearch on; 2 GB of data a day per device.',
       'Lockdown: Allow list only. Nothing works but the sites you list (and your own network\'s names).',
@@ -397,8 +399,10 @@ const HELP = {
     body: [
       'Active Directory groups: when a member is signed in at a device (as reported by the domain controller script), ' +
       'that device gets this group. Nested groups count; names are matched without regard to case.',
-      'Device names: devices whose name matches get this group - the name you gave it on the Devices page, or the ' +
-      'computer\'s name in the domain (from its sign-ins). Names a device gives itself (DHCP, Bonjour) do not count: ' +
+      'Device names: devices whose name matches get this group - the name you gave it on the Devices page (when there is ' +
+      'one, only that), else the computer\'s name in the domain while it is current: signed in within the last day, from ' +
+      'the network card at the address now (a reused address does not keep the last PC\'s name). Names a device gives ' +
+      'itself (DHCP, Bonjour) do not count: ' +
       'anyone could rename a laptop to get a kinder group. * is any characters and ? one character: KIOSK-* is every kiosk.',
       'A group with either is chosen by who or what the device is, wherever it is. Its addresses then only limit where ' +
       'it applies: leave them as the whole network, or list one site\'s subnets.',

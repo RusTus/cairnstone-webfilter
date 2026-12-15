@@ -69,11 +69,35 @@ class FakeIdent:
         return {"10.9.0.3": "Kiosk-03"}, {"10.9.0.1": "KIOSK-99"}
 
 
-users.computer_names = lambda now=None: {"10.9.0.2": ("KIOSK-07", now or 0)}
+now = int(time.time())
+users._load()["computers"].update({
+    "10.9.0.2": {"name": "KIOSK-07", "t": now - 600, "mac": "aa:bb:cc:00:00:02"},
+    "10.9.0.3": {"name": "KIOSK-08", "t": now - 600},                           # an admin named it Kiosk-03
+    "10.9.0.4": {"name": "KIOSK-09", "t": now - 7 * 86400},                     # signed in a week ago
+    "10.9.0.5": {"name": "KIOSK-10", "t": now - 600, "mac": "aa:bb:cc:00:00:99"},   # another card there now
+    "10.9.0.6": {"name": "KIOSK-11", "t": now - 600},                           # noted before cards were: a newer device
+    "10.9.0.7": {"name": "KIOSK-12", "t": now - 600},                           # ...the same device
+})
+FakeIdent.mac_of.update({"10.9.0.5": "aa:bb:cc:00:00:05", "10.9.0.6": "aa:bb:cc:00:00:06", "10.9.0.7": "aa:bb:cc:00:00:07"})
+FakeIdent.sense.update({"aa:bb:cc:00:00:06": {"first": now - 60}, "aa:bb:cc:00:00:07": {"first": now - 30 * 86400}})
 dn = users.device_names(FakeIdent())
 check("self-announced names are not used for groups", "10.9.0.1" not in dn, dn)
 check("the computer's name in the domain is", dn.get("10.9.0.2") == {"kiosk-07"}, dn)
-check("a name given by an admin is", dn.get("10.9.0.3") == {"kiosk-03"}, dn)
+check("a name given by an admin is, and only that (the domain's name is not)", dn.get("10.9.0.3") == {"kiosk-03"}, dn)
+check("a domain name from a sign-in over a day old is not", "10.9.0.4" not in dn, dn)
+check("...nor one signed in from another network card than the one there now", "10.9.0.5" not in dn, dn)
+check("...nor, without a card noted, when the device there was first heard after the sign-in", "10.9.0.6" not in dn
+      and dn.get("10.9.0.7") == {"kiosk-12"}, dn)
+check("the reasons, for the device page", [users.domain_name_use(ip, users._load()["computers"][ip], FakeIdent(),
+                                                                  {"10.9.0.3": 1}, now) for ip in ("10.9.0.2", "10.9.0.3", "10.9.0.4", "10.9.0.5")]
+      == ["yes", "saved", "old", "other"])
+from wsaweb import devices  # noqa: E402
+_sd = devices.sense_devices
+devices.sense_devices = lambda: {"aa:bb:cc:00:00:01": {"ips": {"10.9.0.1": now - 900, "10.9.0.8": now - 5}},
+                                 "aa:bb:cc:00:00:08": {"ips": {"10.9.0.8": now - 300}}}
+check("the network card noted at a sign-in: the one heard at the address last", users._macs_now() ==
+      {"10.9.0.1": "aa:bb:cc:00:00:01", "10.9.0.8": "aa:bb:cc:00:00:01"}, users._macs_now())
+devices.sense_devices = _sd
 
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

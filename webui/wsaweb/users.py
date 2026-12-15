@@ -34,6 +34,7 @@ USER_TTL = 12 * 3600
 # (computer accounts, NAME$, give the computer's name at its address instead: see `computer_names`)
 SKIP = re.compile(r"^(anonymous logon|system|local service|network service|dwm-\d+|umfd-\d+|.*\$|krbtgt)$", re.I)
 NAME_HISTORY = 5  # earlier computer names kept per address
+GROUP_FRESH = 24 * 3600  # a computer's name in the domain counts for policy groups this long after its sign-in
 PC_TTL = 30 * 24 * 3600  # a computer's name is kept at its address this long after its last sign-in
 # service accounts that are always known as such: Azure AD Connect's MSOL_... / AAD_..., Exchange's HealthMailbox...
 AUTO_SERVICE = re.compile(r"^(msol_[0-9a-f]+|aad_[0-9a-f]+|healthmailbox[0-9a-f]*)$", re.I)
@@ -210,6 +211,21 @@ def computer_names(now: int | None = None) -> dict[str, tuple[str, int]]:
         return {ip: (c["name"], c["t"]) for ip, c in _load()["computers"].items() if now - c["t"] <= PC_TTL}
 
 
+def _macs_now() -> dict[str, str]:
+    """Address -> the network card heard there last (the device detector), {} without it."""
+    try:
+        from .devices import sense_devices   # (devices imports this module)
+        seen: dict[str, int] = {}
+        out: dict[str, str] = {}
+        for mac, rec in sense_devices().items():
+            for ip, t in (rec.get("ips") or {}).items():
+                if t >= seen.get(ip, -1):
+                    seen[ip], out[ip] = t, mac
+        return out
+    except Exception:   # noqa: BLE001 - the sign-in is kept all the same
+        return {}
+
+
 def computer_at(ip: str) -> dict | None:
     """The domain's record for an address: {name, t, dc, first, earlier: [{name, first, last}]} (newest first)."""
     with _LOCK:
@@ -289,16 +305,40 @@ def _within(ip: str, g: dict) -> bool:
     return a.version in g["anywhere"] or any(a in n for n in g["nets"] if n.version == a.version)
 
 
-def device_names(ident) -> dict[str, set[str]]:
-    """address -> the device's names that its user cannot choose, lower-cased: given by an admin (Devices), or the
-    computer's name in the domain (from its sign-ins). Names a device announces itself (DHCP, NetBIOS, mDNS) are
-    left out: anyone could rename a laptop "KIOSK-1" to get a kinder policy group."""
+def domain_name_use(ip: str, c: dict | None, ident, admin: dict, now: int) -> str:
+    """Whether the domain's name for an address counts for policy groups: "yes", or why not - "saved" (an admin
+    named the device: that name is the one), "old" (no sign-in there for GROUP_FRESH: the address may have gone to
+    another device) or "other" (a different network card is at the address now than at the sign-in)."""
+    if ip in admin:
+        return "saved"
+    if not c or now - int(c["t"]) > GROUP_FRESH:
+        return "old"
+    cur = ident.mac_of.get(ip)
+    if cur and c.get("mac") and c["mac"] != cur:
+        return "other"
+    if cur and not c.get("mac"):   # (a sign-in noted before network cards were): a device first heard after it
+        first = int((ident.sense.get(cur) or {}).get("first") or 0)
+        if first > int(c["t"]):
+            return "other"
+    return "yes"
+
+
+def device_names(ident, now: int | None = None) -> dict[str, set[str]]:
+    """address -> the device's names that its user cannot choose, lower-cased, for policy groups by device name. The
+    name an admin gave it (Devices) when there is one - only that; else the computer's name in the domain while it
+    is current (signed in within GROUP_FRESH, from the network card at the address now: see domain_name_use).
+    Names a device announces itself (DHCP, NetBIOS, mDNS) are left out: anyone could rename a laptop "KIOSK-1" to
+    get a kinder policy group."""
+    now = now or int(time.time())
     out: dict[str, set[str]] = {}
     admin, _ = ident.name_maps()
     for ip, n in admin.items():
         out.setdefault(ip, set()).add(n.lower())
-    for ip, (n, _t) in computer_names().items():
-        out.setdefault(ip, set()).add(n.lower())
+    with _LOCK:
+        pcs = {ip: dict(c) for ip, c in _load()["computers"].items()}
+    for ip, c in pcs.items():
+        if domain_name_use(ip, c, ident, admin, now) == "yes":
+            out.setdefault(ip, set()).add(c["name"].lower())
     return out
 
 
@@ -367,7 +407,13 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
         b = dict(_load()["bindings"]).get(ip)
     current = b if is_current(b, now) else None
     mine = {x.lower() for x in (current or {}).get("groups") or []}
-    mynames = sorted(device_names(Ident()).get(ip, set()))
+    ident = Ident()
+    mynames = sorted(device_names(ident).get(ip, set()))
+    with _LOCK:
+        pc = dict(_load()["computers"].get(ip) or {})
+    admin, _ = ident.name_maps()
+    names_by = "saved" if ip in admin else "domain" if mynames else None
+    domain_use = domain_name_use(ip, pc, ident, admin, now) if pc else None
     groups, chosen = [], None
     for g in _policy_groups():
         ad = sorted(mine & g["ad"])
@@ -385,7 +431,7 @@ def why_assigned(ip: str, now: int | None = None) -> dict:
     except Exception:   # noqa: BLE001 - the trail still shows the rest
         waiting = None
     return {"user": user_at(current, now), "user_groups": sorted((current or {}).get("groups") or []),
-            "names": mynames, "groups": groups, "chosen": iot or waiting or chosen, "iot": iot, "waiting": waiting}
+            "names": mynames, "names_by": names_by, "domain_name": pc.get("name"), "domain_use": domain_use, "groups": groups, "chosen": iot or waiting or chosen, "iot": iot, "waiting": waiting}
 
 
 def write_assign() -> None:
@@ -503,6 +549,7 @@ def report(body: Report, request: Request):
             raise HTTPException(401, "Wrong token.")
         now = int(time.time())
         used = seen = pcs = 0
+        macs = None
         dcs = {a.removeprefix("::ffff:") for a in _dc_addrs(d)}
         if request.client:
             dcs.add(request.client.host.removeprefix("::ffff:"))
@@ -525,6 +572,10 @@ def report(body: Report, request: Request):
                 name = pc.group(1).upper()
                 if not old or old["t"] <= e.t:
                     new = {"name": name, "t": e.t, "dc": body.dc, "first": e.t, "earlier": []}
+                    if macs is None:
+                        macs = _macs_now()
+                    if macs.get(ip):   # the network card at the address then: a later device there is not this one
+                        new["mac"] = macs[ip]
                     if old:
                         new["earlier"] = old.get("earlier", [])
                         if old["name"] == name:

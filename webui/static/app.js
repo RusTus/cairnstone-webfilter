@@ -2389,7 +2389,8 @@ function whyHtml(d, then) {
   } else if (d.how === 'assigned') {
     const c = (w.groups || []).filter(function (x) { return x.group === d.group; })[0];
     const because = c && c.ad_match.length ? 'the signed-in user is in AD group <b>' + esc(c.ad_match[0]) + '</b>'
-      : c && c.name_match ? 'the device name <span class="mono">' + esc(c.name_match[0]) + '</span> matches <span class="mono">' +
+      : c && c.name_match ? (w.names_by === 'saved' ? 'the saved name' : 'the name in the domain') + ' <span class="mono">' +
+        esc(c.name_match[0]) + '</span> matches <span class="mono">' +
         esc(c.name_match[1]) + '</span>' : 'of who it is (the assignment is refreshed every 30 seconds)';
     g = whyStep('pass', 'Policy group: ' + d.group, 'Chosen by who: ' + because + '.' +
       (c && c.limited ? ' The group is limited to some networks, and this address is inside them.' : ''));
@@ -2976,6 +2977,17 @@ function sizeChart(root) {
   });
 }
 
+// "Copy of" a policy group: all it does, deep-copied; who it is for starts empty (the whole network), and the markers
+// of the one special group (IoT, sign-in network) stay with the original
+function groupCopy(g) {
+  const ng = JSON.parse(JSON.stringify(g));
+  ng.name = 'New group';
+  ng.subnets = ['0.0.0.0/0', '::/0'];
+  ng.ad_groups = []; ng.device_names = [];
+  ng.kind = ''; ng.captive = false;
+  return ng;
+}
+
 function aboutHtml(d) {
   const a = d.about, rows = [];
   const row = function (k, v) { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
@@ -2985,6 +2997,13 @@ function aboutHtml(d) {
     // the computer's own account signing in to the domain, as the domain controllers saw it
     row('Name in the domain', '<b>' + esc(pc.name) + '</b> <span class="muted small">(signed in ' + esc(ago(pc.t).toLowerCase()) +
       (pc.dc ? ', reported by ' + esc(pc.dc) : '') + ')</span>');
+    // which name policy groups by device name go by (users.domain_name_use)
+    row('Policy groups', d.domain_use === 'saved' ? '<b>Group by saved name</b>: groups by device name use <b>' + esc(d.name || '') +
+      '</b>, not the name in the domain.'
+      : d.domain_use === 'old' ? '<span class="muted">The name in the domain is not used: no sign-in from here in the last day ' +
+        '(the address may now be another device\'s).</span>'
+      : d.domain_use === 'other' ? '<span class="muted">The name in the domain is not used: another device (network card) is at ' +
+        'this address now.</span>' : '');
     row('Earlier names', (pc.earlier || []).map(function (x) {
       return esc(x.name) + ' <span class="muted small">(' + esc(day(x.first) === day(x.last) ? day(x.last) : day(x.first) + ' – ' + day(x.last)) + ')</span>';
     }).join('<br>'));
@@ -3945,6 +3964,7 @@ async function policyPage(main) {
   }
   // Add group: start from this group, or from a template (Guest, Lockdown, Staff)
   async function templatePanel(g) {
+    const copyGroup = groupCopy;
     let domain = '';
     try {
       const d = await api('/api/directory');
@@ -3961,10 +3981,9 @@ async function policyPage(main) {
         category_actions: [] };
     };
     const T = [
-      ['copy', 'Copy of ' + g.name, 'The same categories and switches as ' + g.name + ', for the whole network to start with.', function () {
-        return Object.assign(base('New group'), { subnets: ['0.0.0.0/0', '::/0'], block_categories: g.block_categories.slice(),
-          safe_search: g.safe_search, strip_ech: g.strip_ech, bypass_canaries: g.bypass_canaries, block_doh: g.block_doh, quic: g.quic,
-          app_except: (g.app_except || []).slice() });
+      ['copy', 'Copy of ' + g.name, 'Everything ' + g.name + ' does (each category\'s and app\'s action, Always allow and Always block, ' +
+        'schedules, limits and switches), for the whole network to start with. Only who it is for starts empty.', function () {
+        return copyGroup(g);
       }],
       ['guest', 'Guests', 'Guest Wi-Fi: security, adult, gambling, illegal downloads and VPNs blocked, SafeSearch on, 2 GB a day per device.',
         function () {

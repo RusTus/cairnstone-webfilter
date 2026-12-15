@@ -47,8 +47,13 @@ real_ident = devices.Ident
 
 
 class FakeIdent:
+    sense: dict = {}
+
     def __init__(self):
         self.mac_of = dict(MACS)
+
+    def name_maps(self):
+        return {}, {}
 
 
 devices.Ident = FakeIdent

@@ -202,7 +202,7 @@ python3 webui/tests/test_clues.py || fail=1
 # each help entry once (a second one with the same name hides the first)
 dup=$(grep -oE "^  [a-z_0-9]+: \{" webui/static/help.js | sort | uniq -d)
 if [ -n "$dup" ]; then echo "FAIL: help.js has the same entry twice: $dup"; fail=1; fi
-if command -v node >/dev/null; then node webui/tests/test_rules.js || fail=1; fi
+if command -v node >/dev/null; then node webui/tests/test_rules.js || fail=1; node webui/tests/test_groupcopy.js || fail=1; fi
 echo "--- category corrections"
 python3 webui/tests/test_corrections.py "$u" "$tmp/filter.toml" "$tmp/logs" "$tmp/lists" || fail=1
 echo "--- sign out"

@@ -65,6 +65,7 @@ _, dev = call("GET", "/api/devices/192.0.2.80")
 check("a renamed computer shows its new name", dev.get("auto_name") == "SALES-PC-02", dev)
 check("and its earlier name is kept", [x["name"] for x in dev["domain_pc"]["earlier"]] == ["ACCT-PC-09"]
       and dev["domain_pc"]["name"] == "SALES-PC-02", dev.get("domain_pc"))
+check("its domain name counts for policy groups (fresh, no saved name)", dev.get("domain_use") == "yes", dev.get("domain_use"))
 check("an older logon does not replace a newer one",
       report(token, [{"t": now - 3600, "user": "older", "domain": "CORP", "ip": ip}])[1]["used"] == 0)
 report(token, [{"t": now - 20 * 3600, "user": "stale", "domain": "CORP", "ip": "192.0.2.77"}])

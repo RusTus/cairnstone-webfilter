@@ -133,7 +133,10 @@ malware and phishing sites are never offered. Clear the list of what people need
 - **By who**: Active Directory groups (signed-in users, with the domain controller script: Logged-on users page) or device
   names with `*` patterns (`KIOSK-*` is every kiosk). The group follows them anywhere on the network; its addresses
   then only limit where it applies (empty, or 0.0.0.0/0 and ::/0, means everywhere; a site's subnet means only
-  there). Example: Kiosks (`KIOSK-*`), Mechanical engineers (AD group).
+  there). Example: Kiosks (`KIOSK-*`), Mechanical engineers (AD group). A device's name for this is the name saved
+  on the Devices page when there is one (only that), else its name in the domain while current: signed in within the
+  last day from the network card at the address now. Names a device announces itself never count. The device page
+  says which ("Group by saved name", or why the domain's name is not used).
 - **By address**: no AD groups or names, only addresses or subnets. Example: Printers 172.16.1.0/24, Phones
   172.16.2.0/24. The most specific match wins.
 
@@ -219,7 +222,8 @@ the device's page and on each computer line in **Logged-on users**, and both cha
 device in the IoT group (needs its MAC address). Server adds the device (by MAC, else address) to the Servers list on
 the Users page, so people signing in there don't move it into their group. A device is one of these at a time.
 
-**Add group** offers templates: a copy of the group you are on, **Guests** (guest Wi-Fi: security, adult, gambling,
+**Add group** offers templates: a copy of the group you are on (everything it does: each category's and app's action,
+Always allow and Always block, schedules, limits and switches; who it is for starts empty), **Guests** (guest Wi-Fi: security, adult, gambling,
 dating, illegal downloads, VPNs and new sites blocked, SafeSearch on, 2 GB a day per device), **Lockdown** (allow list
 only) and **Staff** (security categories only). Templates start with nobody in them: give them addresses, Active
 Directory groups or device names before saving.
