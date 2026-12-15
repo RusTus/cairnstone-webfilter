@@ -94,6 +94,10 @@ function describe1(a) {
         (a.waiting ? ' Waiting to be let in: let it in on its page.' : '') };
     case 'service': return { icon: 'server', title: a.service + ' is not running',
       why: 'It normally restarts by itself within seconds. If this stays, check the Status page.' };
+    case 'cert_rejected': return { icon: 'lock', title: 'Inspection certificate rejected',
+      why: a.devices + (a.devices === 1 ? ' device' : ' devices') + ' turned down the inspection certificate on ' + a.sites +
+        (a.sites === 1 ? ' site' : ' sites') + ' in the last day' + (a.suggest ? ' (' + a.suggest + ' suggested for Don\u2019t inspect)' : '') +
+        '. See the HTTPS inspection page.' };
     case 'ids_drops': return { icon: 'bug', title: 'Intrusion detection is not keeping up',
       why: 'It missed ' + a.pct + '% of the traffic in the last hour, so attacks in that part were not checked. Traffic itself ' +
         'is not slowed. The box is too busy: see the Intrusions page.' };

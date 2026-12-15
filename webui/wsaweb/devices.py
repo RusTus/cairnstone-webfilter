@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .activity import BLOCKED, STORE, Event
-from . import scanners, searches, users
+from . import certreject, scanners, searches, users
 from .auth import STATE_DIR, admin_user, current_user
 
 NAMES_FILE = os.path.join(STATE_DIR, "devices.json")
@@ -748,7 +748,7 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "iot_hint": iot_hint(ident.record(ip) or {}) if ident.record(ip) else None,
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
-        "scanner": scanners.for_ip(ip, ident),
+        "scanner": scanners.for_ip(ip, ident), "cert_rejects": certreject.for_device(ip),
         "domain_use": users.domain_name_use(ip, users.computer_at(ip), ident, {ip: 1} if ident.admin_name(ip) else {},
                                             int(time.time())) if users.computer_at(ip) else None,
         **_clues(ip, mine, lookups), **_group_now(ip, group), "since": since, "bucket_secs": span,

@@ -391,7 +391,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     # an alert not seen again for the chosen hours goes by itself (problems with the box stay until fixed)
     keep = d["keep_hours"] * 3600
     al = [a for a in al if a.get("box") or now - int(a.get("last") or now) <= keep]
-    al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
+    from . import certreject
+    al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now) + certreject.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
     s["recent"] = recent_blocks(mine, now, ident)
     names = {}

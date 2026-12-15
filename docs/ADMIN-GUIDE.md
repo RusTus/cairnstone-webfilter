@@ -403,6 +403,14 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   built-in exceptions (system updates, sign-in, calls, apps that pin their certificates), banks (the Banking
   category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
   reason, never passed on.
+  **Rejected certificate**: a device that refuses the box's certificate is counted only on real evidence. **Certain**:
+  it sent an error (unknown CA, bad certificate, access denied) right after the box's certificate. **Likely**: it hung
+  up right after the certificate, without an error (counted only when it happens 3 or more times). Sites that cannot
+  be reached or close normally after the handshake are not counted. The **Rejected certificate** card on this page
+  lists the sites and devices of the last 24 hours with the evidence; a site rejected by 3 or more devices shows
+  "Suggested: don't inspect" and a **Don't inspect…** button (adds it to your own list, with a reason, in the change
+  history). A device that rejects 3 or more sites is marked "May not have the CA"; its device page shows the same
+  under **Inspection certificate**, and the wall shows one warning.
   **On the bridge too**: devices that do not use the proxy are inspected as their HTTPS (IPv4) crosses the
   bridge - no proxy settings needed, only the CA. Their QUIC and IPv6 HTTPS are stopped so browsers use IPv4 HTTPS;
   a device's first connection after it is added waits about a second; the sites then see the box's management

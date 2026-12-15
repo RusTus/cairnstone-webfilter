@@ -140,6 +140,43 @@ check "rules loaded" "$(ip netns exec wsi-f nft list table inet wsa_inspect >/de
 check "inspected: the page loads with the box's certificate" "$(get "$T/ca.pem" fine.example /a)" "site page /a"
 check "inspected again (keep going)" "$(get "$T/ca.pem" fine.example /b?x=1)" "site page /b?x=1"
 check "the site's own certificate is no longer seen" "$(get "$T/sites-ca.pem" fine.example /a)" ""
+# certificate rejections: only a client that got our certificate and turned it down counts
+rej() { grep '"action":"untrusted"' "$T/flows.jsonl" 2>/dev/null | grep "\"sni\":\"$1\"" | grep -o '"certainty":"[a-z]*"' | sort -u | tr -d '\n' || true; }
+# a client that hangs up as soon as our certificate arrives (a pinned app giving up)
+hangup() {
+  ip netns exec wsi-c python3 -I - "$1" "${2:-10.9.0.1}" <<'PY' || true
+import socket, ssl, sys
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+i, o = ssl.MemoryBIO(), ssl.MemoryBIO(); t = ctx.wrap_bio(i, o, server_hostname=sys.argv[1])
+try: t.do_handshake()
+except ssl.SSLWantReadError: pass
+s = socket.create_connection((sys.argv[2], 443), timeout=5); s.sendall(o.read())
+try: s.recv(4096)          # our ServerHello and certificate
+except OSError: pass
+s.close()
+PY
+}
+# a client that trusts us, finishes the handshake and then just closes (a tab closed, a cancelled prefetch)
+closes() {
+  ip netns exec wsi-c python3 -I - "$1" "$T/ca.pem" <<'PY' || true
+import socket, ssl, sys
+ctx = ssl.create_default_context(cafile=sys.argv[2])
+with socket.create_connection(("10.9.0.1", 443), timeout=5) as s, ctx.wrap_socket(s, server_hostname=sys.argv[1]):
+    pass
+PY
+}
+get "$T/sites-ca.pem" fine.example /r > /dev/null
+hangup hangup.example
+closes fine.example
+ip netns exec wsi-c curl -s --noproxy '*' --max-time 6 --cacert "$T/sites-ca.pem" \
+  --resolve down.example:443:10.9.0.77 https://down.example/ > /dev/null || true
+get "$T/sites-ca.pem" exempt.example /x > /dev/null
+sleep 2
+check "rejected: a client that does not trust our CA, certain, with its alert" "$(rej fine.example)$(grep '"action":"untrusted"' "$T/flows.jsonl" | grep -c 'sent unknown_ca after our certificate' | sed 's/^[1-9][0-9]*$/+alert/')" '"certainty":"certain"+alert'
+check "rejected: a client hanging up after our certificate is likely" "$(rej hangup.example)" '"certainty":"likely"'
+check "not counted: the site cannot be reached (our certificate never shown)" "$(rej down.example)" ""
+check "not counted: a client closing after a finished handshake" "$(grep '"action":"untrusted"' "$T/flows.jsonl" | grep -c '"certainty":"likely"' | tr -d ' ')" "1"
+check "not counted: a site that is not inspected" "$(rej exempt.example)" ""
 check "a page address on the block list: block page over HTTPS" \
   "$(get "$T/ca.pem" fine.example /secret/x)" "BLOCKPAGE for 10.9.0.5 https"
 check "a blocked site: block page over HTTPS" "$(get "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"

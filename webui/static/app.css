@@ -1358,3 +1358,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
   border: 1px solid var(--blue); background: color-mix(in srgb, var(--blue) var(--tint), var(--card)); }
 .scan-note svg.i { flex: none; width: 16px; height: 16px; }
 .scan-form label.wide { display: grid; gap: 6px; max-width: 640px; }
+/* rejected inspection certificate (Settings, HTTPS inspection) */
+.rej-table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.rej-table th, .rej-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.rej-devs { margin: 8px 0 0; padding-left: 18px; }
+.rej-devs li { margin: 4px 0; }

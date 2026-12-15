@@ -153,5 +153,54 @@ check("the request's key is now the CA key", os.path.exists(key) and not os.path
 log = open(f"{tmp}/logs/admin.jsonl").read()
 check("changes in the admin log", '"what": "https-inspection"' in log and '"ca": "subordinate"' in log)
 call(ad, "DELETE", "/api/settings/inspection/ca")
+
+# devices and programs that reject the inspection certificate: only real rejections, with the evidence
+import time  # noqa: E402
+now = int(time.time())
+
+
+def untrusted(ip, site, certainty, why, t=None):
+    d = {"t": t or now - 60, "client": ip, "server": None, "port": 443, "proto": "https", "sni": site, "alpn": [],
+         "ech": False, "group": "Everyone", "action": "untrusted", "category": None, "error": why}
+    if certainty:
+        d["certainty"] = certainty
+    return json.dumps(d)
+
+
+lines = [untrusted(ip, "a.example", "certain", "sent unknown_ca after our certificate") for ip in ("192.0.2.50", "192.0.2.51", "192.0.2.52")]
+lines += [untrusted("192.0.2.50", s, "certain", "sent bad_certificate after our certificate") for s in ("b.example", "c.example")]
+lines += [untrusted("192.0.2.53", "d.example", "likely", "hung up after our certificate")] * 2       # twice: not enough
+lines += [untrusted("192.0.2.53", "e.example", "likely", "reset the connection after our certificate")] * 3
+lines += [untrusted("192.0.2.54", "f.example", None, "connection timed out")]                     # an older filter's line
+os.makedirs(f"{tmp}/logs", exist_ok=True)
+with open(f"{tmp}/logs/flows.jsonl", "a") as f:
+    f.write("\n".join(lines) + "\n")
+time.sleep(1.5)
+st, r = call(ad, "GET", "/api/inspection/rejections")
+sites = {x["site"]: x for x in r.get("sites", [])}
+check("rejections: counted per site, with the devices", st == 200 and sorted(sites["a.example"]["devices"])
+      == ["192.0.2.50", "192.0.2.51", "192.0.2.52"] and sites["a.example"]["sure"], r)
+check("rejections: a site 3 devices reject is suggested for don't inspect", sites["a.example"]["suggest"]
+      and not sites["b.example"]["suggest"], sites)
+check("rejections: a hang-up twice is not counted, 3 times is (likely)", "d.example" not in sites
+      and sites.get("e.example", {}).get("sure") is False, sorted(sites))
+check("rejections: older filters' lines (no certainty) are not counted", "f.example" not in sites, sorted(sites))
+st, dv = call(ad, "GET", "/api/devices/192.0.2.50")
+cr = dv.get("cert_rejects") or {}
+check("device page: the count, the evidence and the may-not-have-the-CA hint", cr.get("count") == 3 and cr.get("many")
+      and any(x["evidence"] == "sent bad_certificate after our certificate" for x in cr.get("sites", [])), cr)
+st, dv = call(ad, "GET", "/api/devices/192.0.2.51")
+check("...one site only: no hint", (dv.get("cert_rejects") or {}).get("many") is False, dv.get("cert_rejects"))
+_, w = call(ad, "GET", "/api/wall/feed")
+cw = [a for a in w["alerts"] if a["kind"] == "cert_rejected"]
+check("one wall line for all of them", len(cw) == 1 and cw[0]["devices"] == 4 and cw[0]["suggest"] == 1, cw)
+check("don't inspect: a reason is needed", call(ad, "POST", "/api/inspection/rejections/exempt", {"site": "a.example", "reason": "no"})[0] == 422)
+check("don't inspect: administrators only", call(hd, "POST", "/api/inspection/rejections/exempt",
+                                                 {"site": "a.example", "reason": "vendor app pins its cert"})[0] in (401, 403))
+st, x = call(ad, "POST", "/api/inspection/rejections/exempt", {"site": "a.example", "reason": "vendor app pins its cert"})
+check("don't inspect: added to the never-inspected list", st == 200 and "a.example" in x["exempt"]
+      and "a.example" in call(ad, "GET", "/api/settings/inspection")[1]["exempt"], x)
+check("...no longer suggested", not {s["site"]: s for s in call(ad, "GET", "/api/inspection/rejections")[1]["sites"]}["a.example"]["suggest"])
+check("...in the admin log with the reason", "vendor app pins its cert" in open(f"{tmp}/logs/admin.jsonl").read())
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

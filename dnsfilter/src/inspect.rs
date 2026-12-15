@@ -319,6 +319,60 @@ impl Inspector {
 pub struct Prefixed {
     pre: Cursor<Vec<u8>>,
     pub sock: TcpStream,
+    /// Our ServerHello (with our certificate, in the same flight) has gone to the client: a HelloRetryRequest
+    /// alone does not count (it carries no certificate).
+    cert_sent: bool,
+}
+
+/// TLS 1.3's HelloRetryRequest: a ServerHello with this random (RFC 8446 4.1.3).
+const HRR_RANDOM: [u8; 32] = [
+    0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+    0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+/// Whether bytes we send start a ServerHello that is not a HelloRetryRequest (then our certificate follows in
+/// the same flight, before we read anything more from the client).
+fn server_hello(buf: &[u8]) -> bool {
+    buf.len() >= 43 && buf[0] == 22 && buf[5] == 2 && buf[11..43] != HRR_RANDOM
+}
+
+/// A failed handshake with the client, after our certificate went out: whether it rejected the certificate.
+/// Some(("certain", evidence)) for a TLS alert about the certificate; Some(("likely", ...)) when it hung up or
+/// reset before finishing; None for anything else (a timeout, another alert, or before our certificate).
+pub fn rejection(e: &io::Error, cert_sent: bool) -> Option<(&'static str, String)> {
+    use rustls::AlertDescription as A;
+    if !cert_sent {
+        return None;
+    }
+    if let Some(rustls::Error::AlertReceived(a)) =
+        e.get_ref().and_then(|x| x.downcast_ref::<rustls::Error>())
+    {
+        let name = match a {
+            A::UnknownCA => "unknown_ca",
+            A::BadCertificate => "bad_certificate",
+            A::CertificateUnknown => "certificate_unknown",
+            A::AccessDenied => "access_denied",
+            A::DecryptError => "decrypt_error",
+            A::CloseNotify | A::UserCanceled => {
+                return Some((
+                    "likely",
+                    "closed the connection after our certificate".into(),
+                ));
+            }
+            _ => return None,
+        };
+        return Some(("certain", format!("sent {name} after our certificate")));
+    }
+    match e.kind() {
+        io::ErrorKind::UnexpectedEof => Some(("likely", "hung up after our certificate".into())),
+        io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::BrokenPipe => Some((
+            "likely",
+            "reset the connection after our certificate".into(),
+        )),
+        _ => None,
+    }
 }
 
 impl Prefixed {
@@ -340,7 +394,11 @@ impl Read for Prefixed {
 
 impl Write for Prefixed {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.sock.write(buf)
+        let n = self.sock.write(buf)?;
+        if !self.cert_sent && n > 0 && server_hello(buf) {
+            self.cert_sent = true;
+        }
+        Ok(n)
     }
     fn flush(&mut self) -> io::Result<()> {
         self.sock.flush()
@@ -364,6 +422,20 @@ pub struct Who<'a> {
 impl Who<'_> {
     fn log(&self, path: &str, action: &str, category: &Option<String>, server: Option<SocketAddr>) {
         self.log_line(path, action, category, server, None);
+    }
+
+    /// The device rejected our certificate: "certain" (a TLS alert about it) or "likely" (it hung up or reset
+    /// before finishing the handshake), with what it did.
+    fn log_untrusted(&self, how: &str, why: &str) {
+        let mut line = serde_json::json!({
+            "t": proxy::now_secs(), "client": self.ip.to_string(), "server": null,
+            "port": 443, "proto": "https", "sni": self.site, "alpn": [], "ech": false,
+            "group": self.group, "action": "untrusted", "category": null, "error": why, "certainty": how,
+        });
+        if self.log_paths {
+            line["path"] = serde_json::Value::from("");
+        }
+        self.sh.write_log(line);
     }
 
     /// The site's certificate failed the check: the reason goes in "error", never in the category.
@@ -410,16 +482,16 @@ fn accept(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) -> Opti
         Prefixed {
             pre: Cursor::new(first),
             sock: client,
+            cert_sent: false,
         },
     );
     while c.conn.is_handshaking() {
         if let Err(e) = c.conn.complete_io(&mut c.sock) {
-            // the device does not trust the inspection CA (or gave up): say so in the log, once per connection
-            if !matches!(
-                e.kind(),
-                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-            ) {
-                who.log("", "untrusted", &None, None);
+            // the device rejected our certificate (it does not trust the inspection CA, or the program pins its
+            // own): logged once per connection with the evidence. Anything else (a timeout, a drop before our
+            // certificate went out) is not.
+            if let Some((how, why)) = rejection(&e, c.sock.cert_sent) {
+                who.log_untrusted(how, &why);
             }
             return None;
         }
@@ -1162,6 +1234,62 @@ mod tests {
     use crate::proxy::Shared;
     use rcgen::{BasicConstraints, IsCa, KeyUsagePurpose};
     use std::net::TcpListener;
+
+    #[test]
+    fn certificate_rejections() {
+        let alert = |a| io::Error::new(io::ErrorKind::InvalidData, rustls::Error::AlertReceived(a));
+        assert_eq!(
+            rejection(&alert(rustls::AlertDescription::UnknownCA), true),
+            Some(("certain", "sent unknown_ca after our certificate".into()))
+        );
+        assert_eq!(
+            rejection(&alert(rustls::AlertDescription::BadCertificate), true)
+                .unwrap()
+                .0,
+            "certain"
+        );
+        // before our certificate went out: nothing it does is about our certificate
+        assert_eq!(
+            rejection(&alert(rustls::AlertDescription::UnknownCA), false),
+            None
+        );
+        assert_eq!(
+            rejection(&io::Error::from(io::ErrorKind::UnexpectedEof), false),
+            None
+        );
+        // after it: hanging up or resetting is likely; a timeout or another alert is not counted
+        assert_eq!(
+            rejection(&io::Error::from(io::ErrorKind::UnexpectedEof), true)
+                .unwrap()
+                .0,
+            "likely"
+        );
+        assert_eq!(
+            rejection(&io::Error::from(io::ErrorKind::ConnectionReset), true)
+                .unwrap()
+                .0,
+            "likely"
+        );
+        assert_eq!(
+            rejection(&io::Error::from(io::ErrorKind::WouldBlock), true),
+            None
+        );
+        assert_eq!(
+            rejection(&io::Error::from(io::ErrorKind::TimedOut), true),
+            None
+        );
+        assert_eq!(
+            rejection(&alert(rustls::AlertDescription::ProtocolVersion), true),
+            None
+        );
+        // a HelloRetryRequest carries no certificate
+        let mut hello = vec![22, 3, 3, 0, 90, 2, 0, 0, 86, 3, 3];
+        hello.extend_from_slice(&HRR_RANDOM);
+        assert!(!server_hello(&hello));
+        hello[11] ^= 1;
+        assert!(server_hello(&hello));
+        assert!(!server_hello(&[23, 3, 3, 0, 5]));
+    }
     use std::sync::RwLock;
     use std::sync::atomic::AtomicU64;
     use std::sync::mpsc;

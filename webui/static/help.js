@@ -223,6 +223,22 @@ const HELP = {
       'like any other.',
     ],
   },
+  cert_rejected: {
+    title: 'Rejected certificate',
+    short: 'Devices and programs that turn down the inspection certificate',
+    body: [
+      'When a group is inspected, the box shows each device its own certificate for the sites it opens. A PC that does not ' +
+      'have the inspection CA yet (Group Policy not applied), or a program with its own trust store or a pinned certificate ' +
+      '(Java, Python, Git, Node, some updaters and licence checkers), turns it down and the connection fails.',
+      'Only real rejections are counted: the device got our certificate and then said it does not trust it (a TLS alert such ' +
+      'as unknown_ca, shown as the evidence), or hung up right after it (marked Likely, and only when it happens 3 times or more ' +
+      'for that device and site, since browsers drop spare connections too). Sites that cannot be reached, connections closed ' +
+      'after a finished handshake and sites that are not inspected are never counted.',
+      'A site turned down by several devices is suggested for Don\u2019t inspect: the button adds it to your own Never inspected ' +
+      'list, with your reason in the Admin log. Nothing is added by itself. A PC that turns it down on many sites probably lacks ' +
+      'the CA: check its Group Policy.',
+    ],
+  },
   trusted_scanner: {
     title: 'Trusted vulnerability scanner',
     short: 'A scanner whose scans of your own network raise no intrusion alert',

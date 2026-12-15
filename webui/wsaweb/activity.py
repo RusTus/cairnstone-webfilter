@@ -87,6 +87,10 @@ def parse_line(kind: str, line: str) -> Event | None:
             return Event(int(d["t"]), "end", d["client"], site, "end", None, d.get("group"),
                          d.get("server"), d.get("proto"), int(d.get("bytes_up", 0)),
                          int(d.get("bytes_down", 0)), int(d.get("secs", 0)))
+        if d.get("action") == "untrusted":   # the device rejected the inspection certificate (certreject.py)
+            c = d.get("certainty")
+            return Event(int(d["t"]), "conn", d["client"], site, "untrusted", None, d.get("group"), None,
+                         str(d.get("error") or "")[:120] or None, how=c if c in ("certain", "likely") else None)
         q = d.get("search")
         cat = d.get("category")
         if d.get("action") in NOT_A_CATEGORY or (isinstance(cat, str) and " " in cat):

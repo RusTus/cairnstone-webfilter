@@ -1666,7 +1666,8 @@ async function settingsPage(main) {
         step('Block page for HTTPS:', 'blocked sites show the block page (and the warning page with Continue) instead of a browser error.') +
         step('Pages on the timeline:', 'each page opened, with its address (not every picture and script).') +
         step('Sites are still checked:', 'a site with an invalid certificate is refused with the reason, never passed on.') +
-        '</ul></div>', null, null) + '</div>';
+        '</ul></div>', null, null) + '</div><div id="st-rej"></div>';
+    rejectionsCard(document.getElementById('st-rej'), admin, function () { drawInspect(body); });
     const f = document.getElementById('st-insp');
     const msg2 = function (t, ok) { const m = document.getElementById('st-ca-msg'); if (m) { m.className = 'save-msg ' + (ok ? 'ok' : 'bad'); m.textContent = t; } };
     const caCall = async function (path, opts, confirmText) {
@@ -3020,6 +3021,15 @@ function aboutHtml(d) {
   const day = function (t) { return new Date(t * 1000).toLocaleDateString(...LOC()); };
   const pc = d.domain_pc;
   row('Group from', groupFrom(d));
+  const cr = d.cert_rejects;
+  if (cr) {
+    // it turned down the inspection certificate (certreject.py), with what it did
+    row('Inspection certificate', '<span class="badge b-warn">Rejected ' + esc(num(cr.count)) + (cr.count === 1 ? ' time' : ' times') +
+      ' in the last day</span>' + (cr.many ? '<div class="small">This device may not have the inspection CA (Group Policy not applied yet?). ' +
+      'See Settings, HTTPS inspection.</div>' : '') + '<div class="muted small">' + cr.sites.map(function (x) {
+        return '<span class="mono">' + esc(x.site) + '</span>: ' + esc(x.evidence || '') + (x.sure ? '' : ' (likely)') + ' · ' + esc(num(x.count)) + '×';
+      }).join('<br>') + '</div>');
+  }
   const sc = d.scanner;
   if (sc || ME.role === 'admin') {
     // a trusted vulnerability scanner: its scans of the inside raise no intrusion alerts (scanners.py)
@@ -5573,6 +5583,39 @@ async function brandingPage(main) {
   $('bd-logo-del').addEventListener('click', async function () {
     try { await logoDone(await api('/api/branding/logo', { method: 'DELETE' })); }
     catch (e) { $('bd-logo-err').textContent = e.message; $('bd-logo-err').hidden = false; }
+  });
+}
+
+// Devices and programs that turn down the inspection certificate (certreject.py): only real rejections, with the
+// evidence; a site several devices reject is suggested for Don't inspect (an administrator confirms, with a reason)
+async function rejectionsCard(slot, admin, after) {
+  if (!slot) return;
+  let r;
+  try { r = await api('/api/inspection/rejections'); } catch (e) { return; }
+  const sites = r.sites.length ? '<table class="rej-table"><thead><tr><th>Site</th><th>Devices</th><th>Times</th><th></th></tr></thead><tbody>' +
+    r.sites.slice(0, 15).map(function (x) {
+      return '<tr><td class="mono">' + esc(x.site) + (x.sure ? '' : ' <span class="badge b-plain" title="Hung up after our certificate, without saying why">Likely</span>') +
+        '</td><td>' + esc(num(x.devices.length)) + '</td><td>' + esc(num(x.count)) + '</td><td>' +
+        (x.suggest ? '<span class="badge b-warn">Suggested: don\u2019t inspect</span>' + (admin ? ' <button type="button" class="btn ghost small-btn" data-noinsp="' +
+          esc(x.site) + '">Don\u2019t inspect…</button>' : '') : '') + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<p class="muted">None in the last day.</p>';
+  const devs = r.devices.length ? '<ul class="rej-devs">' + r.devices.slice(0, 15).map(function (d) {
+    return '<li><a href="#/device?ip=' + encodeURIComponent(d.ip) + '">' + esc(d.name || d.ip) + '</a> <span class="muted">' + esc(num(d.count)) +
+      (d.count === 1 ? ' time' : ' times') + ' · ' + esc(d.sites.join(', ')) + '</span>' +
+      (d.many ? ' <span class="badge b-warn" title="It turns down our certificate on many sites">May not have the CA</span>' : '') + '</li>';
+  }).join('') + '</ul>' : '';
+  slot.innerHTML = card('red', 'lock', 'Rejected certificate (last day)', '<div class="card-body">' +
+    '<p class="hint">Devices and programs that got the inspection certificate and turned it down (a program with its own trust store, ' +
+    'or a PC without the CA). Counted only when the device says it does not trust it, or hangs up right after it ' + esc(num(r.likely_min)) +
+    ' times or more. A site ' + esc(num(r.suggest_at)) + ' or more devices reject is suggested for Don\u2019t inspect.</p>' + sites + devs +
+    '<p class="form-error" id="rej-err"></p></div>', null, 'cert_rejected');
+  slot.querySelectorAll('[data-noinsp]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      const why = prompt('Don\u2019t inspect ' + b.dataset.noinsp + ' (and everything under it)?\n\nWhy? (goes to the Admin log)', '');
+      if (why === null) return;
+      try { await api('/api/inspection/rejections/exempt', { method: 'POST', body: { site: b.dataset.noinsp, reason: why } }); after(); }
+      catch (e) { document.getElementById('rej-err').textContent = e.message; }
+    });
   });
 }
 

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import scanners, awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
+from . import certreject, scanners, awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
 from . import agent, agentdash, elkdns, agentmac, agentmsi, agentsign, appcat, shots, connection, worktime  # noqa: F401 (routers)
 from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, vpnusers, wall, webconf
 
@@ -41,6 +41,7 @@ app.include_router(certs.router)
 app.include_router(sync.router)
 app.include_router(ids.router)
 app.include_router(scanners.router)
+app.include_router(certreject.router)
 app.include_router(assistant.router)
 app.include_router(backup.router)
 app.include_router(alerts.router)
