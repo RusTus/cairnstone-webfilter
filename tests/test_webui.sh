@@ -119,6 +119,7 @@ echo "--- certificate"
 python3 webui/tests/test_certs.py "$u" "$tmp" || fail=1
 echo "--- intrusion detection"
 python3 webui/tests/test_ids.py "$u" "$tmp" || fail=1
+python3 webui/tests/test_scanners.py || fail=1
 python3 webui/tests/test_inbound.py "$u" "$tmp/inbound.json" || fail=1
 echo "--- diagnostic report"
 python3 webui/tests/test_report_api.py "$u" || fail=1

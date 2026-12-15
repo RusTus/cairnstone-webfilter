@@ -113,6 +113,58 @@ for sid, dev in ((2027865, "192.0.2.99"), (2027865, "192.0.2.10"), (2100498, Non
 check("undo: raised again", "ET MALWARE Test Trojan Checkin" in walls())
 check("undo twice: not found", call("DELETE", "/api/ids/silence?sid=2100498")[0] == 404)
 
+# trusted vulnerability scanner: its scans of the inside are listed but never raised; to the internet they still are
+def eve2(t, sid, sig, src, dst, direction=None, flow=None):
+    e = json.loads(eve(t, sid, sig, 1, src, dst))
+    if direction:
+        e["direction"] = direction
+    if flow:
+        e["flow"] = {"src_ip": flow[0], "dest_ip": flow[1], "pkts_toserver": 3}
+    return json.dumps(e)
+
+
+SC = "192.0.2.66"
+check("scanner: a reason is needed", call("PUT", "/api/ids/scanners", {"ip": SC, "on": True, "reason": "scan"})[0] == 422)
+check("scanner: a window must have a length", call("PUT", "/api/ids/scanners", {"ip": SC, "on": True, "reason": "weekly scan test",
+      "windows": [{"from_day": 5, "from_time": "20:00", "to_day": 5, "to_time": "20:00"}]})[0] == 422)
+check("scanner: times are HH:MM", call("PUT", "/api/ids/scanners", {"ip": SC, "on": True, "reason": "weekly scan test",
+      "windows": [{"from_day": 5, "from_time": "8pm", "to_day": 0, "to_time": "05:00"}]})[0] == 422)
+st, r = call("PUT", "/api/ids/scanners", {"ip": SC, "on": True, "reason": "weekly vulnerability scan"})
+check("scanner: set (by address: no network card known), always on", st == 200 and r["scanner"]["ip"] == SC
+      and r["scanner"]["active"] and r["scanner"]["window_text"] == "always", r)
+st, r = call("GET", f"/api/devices/{SC}")
+check("scanner: on the device page", st == 200 and (r.get("scanner") or {}).get("reason") == "weekly vulnerability scan", r.get("scanner"))
+now2 = int(time.time()) + 20
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    for line in (eve2(now2 - 5, 3000001, "ET SCAN Test Scanner Probe", SC, "192.0.2.20"),
+                 eve2(now2 - 4, 3000002, "GPL Test Reply To Scanner", "192.0.2.20", SC, direction="to_client"),
+                 eve2(now2 - 4, 3000005, "ET Test Flow Given", "192.0.2.21", SC, flow=(SC, "192.0.2.21")),
+                 eve2(now2 - 3, 3000003, "ET SCAN Outbound Test", SC, "203.0.113.50"),
+                 eve2(now2 - 2, 3000004, "ET Test Inbound To Scanner", "192.0.2.22", SC)):
+        f.write(line + "\n")
+w = walls()
+check("scanner: its scans of inside addresses are not raised (replies too)", not {"ET SCAN Test Scanner Probe",
+      "GPL Test Reply To Scanner", "ET Test Flow Given"} & set(w), list(w))
+check("scanner: what it sends to the internet still is", "ET SCAN Outbound Test" in w, list(w))
+check("scanner: what other devices start to it still is", "ET Test Inbound To Scanner" in w, list(w))
+_, r = call("GET", "/api/ids/alerts")
+tag = {a["sig"]: a.get("scanner") for a in r["alerts"] if a["sid"] >= 3000000}
+check("scanner: still listed, marked", tag.get("ET SCAN Test Scanner Probe") == SC and tag.get("GPL Test Reply To Scanner") == SC
+      and tag.get("ET Test Flow Given") == SC and not tag.get("ET SCAN Outbound Test") and not tag.get("ET Test Inbound To Scanner"), tag)
+check("scanner: the line on the page", [(x["name"], x["quieted"], x["always"]) for x in r["scanners"]] == [(SC, 3, True)], r["scanners"])
+_, r = call("GET", "/api/ids/alerts?scanner=false")
+check("scanner: can be hidden", not any(a.get("scanner") for a in r["alerts"]) and r["scanners"][0]["quieted"] == 3)
+lt = time.localtime(now2)
+away = (lt.tm_wday + 3) % 7   # a window that is not now: its scans raise as usual
+st, r = call("PUT", "/api/ids/scanners", {"ip": SC, "on": True, "reason": "only at the weekend scan", "windows": [
+    {"from_day": away, "from_time": "00:00", "to_day": away, "to_time": "23:59"}]})
+check("scanner: a time window", st == 200 and not r["scanner"]["active"] and len(call("GET", "/api/ids/scanners")[1]["scanners"]) == 1, r)
+check("scanner: outside its window, its scans raise", "ET SCAN Test Scanner Probe" in walls())
+check("scanner: turned off", call("PUT", "/api/ids/scanners", {"ip": SC, "on": False, "reason": "scanner retired now"})[0] == 200
+      and call("GET", "/api/ids/scanners")[1]["scanners"] == [] and call("GET", f"/api/devices/{SC}")[1].get("scanner") is None)
+log = open(f"{tmp}/logs/admin.jsonl").read()
+check("scanner: changes in the admin log with the reason", '"action": "trusted scanner"' in log and "scanner retired now" in log)
+
 # a whole reputation-list family on one device: every group number, inbound only; outbound and other devices still raised
 with open(f"{tmp}/ids/eve.json", "a") as f:
     t0 = int(time.time())

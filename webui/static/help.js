@@ -223,6 +223,22 @@ const HELP = {
       'like any other.',
     ],
   },
+  trusted_scanner: {
+    title: 'Trusted vulnerability scanner',
+    short: 'A scanner whose scans of your own network raise no intrusion alert',
+    body: [
+      'A vulnerability scanner (Greenbone/OpenVAS, Nessus, Qualys and the like) tries attacks on purpose, so the intrusion ' +
+      'detector sees it as an attacker. Mark it here and its scans of inside addresses stop raising alerts on the wall, by ' +
+      'email, webhook and the phone app. The Intrusions page still lists every one, marked Trusted scanner, with a switch to ' +
+      'hide them.',
+      'Only connections the scanner opens to an address inside your home networks (Settings, Intrusion detection), and the ' +
+      'replies to them, are quieted. What it sends to the internet still raises an alert, so a scanner that is taken over is ' +
+      'not hidden. Traffic other devices start to it, web filtering and the other checks are unchanged.',
+      'Leave When empty to keep it on all the time, or add time windows for the scan times (for example Sat 20:00 to Mon ' +
+      '05:00, in this box\u2019s time); outside them its alerts raise as usual. It follows the scanner\u2019s network card when ' +
+      'the box knows it, else this address. Each change goes to the Admin log (and the weekly what-changed email) with your reason.',
+    ],
+  },
   about_device: {
     title: 'About this device',
     short: 'What the filter worked out about this device by listening',

@@ -228,9 +228,19 @@ def _parse(raw: bytes) -> dict | None:
         return {"t": int(t), "sid": int(al.get("signature_id", 0)), "sig": str(al.get("signature", ""))[:300],
                 "cat": str(al.get("category", ""))[:120], "sev": int(al.get("severity", 3)),
                 "src": e.get("src_ip"), "sport": e.get("src_port"), "dst": e.get("dest_ip"), "dport": e.get("dest_port"),
-                "proto": e.get("proto"), "app": e.get("app_proto"), "action": al.get("action"), "qname": _qname(e)}
+                "proto": e.get("proto"), "app": e.get("app_proto"), "action": al.get("action"), "qname": _qname(e),
+                "direction": e.get("direction"), **_flow(e)}
     except (ValueError, KeyError, TypeError, IndexError):
         return None
+
+
+def _flow(e: dict) -> dict:
+    """The side that opened the connection and the other side, as Suricata gives them on the flow (newer versions);
+    else nothing, and the packet direction tells (scanners.originator)."""
+    f = e.get("flow")
+    if isinstance(f, dict) and isinstance(f.get("src_ip"), str) and isinstance(f.get("dest_ip"), str):
+        return {"flow_src": f["src_ip"], "flow_dst": f["dest_ip"]}
+    return {}
 
 
 def _qname(e: dict) -> str | None:
@@ -309,7 +319,9 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
     from . import vpnusers
     from .detect import resolver_set
     from .wall import note_via
+    from . import scanners
     rs = resolver_set()
+    scan = scanners.addresses()
     groups: dict[str, dict] = {}
     for a in ALERTS.refresh():
         if a["t"] < since:
@@ -318,8 +330,8 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         if not lv:
             continue
         dev0, other = _device_of(a, nets)
-        if quiet(a["sid"], dev0, a["sig"], a["t"]):
-            continue
+        if quiet(a["sid"], dev0, a["sig"], a["t"]) or scanners.quiet(a, nets, scan):
+            continue   # silenced, or a trusted scanner's scan of the inside (listed on the Intrusions page only)
         for dev, via_, match, gap in credit(a, dev0, other, rs, nets):
             if dev != dev0 and quiet(a["sid"], dev, a["sig"], a["t"]):
                 continue
@@ -500,9 +512,14 @@ def update_rules(user: str = Depends(current_user)):
 @router.get("/alerts")
 def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(None, max_length=64),
                sev: int | None = Query(None, ge=1, le=3), quiet: bool = True, limit: int = Query(300, ge=1, le=2000),
-               user: str = Depends(current_user)):
+               scanner: bool = True, user: str = Depends(current_user)):
+    """The alerts, newest first. A trusted scanner's scans of the inside are marked "scanner" (scanner=false leaves
+    them out); "scanners" says which are set and how many alerts each quieted in these hours."""
     from .devices import Ident
+    from . import scanners
     ident = Ident()
+    scan = scanners.addresses(ident)
+    quieted: Counter = Counter()
     nets = _home_nets()
     since = time.time() - hours * 3600
     rows, by_sev, sigs, devs = [], Counter(), Counter(), Counter()
@@ -517,6 +534,11 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         dev0, other = _device_of(a, nets)
         if not quiet and QUIET.match(a["sig"]):
             continue
+        sc = scanners.quiet(a, nets, scan)
+        if sc:
+            quieted[id(sc)] += 1
+            if not scanner:
+                continue
         cr = credit(a, dev0, other, rs, nets)
         if device and not any(c[0] == device for c in cr) and dev0 != device:
             continue
@@ -532,6 +554,8 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         row = {**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])),
                "silenced": quiet_(a["sid"], dev0, a["sig"], a["t"]) or quiet_(a["sid"], dev, a["sig"], a["t"]),
                "family": family(a["sig"])}
+        if sc:
+            row["scanner"] = scanners.label(sc)
         if dev and vpnusers.is_vpn(dev):   # a VPN tunnel address: whoever had it when the alert fired
             row["vpn_user"] = vpnusers.user_at(dev, a["t"]) or ""
         if via_:   # a DNS server's lookup for others, credited (the server is kept as "via")
@@ -551,7 +575,8 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
     return {"alerts": rows[:limit], "total": len(rows), "by_sev": {str(k): v for k, v in by_sev.items()},
             "top_rules": [{"sid": s, "sig": g, "sev": v, "count": n, "addresses": len(sig_others.get(s, ()))}
                           for (s, g, v), n in sigs.most_common(8)],
-            "top_devices": [{"ip": ip, "count": n} for ip, n in devs.most_common(8)], "names": names}
+            "top_devices": [{"ip": ip, "count": n} for ip, n in devs.most_common(8)], "names": names,
+            "scanners": scanners.summary(scan, quieted)}
 
 
 class Silence(BaseModel):

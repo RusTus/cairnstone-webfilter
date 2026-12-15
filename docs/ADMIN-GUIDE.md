@@ -459,6 +459,14 @@ controller. `-Install` removes every other copy for the same box, under its name
   rules whose names end in "group" and a number: CINS, Dshield, Spamhaus DROP, Tor, Compromised) **All groups on this
   device**, for a public server the internet scans all day. Inbound and outbound stay separate families. Silenced
   alerts are still listed, marked, and the Silenced rules card has Undo.
+  **Trusted vulnerability scanner** (device page, About this device, administrators): for a scanner such as Greenbone
+  that attacks your own network on purpose. Alerts on connections it opens to addresses inside your own networks
+  (HOME_NET), and the replies, raise nothing on the wall, by email, webhook or phone; the Intrusions page still lists
+  them, marked **Trusted scanner**, with a switch to hide them and a line saying how many were quieted. What it sends to
+  the internet still raises an alert, and so does anything other devices start to it. Optional time windows (any days
+  and hours, for example Sat 20:00 to Mon 05:00, in the box's time) limit it to the scan times; with none it is always
+  on. It follows the scanner's network card when known, else its address. Each change needs a reason and goes to the
+  Admin log and the weekly what-changed email.
 - **Wall screen**: a big read-only screen for the IT office (off by default; with a secret link, or open on the network).
 - **Admin log**: who changed what, and every sign-in (administrators only). Each policy change has an **Undo** button: it puts back
   what that change did (for lists, only the entries it added or took off) and keeps anything changed since. A removed group

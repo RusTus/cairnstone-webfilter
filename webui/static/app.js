@@ -2993,6 +2993,18 @@ function aboutHtml(d) {
   const row = function (k, v) { if (v) rows.push('<dt>' + esc(k) + '</dt><dd>' + v + '</dd>'); };
   const day = function (t) { return new Date(t * 1000).toLocaleDateString(...LOC()); };
   const pc = d.domain_pc;
+  const sc = d.scanner;
+  if (sc || ME.role === 'admin') {
+    // a trusted vulnerability scanner: its scans of the inside raise no intrusion alerts (scanners.py)
+    row('Intrusion alerts', (sc ? '<span class="badge b-info">' + icon('search') + 'Trusted scanner</span> ' +
+      esc(sc.window_text === 'always' ? 'always on' : 'on ' + sc.window_text) +
+      (sc.windows && sc.windows.length ? ' <span class="muted small">(' + (sc.active ? 'on now' : 'off now') + ')</span>' : '') +
+      '<div class="muted small">Its scans of inside addresses raise no alert; to the internet they still do. Set by ' +
+      esc(sc.by || '') + ': ' + esc(sc.reason || '') + '</div>'
+      : '<span class="muted">Raised as usual.</span>') +
+      (ME.role === 'admin' ? ' <button type="button" class="btn ghost small-btn" id="scanner-edit">' +
+        (sc ? 'Change' : 'Trusted scanner…') + '</button>' : ''));
+  }
   if (pc) {
     // the computer's own account signing in to the domain, as the domain controllers saw it
     row('Name in the domain', '<b>' + esc(pc.name) + '</b> <span class="muted small">(signed in ' + esc(ago(pc.t).toLowerCase()) +
@@ -3105,6 +3117,62 @@ function timelineHtml(all, shown) {
     num(all.length - shown) + ' earlier)</button>' : '');
 }
 
+// Trusted vulnerability scanner (device page): on or off, any weekly time windows (none: always), a reason for the Admin log
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+function scannerForm(slot, ip, sc, after) {
+  let wins = ((sc && sc.windows) || []).map(function (w) { return Object.assign({}, w); });
+  const daySel = function (name, v) {
+    return '<select name="' + name + '">' + WEEKDAYS.map(function (n, i) {
+      return '<option value="' + i + '"' + (i === v ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
+  };
+  function draw() {
+    slot.innerHTML = card('blue', 'search', 'Trusted vulnerability scanner', '<form class="card-body scan-form" id="scan-form">' +
+      '<label class="check-row"><input type="checkbox" name="on"' + ' checked' + '> ' +
+      'This device is a trusted vulnerability scanner</label>' +
+      '<p class="hint">Intrusion alerts on connections it opens to inside addresses (and their replies) go on no wall, email, ' +
+      'webhook or phone; the Intrusions page still lists them, marked Trusted scanner. What it sends to the internet still ' +
+      'raises an alert, and so does traffic other devices start to it. Kept by its network card when known, else by this address.</p>' +
+      '<div class="scan-wins"><b>When</b> <span class="muted small">' + (wins.length ? 'only in these times (this box\u2019s time)' :
+        'always (add a time window to limit it to the scan times)') + '</span>' +
+      wins.map(function (w, i) {
+        return '<div class="scan-win" data-i="' + i + '">From ' + daySel('fd', w.from_day) + '<input type="time" name="ft" value="' +
+          esc(w.from_time) + '" required> to ' + daySel('td', w.to_day) + '<input type="time" name="tt" value="' + esc(w.to_time) +
+          '" required><button type="button" class="icon-btn" data-del="' + i + '" title="Remove this time window">' + icon('x') + '</button></div>';
+      }).join('') + '<button type="button" class="btn ghost small-btn" id="scan-add">' + icon('plus') + 'Add time window</button></div>' +
+      '<label class="wide">Why<input name="reason" required minlength="10" maxlength="300" placeholder="For example: weekly ' +
+      'vulnerability scan of all sites"></label><p class="muted small">Goes to the Admin log with your name.</p>' +
+      '<div class="actions"><button class="btn" type="submit">Save</button> <button type="button" class="btn ghost" id="scan-cancel">' +
+      'Cancel</button></div><p class="form-error" id="scan-err"></p></form>', null, 'trusted_scanner');
+    const f = document.getElementById('scan-form');
+    const read = function () {
+      f.querySelectorAll('.scan-win').forEach(function (r) {
+        const w = wins[Number(r.dataset.i)];
+        w.from_day = Number(r.querySelector('[name=fd]').value); w.from_time = r.querySelector('[name=ft]').value;
+        w.to_day = Number(r.querySelector('[name=td]').value); w.to_time = r.querySelector('[name=tt]').value;
+      });
+    };
+    document.getElementById('scan-add').addEventListener('click', function () {
+      read(); wins.push({ from_day: 5, from_time: '20:00', to_day: 0, to_time: '05:00' }); const r = f.reason.value; draw();
+      document.getElementById('scan-form').reason.value = r;
+    });
+    f.querySelectorAll('[data-del]').forEach(function (b) {
+      b.addEventListener('click', function () { read(); wins.splice(Number(b.dataset.del), 1); const r = f.reason.value; draw();
+        document.getElementById('scan-form').reason.value = r; });
+    });
+    document.getElementById('scan-cancel').addEventListener('click', function () { slot.innerHTML = ''; });
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault(); read();
+      try {
+        await api('/api/ids/scanners', { method: 'PUT', body: { ip: ip, on: f.on.checked, windows: wins, reason: f.reason.value } });
+        slot.innerHTML = ''; after();
+      } catch (e) { document.getElementById('scan-err').textContent = e.message; }
+    });
+    f.reason.focus();
+  }
+  draw();
+  slot.scrollIntoView({ block: 'nearest' });
+}
+
 async function devicePage(main) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const ip = q.get('ip') || '';
@@ -3142,7 +3210,7 @@ async function devicePage(main) {
         icon('refresh') + 'Identify</button>' : null, 'about_device') +
       '<div class="stack">' + card('amber', 'data', 'Most data by site', bars(d.data_sites, bytes, null, 'site')) +
       card('red', 'shieldx', 'Blocked', bars(d.blocked_sites, num, null, 'site')) + '</div></div>' +
-      '<div id="ls-slot"></div>' +
+      '<div id="scanner-slot"></div><div id="ls-slot"></div>' +
       card('blue', 'search', 'Why? Check a site for this device', '<form class="card-body why-form" id="why-form">' +
         '<input type="text" name="site" placeholder="Site, for example facebook.com" autocomplete="off" required>' +
         '<button class="btn" type="submit">Check</button><p class="hint">Shows every step the filter takes for this ' +
@@ -3182,6 +3250,8 @@ async function devicePage(main) {
       try { await api('/api/quarantine/let-in', { method: 'POST', body: { ip: ip } }); draw(); } catch (e) { alert(e.message); li.disabled = false; }
     });
     wireRoles(main, draw);
+    const se = document.getElementById('scanner-edit');
+    if (se) se.addEventListener('click', function () { scannerForm(document.getElementById('scanner-slot'), ip, d.scanner, draw); });
     const idb = document.getElementById('identify-again');
     if (idb) idb.addEventListener('click', async function () {
       idb.disabled = true;
@@ -5542,13 +5612,13 @@ function idsKeeping(c) {
 }
 
 async function idsPage(main) {
-  const f = { hours: 24, sev: 0, quiet: false, device: '' };
+  const f = { hours: 24, sev: 0, quiet: false, device: '', scanner: true };
   async function draw() {
     let s, r;
     try {
       s = await api('/api/ids');
       const q = '?hours=' + f.hours + (f.sev ? '&sev=' + f.sev : '') + (f.quiet ? '' : '&quiet=false') +
-        (f.device ? '&device=' + encodeURIComponent(f.device) : '');
+        (f.device ? '&device=' + encodeURIComponent(f.device) : '') + (f.scanner ? '' : '&scanner=false');
       r = await api('/api/ids/alerts' + q);
     } catch (e) { return; }
     const root = document.getElementById('ids-root');
@@ -5606,7 +5676,8 @@ async function idsPage(main) {
         const sv = SEV[a.sev] || SEV[3];
         return '<tr' + (a.quiet ? ' class="dim"' : '') + '><td class="nowrap">' + esc(timeShort(a.t)) + '<div><span class="badge ' +
           sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
-          (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : ME.role === 'admin' && !a.quiet ?
+          (a.scanner ? ' · <span class="badge b-info" title="A trusted scanner\u2019s scan of an inside address: not raised as an alert">Trusted scanner</span>' : '') +
+          (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : a.scanner ? '' : ME.role === 'admin' && !a.quiet ?
             ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
             '" data-ssig="' + esc(a.sig) + '" data-st="' + esc(a.t) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device, a) : '<span class="muted">-</span>') +
           (a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' || a.match === 'dnslog' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
@@ -5621,7 +5692,8 @@ async function idsPage(main) {
       }).join('') + '</div><select id="ids-sev"><option value="0">All severities</option>' + [1, 2, 3].map(function (v) {
         return '<option value="' + v + '"' + (f.sev === v ? ' selected' : '') + '>' + SEV[v][0] + '</option>';
       }).join('') + '</select><label class="check-row"><input type="checkbox" id="ids-quiet"' + (f.quiet ? ' checked' : '') +
-        '> Include ordinary activity (ET INFO, ET POLICY)</label>' + (f.device ? '<button type="button" class="chip" id="ids-dev">' +
+        '> Include ordinary activity (ET INFO, ET POLICY)</label>' + ((r.scanners || []).length ? '<label class="check-row">' +
+        '<input type="checkbox" id="ids-scanner"' + (f.scanner ? ' checked' : '') + '> Show trusted scanner alerts</label>' : '') + (f.device ? '<button type="button" class="chip" id="ids-dev">' +
         esc((r.names[f.device] || {}).name || f.device) + icon('x') + '</button>' : '');
       const table = r.alerts.length ? '<div class="table-wrap"><table class="ids-table"><thead><tr><th>Time</th><th>Rule</th>' +
         '<th>Device</th><th>Other side</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -5638,7 +5710,12 @@ async function idsPage(main) {
         }).join('') || '<li class="muted">None</li>') + '</ol></div>';
       body = '<div class="grid stats">' + statCard('red', 'bug', num(bs['1'] || 0), 'High severity') +
         statCard('amber', 'alert', num(bs['2'] || 0), 'Medium') + statCard('blue', 'info', num(bs['3'] || 0), 'Low') +
-        '</div><div class="filters ids-filters">' + chips + '</div><div class="grid ids-grid">' +
+        '</div><div class="filters ids-filters">' + chips + '</div>' + (r.scanners || []).map(function (x) {
+          return '<p class="notice scan-note">' + icon('search') + '<span><b>Trusted scanner:</b> <a href="#/device?ip=' +
+            encodeURIComponent(x.ips[0]) + '">' + esc(x.name || x.ips[0]) + '</a> · ' + esc(x.always ? 'always on' : 'on ' + x.window_text) +
+            (x.always ? '' : ' (' + (x.active ? 'on now' : 'off now') + ')') + ' · ' + esc(num(x.quieted)) + ' alert' + (x.quieted === 1 ? '' : 's') +
+            ' quieted in ' + esc(f.hours === 24 ? '24 h' : '7 days') + helpTip('trusted_scanner') + '</span></p>';
+        }).join('') + '<div class="grid ids-grid">' +
         card('red', 'bug', 'Alerts', '<div class="card-body flush">' + table + '</div>',
           '<span class="muted small">' + esc(num(r.total)) + '</span>') +
         '<div class="stack">' + card('purple', 'chart', 'Summary', tops) + silencedCard + settings +
@@ -5660,6 +5737,7 @@ async function idsPage(main) {
     on('ids-update', 'click', async function () { try { await api('/api/ids/update', { method: 'POST' }); } catch (e) { alert(e.message); } draw(); });
     on('ids-sev', 'change', function (ev) { f.sev = Number(ev.target.value); draw(); });
     on('ids-quiet', 'change', function (ev) { f.quiet = ev.target.checked; draw(); });
+    on('ids-scanner', 'change', function (ev) { f.scanner = ev.target.checked; draw(); });
     on('ids-dev', 'click', function () { f.device = ''; draw(); });
     document.querySelectorAll('[data-silence]').forEach(function (b) {
       b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, draw, b.dataset.st); });

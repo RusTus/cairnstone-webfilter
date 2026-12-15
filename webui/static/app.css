@@ -1348,3 +1348,13 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 @media (max-width: 760px) { .ad-ends { grid-template-columns: 1fr; } }
 .ad-stack > *, #ad-out > *, #ad-out .grid > * { min-width: 0; }
 .ad-pcs td.small { white-space: nowrap; }
+/* trusted vulnerability scanner (device page form, Intrusions page line) */
+.scan-form { display: grid; gap: 10px; }
+.scan-wins { display: grid; gap: 8px; justify-items: start; }
+.scan-win { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.scan-win input[type=time] { width: auto; }
+.scan-form .actions { display: flex; gap: 8px; }
+.scan-note { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; padding: 10px 12px; border-radius: 6px;
+  border: 1px solid var(--blue); background: color-mix(in srgb, var(--blue) var(--tint), var(--card)); }
+.scan-note svg.i { flex: none; width: 16px; height: 16px; }
+.scan-form label.wide { display: grid; gap: 6px; max-width: 640px; }
