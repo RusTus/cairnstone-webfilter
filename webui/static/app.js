@@ -6465,7 +6465,15 @@ const ALERT_TITLES = {
   hardware: function (a) { return a.title; },
   files: function (a) { return 'Filter short of open files: ' + a.open + ' of ' + a.limit; },
   audit: function () { return 'Audit only: the policy is not enforced'; },
+  cert_rejected: function (a) { return 'Inspection certificate rejected: ' + num(a.devices) + ' device(s), ' + num(a.sites) +
+    ' site(s) in the last day' + (a.suggest ? ', ' + a.suggest + ' suggested for Don\u2019t inspect' : ''); },
+  ca_missing: function (a) { return 'Inspection CA missing on ' + num(a.count) + ' PC(s)' +
+    (a.groups && a.groups.length ? ' in ' + a.groups.join(', ') : '') + (a.incomplete ? ', ' + a.incomplete + ' with an incomplete chain' : ''); },
+  ids_drops: function (a) { return 'Intrusion detection is not keeping up: missed ' + a.pct + '% of the traffic in the last hour'; },
 };
+// where a box-wide alert is fixed (no device to open)
+const ALERT_PAGES = { cert_rejected: ['#/settings?tab=inspection', 'Inspection'], ca_missing: ['#/settings?tab=inspection', 'Inspection'],
+  ids_drops: ['#/intrusions', 'Intrusions'] };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };
 async function wallPage(main) {
   let set;
@@ -6536,14 +6544,15 @@ async function wallPage(main) {
       let t = (ALERT_TITLES[a.kind] || function () { return a.kind; })(a);
       t = modeTitle(a, t);
       const who = a.device ? '<button class="link-btn" data-device="' + esc(a.device) + '">' + esc(a.name || devLabel(a.device)) + '</button>' +
-        (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : esc(a.mac || '');
+        (a.user ? '<div class="sub">' + esc(a.user) + '</div>' : '') : a.mac ? esc(a.mac) :
+        ALERT_PAGES[a.kind] ? '<a href="' + ALERT_PAGES[a.kind][0] + '">' + esc(ALERT_PAGES[a.kind][1]) + '</a>' : '';
       const dl = dnslogList(a);
       const via = a.via ? (dl ? '<details class="others"><summary class="sub">' + esc(viaText(a)) + '</summary>' + dl + '</details>' :
         '<div class="sub' + (a.match === 'name' || a.match === 'direct' || a.match === 'dnslog' ? '' : ' via-unsure') + '">' + esc(viaText(a)) + '</div>') : '';
       const ot = a.kind === 'ids' ? othersText(a) : '';
       const others = ot ? '<details class="others"><summary class="sub">' + esc(ot) + '</summary>' + othersList(a, function (t) { return ago(t); }) +
         '</details>' : '';
-      return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td>' + esc(t) +
+      return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td class="what">' + esc(t) +
         (a.site ? '<div class="sub">' + esc(a.site) + (a.site !== a.other && a.kind === 'ids' && a.other ? ' · ' + esc(a.other) : '') + '</div>' : '') + others + via + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +

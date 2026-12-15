@@ -213,17 +213,43 @@ def computer_names(now: int | None = None) -> dict[str, tuple[str, int]]:
 
 def _macs_now() -> dict[str, str]:
     """Address -> the network card heard there last (the device detector), {} without it."""
+    return {ip: m for ip, (m, _) in _macs_seen().items()}
+
+
+MAC_NEAR = 600   # a network card is noted on a sign-in only if it was heard at the address this close to it
+NO_CARRY_KINDS = ("Phone", "Phone or tablet", "Tablet", "Watch")
+
+
+def _macs_seen() -> dict[str, tuple[str, int]]:
+    """Address -> (the network card heard there last, when), {} without the device detector."""
     try:
         from .devices import sense_devices   # (devices imports this module)
-        seen: dict[str, int] = {}
-        out: dict[str, str] = {}
+        out: dict[str, tuple[str, int]] = {}
         for mac, rec in sense_devices().items():
             for ip, t in (rec.get("ips") or {}).items():
-                if t >= seen.get(ip, -1):
-                    seen[ip], out[ip] = t, mac
+                if t >= out.get(ip, ("", -1))[1]:
+                    out[ip] = (mac, int(t))
         return out
     except Exception:   # noqa: BLE001 - the sign-in is kept all the same
         return {}
+
+
+def _card_at(macs: dict, ip: str, t: int) -> str | None:
+    """The network card at an address at a sign-in: only one heard there within MAC_NEAR of it. A card heard there
+    long before (a phone that had the address earlier) is not the signing-in device's."""
+    m = macs.get(ip)
+    return m[0] if m and m[1] >= t - MAC_NEAR else None
+
+
+def no_carry(mac: str, ident) -> bool:
+    """A network card a name or person is never carried on to another address with: a private (locally
+    administered) MAC, which phones and Wi-Fi laptops make up and change, or a phone, tablet or watch."""
+    try:
+        if int(mac.split(":")[0], 16) & 2:
+            return True
+    except ValueError:
+        pass
+    return ((ident.sense.get(mac) or {}).get("kind") or "") in NO_CARRY_KINDS
 
 
 def computer_at(ip: str) -> dict | None:
@@ -371,7 +397,7 @@ def pc_for(ip: str, ident, admin: dict, pcs: dict, bymac: dict, now: int) -> tup
         return None, ("vpn_ended" if c else None)
     best: tuple[dict | None, str | None] = (c, "here") if use == "yes" else (None, use)
     cur = ident.mac_of.get(ip)
-    if cur and cur in bymac:
+    if cur and cur in bymac and not no_carry(cur, ident):
         oip, oc = bymac[cur]
         if oip != ip and now - int(oc["t"]) <= GROUP_FRESH and (best[0] is None or oc["t"] > best[0]["t"]):
             best = (oc, "moved")
@@ -408,7 +434,7 @@ def user_for(ip: str, ident, binds: dict, bymac: dict, now: int) -> tuple[dict |
             if first > int(b["t"]):
                 ok, why = False, "other"
     best: tuple[dict | None, str | None] = (b, "here") if ok else (None, why)
-    if cur and cur in bymac:
+    if cur and cur in bymac and not no_carry(cur, ident):
         oip, ob = bymac[cur]
         if oip != ip and is_current(ob, now) and (best[0] is None or ob["t"] > best[0]["t"]):
             best = (ob, "moved")
@@ -679,9 +705,9 @@ def report(body: Report, request: Request):
                 if not old or old["t"] <= e.t:
                     new = {"name": name, "t": e.t, "dc": body.dc, "first": e.t, "earlier": []}
                     if macs is None:
-                        macs = _macs_now()
-                    if macs.get(ip):   # the network card at the address then: a later device there is not this one
-                        new["mac"] = macs[ip]
+                        macs = _macs_seen()
+                    if card := _card_at(macs, ip, e.t):   # the card at the address then: a later device there is not this one
+                        new["mac"] = card
                     if old:
                         new["earlier"] = old.get("earlier", [])
                         if old["name"] == name:
@@ -709,9 +735,9 @@ def report(body: Report, request: Request):
                 continue
             new = {"user": user, "domain": " ".join(e.domain.split()).upper(), "t": e.t, "how": e.how, "dc": body.dc}
             if macs is None:
-                macs = _macs_now()
-            if macs.get(ip):   # the network card at the address then: a later device there is not this person's
-                new["mac"] = macs[ip]
+                macs = _macs_seen()
+            if card := _card_at(macs, ip, e.t):   # the card at the address then: a later device there is not this person's
+                new["mac"] = card
             if e.groups is not None:
                 new["groups"] = sorted({" ".join(g.split())[:256] for g in e.groups if g.strip()}, key=str.lower)[:300]
             elif old and old["user"].lower() == user.lower() and old.get("groups"):

@@ -681,6 +681,7 @@ pub(crate) fn download_check(
     path: &str,
     status: &str,
     headers: &[(String, String)],
+    dest: Option<&str>,
     r: &mut impl BufRead,
 ) -> Option<(Outcome, crate::downloads::Kind, String)> {
     let code: u16 = status.split(' ').nth(1).and_then(|c| c.parse().ok())?;
@@ -694,7 +695,7 @@ pub(crate) fn download_check(
         k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
     });
     let first = peek(r, chunked);
-    let (kind, file) = crate::downloads::sniff(path, headers, &first)?;
+    let (kind, file) = crate::downloads::sniff_for(path, headers, &first, dest)?;
     let o = verdict_download(&*sh.policy.read().ok()?, ip, site, kind)?;
     Some((o, kind, file))
 }
@@ -1321,6 +1322,7 @@ fn http(
             &path,
             &status,
             &headers,
+            req.header("sec-fetch-dest"),
             &mut ur,
         )
     {

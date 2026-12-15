@@ -101,7 +101,7 @@ devices.sense_devices = _sd
 
 # the group follows the device (its network card, or its VPN tunnel), never the address
 from wsaweb import vpnusers  # noqa: E402
-A, B, M = "aa:bb:cc:00:01:0a", "aa:bb:cc:00:01:0b", "aa:bb:cc:00:01:0c"
+A, B, M = "00:00:5e:00:53:0a", "00:00:5e:00:53:0b", "00:00:5e:00:53:0c"   # (global: a private MAC is never carried)
 V, V2, V3, V4 = "198.51.100.10", "198.51.100.11", "198.51.100.12", "198.51.100.13"   # VPN tunnel addresses
 
 
@@ -209,7 +209,44 @@ w = users.why_assigned("192.0.2.61", now)
 check("...and why the logon is not used", w["source"]["user_how"] == "agent_nobody", w["source"])
 check("the device's user and name from the agent", agentident.the_user(agentident.at("192.0.2.60", now, S)) == "EXAMPLE\\pat")
 agentident._STATE, agentident._BY_IP = {}, None
+
+# a phone's card on a PC's sign-in (it had the PC's address earlier): never carried, and not noted to begin with
+P1, G, L = "02:00:5e:00:53:a1", "00:00:5e:00:53:a2", "06:00:5e:00:53:a3"   # private phone MAC, a phone's global MAC, a laptop's random Wi-Fi MAC
+check("a card heard at the address 2 hours before the sign-in is not the signing-in device's",
+      users._card_at({"192.0.2.80": (P1, now - 7200)}, "192.0.2.80", now) is None)
+check("...one heard there within 10 minutes is", users._card_at({"192.0.2.80": (G, now - 60)}, "192.0.2.80", now) == G
+      and users._card_at({"192.0.2.80": (G, now + 30)}, "192.0.2.80", now) == G)
+check("private MACs and phones are never carried; a global PC card is", users.no_carry(P1, Ident2()) and users.no_carry(L, Ident2())
+      and not users.no_carry(M, Ident2()))
+Ident2.sense[G] = {"first": now - 86400, "kind": "Phone"}
+check("...nor a phone with a global MAC", users.no_carry(G, Ident2()))
+Ident2.mac_of.update({"192.0.2.81": P1, "192.0.2.83": G, "192.0.2.84": L})
+users._load()["computers"].update({"192.0.2.80": {"name": "WS-80", "t": now - 1500, "mac": P1},   # stored before this fix
+                                   "192.0.2.82": {"name": "WS-82", "t": now - 1500, "mac": G},
+                                   "192.0.2.84": {"name": "WS-84", "t": now - 600, "mac": L}})
+binds4 = {"192.0.2.80": {"user": "sam", "t": now - 1500, "groups": ["Mechanical Engineers"], "mac": P1},
+          "192.0.2.84": {"user": "pat", "t": now - 600, "groups": ["Mechanical Engineers"], "mac": L}}
+users._load()["bindings"].update(binds4)
+dn = users.device_names(Ident2(), now)
+a = users.assignments({**binds2, **binds3, **binds4}, now)
+check("the phone at a new address does not take the PC's name or person (private MAC)", "192.0.2.81" not in dn
+      and "192.0.2.81" not in a, (dn.get("192.0.2.81"), a.get("192.0.2.81")))
+check("...nor a phone with a global MAC", "192.0.2.83" not in dn, dn.get("192.0.2.83"))
+check("a Windows laptop with a random Wi-Fi MAC keeps its sign-in at its own address", dn.get("192.0.2.84") == {"ws-84"}
+      and a.get("192.0.2.84") == "Engineers", (dn.get("192.0.2.84"), a.get("192.0.2.84")))
+w = users.why_assigned("192.0.2.81", now)
+check("...and the phone's page says nothing came from the PC", w["chosen"] is None and w["source"]["pc"] is None
+      and w["source"]["user"] is None, w["source"])
 devices.Ident, vpnusers._index, vpnusers.is_vpn = _ident, _idx, _isv
+# a card last heard at an address an hour or more before a computer signed in there is not the card there now
+_sd = devices.sense_devices
+devices.sense_devices = lambda: {P1: {"ips": {"192.0.2.90": now - 7200}}, G: {"ips": {"192.0.2.91": now - 60}}}
+users._load()["computers"].update({"192.0.2.90": {"name": "WS-90", "t": now - 60},
+                                   "192.0.2.91": {"name": "WS-91", "t": now - 600}})
+i = devices.Ident()
+check("a stale card is not shown at a computer's address; a fresh one is", "192.0.2.90" not in i.mac_of
+      and i.mac_of.get("192.0.2.91") == G, i.mac_of)
+devices.sense_devices = _sd
 
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

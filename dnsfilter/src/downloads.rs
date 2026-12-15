@@ -159,14 +159,65 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A part of a page the browser fetched by itself (the request's Sec-Fetch-Dest: a script, a style sheet, a
+/// picture...), not something the person opened or saved.
+pub fn page_part(dest: Option<&str>) -> bool {
+    dest.is_some_and(|d| {
+        matches!(
+            d.trim().to_ascii_lowercase().as_str(),
+            "script"
+                | "style"
+                | "image"
+                | "font"
+                | "audio"
+                | "video"
+                | "track"
+                | "worker"
+                | "sharedworker"
+                | "serviceworker"
+                | "manifest"
+                | "object"
+                | "embed"
+                | "audioworklet"
+                | "paintworklet"
+                | "xslt"
+                | "report"
+                | "json"
+                | "webidentity"
+        )
+    })
+}
+
 /// What a download is, if it is one of the kinds: the kind and the file name to show.
+#[cfg(test)]
 pub fn sniff(path: &str, headers: &[(String, String)], first: &[u8]) -> Option<(Kind, String)> {
+    sniff_for(path, headers, first, None)
+}
+
+/// sniff, knowing what the browser fetched it as (Sec-Fetch-Dest): a part of a page (a <script>, a picture...) is
+/// never a download unless the site sends it as an attachment. Opening a page or a file (document, iframe), fetch()
+/// and requests without the header (PowerShell, curl) are checked as before.
+pub fn sniff_for(
+    path: &str,
+    headers: &[(String, String)],
+    first: &[u8],
+    dest: Option<&str>,
+) -> Option<(Kind, String)> {
     let h = |name: &str| {
         headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     };
+    if page_part(dest)
+        && !h("content-disposition").is_some_and(|v| {
+            v.trim_start()
+                .to_ascii_lowercase()
+                .starts_with("attachment")
+        })
+    {
+        return None;
+    }
     let ct = h("content-type")
         .unwrap_or("")
         .split(';')
@@ -372,6 +423,44 @@ mod tests {
         );
         let plain_zip = b"PK\x03\x04\x14\x00\x00\x00\x08\x00";
         assert_eq!(sniff("/x.zip", &[], plain_zip), None);
+    }
+
+    #[test]
+    fn page_parts_by_fetch_dest() {
+        let none: &[u8] = b"";
+        let bin = hd(&[("Content-Type", "application/octet-stream")]);
+        // a page's <script> sent as octet-stream: not a script download
+        assert_eq!(
+            sniff_for("/static/app.js", &bin, none, Some("script")),
+            None
+        );
+        assert_eq!(sniff_for("/static/app.js", &[], none, Some("script")), None);
+        let mut mz = b"MZ".to_vec();
+        mz.resize(128, 0);
+        assert_eq!(sniff_for("/img/x.png", &bin, &mz, Some("image")), None);
+        // opening the file, or no header (curl, PowerShell): counted as before
+        assert_eq!(
+            sniff_for("/static/app.js", &bin, none, Some("document")).map(|x| x.0),
+            Some(Kind::Scripts)
+        );
+        assert_eq!(
+            sniff_for("/static/app.js", &bin, none, Some("empty")).map(|x| x.0),
+            Some(Kind::Scripts)
+        );
+        assert_eq!(
+            sniff_for("/static/app.js", &bin, none, None).map(|x| x.0),
+            Some(Kind::Scripts)
+        );
+        // a part sent as an attachment is still a download
+        assert_eq!(
+            sniff_for(
+                "/get",
+                &hd(&[("Content-Disposition", "Attachment; filename=run.js")]),
+                none,
+                Some("script")
+            ),
+            Some((Kind::Scripts, "run.js".into()))
+        );
     }
 
     #[test]

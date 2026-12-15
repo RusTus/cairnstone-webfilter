@@ -208,6 +208,9 @@ def best_name(rec: dict) -> str | None:
     return os_ or kind
 
 
+STALE_CARD = 3600
+
+
 class Ident:
     """Address -> device: MAC (from the detector), admin name (saved by MAC when known), detected name."""
 
@@ -229,6 +232,11 @@ class Ident:
         self.saved = load_saved()
         self._binds: dict | None = None
         self._pcs: dict | None = None
+        # a card last heard at an address well before a computer signed in there is not that computer's (a phone that
+        # had the address earlier; the computer's own card is not always heard): not taken as the card there now
+        for ip, (_, t) in self.computers().items():
+            if ip in self.mac_of and t > seen[ip] + STALE_CARD:
+                del self.mac_of[ip]
 
     def user(self, ip: str) -> str | None:
         """Who signed in at this address: the agent on the PC while it is fresh (agentident), else the domain

@@ -432,6 +432,7 @@ button.help svg.i { width: 15px; height: 15px; vertical-align: 0; }
 .card-head .right .small-btn { margin-left: 10px; }
 #wall-mode { display: inline-flex; }
 .alerts-table .w-lvl { width: 100px; } .alerts-table .w-dev { width: 220px; } .alerts-table .w-n { width: 70px; }
+.alerts-table td.what { white-space: normal; overflow-wrap: anywhere; }
 .alerts-table .w-ago { width: 100px; } .alerts-table .w-act { width: 170px; }
 a.btn { display: inline-block; } a.btn:hover { color: #fff; }
 

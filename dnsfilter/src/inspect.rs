@@ -1021,6 +1021,7 @@ fn forward(
                 path,
                 &status,
                 &headers,
+                req.header("sec-fetch-dest"),
                 sr,
             )
         {
