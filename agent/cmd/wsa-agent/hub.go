@@ -27,11 +27,33 @@ type hub struct {
 	titles  bool                    // the box keeps window titles (passed to the Mac watchers: they need a permission)
 	screen  map[string]string       // user -> the Screen Recording permission ("on", "off"; Mac only)
 	ask     map[string]client.Shoot // user -> a screenshot the box asked for, not yet passed to the watcher
+	on      map[string]int          // user -> watchers connected (Mac: the people signed in)
 }
 
 func newHub(shotQ queue.Queue, shots config.Shots) *hub {
 	return &hub{pending: map[string][]report.Record{}, segs: map[string][]report.Segment{}, shotQ: shotQ, shots: shots, screen: map[string]string{},
-		ask: map[string]client.Shoot{}}
+		ask: map[string]client.Shoot{}, on: map[string]int{}}
+}
+
+// online counts a person's watcher in (+1) or out (-1).
+func (h *hub) online(user string, n int) {
+	h.mu.Lock()
+	if h.on[user] += n; h.on[user] <= 0 {
+		delete(h.on, user)
+	}
+	h.mu.Unlock()
+}
+
+// people: those with a watcher connected now.
+func (h *hub) people() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.on))
+	for u := range h.on {
+		out = append(out, u)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (h *hub) setShots(s config.Shots) {

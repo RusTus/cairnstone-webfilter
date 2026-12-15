@@ -143,6 +143,12 @@ malware and phishing sites are never offered. Clear the list of what people need
   tunnel there now counts, and it ends with the tunnel; without tunnel events, the time rules alone. The device page
   shows the group the filter uses now and **Group from** (for example "domain sign-in by PC-0042 with this network
   card at its previous address, 3 hours ago"), with why a name or person seen there is not used.
+  **The agent comes first.** A PC with the Cairnstone Agent tells the box its name, network cards, addresses and who is
+  signed in: when it starts, at once when any of them changes (a new address, a VPN tunnel, a sign-in or out) and
+  every 5 minutes. While it is fresh this beats the domain controllers' sign-ins ("Group from: the agent on PC-0042");
+  with nobody signed in, an earlier logon there no longer counts; with several people on a shared PC, the logons
+  decide. After about 10 minutes without a word (the agent stopped, the PC left) the other sources count again, and
+  its word is dropped at once when another network card is at the address or a VPN tunnel there began after it spoke.
 - **By address**: no AD groups or names, only addresses or subnets. Example: Printers 172.16.1.0/24, Phones
   172.16.2.0/24. The most specific match wins.
 
@@ -663,6 +669,13 @@ minutes and 6, 12 or 20 an hour; these are marked "on a switch" in the viewer an
 as Not work is in front for the first time that day, when one stays in front 10, 20 or 30 minutes (and again each time
 as long), or when a window title holds a word from the Search terms list; the box asks the agent, which takes it only
 while the same program is still in front. Remove it from a PC with `wsa-agent.exe uninstall` (add `--purge` to delete its queue too).
+
+**Inspection CA on PCs**: the agent is sent the box's HTTPS inspection CA and checks whether the PC trusts it (Windows:
+the computer's Trusted Root and Intermediate stores, Group Policy copies included; Mac: the System keychain and its
+trust settings; revocation is not checked), when it starts, once a day and as soon as the CA changes. Each device page
+shows **Inspection CA**: Installed, Not installed or Chain incomplete (a certificate between the box's CA and your root
+is missing on the PC). Devices has an **Inspection CA** filter, the HTTPS inspection page a summary by policy group,
+and the wall one warning for PCs in inspected groups without it.
 
 **Agents** (in the menu): every PC with the agent at a glance, for today or the last 7, 14 or 30 days. Each PC's
 time at the keyboard counts as Work, Neutral or Not work by the settings of its policy group (as in Usage for a person),

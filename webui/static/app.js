@@ -1666,7 +1666,8 @@ async function settingsPage(main) {
         step('Block page for HTTPS:', 'blocked sites show the block page (and the warning page with Continue) instead of a browser error.') +
         step('Pages on the timeline:', 'each page opened, with its address (not every picture and script).') +
         step('Sites are still checked:', 'a site with an invalid certificate is refused with the reason, never passed on.') +
-        '</ul></div>', null, null) + '</div><div id="st-rej"></div>';
+        '</ul></div>', null, null) + '</div><div id="st-agentca"></div><div id="st-rej"></div>';
+    agentCaCard(document.getElementById('st-agentca'));
     rejectionsCard(document.getElementById('st-rej'), admin, function () { drawInspect(body); });
     const f = document.getElementById('st-insp');
     const msg2 = function (t, ok) { const m = document.getElementById('st-ca-msg'); if (m) { m.className = 'save-msg ' + (ok ? 'ok' : 'bad'); m.textContent = t; } };
@@ -2765,6 +2766,7 @@ function sideBadge(d) {
     : ' <span class="badge b-plain side-tag" title="Heard on the LAN side, behind the filter.">LAN</span>';
 }
 const DEVICE_SIDES = [['', 'Both sides'], ['lan', 'LAN side'], ['wan', 'WAN side']];
+const DEVICE_CA = [['', 'Any'], ['missing', 'Missing or incomplete'], ['yes', 'Installed'], ['old', 'Not checked since it changed']];
 const DEVICE_VIEWS = [
   ['within=1', 'Seen in the last day'], ['within=7', 'Seen in the last 7 days'], ['within=30', 'Seen in the last 30 days'],
   ['away=30', 'Not seen for 30 days'], ['away=90', 'Not seen for 90 days'], ['away=365', 'Not seen for a year'],
@@ -2776,6 +2778,8 @@ async function devicesPage(main) {
   if (view === null || !DEVICE_VIEWS.some(function (v) { return v[0] === view; })) view = 'within=7';
   let side = new URLSearchParams(location.hash.split('?')[1] || '').get('side') || '';
   let q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
+  let caf = new URLSearchParams(location.hash.split('?')[1] || '').get('ca') || '';
+  if (!DEVICE_CA.some(function (v) { return v[0] === caf; })) caf = '';
   let cache = null;   // {view, list, idset}: typing in the search box filters it without asking the box again
   const hex = function (s) { return String(s || '').toLowerCase().replace(/[^0-9a-f]/g, ''); };
   const matches = function (d, words) {
@@ -2784,10 +2788,10 @@ async function devicesPage(main) {
   };
   async function draw(keep) {
     let list, idset = { enabled: false };
-    if (keep && cache && cache.view === view) { list = cache.list.slice(); idset = cache.idset; } else {
-      try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '')); } catch (e) { return; }
+    if (keep && cache && cache.view === view && cache.caf === caf) { list = cache.list.slice(); idset = cache.idset; } else {
+      try { list = await api('/api/devices?hours=168' + (view ? '&' + view : '') + (caf ? '&ca=' + caf : '')); } catch (e) { return; }
       try { idset = await api('/api/devices/identify/settings'); } catch (e) { /* shown as off */ }
-      cache = { view: view, list: list.slice(), idset: idset };
+      cache = { view: view, caf: caf, list: list.slice(), idset: idset };
     }
     const wanCount = list.filter(function (d) { return d.side === 'wan' && !d.this_box; }).length;
     if (side) list = list.filter(function (d) { return d.side === side; });
@@ -2808,9 +2812,11 @@ async function devicesPage(main) {
         'Waiting</span>' : '';
       const srvb = d.role === 'server' ? ' <span class="badge b-info" title="Server: many people sign in through it; none of them ' +
         'becomes the person at it">' + icon('server') + 'Server</span>' : '';
+      const cab = d.ca === 'no' || d.ca === 'incomplete' ? ' <span class="badge ' + (d.ca === 'no' ? 'b-bad' : 'b-warn') +
+        '" title="The agent on this PC checked the HTTPS inspection CA">' + icon('lock') + (d.ca === 'no' ? 'No inspection CA' : 'CA chain incomplete') + '</span>' : '';
       const who = d.user ? '<div class="sub user-line">' + icon('user') + esc(d.user) + '</div>' : '';
       const what = [d.kind, d.os && d.os !== d.kind ? d.os : null].filter(Boolean).join(' · ');
-      return '<tr><td>' + name + self + iot + srvb + wait + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
+      return '<tr><td>' + name + self + iot + srvb + wait + cab + who + '</td><td><span class="mono">' + esc(d.ip) + '</span>' + sideBadge(d) +
         (d.mac ? '<div class="sub mono">' + esc(d.mac) + '</div>' : '') + '</td><td>' + esc(what) +
         (d.maker ? '<div class="sub">' + esc(d.maker) + '</div>' : '') + '</td><td>' + esc(d.group || '') + '</td><td>' +
         esc(ago(d.last)) + '</td><td class="num">' + esc(num(d.lookups)) + '</td><td class="num">' +
@@ -2824,6 +2830,9 @@ async function devicesPage(main) {
       '<label class="view-pick"><span class="muted">Side' + helpTip('device_side') + '</span><select id="dev-side">' + DEVICE_SIDES.map(function (v) {
         return '<option value="' + v[0] + '"' + (v[0] === side ? ' selected' : '') + '>' + esc(v[1]) +
           (v[0] === 'wan' && wanCount ? ' (' + num(wanCount) + ')' : '') + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="view-pick"><span class="muted">Inspection CA' + helpTip('agent_ca') + '</span><select id="dev-ca">' + DEVICE_CA.map(function (v) {
+        return '<option value="' + v[0] + '"' + (v[0] === caf ? ' selected' : '') + '>' + esc(v[1]) + '</option>';
       }).join('') + '</select></label>';
     main.innerHTML = '<div class="page-head"><h1>Devices' + helpTip('devices') + '</h1><div class="head-actions">' +
       '<label class="id-switch"><span>Identify new devices' + helpTip('identify') + '</span><input type="checkbox" class="switch" ' +
@@ -2846,6 +2855,7 @@ async function devicesPage(main) {
       catch (e) { alert(e.message); cb.checked = !cb.checked; }
     });
     document.getElementById('dev-side').addEventListener('change', function (ev) { side = ev.target.value; draw(true); });
+    document.getElementById('dev-ca').addEventListener('change', function (ev) { caf = ev.target.value; draw(); });
     const qi = document.getElementById('dev-q');
     let qt;
     qi.addEventListener('input', function () {
@@ -2991,9 +3001,11 @@ function groupCopy(g) {
 
 // Where this device's policy group comes from (devices._group_now, users.why_assigned): it follows the device
 // (its network card, or the VPN tunnel), not the address
-const HOW_PC = { here: 'from this address', moved: 'with this network card at its previous address', vpn: 'during this VPN tunnel' };
+const HOW_PC = { here: 'from this address', moved: 'with this network card at its previous address', vpn: 'during this VPN tunnel',
+  agent: 'said by the agent on the PC' };
 const NOT_USED = { old: 'no sign-in from it in the last day', other: 'another device (network card) is at this address now',
-  vpn_ended: 'the VPN tunnel it signed in on has ended', saved: 'the saved name is used instead' };
+  vpn_ended: 'the VPN tunnel it signed in on has ended', saved: 'the saved name is used instead',
+  agent_nobody: 'the agent on the PC says nobody is signed in now' };
 function groupFrom(d) {
   const f = d.group_from;
   if (!d.group) return '';
@@ -3004,6 +3016,7 @@ function groupFrom(d) {
   if (f.iot) why = 'marked IoT';
   else if (f.waiting) why = 'a new device, waiting to be let in';
   else if (f.how === 'assigned' && f.name_match && f.saved_name) why = 'its saved name <b>' + esc(f.saved_name) + '</b>';
+  else if (f.how === 'assigned' && f.name_match && f.pc && f.pc_how === 'agent') why = 'the agent on <b>' + esc(f.pc) + '</b>' + when(f.pc_t);
   else if (f.how === 'assigned' && f.name_match && f.pc) why = 'domain sign-in by <b>' + esc(f.pc) + '</b> ' + esc(HOW_PC[f.pc_how] || '') + when(f.pc_t);
   else if (f.how === 'assigned' && f.ad_match && f.ad_match.length && f.user) why = 'signed-in user <b>' + esc(f.user) + '</b> (AD group ' +
     esc(f.ad_match[0]) + ') ' + esc(HOW_PC[f.user_how] || '') + when(f.user_t);
@@ -3021,6 +3034,21 @@ function aboutHtml(d) {
   const day = function (t) { return new Date(t * 1000).toLocaleDateString(...LOC()); };
   const pc = d.domain_pc;
   row('Group from', groupFrom(d));
+  const ai = d.agent_ident;
+  if (ai) {
+    // the agent's word on who this PC is (agentident.py): it comes before the domain sign-ins
+    row('Agent', '<b>' + esc(ai.computer) + '</b> <span class="muted">' + esc(ago(ai.t).toLowerCase()) + '</span>' +
+      '<div class="muted small">' + (ai.users && ai.users.length ? 'Signed in: ' + ai.users.map(esc).join(', ') : 'Nobody signed in') +
+      (ai.macs && ai.macs.length ? ' · <span class="mono">' + ai.macs.map(esc).join(', ') + '</span>' : '') + '</div>');
+  }
+  const ac = d.agent_ca;
+  if (ac) {
+    const CAB = { yes: ['b-ok', 'Installed'], no: ['b-bad', 'Not installed'], incomplete: ['b-warn', 'Chain incomplete'],
+      old: ['b-plain', 'Not checked since the CA changed'] }[ac.result] || ['b-plain', ac.result];
+    row('Inspection CA', '<span class="badge ' + CAB[0] + '">' + esc(CAB[1]) + '</span>' + helpTip('agent_ca') +
+      ' <span class="muted small">checked by the agent' + (ac.t ? ' ' + esc(ago(ac.t).toLowerCase()) : '') + '</span>' +
+      (ac.why ? '<div class="muted small">' + esc(ac.why) + '</div>' : ''));
+  }
   const cr = d.cert_rejects;
   if (cr) {
     // it turned down the inspection certificate (certreject.py), with what it did
@@ -5588,6 +5616,32 @@ async function brandingPage(main) {
 
 // Devices and programs that turn down the inspection certificate (certreject.py): only real rejections, with the
 // evidence; a site several devices reject is suggested for Don't inspect (an administrator confirms, with a reason)
+// the agents' check of the inspection CA on each PC (agentident.py), by policy group: inspected groups first
+async function agentCaCard(slot) {
+  if (!slot) return;
+  let r;
+  try { r = await api('/api/agent/ca'); } catch (e) { return; }
+  if (!r.checked) return;
+  const CAB = { no: ['b-bad', 'Not installed'], incomplete: ['b-warn', 'Chain incomplete'], old: ['b-plain', 'Not checked since the CA changed'] };
+  const rows = r.groups.map(function (g) {
+    const bad = g.no + g.incomplete;
+    return '<tr><td>' + (g.group ? esc(g.group) : '<span class="muted">(not known yet)</span>') + (g.inspected ? ' <span class="badge b-info">Inspected</span>' : '') +
+      '</td><td class="num">' + esc(num(g.yes)) + '</td><td class="num">' + (g.no ? '<span class="badge b-bad">' + esc(num(g.no)) + '</span>' : '0') +
+      '</td><td class="num">' + (g.incomplete ? '<span class="badge b-warn">' + esc(num(g.incomplete)) + '</span>' : '0') + '</td><td class="num">' + esc(num(g.old)) + '</td></tr>' +
+      (g.pcs.length && (bad || g.inspected) ? '<tr class="ca-pcs"><td colspan="5">' + g.pcs.map(function (p) {
+        const b = CAB[p.result] || ['b-plain', p.result];
+        return '<div><a href="#/device?ip=' + encodeURIComponent(p.ip) + '">' + esc(p.computer || p.ip) + '</a> <span class="badge ' + b[0] + '">' + esc(b[1]) +
+          '</span>' + (p.why ? ' <span class="muted small">' + esc(p.why) + '</span>' : '') + '</div>';
+      }).join('') + '</td></tr>' : '');
+  }).join('');
+  slot.innerHTML = card('green', 'shield', 'Inspection CA on PCs (agent)', '<div class="card-body">' +
+    '<p class="hint">Each PC with the agent checks whether it trusts this CA (its trusted roots, Group Policy copies included; no revocation ' +
+    'check): when it starts, once a day and when the CA changes. PCs without it see certificate warnings when their group is inspected. ' +
+    '<a href="#/devices?ca=missing">Devices without it</a></p><div class="table-wrap"><table class="rej-table ca-table"><thead><tr><th>Policy group</th>' +
+    '<th class="num">Installed</th><th class="num">Not installed</th><th class="num">Chain incomplete</th><th class="num">Not checked yet</th></tr></thead><tbody>' +
+    rows + '</tbody></table></div></div>', null, 'agent_ca');
+}
+
 async function rejectionsCard(slot, admin, after) {
   if (!slot) return;
   let r;

@@ -309,6 +309,8 @@ def pc_forget(pid: str, user: str = Depends(admin_user)):
         if p is None:
             raise HTTPException(404, "No such PC.")
         _write(PCS, pcs, ".agent-pcs-")
+    from . import agentident
+    agentident.forget(pid)
     audit(user, "agent-pc-forget", pc=pid, computer=p.get("computer"))
     return {"ok": True}
 

@@ -193,6 +193,7 @@ python3 webui/tests/test_worktime.py || fail=1
 python3 webui/tests/test_agentdash.py || fail=1
 python3 webui/tests/test_elkdns.py || fail=1
 python3 webui/tests/test_agent.py || fail=1
+python3 webui/tests/test_agentident.py || fail=1
 python3 webui/tests/test_agentsign.py || fail=1
 python3 webui/tests/test_agentmac.py || fail=1
 python3 webui/tests/test_shots.py || fail=1

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cairnstone/agent/internal/config"
+	"cairnstone/agent/internal/ident"
 	"cairnstone/agent/internal/report"
 )
 
@@ -188,4 +189,11 @@ func (c *Client) Download(id, key string, o Offer, w io.Writer) error {
 		return errors.New("the download does not match its checksum")
 	}
 	return nil
+}
+
+// Hello tells the box who this PC is (and what it found about the box's CA); the answer carries the box's CA.
+func (c *Client) Hello(id, key string, body ident.Body) (ident.Answer, error) {
+	var a ident.Answer
+	err := c.post("/api/agent/hello", map[string]string{"X-WSA-Agent": id, "X-WSA-Key": key}, body, &a)
+	return a, err
 }

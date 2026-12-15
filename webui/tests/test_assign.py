@@ -153,6 +153,62 @@ check("where the group comes from, for the device page", w["chosen"] == "Enginee
 w = users.why_assigned("192.0.2.10", now)
 check("...and why the old device's is not used", w["chosen"] is None and w["source"]["pc_how"] == "other"
       and w["source"]["user_how"] == "other", w["source"])
+
+# the agent on the PC (agentident): its word comes first while it is fresh, and follows the network card
+from wsaweb import agentident  # noqa: E402
+C, D, P, S = "00:00:5e:00:53:40", "00:00:5e:00:53:50", "00:00:5e:00:53:99", "00:00:5e:00:53:60"
+V5 = "198.51.100.14"
+Ident2.mac_of.update({"192.0.2.40": C, "192.0.2.41": C, "192.0.2.50": P, "192.0.2.51": D, "192.0.2.60": S,
+                      "192.0.2.61": "00:00:5e:00:53:61", "192.0.2.62": "00:00:5e:00:53:62"})
+vpnusers._index = lambda: {V5: [[now - 1200, None, "pat"]], V2: [[now - 7200, now - 3600, "alice"], [now - 600, None, "bob"]]}
+agentident._GROUPS["pat"] = (time.time(), ["Mechanical Engineers"])
+
+
+def hello(ip, comp, macs, us, t):
+    return {"t": t, "ip": ip, "computer": comp, "macs": macs, "ips": [ip], "users": us}
+
+
+agentident._STATE = {
+    "a" * 32: hello("192.0.2.41", "WS-40", [C], ["EXAMPLE\\pat"], now - 30),      # was at .40, a new DHCP address
+    "b" * 32: hello(V5, "WS-45", [], ["EXAMPLE\\pat"], now - 60),                  # on the VPN, tunnel up since before
+    "c" * 32: hello(V2, "WS-46", [], ["EXAMPLE\\pat"], now - 620),                 # said hello before bob's tunnel began
+    "d" * 32: hello("192.0.2.50", "WS-50", [D], ["EXAMPLE\\pat"], now - 120),      # agent stopped; a phone has the address
+    "e" * 32: hello("192.0.2.51", "WS-51", [D], ["EXAMPLE\\pat"], now - 900),      # not heard for 15 minutes
+    "f" * 32: hello("192.0.2.60", "WS-60", [S], ["EXAMPLE\\pat"], now - 60),       # the domain says another PC and person
+    "g" * 32: hello("192.0.2.61", "WS-61", [], [], now - 60),                       # nobody signed in
+    "h" * 32: hello("192.0.2.62", "WS-62", [], ["EXAMPLE\\pat", "EXAMPLE\\sam"], now - 60),   # a shared PC
+}
+agentident._BY_IP = None
+users._load()["computers"].update({"192.0.2.60": {"name": "WS-OLD", "t": now - 600, "mac": S},
+                                   "192.0.2.51": {"name": "WS-OLD51", "t": now - 600, "mac": D}})
+binds3 = {"192.0.2.60": {"user": "bob", "t": now - 600, "groups": [], "mac": S},
+          "192.0.2.61": {"user": "pat", "t": now - 600, "groups": ["Mechanical Engineers"], "mac": "00:00:5e:00:53:61"},
+          "192.0.2.62": {"user": "sam", "t": now - 600, "groups": ["Mechanical Engineers"], "mac": "00:00:5e:00:53:62"},
+          "192.0.2.51": {"user": "sam", "t": now - 600, "groups": ["Mechanical Engineers"], "mac": D}}
+users._load()["bindings"].update(binds3)
+dn = users.device_names(Ident2(), now)
+a = users.assignments({**binds2, **binds3}, now)
+check("agent PC changes address: its name and person follow at once", dn.get("192.0.2.41") == {"ws-40"}
+      and a.get("192.0.2.41") == "Engineers", (dn.get("192.0.2.41"), a.get("192.0.2.41")))
+check("...and its old address is not the agent's any more", "ws-40" not in dn.get("192.0.2.40", set()), dn.get("192.0.2.40"))
+check("agent PC on the VPN: counts during the tunnel it spoke in", dn.get(V5) == {"ws-45"} and a.get(V5) == "Engineers",
+      (dn.get(V5), a.get(V5)))
+check("...not for a tunnel that began after it last spoke", "ws-46" not in dn.get(V2, set()) and V2 not in a, (dn.get(V2), a.get(V2)))
+check("agent stopped and its address now a phone's: dropped at once", "192.0.2.50" not in dn and "192.0.2.50" not in a,
+      (dn.get("192.0.2.50"), a.get("192.0.2.50")))
+check("agent not heard for over 10 minutes: the domain's sign-ins count again", dn.get("192.0.2.51") == {"ws-old51"}
+      and a.get("192.0.2.51") == "Engineers", (dn.get("192.0.2.51"), a.get("192.0.2.51")))
+check("the agent comes before the domain's sign-ins (name and person)", dn.get("192.0.2.60") == {"ws-60"}
+      and a.get("192.0.2.60") == "Engineers", (dn.get("192.0.2.60"), a.get("192.0.2.60")))
+check("the agent says nobody is signed in: the last logon there does not count", "192.0.2.61" not in a, a.get("192.0.2.61"))
+check("several people on a shared PC: the logons decide", a.get("192.0.2.62") == "Engineers", a.get("192.0.2.62"))
+w = users.why_assigned("192.0.2.60", now)
+check("Group from: the agent", w["source"]["pc"] == "WS-60" and w["source"]["pc_how"] == "agent"
+      and w["source"]["user"] == "EXAMPLE\\pat" and w["source"]["user_how"] == "agent", w["source"])
+w = users.why_assigned("192.0.2.61", now)
+check("...and why the logon is not used", w["source"]["user_how"] == "agent_nobody", w["source"])
+check("the device's user and name from the agent", agentident.the_user(agentident.at("192.0.2.60", now, S)) == "EXAMPLE\\pat")
+agentident._STATE, agentident._BY_IP = {}, None
 devices.Ident, vpnusers._index, vpnusers.is_vpn = _ident, _idx, _isv
 
 print("all ok" if not fails else f"{fails} FAILED")

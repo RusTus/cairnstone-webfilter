@@ -16,6 +16,7 @@ import (
 
 	"cairnstone/agent/internal/client"
 	"cairnstone/agent/internal/config"
+	"cairnstone/agent/internal/ident"
 	"cairnstone/agent/internal/queue"
 	"cairnstone/agent/internal/sender"
 	"cairnstone/agent/internal/win"
@@ -79,6 +80,16 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 	log.Printf("started, version %s, box %s", version, cfg.Box)
 	cleanAfterUpdate()
 	var upd updater
+	hl := &ident.Hello{Send: func(b ident.Body) (ident.Answer, error) { return snd.C.Hello(snd.Cfg.ID, snd.Cfg.Key, b) },
+		Trust: ident.SystemTrust}
+	hello := func() { // who this PC is: at once when its addresses or the people signed in change
+		if cfg.Box == "" || cfg.Key == "" {
+			return
+		}
+		if _, err := hl.Tick(time.Now(), ident.Local(computer, a.users()), version, runtime.GOARCH); err != nil {
+			log.Printf("hello: %v", err)
+		}
+	}
 	check := time.NewTicker(5 * time.Second)
 	minute := time.NewTicker(time.Minute)
 	defer check.Stop()
@@ -92,6 +103,7 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 				s <- c.CurrentStatus
 			case svc.SessionChange:
 				a.watchAll(exe)
+				hello()
 			case svc.Stop, svc.Shutdown:
 				s <- svc.Status{State: svc.StopPending}
 				a.stopAll()
@@ -100,6 +112,7 @@ func (a *agentService) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- 
 			}
 		case <-check.C:
 			a.watchAll(exe)
+			hello()
 		case <-minute.C:
 			a.hub.enqueue(snd, cfg.Titles, runtime.GOARCH)
 			if cfg.Box != "" {
@@ -172,6 +185,19 @@ func (a *agentService) passSettings(w *watcher) {
 	if _, err := w.proc.In.Write(append(b, '\n')); err == nil {
 		w.shots = &cur
 	}
+}
+
+// users: the people signed in now (one watcher each).
+func (a *agentService) users() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, w := range a.watchers {
+		if w.proc.Running() {
+			out = append(out, w.user)
+		}
+	}
+	return out
 }
 
 func (a *agentService) stopAll() {

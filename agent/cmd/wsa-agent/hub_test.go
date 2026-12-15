@@ -121,3 +121,19 @@ func TestHubPassesWhatTheBoxAskedFor(t *testing.T) {
 		t.Fatalf("decoded")
 	}
 }
+
+func TestPeople(t *testing.T) {
+	h := newHub(queue.Queue{}, config.Shots{})
+	h.online(`MAC-1\pat`, 1)
+	h.online(`MAC-1\ana`, 1)
+	h.online(`MAC-1\pat`, 1)
+	h.online(`MAC-1\pat`, -1)
+	if got := h.people(); len(got) != 2 || got[0] != `MAC-1\ana` {
+		t.Fatalf("got %v", got)
+	}
+	h.online(`MAC-1\pat`, -1)
+	h.online(`MAC-1\ana`, -1)
+	if got := h.people(); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+}

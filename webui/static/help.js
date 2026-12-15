@@ -223,6 +223,19 @@ const HELP = {
       'like any other.',
     ],
   },
+  agent_ca: {
+    title: 'Inspection CA on PCs',
+    short: 'Whether each PC with the agent trusts the HTTPS inspection CA',
+    body: [
+      'The agent on each PC (Windows and Mac) is sent this box\u2019s inspection CA and checks whether the PC trusts it: on Windows ' +
+      'against the computer\u2019s Trusted Root and Intermediate stores (copies from Group Policy included), on a Mac with the System ' +
+      'keychain and its trust settings. Revocation is not checked: the PC may not reach the CA\u2019s list.',
+      'Installed: the CA leads to a root the PC trusts. Not installed: the box\u2019s own CA, or your organisation\u2019s root above it, ' +
+      'is not trusted (Group Policy not applied yet?). Chain incomplete: a certificate between the box\u2019s CA and the root is missing ' +
+      'on the PC. Checked when the agent starts, once a day and as soon as the CA changes.',
+      'PCs in inspected groups that do not trust it raise one warning on the wall; Devices can list them (Inspection CA filter).',
+    ],
+  },
   cert_rejected: {
     title: 'Rejected certificate',
     short: 'Devices and programs that turn down the inspection certificate',

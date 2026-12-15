@@ -22,6 +22,7 @@ import (
 
 	"cairnstone/agent/internal/client"
 	"cairnstone/agent/internal/config"
+	"cairnstone/agent/internal/ident"
 	"cairnstone/agent/internal/queue"
 	"cairnstone/agent/internal/sender"
 )
@@ -82,6 +83,10 @@ func runService() error {
 	cleanAfterUpdate()
 	go accept(ln, h)
 	var upd updater
+	hl := &ident.Hello{Send: func(b ident.Body) (ident.Answer, error) { return snd.C.Hello(snd.Cfg.ID, snd.Cfg.Key, b) },
+		Trust: ident.SystemTrust}
+	check := time.NewTicker(5 * time.Second) // who this Mac is: at once when its addresses or the people signed in change
+	defer check.Stop()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	minute := time.NewTicker(time.Minute)
@@ -92,6 +97,12 @@ func runService() error {
 			h.enqueue(snd, cfg.Titles, arch())
 			log.Printf("stopped")
 			return nil
+		case <-check.C:
+			if cfg.Box != "" && cfg.Key != "" {
+				if _, err := hl.Tick(time.Now(), ident.Local(computerName(), h.people()), version, arch()); err != nil {
+					log.Printf("hello: %v", err)
+				}
+			}
 		case <-minute.C:
 			h.enqueue(snd, cfg.Titles, arch())
 			if cfg.Box != "" {
@@ -148,8 +159,10 @@ func accept(ln net.Listener, h *hub) {
 		n++
 		mu.Unlock()
 		log.Printf("watcher for %s connected", who)
+		h.online(who, 1)
 		go func() {
 			defer func() {
+				h.online(who, -1)
 				c.Close()
 				mu.Lock()
 				n--

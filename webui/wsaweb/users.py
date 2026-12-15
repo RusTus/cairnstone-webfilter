@@ -354,12 +354,17 @@ def pc_for(ip: str, ident, admin: dict, pcs: dict, bymac: dict, now: int) -> tup
     """The computer's name in the domain that counts for this address now, and how: "here" (signed in from this
     address, from the network card there now), "moved" (signed in from another address with the network card
     that is here now: a new DHCP address), "vpn" (signed in during the VPN tunnel there now); else None and why
-    not ("saved", "old", "other", "vpn_ended") or None when nothing is known."""
+    not ("saved", "old", "other", "vpn_ended") or None when nothing is known. The agent on the PC (agentident), while
+    it is fresh, comes before the sign-ins: "agent"."""
     c = pcs.get(ip)
     use = domain_name_use(ip, c, ident, admin, now) if c else None
     if use == "saved":
         return None, "saved"
     tun = _tunnel(ip, now)
+    from . import agentident
+    a = agentident.at(ip, now, ident.mac_of.get(ip), tun)
+    if a and a.get("computer"):
+        return {"name": a["computer"].upper(), "t": int(a["t"]), "dc": "agent", "agent": True}, "agent"
     if tun is not None:   # a tunnel address: only a sign-in during the tunnel there now
         if c and use == "yes" and tun and int(c["t"]) >= tun[0] - 300:
             return c, "vpn"
@@ -376,10 +381,19 @@ def pc_for(ip: str, ident, admin: dict, pcs: dict, bymac: dict, now: int) -> tup
 def user_for(ip: str, ident, binds: dict, bymac: dict, now: int) -> tuple[dict | None, str | None]:
     """The person signed in that counts for this address now, and how: "here", "moved" (signed in with the
     network card that is here now, at another address), "vpn" (signed in during the VPN tunnel there now); else
-    None and why not ("other": another network card is here now; "vpn_ended") or None."""
+    None and why not ("other": another network card is here now; "vpn_ended") or None. The agent on the PC
+    (agentident), while it is fresh, comes first: "agent" (the one person signed in), or None and "agent_nobody"
+    (nobody is); with several people signed in (a shared PC) the other sources decide."""
     b = binds.get(ip)
     ok = is_current(b, now)
     tun = _tunnel(ip, now)
+    from . import agentident
+    a = agentident.at(ip, now, ident.mac_of.get(ip), tun)
+    if a is not None:
+        if not a.get("users"):
+            return None, "agent_nobody"
+        if (ab := agentident.binding(a, ident.mac_of.get(ip))) is not None:
+            return ab, "agent"
     if tun is not None:
         if ok and tun and (b.get("how") == "signin" or int(b["t"]) >= tun[0] - 300):
             return b, "vpn"
@@ -416,7 +430,8 @@ def device_names(ident, now: int | None = None) -> dict[str, set[str]]:
     with _LOCK:
         pcs = {ip: dict(c) for ip, c in _load()["computers"].items()}
     bymac = _by_mac(pcs)
-    for ip in set(pcs) | set(ident.mac_of):
+    from . import agentident
+    for ip in set(pcs) | set(ident.mac_of) | agentident.addresses():
         if ip in admin:
             continue
         c, _ = pc_for(ip, ident, admin, pcs, bymac, now)
@@ -465,7 +480,8 @@ def assignments(binds: dict, now: int | None = None, names: dict[str, set[str]] 
     # the person at once; the same card at a new address keeps them (user_for)
     bymac = _by_mac(binds)
     users = {}
-    for ip in set(binds) | set(ident.mac_of):
+    from . import agentident
+    for ip in set(binds) | set(ident.mac_of) | agentident.addresses():
         b, _ = user_for(ip, ident, binds, bymac, now)
         if b:
             users[ip] = {x.lower() for x in b.get("groups") or []}

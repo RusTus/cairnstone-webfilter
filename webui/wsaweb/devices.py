@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .activity import BLOCKED, STORE, Event
-from . import certreject, scanners, searches, users
+from . import agentident, certreject, scanners, searches, users
 from .auth import STATE_DIR, admin_user, current_user
 
 NAMES_FILE = os.path.join(STATE_DIR, "devices.json")
@@ -231,7 +231,14 @@ class Ident:
         self._pcs: dict | None = None
 
     def user(self, ip: str) -> str | None:
-        """Who signed in at this address (from the domain controllers), while it is current."""
+        """Who signed in at this address: the agent on the PC while it is fresh (agentident), else the domain
+        controllers' logon while it is current."""
+        from . import agentident
+        a = agentident.at(ip, None, self.mac_of.get(ip), users._tunnel(ip, time.time()))
+        if a is not None:
+            u = agentident.the_user(a)
+            if u or not a.get("users"):   # the one person signed in, or nobody (several: the logons decide)
+                return u
         if self.vpn.is_vpn(ip):
             return self.vpn.user_at(ip)
         if self._binds is None:
@@ -258,9 +265,13 @@ class Ident:
         """The computer's name in the domain while it is fresh (it signs in at start-up and about every 10 hours,
         so a renamed computer shows its new name within hours); else a name the device gave itself; else an
         older domain name; else a description (maker and kind)."""
+        from . import agentident
+        mac = self.mac_of.get(ip)
+        a = agentident.at(ip, None, mac, users._tunnel(ip, time.time()))
+        if a and a.get("computer"):   # the agent on the PC, while it is fresh
+            return a["computer"].upper()
         if self.vpn.is_vpn(ip):
             return self.vpn.label(ip)
-        mac = self.mac_of.get(ip)
         rec = self.sense.get(mac) if mac else None
         pc = self.computers().get(ip)
         if pc and time.time() - pc[1] <= PC_FRESH:
@@ -586,6 +597,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
     srv = users.server_matcher()
     from . import quarantine
     waiting = quarantine.held(ident)
+    cas = agentident.ca_state()
     for d in devs.values():
         d["sites"] = len(d["sites"])
         d["waiting"] = d["ip"] in waiting
@@ -604,6 +616,7 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
         if not d["name"] and not d["auto_name"]:
             d["unnamed_why"] = unnamed_why(d, rec, gw, mine, identify)
         d["first_seen"] = rec.get("first") or d["first"]
+        d["ca"] = (cas.get(d["ip"]) or {}).get("result")   # the agent's check of the inspection CA
         out.append(d)
     out.sort(key=lambda d: -(d["last"] or 0))
     return out
@@ -611,7 +624,8 @@ def device_list(events: list[Event], since: int, ident: Ident) -> list[dict]:
 
 @router.get("")
 def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), within: int = Query(0, ge=0, le=3650),
-                away: int = Query(0, ge=0, le=3650), user: str = Depends(current_user)):
+                away: int = Query(0, ge=0, le=3650), ca: str = Query("", pattern="^(|missing|yes|old)$"),
+                user: str = Depends(current_user)):
     """Activity totals cover the last `hours`. Show: seen within `within` days, or not seen for `away` days
     (both 0: everything known)."""
     now = int(time.time())
@@ -620,6 +634,8 @@ def get_devices(hours: int = Query(24 * 7, ge=1, le=24 * 31), within: int = Quer
         out = [d for d in out if d["last"] and d["last"] >= now - within * 86400]
     if away:
         out = [d for d in out if not d["last"] or d["last"] < now - away * 86400]
+    if ca:   # the agent's check of the inspection CA: missing (not installed, or the chain incomplete), yes, old
+        out = [d for d in out if d["ca"] in (("no", "incomplete") if ca == "missing" else (ca,))]
     return out
 
 
@@ -749,6 +765,8 @@ def device_detail(events: list[Event], ip: str, since: int, hours: int, ident: I
         "name": ident.admin_name(ip), "auto_name": ident.auto_name(ip), "about": ({**ident.record(ip), "side": side_of(ident.record(ip))} if ident.record(ip) else None),
         "user": ident.user(ip), "user_logon": users.bindings().get(ip), "domain_pc": users.computer_at(ip),
         "scanner": scanners.for_ip(ip, ident), "cert_rejects": certreject.for_device(ip),
+        "agent_ident": agentident.at(ip, None, ident.mac_of.get(ip), users._tunnel(ip, time.time())),
+        "agent_ca": agentident.ca_state().get(ip),
         "domain_use": users.domain_name_use(ip, users.computer_at(ip), ident, {ip: 1} if ident.admin_name(ip) else {},
                                             int(time.time())) if users.computer_at(ip) else None,
         **_clues(ip, mine, lookups), **_group_now(ip, group), "since": since, "bucket_secs": span,

@@ -188,6 +188,10 @@ def describe(a: dict) -> str:
         return (f"Inspection certificate rejected: {a.get('devices')} device(s), {a.get('sites')} site(s) in the last day"
                 + (f", {a['suggest']} suggested for Don't inspect" if a.get("suggest") else "")
                 + " (HTTPS inspection page)")
+    if k == "ca_missing":
+        return (f"Inspection CA missing on {a.get('count')} PC(s) in inspected groups ({', '.join(a.get('groups') or [])})"
+                + (f", {a['incomplete']} with an incomplete chain" if a.get("incomplete") else "")
+                + ": they will see certificate warnings (HTTPS inspection page)")
     if k == "ids_drops":
         return (f"Intrusion detection is not keeping up: it missed {a.get('pct')}% of the traffic in the last hour "
                 "(the box is too busy; traffic itself is not slowed)")

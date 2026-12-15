@@ -98,6 +98,9 @@ function describe1(a) {
       why: a.devices + (a.devices === 1 ? ' device' : ' devices') + ' turned down the inspection certificate on ' + a.sites +
         (a.sites === 1 ? ' site' : ' sites') + ' in the last day' + (a.suggest ? ' (' + a.suggest + ' suggested for Don\u2019t inspect)' : '') +
         '. See the HTTPS inspection page.' };
+    case 'ca_missing': return { icon: 'lock', title: 'Inspection CA missing on PCs',
+      why: a.count + (a.count === 1 ? ' PC' : ' PCs') + ' in inspected groups (' + (a.groups || []).join(', ') + ') do not trust the inspection CA' +
+        (a.incomplete ? ' (' + a.incomplete + ' with an incomplete chain)' : '') + ', so they will see certificate warnings. Checked by the agent; see the HTTPS inspection page.' };
     case 'ids_drops': return { icon: 'bug', title: 'Intrusion detection is not keeping up',
       why: 'It missed ' + a.pct + '% of the traffic in the last hour, so attacks in that part were not checked. Traffic itself ' +
         'is not slowed. The box is too busy: see the Intrusions page.' };
