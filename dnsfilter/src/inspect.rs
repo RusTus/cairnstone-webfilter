@@ -65,9 +65,23 @@ pub const BUILT_IN: &[&str] = &[
     "whatsapp.com",
     "whatsapp.net",
     "signal.org",
-    // Microsoft 365 mail (Microsoft asks for no inspection)
-    "outlook.office365.com",
-    "outlook.office.com",
+    // Microsoft 365 (Microsoft asks for no inspection; its apps check certificates themselves and refuse ours):
+    // mail and attachments, Office's settings and add-ins, SharePoint and OneDrive, Teams, Microsoft Graph,
+    // the cloud.microsoft and static.microsoft names, sign-in pages' files, and Edge's own services
+    "office.com",
+    "office365.com",
+    "office.net",
+    "cloud.microsoft",
+    "static.microsoft",
+    "sharepoint.com",
+    "onedrive.com",
+    "officeapps.live.com",
+    "teams.live.com",
+    "teams.cdn.live.net",
+    "graph.microsoft.com",
+    "msauth.net",
+    "msftauth.net",
+    "edge.microsoft.com",
 ];
 
 /// Microsoft's sign-in hosts: with a tenant restriction set, these are inspected (even though BUILT_IN exempts some)
@@ -1720,6 +1734,28 @@ mod tests {
             assert_eq!(on.exempt(h), Some("built-in"), "{h}");
         }
         assert_eq!(on.exempt("www.microsoft.com"), None);
+        // Microsoft 365's own services, which its apps refuse to have opened
+        for h in [
+            "outlook.office.com",
+            "outlook.office365.com",
+            "ecs.office.com",
+            "clients.config.office.net",
+            "attachments.office.net",
+            "m365.cloud.microsoft",
+            "outlook.cloud.microsoft",
+            "teams.cloud.microsoft",
+            "res.public.onecdn.static.microsoft",
+            "contoso.sharepoint.com",
+            "contoso-my.sharepoint.com",
+            "graph.microsoft.com",
+            "teams.live.com",
+            "statics.teams.cdn.live.net",
+            "edge.microsoft.com",
+        ] {
+            assert_eq!(on.exempt(h), Some("built-in"), "{h}");
+        }
+        assert_eq!(on.exempt("notoffice.com"), None);
+        assert_eq!(on.exempt("live.com"), None);
         let hs = on.tenant_headers("login.windows.net");
         assert_eq!(
             hs.iter()

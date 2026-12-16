@@ -38,7 +38,9 @@ BUILT_IN = ["windowsupdate.com", "update.microsoft.com", "delivery.mp.microsoft.
             "wdcp.microsoft.com", "wdcpalt.microsoft.com", "smartscreen.microsoft.com", "smartscreen-prod.microsoft.com",
             "urs.microsoft.com", "data.microsoft.com", "dsp.mp.microsoft.com", "apple.com", "icloud.com", "mzstatic.com",
             "push.apple.com", "teams.microsoft.com", "skype.com", "zoom.us", "webex.com", "whatsapp.com",
-            "whatsapp.net", "signal.org", "outlook.office365.com", "outlook.office.com"]
+            "whatsapp.net", "signal.org", "office.com", "office365.com", "office.net", "cloud.microsoft",
+            "static.microsoft", "sharepoint.com", "onedrive.com", "officeapps.live.com", "teams.live.com",
+            "teams.cdn.live.net", "graph.microsoft.com", "msauth.net", "msftauth.net", "edge.microsoft.com"]
 PEM_RE = re.compile(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----")
 GUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 GUID_RE = re.compile(f"^{GUID}$")
