@@ -412,7 +412,7 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   the issued certificate back; domain computers trust it already). The private key is made on the box and never
   shown or downloaded; it only goes into passphrase-encrypted backups. Then choose the **groups inspected** (only
   groups of devices that trust the CA; others see certificate warnings, logged as "untrusted"). **Never inspected**:
-  built-in exceptions (system updates, sign-in, calls, apps that pin their certificates), banks (the Banking
+  built-in exceptions (system updates, sign-in, calls, Microsoft 365 and its apps, apps that pin their certificates), banks (the Banking
   category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
   reason, never passed on.
   **Block page for HTTPS**: blocked and warned names point to the box's own address, and the filter answers HTTPS
