@@ -422,7 +422,6 @@ async def events(request: Request):
     titles = settings(d)["titles"]
     computer = _said(body.get("computer")) or p.get("computer", "")
     from . import shots
-    told = shots.told(ip)
     lines, segs, last_user, users, screen, mine = [], [], "", [], {}, {}
     for s in sessions[:50]:
         if not isinstance(s, dict) or not isinstance(s.get("records"), list):
@@ -485,6 +484,9 @@ async def events(request: Request):
         os.makedirs(os.path.dirname(TIMELINE), exist_ok=True)
         with _LOCK, open(TIMELINE, "a") as f:
             f.write("".join(segs))
+    # screenshots: by the PC's policy group, or a screenshot group the PC or the person on it is in
+    shot_user = last_user or p.get("user", "")
+    told = shots.told(ip, computer, shot_user)
     # remember where and when it was last heard from (written when that changes, or every few minutes)
     arch = _said(body.get("arch"), 20)
     known = p.get("users", [])
@@ -503,11 +505,11 @@ async def events(request: Request):
                     sc = {u: v for u, v in (pcs[pid].get("screen") or {}).items() if u in pcs[pid]["users"]}
                     pcs[pid]["screen"] = {**sc, **screen}
                 _write(PCS, pcs, ".agent-pcs-")
-    out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip, told["group"])}
+    out = {"titles": titles, "kept": len(lines), "shots": shots.for_pc(ip, told["group"], computer, shot_user)}
     if mine and out["shots"]:   # screenshots by what is on screen (per group, off unless turned on)
         from . import onscreen
         try:
-            if ask := onscreen.asks(ip, told["group"], shots.group_settings(told["group"]), mine, now):
+            if ask := onscreen.asks(ip, told["group"], shots.effective(told["group"], computer, shot_user)[0], mine, now):
                 out["shoot"] = ask
         except Exception as x:   # noqa: BLE001 - never lose the report over it
             print(f"onscreen: {x}", flush=True)
