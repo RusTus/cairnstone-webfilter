@@ -21,6 +21,11 @@ check "HTTPS block pages: the filter answers 443, the block page service only in
   "ss -Hltnp 'sport = :443' | grep -q wsa-dns && ss -Hltn 'sport = :8444' | grep -q '127.0.0.1:8444' && ! ss -Hltnp 'sport = :443' | grep -q python"
 check "HTTPS block pages: a device that is not inspected still gets the block page's own certificate" \
   "echo | timeout 5 openssl s_client -connect $block_ip:443 -servername games.example 2>/dev/null | grep -q 'subject=.*CN *= *'"
+if [ "$fails" != 0 ]; then
+  echo "--- listening (443, 8444)"; ss -Hltnp | grep -E ':(443|8444) ' || true
+  journalctl --no-pager -u wsa-blockpage -n 8 2>/dev/null | cut -c1-200
+  journalctl --no-pager -u wsa-dns 2>/dev/null | grep -i 'block pages' | tail -3
+fi
 check "the block page's certificate names the box's address ($block_ip)" \
   "openssl x509 -in /etc/wsa/blockpage.pem -noout -ext subjectAltName | grep -qw \"IP Address:$block_ip\""
 check "boot does not wait for the bridge to be online" \
