@@ -202,27 +202,37 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
         loop {
             if last_check.elapsed() >= Duration::from_secs(5) {
                 last_check = Instant::now();
-                let st = crate::inspect::stamp(&shared.inspect_conf);
+                // the block page's address goes in site certificates (where to fetch the revocation list)
+                let block = shared.policy.read().ok().and_then(|p| {
+                    p.block_ipv4
+                        .map(IpAddr::V4)
+                        .or(p.block_ipv6.map(IpAddr::V6))
+                });
+                let st = (crate::inspect::stamp(&shared.inspect_conf), block);
+                if let Some(i) = shared.inspect.read().ok().and_then(|g| g.clone()) {
+                    i.keep_crl();
+                }
                 if inspect_seen.as_ref() != Some(&st) {
                     inspect_seen = Some(st);
                     let roots = shared
                         .test_roots
                         .clone()
                         .unwrap_or_else(crate::inspect::system_roots);
-                    let ins = match crate::inspect::Inspector::load(&shared.inspect_conf, roots) {
-                        Ok(Some(i)) => {
-                            eprintln!(
-                                "wsa-dns: HTTPS inspection on for {}",
-                                i.conf.groups.join(", ")
-                            );
-                            Some(Arc::new(i))
-                        }
-                        Ok(None) => None,
-                        Err(e) => {
-                            eprintln!("wsa-dns: HTTPS inspection off: {e}");
-                            None
-                        }
-                    };
+                    let ins =
+                        match crate::inspect::Inspector::load(&shared.inspect_conf, roots, block) {
+                            Ok(Some(i)) => {
+                                eprintln!(
+                                    "wsa-dns: HTTPS inspection on for {}",
+                                    i.conf.groups.join(", ")
+                                );
+                                Some(Arc::new(i))
+                            }
+                            Ok(None) => None,
+                            Err(e) => {
+                                eprintln!("wsa-dns: HTTPS inspection off: {e}");
+                                None
+                            }
+                        };
                     if let Ok(mut w) = shared.inspect.write() {
                         *w = ins;
                     }

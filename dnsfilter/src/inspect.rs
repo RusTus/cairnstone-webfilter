@@ -15,7 +15,10 @@
 
 use crate::lists::DomainLists;
 use crate::proxy::{self, Request, Shared};
-use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, Issuer, KeyPair};
+use rcgen::{
+    CertificateParams, CertificateRevocationListParams, CrlDistributionPoint, DnType,
+    ExtendedKeyUsagePurpose, Issuer, KeyIdMethod, KeyPair, SerialNumber,
+};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{
@@ -124,6 +127,10 @@ pub struct InspectConf {
     pub m365_context: String,
     /// Tenant restrictions v2: "<tenant ID>:<policy ID>". Off while empty.
     pub m365_policy: String,
+    /// The CA's revocation list (an empty one, signed again each day), served by the block page as
+    /// /__inspect.crl and named in each site certificate so that clients that insist on a revocation check
+    /// (Windows' curl, some desktop apps) can make one.
+    pub crl: PathBuf,
 }
 
 impl Default for InspectConf {
@@ -143,6 +150,7 @@ impl Default for InspectConf {
             m365_tenants: vec![],
             m365_context: String::new(),
             m365_policy: String::new(),
+            crl: "/var/lib/wsa/inspect.crl".into(),
         }
     }
 }
@@ -156,6 +164,67 @@ pub struct Inspector {
     exempt: DomainLists,
     client: Arc<ClientConfig>,
     cache: Mutex<HashMap<String, Arc<ServerConfig>>>,
+    /// Where clients fetch the revocation list (None: no block page address, or the CA may not sign one).
+    crl_url: Option<String>,
+    /// When the revocation list was last signed.
+    crl_made: Mutex<SystemTime>,
+    /// How the list names the CA's key (its certificate's own identifier).
+    crl_key_id: KeyIdMethod,
+}
+
+/// How long a revocation list holds (signed again each day, so a few missed days do no harm).
+const CRL_DAYS: i64 = 7;
+/// The block page's path for it.
+pub const CRL_PATH: &str = "/__inspect.crl";
+
+/// The address clients fetch the revocation list from: the block page on this box.
+pub fn crl_url(block: Option<IpAddr>) -> Option<String> {
+    match block? {
+        IpAddr::V4(a) if !a.is_unspecified() => Some(format!("http://{a}{CRL_PATH}")),
+        IpAddr::V6(a) if !a.is_unspecified() => Some(format!("http://[{a}]{CRL_PATH}")),
+        _ => None,
+    }
+}
+
+/// The CA certificate's Subject Key Identifier (the list's Authority Key Identifier must match it, as the site
+/// certificates' does): extension 2.5.29.14, an OCTET STRING holding an OCTET STRING.
+fn subject_key_id(ca: &[u8]) -> Option<Vec<u8>> {
+    const OID: [u8; 5] = [0x06, 0x03, 0x55, 0x1d, 0x0e];
+    let at = ca.windows(OID.len()).position(|w| w == OID)? + OID.len();
+    let mut rest = ca.get(at..)?;
+    if rest.starts_with(&[0x01, 0x01]) {
+        rest = rest.get(3..)?; // "critical"
+    }
+    let (&[0x04, outer, 0x04, n], tail) = rest.split_first_chunk::<4>()? else {
+        return None;
+    };
+    (outer as usize == n as usize + 2 && n > 0 && n < 0x80)
+        .then(|| tail.get(..n as usize).map(<[u8]>::to_vec))
+        .flatten()
+}
+
+/// An empty revocation list signed by the CA (DER), numbered by the time so that each is newer than the last.
+fn make_crl(issuer: &Issuer<'_, KeyPair>, key_id: &KeyIdMethod) -> Result<Vec<u8>, String> {
+    let now = time::OffsetDateTime::now_utc();
+    let params = CertificateRevocationListParams {
+        this_update: now - time::Duration::hours(1),
+        next_update: now + time::Duration::days(CRL_DAYS),
+        crl_number: SerialNumber::from(now.unix_timestamp().max(1) as u64),
+        issuing_distribution_point: None,
+        revoked_certs: vec![],
+        key_identifier_method: key_id.clone(),
+    };
+    let crl = params.signed_by(issuer).map_err(|e| e.to_string())?;
+    Ok(crl.der().to_vec())
+}
+
+/// Write the file whole (a reader never sees half of it), readable by the block page.
+fn write_crl(path: &Path, der: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = path.with_extension("crl.new");
+    fs::write(&tmp, der)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, path)
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -188,7 +257,12 @@ pub fn load_conf(path: &Path) -> InspectConf {
 
 impl Inspector {
     /// Ok(None): inspection is off.
-    pub fn load(conf_path: &Path, mut roots: RootCertStore) -> Result<Option<Self>, String> {
+    /// `block`: the block page's address (where clients fetch the revocation list).
+    pub fn load(
+        conf_path: &Path,
+        mut roots: RootCertStore,
+        block: Option<IpAddr>,
+    ) -> Result<Option<Self>, String> {
         let conf = load_conf(conf_path);
         if !conf.enabled || conf.groups.is_empty() {
             return Ok(None);
@@ -235,6 +309,19 @@ impl Inspector {
             .with_root_certificates(roots)
             .with_no_client_auth();
         client.alpn_protocols = vec![b"http/1.1".to_vec()];
+        // the revocation list first: certificates name it only once it is there
+        // (no identifier in the CA certificate: rcgen's own, as the site certificates then carry)
+        let crl_key_id =
+            subject_key_id(first).map_or(KeyIdMethod::Sha256, KeyIdMethod::PreSpecified);
+        let crl_url = crl_url(block).filter(|_| {
+            match make_crl(&issuer, &crl_key_id).and_then(|d| write_crl(&conf.crl, &d).map_err(|e| e.to_string())) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("wsa-dns: HTTPS inspection: no revocation list ({e}); site certificates name none");
+                    false
+                }
+            }
+        });
         Ok(Some(Self {
             conf,
             issuer,
@@ -243,7 +330,32 @@ impl Inspector {
             exempt,
             client: Arc::new(client),
             cache: Mutex::new(HashMap::new()),
+            crl_url,
+            crl_made: Mutex::new(SystemTime::now()),
+            crl_key_id,
         }))
+    }
+
+    /// Sign the revocation list again once a day (called every few seconds).
+    pub fn keep_crl(&self) {
+        if self.crl_url.is_none() {
+            return;
+        }
+        let Ok(mut made) = self.crl_made.lock() else {
+            return;
+        };
+        if made
+            .elapsed()
+            .is_ok_and(|e| e < Duration::from_secs(86_400))
+        {
+            return;
+        }
+        *made = SystemTime::now();
+        if let Err(e) = make_crl(&self.issuer, &self.crl_key_id)
+            .and_then(|d| write_crl(&self.conf.crl, &d).map_err(|e| e.to_string()))
+        {
+            eprintln!("wsa-dns: HTTPS inspection: revocation list: {e}");
+        }
     }
 
     /// Is this group inspected at all?
@@ -305,6 +417,11 @@ impl Inspector {
         params.not_after = now + time::Duration::days(30);
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.use_authority_key_identifier_extension = true;
+        if let Some(u) = &self.crl_url {
+            params.crl_distribution_points = vec![CrlDistributionPoint {
+                uris: vec![u.clone()],
+            }];
+        }
         let cert = params
             .signed_by(&self.leaf_key, &self.issuer)
             .map_err(|e| e.to_string())?;
@@ -1685,6 +1802,82 @@ mod tests {
     }
 
     #[test]
+    fn revocation_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pem, key, _, _) = ca("Test inspection CA");
+        let (cert, keyf) = (dir.path().join("ca.pem"), dir.path().join("ca.key"));
+        fs::write(&cert, pem).unwrap();
+        fs::write(&keyf, key).unwrap();
+        let conf = dir.path().join("inspect.json");
+        let crl = dir.path().join("inspect.crl");
+        fs::write(
+            &conf,
+            serde_json::json!({"enabled": true, "groups": ["Staff"], "ca_cert": cert, "ca_key": keyf,
+                "banking": dir.path().join("banking.txt"), "crl": crl})
+            .to_string(),
+        )
+        .unwrap();
+        let load = |block: Option<IpAddr>| {
+            let mut roots = RootCertStore::empty();
+            roots.add_parsable_certificates(
+                CertificateDer::pem_slice_iter(fs::read(&cert).unwrap().as_slice())
+                    .map(Result::unwrap),
+            );
+            Inspector::load(&conf, roots, block).unwrap().unwrap()
+        };
+        // no block page address: nowhere to fetch a list from, so certificates name none
+        let none = load(None);
+        assert_eq!(none.crl_url, None);
+        assert!(!crl.exists());
+        let on = load(Some("192.0.2.10".parse().unwrap()));
+        assert_eq!(
+            on.crl_url.as_deref(),
+            Some("http://192.0.2.10/__inspect.crl")
+        );
+        let der = fs::read(&crl).unwrap();
+        assert_eq!(der[0], 0x30, "a DER revocation list");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&crl).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        // signed again once a day, not more often
+        on.keep_crl();
+        assert_eq!(fs::read(&crl).unwrap(), der);
+        *on.crl_made.lock().unwrap() = SystemTime::now() - Duration::from_secs(86_401);
+        std::thread::sleep(Duration::from_millis(1100));
+        on.keep_crl();
+        assert_ne!(fs::read(&crl).unwrap(), der);
+        assert!(on.server_config("fine.example").is_ok());
+        // the list names the CA's key as its certificate does
+        let ca_der = CertificateDer::pem_slice_iter(fs::read(&cert).unwrap().as_slice())
+            .next()
+            .unwrap()
+            .unwrap();
+        let ski = subject_key_id(&ca_der).expect("the test CA has an identifier");
+        let der = fs::read(&crl).unwrap();
+        assert!(der.windows(ski.len()).any(|w| w == ski.as_slice()));
+        // the identifier read with and without "critical", and nothing from something else
+        let ext = |crit: bool| {
+            let mut v = vec![0x06, 0x03, 0x55, 0x1d, 0x0e];
+            if crit {
+                v.extend([0x01, 0x01, 0xff]);
+            }
+            v.extend([0x04, 0x05, 0x04, 0x03, 1, 2, 3]);
+            v
+        };
+        assert_eq!(subject_key_id(&ext(false)), Some(vec![1, 2, 3]));
+        assert_eq!(subject_key_id(&ext(true)), Some(vec![1, 2, 3]));
+        assert_eq!(subject_key_id(&[0x06, 0x03, 0x55, 0x1d, 0x0e, 0x04]), None);
+        assert_eq!(subject_key_id(b"nothing here"), None);
+        assert_eq!(
+            crl_url(Some("2001:db8::1".parse().unwrap())).as_deref(),
+            Some("http://[2001:db8::1]/__inspect.crl")
+        );
+        assert_eq!(crl_url(Some("0.0.0.0".parse().unwrap())), None);
+    }
+
+    #[test]
     fn tenant_restriction() {
         let dir = tempfile::tempdir().unwrap();
         let (pem, key, _, _) = ca("Test inspection CA");
@@ -1704,7 +1897,7 @@ mod tests {
                 CertificateDer::pem_slice_iter(fs::read(&cert).unwrap().as_slice())
                     .map(Result::unwrap),
             );
-            Inspector::load(&conf, roots).unwrap().unwrap()
+            Inspector::load(&conf, roots, None).unwrap().unwrap()
         };
         const CTX: &str = "00000000-0000-0000-0000-000000000001";
         // off by default: sign-in stays exempt, nothing added

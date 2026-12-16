@@ -19,6 +19,7 @@ os.environ["WSA_BRANDING"] = os.path.join(tmp, "branding.json")
 os.environ["WSA_BRANDING_LOGO"] = os.path.join(tmp, "logo")
 os.environ["WSA_LANGUAGE"] = os.path.join(tmp, "language.json")
 os.environ["WSA_PROXY_PAC"] = os.path.join(tmp, "proxy.pac")
+os.environ["WSA_INSPECT_CRL"] = os.path.join(tmp, "inspect.crl")
 os.makedirs(os.environ["WSA_REQUESTS_DIR"])
 sys.path.insert(0, os.path.dirname(__file__))
 import blockpage as bp  # noqa: E402
@@ -226,6 +227,16 @@ with open(os.environ["WSA_BRANDING_LOGO"], "wb") as f:
     f.write(b"<svg onload=alert(1)>")
 check("not a picture: not shown or served", "/__logo" not in req("GET", "evil.example")[1]
       and req("GET", "evil.example", "/__logo")[0] == 404)
+
+# the inspection CA's revocation list
+check("no revocation list yet: not found", req("GET", "192.0.2.1", "/__inspect.crl")[0] == 404)
+with open(os.environ["WSA_INSPECT_CRL"], "wb") as f:
+    f.write(b"\x30\x82\x01\x00crl")
+c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+c.request("GET", "/__inspect.crl", headers={"Host": "192.0.2.1"})
+r = c.getresponse()
+check("revocation list served as it is", r.status == 200 and r.getheader("Content-Type") == "application/pkix-crl"
+      and r.read() == b"\x30\x82\x01\x00crl")
 
 # languages (Settings, Language)
 os.unlink(os.environ["WSA_BRANDING"])
