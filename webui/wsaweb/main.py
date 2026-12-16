@@ -95,6 +95,7 @@ staffstatus.start()
 update.start()
 awayblock.start()
 phone.start()
+ids.start()
 
 
 # what the extension calls (with its own key or the shared one): not the web interface

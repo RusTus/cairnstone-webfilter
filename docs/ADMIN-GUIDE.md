@@ -485,6 +485,13 @@ controller. `-Install` removes every other copy for the same box, under its name
   rules whose names end in "group" and a number: CINS, Dshield, Spamhaus DROP, Tor, Compromised) **All groups on this
   device**, for a public server the internet scans all day. Inbound and outbound stay separate families. Silenced
   alerts are still listed, marked, and the Silenced rules card has Undo.
+  **All IP-reputation rules on this device** silences every group of CINS, DShield, Spamhaus DROP (inbound), Known
+  Compromised and 3CORESec at once, for an exposed device such as a VPN endpoint (scan, exploit, malware, command-server
+  and Tor rules are never included). A hit still alerts when it is more severe than the one you silenced from, when the
+  device itself opened the connection, or when the listed address really connected: Suricata sends a record of each
+  connection when it ends to the web UI (memory only, never written to disk), and more than 2 packets back (UDP) or an
+  accepted TCP connection with data counts. That last check comes when the connection ends: a connection that is still
+  open (a working VPN tunnel) is checked when it closes.
   **Trusted vulnerability scanner** (device page, About this device, administrators): for a scanner such as Greenbone
   that attacks your own network on purpose. Alerts on connections it opens to addresses inside your own networks
   (HOME_NET), and the replies, raise nothing on the wall, by email, webhook or phone; the Intrusions page still lists

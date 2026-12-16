@@ -257,6 +257,8 @@ if [ -e /etc/wsa/gateway.nft ]; then
 fi
 # (restarted on the new code only when it is on)
 systemctl try-restart wsa-away.service >/dev/null 2>&1 || true
+# intrusion detection, when on, picks up its settings (ids.yaml: connection records to the web UI's socket)
+systemctl try-restart wsa-ids.service >/dev/null 2>&1 || true
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
 failed=""
 for u in $SERVICES; do

@@ -5699,15 +5699,27 @@ function idsFamily(sig) {
   const m = /^(ET \S.{2,250}?\S)\s+group\s+\d+$/.exec(String(sig || '').trim());
   return m ? m[1] : null;
 }
+// IP-reputation lists only (ids.py REPUTATION): every group of all of them can be silenced on one device at once
+const IDS_REPUTATION = ['ET CINS Active Threat Intelligence Poor Reputation IP', 'ET DROP Dshield Block Listed Source',
+  'ET DROP Spamhaus DROP Listed Traffic Inbound', 'ET COMPROMISED Known Compromised or Hostile Host Traffic', 'ET 3CORESec Poor Reputation IP'];
+function idsReputation(sig) {
+  const f = idsFamily(sig);
+  return !!f && IDS_REPUTATION.some(function (r) { return f === r || f.indexOf(r + ' ') === 0; });
+}
+const SEV_WORD = { 1: 'High', 2: 'Medium', 3: 'Low', 4: 'Info' };
 let FIREWALLS = null;   // this box's gateways: one address standing for many machines
-function silenceChooser(btn, sid, device, sig, done, t) {
+function silenceChooser(btn, sid, device, sig, done, t, sev) {
   const fam = device ? idsFamily(sig) : null;
+  const rep = device && idsReputation(sig);
   const box = document.createElement('span');
   box.className = 'silence-pick';
   box.innerHTML = '<span class="muted small">Silence:</span>' + (device ? '<button type="button" class="btn ghost small-btn" data-w="dev">' +
     'This device</button>' : '') + '<button type="button" class="btn ghost small-btn" data-w="all">Everywhere</button>' +
     (fam ? '<button type="button" class="btn ghost small-btn" data-w="fam" title="Every ' + esc(fam) + ' rule (all group numbers) ' +
       'on this device">All groups on this device</button>' : '') +
+    (rep ? '<button type="button" class="btn ghost small-btn" data-w="rep" title="Every IP-reputation rule (CINS, DShield, Spamhaus DROP, ' +
+      'Known Compromised, 3CORESec), all groups, on this device. Still alerts when a hit is more severe than ' + (SEV_WORD[sev] || 'Medium') +
+      ', this device opened the connection, or the listed address really connected.">All IP-reputation rules on this device</button>' : '') +
     '<button type="button" class="link-btn small" data-w="no">Cancel</button><span class="silence-warn" hidden></span>';
   btn.parentNode.style.position = 'relative';
   btn.after(box);
@@ -5726,7 +5738,8 @@ function silenceChooser(btn, sid, device, sig, done, t) {
       if (b.dataset.w === 'no') { box.remove(); btn.disabled = false; return; }
       try {
         await api('/api/ids/silence', { method: 'POST', body: { sid: Number(sid), device: b.dataset.w === 'all' ? null : device,
-          sig: sig || '', family: b.dataset.w === 'fam', t: t ? Number(t) : null } });
+          sig: sig || '', family: b.dataset.w === 'fam', reputation: b.dataset.w === 'rep', sev: sev ? Number(sev) : null,
+          t: t ? Number(t) : null } });
       } catch (e) { alert(e.message); return; }
       done();
     });
@@ -5794,12 +5807,16 @@ async function idsPage(main) {
       const sl = (s.silenced || []);
       const silencedCard = card('amber', 'belloff', 'Silenced rules', '<div class="card-body">' + (sl.length ? '<ul class="silenced-list">' +
         sl.map(function (x) {
-          return '<li><div><b>' + esc(x.family || x.sig || 'Rule ' + x.sid) + '</b><div class="sub">' +
-            (x.family ? '<span class="badge b-plain">All groups</span> ' : 'Rule ' + esc(x.sid) + ' · ') +
+          return '<li><div><b>' + esc(x.reputation ? 'IP-reputation rules (CINS, DShield, Spamhaus DROP, Known Compromised, 3CORESec)' :
+              x.family || x.sig || 'Rule ' + x.sid) + '</b><div class="sub">' +
+            (x.reputation ? '<span class="badge b-plain">All groups</span> Still alerts if more severe than ' + esc(SEV_WORD[x.sev] || 'Medium') +
+              ', the device opens the connection, or the address really connects · ' :
+              x.family ? '<span class="badge b-plain">All groups</span> ' : 'Rule ' + esc(x.sid) + ' · ') +
             (x.device ? 'on ' + esc(/^vpn:/.test(x.device) ? 'VPN: ' + x.device.slice(4) : (r.names[x.device] || {}).name || x.device) : 'everywhere') +
             ' · by ' + esc(x.user) + ', ' +
             esc(ago(x.t).toLowerCase()) + '</div></div>' + (ME.role === 'admin' ? '<button type="button" class="btn ghost small-btn" data-unsilence="' +
-            esc(x.family ? '' : x.sid) + '" data-ufam="' + esc(x.family || '') + '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
+            esc(x.family || x.reputation ? '' : x.sid) + '" data-ufam="' + esc(x.family || '') + '" data-urep="' + (x.reputation ? '1' : '') +
+            '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
         }).join('') + '</ul>' : '<p class="muted">None. Known false positives (a phone system tripping a router rule) can be ' +
         'silenced from an alert: still listed here, never raised as an alert.</p>') + '</div>', null, 'ids_silence');
       const rows = r.alerts.map(function (a) {
@@ -5807,9 +5824,11 @@ async function idsPage(main) {
         return '<tr' + (a.quiet ? ' class="dim"' : '') + '><td class="nowrap">' + esc(timeShort(a.t)) + '<div><span class="badge ' +
           sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
           (a.scanner ? ' · <span class="badge b-info" title="A trusted scanner\u2019s scan of an inside address: not raised as an alert">Trusted scanner</span>' : '') +
-          (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' : a.scanner ? '' : ME.role === 'admin' && !a.quiet ?
+          (a.silenced ? ' · <span class="badge b-plain" title="Not raised as an alert (Silenced rules)">Silenced</span>' :
+            a.escalated ? ' · <span class="badge b-warn" title="IP-reputation rules are silenced on this device, but this hit still alerts">Alerted: ' +
+              esc(a.escalated) + '</span>' : a.scanner ? '' : ME.role === 'admin' && !a.quiet ?
             ' · <button type="button" class="link-btn small" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
-            '" data-ssig="' + esc(a.sig) + '" data-st="' + esc(a.t) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device, a) : '<span class="muted">-</span>') +
+            '" data-ssig="' + esc(a.sig) + '" data-st="' + esc(a.t) + '" data-ssev="' + esc(a.sev) + '">Silence…</button>' : '') + '</div></td><td>' + (a.device ? nm(a.device, a) : '<span class="muted">-</span>') +
           (a.via ? '<div class="sub' + (a.match === 'name' || a.match === 'direct' || a.match === 'dnslog' ? '' : ' via-unsure') + '">' + esc(viaText(Object.assign({ via_name: (r.names[a.via] || {}).name }, a))) +
             (a.also && a.also.length && a.match !== 'dnslog' ? ' · also ' + esc(a.also.map(function (ip) { return (r.names[ip] || {}).name || ip; }).join(', ')) : '') + '</div>' +
             (dnslogList(a) ? '<details class="others"><summary class="sub">Who asked</summary>' + dnslogList(a) + '</details>' : '') : '') +
@@ -5870,12 +5889,13 @@ async function idsPage(main) {
     on('ids-scanner', 'change', function (ev) { f.scanner = ev.target.checked; draw(); });
     on('ids-dev', 'click', function () { f.device = ''; draw(); });
     document.querySelectorAll('[data-silence]').forEach(function (b) {
-      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, draw, b.dataset.st); });
+      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, draw, b.dataset.st, b.dataset.ssev); });
     });
     document.querySelectorAll('[data-unsilence]').forEach(function (b) {
       b.addEventListener('click', async function () {
         try {
-          await api('/api/ids/silence?' + (b.dataset.ufam ? 'family=' + encodeURIComponent(b.dataset.ufam) : 'sid=' + encodeURIComponent(b.dataset.unsilence)) +
+          await api('/api/ids/silence?' + (b.dataset.urep ? 'reputation=1' : b.dataset.ufam ? 'family=' + encodeURIComponent(b.dataset.ufam) :
+            'sid=' + encodeURIComponent(b.dataset.unsilence)) +
             (b.dataset.udev ? '&device=' + encodeURIComponent(b.dataset.udev) : ''),
             { method: 'DELETE' });
         } catch (e) { alert(e.message); }
@@ -6566,12 +6586,12 @@ async function wallPage(main) {
       const others = ot ? '<details class="others"><summary class="sub">' + esc(ot) + '</summary>' + othersList(a, function (t) { return ago(t); }) +
         '</details>' : '';
       return '<tr><td><span class="badge ' + lv[1] + '">' + esc(lv[0]) + '</span></td><td class="what">' + esc(t) +
-        (a.site ? '<div class="sub">' + esc(a.site) + (a.site !== a.other && a.kind === 'ids' && a.other ? ' · ' + esc(a.other) : '') + '</div>' : '') + others + via + '</td><td class="site">' + who + '</td><td class="num">' +
+        (a.site ? '<div class="sub">' + esc(a.site) + (a.site !== a.other && a.kind === 'ids' && a.other ? ' · ' + esc(a.other) : '') + '</div>' : '') + (a.escalated ? '<div class="sub">IP-reputation rules are silenced here; alerted anyway: ' + esc(a.escalated) + '</div>' : '') + others + via + '</td><td class="site">' + who + '</td><td class="num">' +
         (a.box ? '' : esc(num(a.count))) + '</td><td>' + esc(a.box ? 'Now' : ago(a.last)) + '</td><td class="num">' +
         (a.box ? '<span class="muted small">Until fixed</span>' : '<button type="button" class="btn ghost small-btn" data-handled="' +
           esc(a.id) + '">' + icon('check') + 'Handled</button>' + (a.kind === 'ids' && a.sid && ME.role === 'admin' ?
           '<button type="button" class="btn ghost small-btn" data-silence="' + esc(a.sid) + '" data-sdev="' + esc(a.device || '') +
-          '" data-ssig="' + esc(a.signature || '') + '" data-st="' + esc(a.last || '') + '" title="Silence this rule (a known false positive)" aria-label="Silence this rule">' +
+          '" data-ssig="' + esc(a.signature || '') + '" data-st="' + esc(a.last || '') + '" data-ssev="' + esc(a.sev || '') + '" title="Silence this rule (a known false positive)" aria-label="Silence this rule">' +
           icon('belloff') + '</button>' : '')) + '</td></tr>';
     }).join('');
     el.innerHTML = (el.dataset.only || '') + (w.alerts.length ? '<div class="table-wrap"><table class="fixed alerts-table"><thead><tr><th class="w-lvl">Level</th>' +
@@ -6581,7 +6601,7 @@ async function wallPage(main) {
     document.getElementById('wall-count').textContent = w.alerts.length ? w.alerts.length + ' open' : '';
     document.getElementById('wall-all').hidden = !w.alerts.some(function (a) { return !a.box; });
     el.querySelectorAll('[data-silence]').forEach(function (b) {
-      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, drawAlerts, b.dataset.st); });
+      b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, drawAlerts, b.dataset.st, b.dataset.ssev); });
     });
     el.querySelectorAll('[data-handled]').forEach(function (b) {
       b.addEventListener('click', async function () {

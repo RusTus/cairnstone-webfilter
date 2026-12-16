@@ -203,6 +203,83 @@ check("family undo", call("DELETE", "/api/ids/silence?family=" + urllib.parse.qu
 check("undo needs a rule or a family", call("DELETE", "/api/ids/silence?device=192.0.2.20")[0] == 422)
 call("DELETE", "/api/ids/silence?family=" + urllib.parse.quote("ET DROP Spamhaus DROP Listed Traffic Inbound") + "&device=192.0.2.20")
 
+# every IP-reputation rule on one device (an exposed VPN endpoint), with the guards: a more severe hit, the device
+# opening the connection, or a listed address that really connected (Suricata's connection record) still alerts
+DEV = "192.0.2.60"
+ts0 = int(time.time())
+
+
+def flow_record(src, dst, back, t, alerted=True):
+    """A connection record as Suricata sends it to the web UI's socket (compact JSON, one datagram)."""
+    import socket
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime(t))
+    rec = {"timestamp": ts, "flow_id": 7, "event_type": "flow", "src_ip": src, "src_port": 40001, "dest_ip": dst,
+           "dest_port": 500, "proto": "UDP", "app_proto": "failed",
+           "flow": {"pkts_toserver": back + 1, "pkts_toclient": back, "bytes_toserver": 300, "bytes_toclient": 400,
+                    "start": ts, "end": ts, "age": 1, "state": "established", "reason": "timeout", "alerted": alerted}}
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.sendto(json.dumps(rec, separators=(",", ":")).encode(), f"{tmp}/ids-flow.sock")
+    s.close()
+
+
+with open(f"{tmp}/ids/eve.json", "a") as f:
+    for line in (eve(ts0, 2403429, CINS + " group 129", 2, "203.0.113.50", DEV, "Misc Attack"),   # a scanner, failed
+                 eve(ts0, 2403500, CINS + " group 200", 2, "203.0.113.51", DEV, "Misc Attack"),   # got through
+                 eve(ts0, 2500005, "ET COMPROMISED Known Compromised or Hostile Host Traffic group 5", 1, "203.0.113.52", DEV,
+                     "Misc Attack"),                                                                  # more severe
+                 eve(ts0, 2403508, CINS + " group 208", 2, DEV, "203.0.113.53", "Misc Attack"),     # the device called out
+                 eve(ts0, 2010935, "ET SCAN Suspicious inbound to MSSQL port 1433", 2, "203.0.113.54", DEV,
+                     "Potentially Bad Traffic"),
+                 eve(ts0, 2025100, "ET EXPLOIT Test IKE Overflow Attempt", 2, "203.0.113.55", DEV, "Attempted Administrator Privilege Gain"),
+                 eve(ts0, 2404300, "ET CNC Feodo Tracker Reported CnC Server group 1", 2, "203.0.113.56", DEV,
+                     "A Network Trojan was detected")):
+        f.write(line + "\n")
+for _ in range(50):   # the server's reader thread binds the socket at start
+    if os.path.exists(f"{tmp}/ids-flow.sock"):
+        break
+    time.sleep(0.1)
+flow_record("203.0.113.50", DEV, 1, ts0)   # answered once: a scanner
+flow_record("203.0.113.51", DEV, 4, ts0)   # answered 4 times: it got further
+time.sleep(0.5)
+
+
+def on_wall():
+    return {a["signature"]: a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "ids" and a["device"] == DEV}
+
+
+check("reputation: not for a scan rule", call("POST", "/api/ids/silence", {"sid": 2010935, "device": DEV,
+      "sig": "ET SCAN Suspicious inbound to MSSQL port 1433", "reputation": True})[0] == 422)
+check("reputation: not for a command-server list", call("POST", "/api/ids/silence", {"sid": 2404300, "device": DEV,
+      "sig": "ET CNC Feodo Tracker Reported CnC Server group 1", "reputation": True})[0] == 422)
+check("reputation: needs a device", call("POST", "/api/ids/silence", {"sid": 2403429, "sig": CINS + " group 129",
+      "reputation": True, "sev": 2})[0] == 422)
+st, r = call("POST", "/api/ids/silence", {"sid": 2403429, "device": DEV, "sig": CINS + " group 129", "reputation": True, "sev": 2})
+check("reputation: silenced on the device, Medium remembered", st == 200 and {"reputation": True, "device": DEV, "sev": 2}.items()
+      <= r["silenced"][-1].items(), r)
+w = on_wall()
+check("reputation: a new CINS group that failed raises nothing", CINS + " group 129" not in w, sorted(w))
+check("reputation: a listed address that really connected still alerts", CINS + " group 200" in w
+      and "answered" in (w[CINS + " group 200"].get("escalated") or ""), w.get(CINS + " group 200"))
+check("reputation: a more severe hit still alerts", "ET COMPROMISED Known Compromised or Hostile Host Traffic group 5" in w
+      and "severe" in w["ET COMPROMISED Known Compromised or Hostile Host Traffic group 5"].get("escalated", ""))
+check("reputation: the device opening the connection still alerts", CINS + " group 208" in w, sorted(w))
+check("reputation: scan, exploit and command-server rules alert as normal", {"ET SCAN Suspicious inbound to MSSQL port 1433",
+      "ET EXPLOIT Test IKE Overflow Attempt", "ET CNC Feodo Tracker Reported CnC Server group 1"} <= set(w), sorted(w))
+rows = {x["sig"]: x for x in call("GET", "/api/ids/alerts?device=" + DEV)[1]["alerts"]}
+check("reputation: still listed on the Intrusions page, marked", rows.get(CINS + " group 129", {}).get("silenced") is True
+      and rows.get(CINS + " group 200", {}).get("silenced") is False and rows[CINS + " group 200"].get("escalated"), rows.get(CINS + " group 129"))
+from_email = [a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a.get("signature") == CINS + " group 200"]
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from wsaweb.alerts import describe  # noqa: E402
+check("reputation: the alert text says why it got through", from_email and "alerted anyway" in describe(from_email[0]),
+      from_email and describe(from_email[0]))
+check("reputation: in Silenced rules", any(x.get("reputation") and x["device"] == DEV for x in call("GET", "/api/ids/silence")[1]["silenced"]))
+check("reputation: undo needs the device only", call("DELETE", "/api/ids/silence?reputation=1")[0] == 422)
+check("reputation: undo", call("DELETE", "/api/ids/silence?reputation=1&device=" + DEV)[0] == 200 and CINS + " group 129" in on_wall())
+log = open(f"{tmp}/logs/admin.jsonl").read()
+check("reputation: silence and undo in the admin log", '"reputation": true, "sev": 2, "device": "192.0.2.60"' in log
+      and '"what": "unsilence", "reputation": true' in log, log[-400:])
+
 # a row keeps every outside address, newest shown (the first one may be blocked by now); Handled reopens on a new hit
 RCE = "ET WEB_SPECIFIC_APPS Test Unauthenticated Remote Code Execution"
 time.sleep(5)   # newer than any "mark all handled" earlier

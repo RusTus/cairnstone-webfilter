@@ -174,7 +174,8 @@ def describe(a: dict) -> str:
         return (f"First use of {a.get('app_name')} by this VPN user: {who}" if a.get("vpn_user")
                 else f"First use of {a.get('app_name')} on this device: {who}")
     if k == "ids":
-        return f"Intrusion alert: {a.get('signature')} ({who} ↔ {others_text(a)}){n}"
+        esc = f" [IP-reputation rules silenced on this device; alerted anyway: {a['escalated']}]" if a.get("escalated") else ""
+        return f"Intrusion alert: {a.get('signature')} ({who} ↔ {others_text(a)}){n}{esc}"
     if k == "request":
         return (f"Access request: {a.get('who') + ' at ' if a.get('who') else ''}{who} asks for {a.get('site')}"
                 + (f": \u201c{a['why']}\u201d" if a.get("why") else "") + " (answer it on the Requests page)")

@@ -15,6 +15,9 @@ EnvironmentFile=-/etc/wsa/web.env
 # wsa/shots: the agent's screenshots (Settings, Agent, Screenshots), root only like wsa/web
 StateDirectory=wsa/web wsa/shots
 StateDirectoryMode=0700
+# /run/wsa-web: the socket intrusion detection sends its connection records to (memory only)
+RuntimeDirectory=wsa-web
+RuntimeDirectoryMode=0755
 NoNewPrivileges=yes
 ProtectSystem=strict
 # writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off;

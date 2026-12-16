@@ -38,6 +38,10 @@ FIRST_READ = 32 << 20
 QUIET = re.compile(r"^(ET INFO|ET POLICY|ET HUNTING|ET GAMES|ET CHAT|ET USER_AGENTS|SURICATA )")
 
 SILENCE = os.path.join(STATE_DIR, "ids-silence.json")
+# Suricata's connection records (eve "flow", one per connection when it ends) come to this socket, never to disk
+FLOW_SOCK = os.environ.get("WSA_IDS_FLOW_SOCK", "/run/wsa-web/ids-flow.sock")
+LINKS = os.path.join(STATE_DIR, "ids-links.json")
+LINK_KEEP = 3600   # a listed address that really connected within this long of its alert escalates the alert
 router = APIRouter(prefix="/api/ids")
 _LOCK = threading.Lock()
 
@@ -55,9 +59,25 @@ def family(sig: str) -> str | None:
     return m.group(1) if m else None
 
 
+# IP-reputation lists only (an address is on a list; nothing about what it sent): every group of these can be silenced
+# on one device at once. A fixed list, so a new kind of rule is never swallowed. Never scan, exploit, malware, command
+# server (ET CNC, Feodo: contact means malware) or Tor rules.
+REPUTATION = ("ET CINS Active Threat Intelligence Poor Reputation IP", "ET DROP Dshield Block Listed Source",
+              "ET DROP Spamhaus DROP Listed Traffic Inbound", "ET COMPROMISED Known Compromised or Hostile Host Traffic",
+              "ET 3CORESec Poor Reputation IP")
+
+
+def reputation(sig: str) -> bool:
+    """An IP-reputation list rule ("... group N" of one of REPUTATION, TCP/UDP variants included)."""
+    f = family(sig)
+    return bool(f) and any(f == r or f.startswith(r + " ") for r in REPUTATION)
+
+
 def _entry_ok(x) -> bool:
     if not isinstance(x, dict):
         return False
+    if x.get("reputation") is True:
+        return isinstance(x.get("device"), str)
     if isinstance(x.get("family"), str):
         return isinstance(x.get("device"), str)
     return isinstance(x.get("sid"), int)
@@ -83,29 +103,68 @@ def _save_silenced(lst: list[dict]) -> None:
 
 
 def _key(x: dict) -> tuple:
+    if x.get("reputation"):
+        return ("r", x["device"])
     return ("f", x["family"], x.get("device")) if x.get("family") else ("s", x.get("sid"), x.get("device"))
+
+
+def escalation(a: dict, dev: str, entry: dict) -> str | None:
+    """Why a hit of a silenced reputation rule still goes to the wall, or None (stays quiet): more severe than when it
+    was silenced, the device opened the connection, or the listed address really connected."""
+    from .scanners import originator
+    if int(a.get("sev", 3)) < int(entry.get("sev") or 2):
+        return "more severe than when silenced"
+    start, _ = originator(a)
+    if start == dev:
+        return "this device opened the connection"
+    if start:
+        why = FLOWS.connected(start, dev, a["t"])
+        if why:
+            return why
+    return None
 
 
 def silencer(lst: list[dict] | None = None):
     """A function (sid, device, sig) -> silenced?"""
     lst = silenced() if lst is None else lst
-    pairs = {(x["sid"], x.get("device")) for x in lst if not x.get("family")}
+    pairs = {(x["sid"], x.get("device")) for x in lst if not x.get("family") and not x.get("reputation")}
     fams = {(x["family"], x["device"]) for x in lst if x.get("family")}
+    reps = {x["device"]: x for x in lst if x.get("reputation")}
 
     from . import vpnusers
 
-    def quiet(sid, dev, sig="", t=None):
-        if (sid, None) in pairs:
-            return True
+    def _devs(dev, t):
         devs = [dev]
         if dev and t is not None and vpnusers.is_vpn(dev):   # a VPN tunnel address: silences follow the person
             devs.append(vpnusers.subject(dev, t))
+        return devs
+
+    def quiet(sid, dev, sig="", t=None, a=None):
+        """a: the alert itself, so the reputation silence's guards can let it through (see escalation)."""
+        if (sid, None) in pairs:
+            return True
+        devs = _devs(dev, t)
         if any((sid, d) in pairs for d in devs):
             return True
         if fams and dev:
             f = family(sig)
-            return bool(f) and any((f, d) in fams for d in devs)
+            if f and any((f, d) in fams for d in devs):
+                return True
+        if reps and dev and reputation(sig):
+            for d in devs:
+                if d in reps and (a is None or not escalation(a, dev, reps[d])):
+                    return True
         return False
+
+    def escalated(a, dev):
+        """Why a reputation-silenced hit on this device still goes to the wall (None: it is quiet, or not covered)."""
+        if not reps or not dev or not reputation(a["sig"]):
+            return None
+        for d in _devs(dev, a["t"]):
+            if d in reps:
+                return escalation(a, dev, reps[d])
+        return None
+    quiet.escalated = escalated
     return quiet
 
 
@@ -276,6 +335,149 @@ def credit(a: dict, dev, other, rs, nets=()) -> list[tuple]:
 ALERTS = _Alerts()
 
 
+# ---- connection records (Suricata eve "flow" on FLOW_SOCK): did a listed address really get through? ----
+_SRC_IP = re.compile(rb'"src_ip":"([^"]{1,64})"')
+
+
+def _connected(e: dict) -> str | None:
+    """Why a connection record shows the side that was contacted really answered (None: it did not, or barely).
+    UDP: more than 2 packets back (one IKE_SA_INIT reply to a scanner is normal). TCP: the handshake completed and
+    the contacted side sent data."""
+    f = e.get("flow") or {}
+    back = int(f.get("pkts_toclient") or 0)
+    proto = str(e.get("proto") or "").upper()
+    if proto == "TCP":
+        tcp = e.get("tcp") or {}
+        try:
+            tc = int(str(tcp.get("tcp_flags_tc") or "0"), 16)
+        except ValueError:
+            tc = 0
+        data = tc & 0x08 or int(f.get("bytes_toclient") or 0) > 80 * back
+        if tc & 0x12 == 0x12 and back >= 2 and data:
+            return "the connection was accepted and data came back"
+        return None
+    if back > 2:
+        return f"it answered ({back} packets back)"
+    return None
+
+
+class _Flows:
+    """Connection records Suricata sends when connections end. Kept: those of connections that raised an alert, and
+    of later connections from the same address (reputation rules alert once an hour per address), as evidence
+    {(started by, contacted): [(start time, why)]} when the contacted side answered. Saved: rare and small."""
+    def __init__(self):
+        self.watch: dict[str, float] = {}
+        self.links: dict[tuple, list] = {}
+        self.lock = threading.Lock()
+        self.loaded = False
+        self.pruned = 0.0
+
+    def _load(self):
+        if self.loaded:
+            return
+        self.loaded = True
+        try:
+            with open(LINKS) as f:
+                for x in json.load(f):
+                    self.links.setdefault((x["src"], x["dst"]), []).append((int(x["t"]), str(x["why"])[:120]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def _save(self):
+        cut = time.time() - 2 * KEEP
+        out = [{"src": s, "dst": d, "t": t, "why": w} for (s, d), lst in self.links.items() for t, w in lst if t > cut]
+        try:
+            import tempfile
+            os.makedirs(STATE_DIR, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=STATE_DIR, prefix=".ids-links-")
+            with os.fdopen(fd, "w") as f:
+                json.dump(out[-5000:], f)
+            os.replace(tmp, LINKS)
+        except OSError:
+            pass
+
+    def take(self, raw: bytes, now: float | None = None) -> None:
+        alerted = b'"alerted":true' in raw
+        if not alerted:
+            if not self.watch:
+                return
+            m = _SRC_IP.search(raw)
+            if not m or m.group(1).decode(errors="replace") not in self.watch:
+                return
+        try:
+            e = json.loads(raw)
+            if e.get("event_type") != "flow":
+                return
+            src, dst = str(e["src_ip"]), str(e["dest_ip"])
+            start = (e.get("flow") or {}).get("start")
+            t = int(datetime.fromisoformat(start).timestamp()) if start else int(now or time.time())
+        except (ValueError, KeyError, TypeError):
+            return
+        now = now or time.time()
+        with self.lock:
+            self._load()
+            if alerted:
+                self.watch[src] = now
+                if len(self.watch) > 20000:   # a flood of listed addresses: keep the newest
+                    for k in sorted(self.watch, key=self.watch.get)[:10000]:
+                        del self.watch[k]
+            why = _connected(e)
+            if why:
+                lst = self.links.setdefault((src, dst), [])
+                lst.append((t, why))
+                del lst[:-20]
+                self._save()
+            if now - self.pruned > 60:
+                self.pruned, cut = now, now - LINK_KEEP
+                self.watch = {k: v for k, v in self.watch.items() if v > cut}
+
+    def connected(self, start: str, dev: str, t: int) -> str | None:
+        """Evidence that START really connected to DEV from just before T to LINK_KEEP after it."""
+        with self.lock:
+            self._load()
+            for ts, why in reversed(self.links.get((start, dev), ())):
+                if t - 60 <= ts <= t + LINK_KEEP:
+                    return why
+        return None
+
+
+FLOWS = _Flows()
+
+
+def _flow_loop() -> None:
+    """Read Suricata's connection records as fast as they come: Suricata waits while the socket is full."""
+    import socket
+    while True:
+        try:
+            os.makedirs(os.path.dirname(FLOW_SOCK), exist_ok=True)
+            try:
+                os.unlink(FLOW_SOCK)
+            except FileNotFoundError:
+                pass
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+            for opt in (getattr(socket, "SO_RCVBUFFORCE", 33), socket.SO_RCVBUF):
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, opt, 16 << 20)
+                    break
+                except OSError:
+                    continue
+            s.bind(FLOW_SOCK)
+            while True:
+                raw = s.recv(65536)
+                try:
+                    FLOWS.take(raw)
+                except Exception as x:   # noqa: BLE001 - one odd record never stops the reading
+                    print(f"wsa-web: ids flow: {x!r}", flush=True)
+        except OSError as x:
+            print(f"wsa-web: ids flow socket: {x!r}", flush=True)
+            time.sleep(10)
+
+
+def start() -> None:
+    if os.environ.get("WSA_IDS_FLOWS", "1") != "0":
+        threading.Thread(target=_flow_loop, daemon=True, name="ids-flows").start()
+
+
 def _home_nets() -> list:
     nets = []
     for x in _read_conf()["home"]:
@@ -330,10 +532,10 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
         if not lv:
             continue
         dev0, other = _device_of(a, nets)
-        if quiet(a["sid"], dev0, a["sig"], a["t"]) or scanners.quiet(a, nets, scan):
+        if quiet(a["sid"], dev0, a["sig"], a["t"], a) or scanners.quiet(a, nets, scan):
             continue   # silenced, or a trusted scanner's scan of the inside (listed on the Intrusions page only)
         for dev, via_, match, gap in credit(a, dev0, other, rs, nets):
-            if dev != dev0 and quiet(a["sid"], dev, a["sig"], a["t"]):
+            if dev != dev0 and quiet(a["sid"], dev, a["sig"], a["t"], a):
                 continue
             subj = vpnusers.subject(dev, a["t"]) if dev else other   # a VPN tunnel address: per person
             aid = f"ids|{subj or dev or other}|{a['sid']}"
@@ -342,7 +544,10 @@ def wall_groups(since: int, setting: str = "critical") -> list[dict]:
                 g = groups[aid] = {"id": aid, "kind": "ids", "level": lv if setting == "critical" else setting,
                                    "device": dev, "sid": a["sid"], "signature": a["sig"], "category": "ids",
                                    "rule_category": a["cat"], "other": other, "site": other, "count": 0,
-                                   "first": a["t"], "last": a["t"]}
+                                   "first": a["t"], "last": a["t"], "sev": a["sev"]}
+            esc = quiet.escalated(a, dev)
+            if esc:   # IP-reputation rules are silenced on this device, but this hit is let through: say why
+                g["escalated"] = esc
                 if subj and subj.startswith("vpn:"):
                     g["vpn_user"] = subj[4:]
             g["count"] += 1
@@ -552,8 +757,11 @@ def get_alerts(hours: int = Query(24, ge=1, le=168), device: str | None = Query(
         if dev:
             devs[dev] += 1
         row = {**a, "device": dev, "other": other, "quiet": bool(QUIET.match(a["sig"])),
-               "silenced": quiet_(a["sid"], dev0, a["sig"], a["t"]) or quiet_(a["sid"], dev, a["sig"], a["t"]),
-               "family": family(a["sig"])}
+               "silenced": quiet_(a["sid"], dev0, a["sig"], a["t"], a) or quiet_(a["sid"], dev, a["sig"], a["t"], a),
+               "family": family(a["sig"]), "reputation": reputation(a["sig"])}
+        esc = quiet_.escalated(a, dev0) or (dev != dev0 and quiet_.escalated(a, dev))
+        if esc:
+            row["escalated"] = esc   # reputation-silenced on this device, but let through (see escalation)
         if sc:
             row["scanner"] = scanners.label(sc)
         if dev and vpnusers.is_vpn(dev):   # a VPN tunnel address: whoever had it when the alert fired
@@ -585,6 +793,8 @@ class Silence(BaseModel):
     sig: str = Field("", max_length=300)
     t: int | None = Field(None, ge=0)   # when the alert fired: on a VPN tunnel address, whose it was then
     family: bool = False   # all groups of this reputation-list rule, on this device only
+    reputation: bool = False   # every IP-reputation rule (REPUTATION) on this device, with the escalation guards
+    sev: int | None = Field(None, ge=1, le=4)   # the alert's severity: more severe hits still alert
 
 
 @router.get("/silence")
@@ -613,7 +823,14 @@ def add_silence(body: Silence, user: str = Depends(admin_user)):
         u = vpnusers.user_at(body.device, body.t)
         if u:
             body.device = "vpn:" + u
-    if body.family:
+    if body.reputation:
+        if not reputation(body.sig):
+            raise HTTPException(422, "Only IP-reputation rules (CINS, DShield, Spamhaus DROP, Known Compromised, 3CORESec) "
+                                     "can be silenced this way.")
+        if body.device is None:
+            raise HTTPException(422, "IP-reputation rules can only be silenced on one device.")
+        entry = {"reputation": True, "device": body.device, "sev": body.sev or 2, "user": user, "t": int(time.time())}
+    elif body.family:
         fam = family(body.sig)
         if not fam:
             raise HTTPException(422, "Only reputation-list rules (names ending in \"group\" and a number) can be silenced as a family.")
@@ -626,21 +843,30 @@ def add_silence(body: Silence, user: str = Depends(admin_user)):
         lst = [x for x in silenced() if _key(x) != _key(entry)]
         lst.append(entry)
         _save_silenced(lst[-500:])
-    _audit(user, {"what": "silence", **({"family": entry["family"]} if body.family else {"sid": body.sid}), "device": body.device})
+    what = ({"reputation": True, "sev": entry["sev"]} if body.reputation else {"family": entry["family"]} if body.family
+            else {"sid": body.sid})
+    _audit(user, {"what": "silence", **what, "device": body.device})
     return {"silenced": silenced()}
 
 
 @router.delete("/silence")
 def del_silence(sid: int | None = Query(None, ge=1), family_: str | None = Query(None, alias="family", max_length=300),
-                device: str | None = Query(None, max_length=64), user: str = Depends(admin_user)):
-    if (sid is None) == (family_ is None):
+                device: str | None = Query(None, max_length=64), reputation_: bool = Query(False, alias="reputation"),
+                user: str = Depends(admin_user)):
+    if reputation_:
+        if device is None or sid is not None or family_ is not None:
+            raise HTTPException(422, "Give the device only.")
+        key = ("r", device)
+    elif (sid is None) == (family_ is None):
         raise HTTPException(422, "Give a rule number or a family.")
-    key = ("f", family_, device) if family_ else ("s", sid, device)
+    else:
+        key = ("f", family_, device) if family_ else ("s", sid, device)
     with _LOCK:
         lst = silenced()
         new = [x for x in lst if _key(x) != key]
         if len(new) == len(lst):
             raise HTTPException(404, "That rule is not silenced.")
         _save_silenced(new)
-    _audit(user, {"what": "unsilence", **({"family": family_} if family_ else {"sid": sid}), "device": device})
+    _audit(user, {"what": "unsilence", **({"reputation": True} if reputation_ else {"family": family_} if family_
+                                          else {"sid": sid}), "device": device})
     return {"silenced": new}
