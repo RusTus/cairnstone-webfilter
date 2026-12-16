@@ -131,6 +131,8 @@ pub struct InspectConf {
     /// /__inspect.crl and named in each site certificate so that clients that insist on a revocation check
     /// (Windows' curl, some desktop apps) can make one.
     pub crl: PathBuf,
+    /// HTTP/2 with devices and sites that speak it (on unless turned off here): see h2proxy.rs.
+    pub http2: bool,
 }
 
 impl Default for InspectConf {
@@ -151,6 +153,7 @@ impl Default for InspectConf {
             m365_context: String::new(),
             m365_policy: String::new(),
             crl: "/var/lib/wsa/inspect.crl".into(),
+            http2: true,
         }
     }
 }
@@ -163,7 +166,10 @@ pub struct Inspector {
     leaf_key: KeyPair,
     exempt: DomainLists,
     client: Arc<ClientConfig>,
-    cache: Mutex<HashMap<String, Arc<ServerConfig>>>,
+    /// The same, offering HTTP/2 first (for devices that offer it).
+    pub(crate) client_h2: Arc<ClientConfig>,
+    /// Site certificates' TLS setups, by site and whether they offer HTTP/2.
+    cache: Mutex<HashMap<(String, bool), Arc<ServerConfig>>>,
     /// Where clients fetch the revocation list (None: no block page address, or the CA may not sign one).
     crl_url: Option<String>,
     /// When the revocation list was last signed.
@@ -308,6 +314,10 @@ impl Inspector {
             .map_err(|e| e.to_string())?
             .with_root_certificates(roots)
             .with_no_client_auth();
+        // sessions with sites kept for many sites: a site seen again resumes (one round trip less)
+        client.resumption = rustls::client::Resumption::in_memory_sessions(4096);
+        let mut client_h2 = client.clone();
+        client_h2.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         client.alpn_protocols = vec![b"http/1.1".to_vec()];
         // the revocation list first: certificates name it only once it is there
         // (no identifier in the CA certificate: rcgen's own, as the site certificates then carry)
@@ -329,6 +339,7 @@ impl Inspector {
             leaf_key: KeyPair::generate().map_err(|e| e.to_string())?,
             exempt,
             client: Arc::new(client),
+            client_h2: Arc::new(client_h2),
             cache: Mutex::new(HashMap::new()),
             crl_url,
             crl_made: Mutex::new(SystemTime::now()),
@@ -404,9 +415,11 @@ impl Inspector {
         out
     }
 
-    /// A TLS server setup with a certificate for `site`, signed by the CA (made once per site).
-    fn server_config(&self, site: &str) -> Result<Arc<ServerConfig>, String> {
-        if let Some(c) = self.cache.lock().ok().and_then(|m| m.get(site).cloned()) {
+    /// A TLS server setup with a certificate for `site`, signed by the CA (made once per site), speaking
+    /// HTTP/1.1, or HTTP/2 (`h2`: for devices that offered it and a site that chose it).
+    pub(crate) fn server_config(&self, site: &str, h2: bool) -> Result<Arc<ServerConfig>, String> {
+        let id = (site.to_string(), h2);
+        if let Some(c) = self.cache.lock().ok().and_then(|m| m.get(&id).cloned()) {
             return Ok(c);
         }
         let mut params =
@@ -434,13 +447,17 @@ impl Inspector {
             .with_no_client_auth()
             .with_single_cert(chain, key)
             .map_err(|e| e.to_string())?;
-        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        cfg.alpn_protocols = if h2 {
+            vec![b"h2".to_vec()]
+        } else {
+            vec![b"http/1.1".to_vec()]
+        };
         let cfg = Arc::new(cfg);
         if let Ok(mut m) = self.cache.lock() {
             if m.len() > 5000 {
                 m.clear();
             }
-            m.insert(site.to_string(), Arc::clone(&cfg));
+            m.insert(id, Arc::clone(&cfg));
         }
         Ok(cfg)
     }
@@ -463,7 +480,7 @@ const HRR_RANDOM: [u8; 32] = [
 
 /// Whether bytes we send start a ServerHello that is not a HelloRetryRequest (then our certificate follows in
 /// the same flight, before we read anything more from the client).
-fn server_hello(buf: &[u8]) -> bool {
+pub(crate) fn server_hello(buf: &[u8]) -> bool {
     buf.len() >= 43 && buf[0] == 22 && buf[5] == 2 && buf[11..43] != HRR_RANDOM
 }
 
@@ -537,7 +554,7 @@ impl Write for Prefixed {
 }
 
 type ClientSide = StreamOwned<ServerConnection, Prefixed>;
-type SiteSide = StreamOwned<ClientConnection, TcpStream>;
+pub(crate) type SiteSide = StreamOwned<ClientConnection, TcpStream>;
 
 /// What a request is about, for the log.
 pub struct Who<'a> {
@@ -551,13 +568,19 @@ pub struct Who<'a> {
 }
 
 impl Who<'_> {
-    fn log(&self, path: &str, action: &str, category: &Option<String>, server: Option<SocketAddr>) {
+    pub(crate) fn log(
+        &self,
+        path: &str,
+        action: &str,
+        category: &Option<String>,
+        server: Option<SocketAddr>,
+    ) {
         self.log_line(path, action, category, server, None);
     }
 
     /// The device rejected our certificate: "certain" (a TLS alert about it) or "likely" (it hung up or reset
     /// before finishing the handshake), with what it did.
-    fn log_untrusted(&self, how: &str, why: &str) {
+    pub(crate) fn log_untrusted(&self, how: &str, why: &str) {
         let mut line = serde_json::json!({
             "t": proxy::now_secs(), "client": self.ip.to_string(), "server": null,
             "port": 443, "proto": "https", "sni": self.site, "alpn": [], "ech": false,
@@ -605,7 +628,7 @@ impl Who<'_> {
 
 /// Open the client's TLS with a certificate for `site`. None (and logged) when the device does not trust the CA.
 fn accept(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) -> Option<ClientSide> {
-    let cfg = ins.server_config(who.site).ok()?;
+    let cfg = ins.server_config(who.site, false).ok()?;
     let conn = ServerConnection::new(cfg).ok()?;
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let mut c = StreamOwned::new(
@@ -777,23 +800,26 @@ pub fn serve(
     up: TcpStream,
 ) -> (u64, u64) {
     let server = up.peer_addr().ok();
+    // a device that offers HTTP/2: the site is asked first, and the device gets what the site chose
+    let (client, first, site) = if ins.conf.http2 && offers_h2(&first) {
+        match crate::h2proxy::serve(ins, who, client, first, up, server) {
+            crate::h2proxy::Served::Done(a, b) => return (a, b),
+            crate::h2proxy::Served::Http1 {
+                client,
+                first,
+                site,
+            } => (client, first, *site),
+        }
+    } else {
+        (client, first, site_tls(ins, who, up))
+    };
     let Some(c) = accept(ins, who, client, first) else {
         return (0, 0);
     };
     let mut cr = BufReader::with_capacity(16 * 1024, c);
-    // the real site, its certificate checked
-    let name = match ServerName::try_from(who.site.to_string()) {
-        Ok(n) => n,
-        Err(_) => return (0, 0),
-    };
-    let Ok(conn) = ClientConnection::new(Arc::clone(&ins.client), name) else {
-        return (0, 0);
-    };
-    let _ = up.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
-    let _ = up.set_write_timeout(Some(proxy::WRITE_TIMEOUT));
-    let mut s = StreamOwned::new(conn, up);
-    while s.conn.is_handshaking() {
-        if let Err(e) = s.conn.complete_io(&mut s.sock) {
+    let s = match site {
+        Ok(s) => s,
+        Err(e) => {
             // a certificate the site sent that does not check out (TLS errors come as InvalidData), or the
             // connection to the site failing (cut off, timed out): told apart, only the first is the site's
             // certificate
@@ -814,7 +840,7 @@ pub fn serve(
             close(cr.get_mut());
             return (0, 0);
         }
-    }
+    };
     let mut sr = BufReader::with_capacity(16 * 1024, s);
     let (mut up_bytes, mut down_bytes) = (0u64, 0u64);
     let tenant = ins.tenant_headers(who.site);
@@ -884,6 +910,26 @@ pub fn serve(
     close(cr.get_mut());
     close_site(sr.get_mut());
     (up_bytes, down_bytes)
+}
+
+/// Whether a device's TLS greeting offers HTTP/2.
+fn offers_h2(first: &[u8]) -> bool {
+    matches!(crate::tls::parse(first), crate::tls::Hello::Complete(h) if h.alpn.iter().any(|a| a == "h2"))
+}
+
+/// The real site over TLS (HTTP/1.1), its certificate checked.
+fn site_tls(ins: &Inspector, who: &Who, up: TcpStream) -> io::Result<SiteSide> {
+    let name = ServerName::try_from(who.site.to_string())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let conn = ClientConnection::new(Arc::clone(&ins.client), name).map_err(io::Error::other)?;
+    let _ = up.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = up.set_write_timeout(Some(proxy::WRITE_TIMEOUT));
+    let mut s = StreamOwned::new(conn, up);
+    while s.conn.is_handshaking() {
+        s.conn.complete_io(&mut s.sock)?;
+    }
+    let _ = s.sock.set_read_timeout(Some(proxy::IDLE_TIMEOUT));
+    Ok(s)
 }
 
 /// Wait for the device's next request. False: the site closed its side (or failed) first, or nothing came in `idle`.
@@ -1059,7 +1105,7 @@ fn url_decode(s: &str) -> String {
 }
 
 /// A page someone opens (not each picture or script on it).
-fn is_page(req: &Request) -> bool {
+pub(crate) fn is_page(req: &Request) -> bool {
     match req.header("sec-fetch-dest") {
         Some(d) => d.eq_ignore_ascii_case("document") || d.eq_ignore_ascii_case("iframe"),
         None => {
@@ -1073,7 +1119,7 @@ fn is_page(req: &Request) -> bool {
 
 /// A request a page makes for its parts (an image, a script, a font, a fetch): the browser says so in
 /// Sec-Fetch-Dest. Without that header it is taken for a page, as before.
-fn is_part(req: &Request) -> bool {
+pub(crate) fn is_part(req: &Request) -> bool {
     req.header("sec-fetch-dest").is_some_and(|d| {
         !["document", "iframe", "frame"]
             .iter()
@@ -1099,28 +1145,23 @@ fn from_site(req: &Request) -> Option<String> {
 
 /// A part of a page this device was let through to (its warning's Continue), from a site that is only warned
 /// about (Pinterest's images on pinimg.com): let through too, until that page's pass ends, and the browser sent
-/// back to the same address, which now goes to the real site. Never for blocked sites. Returns whether it did.
-fn continue_part(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who: &Who) -> bool {
-    let Some(from) = from_site(req) else {
-        return false;
-    };
+/// back to the same address, which now goes to the real site. Never for blocked sites. Returns the answer that
+/// sends it back (an HTTP/1.1 response), or None.
+fn continue_part(req: &Request, path: &str, who: &Who) -> Option<Vec<u8>> {
+    let from = from_site(req)?;
     let host = req
         .header("host")
         .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
         .unwrap_or_else(|| who.site.to_ascii_lowercase());
     if crate::policy::base_domain(&from) == crate::policy::base_domain(&host) {
-        return false;
+        return None;
     }
     let category = {
-        let Ok(p) = who.sh.policy.read() else {
-            return false;
-        };
-        let Some(until) = p.passes.until(who.ip, &from) else {
-            return false;
-        };
+        let p = who.sh.policy.read().ok()?;
+        let until = p.passes.until(who.ip, &from)?;
         let (_, action, category, _) = proxy::verdict_url(&p, who.ip, &host, None);
         if action != "warn" {
-            return false;
+            return None;
         }
         p.passes.grant_until(who.ip, &host, until);
         category
@@ -1130,71 +1171,83 @@ fn continue_part(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who:
         "sni": host, "alpn": [], "ech": false, "group": who.group, "action": "continue", "category": category,
         "how": "page", "from": from,
     }));
-    let _ = write!(
-        cr.get_mut(),
-        "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://{host}{path}\r\nCache-Control: no-store\r\n\
-         Connection: close\r\nContent-Length: 0\r\n\r\n"
-    );
-    let _ = cr.get_mut().flush();
-    true
+    Some(
+        format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://{host}{path}\r\nCache-Control: no-store\r\n\
+             Connection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .into_bytes(),
+    )
 }
 
 /// Send the request to the block page (plain HTTP on this box, with the client's address) and its answer back.
-/// A page's parts never get the page itself (nobody sees it, and a picture cannot show it): a part of a
-/// continued page is let through (`continue_part`), anything else a short refusal.
 fn to_block_page(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who: &Who) {
+    let body = if is_part(req) && !path.starts_with("/__") {
+        Vec::new()
+    } else {
+        // the block page's forms are small
+        read_body(cr, req, 64 * 1024).unwrap_or_default()
+    };
+    let answer = block_answer(req, path, who, &body);
+    let c = cr.get_mut();
+    let _ = c.write_all(&answer);
+    let _ = c.flush();
+}
+
+/// The answer for a blocked (or warned) address: the block page's (an HTTP/1.1 response; empty when the block
+/// page did not answer). A page's parts never get the page itself (nobody sees it, and a picture cannot show it):
+/// a part of a continued page is let through (`continue_part`), anything else a short refusal.
+pub(crate) fn block_answer(req: &Request, path: &str, who: &Who, body: &[u8]) -> Vec<u8> {
     if is_part(req) && !path.starts_with("/__") {
-        if continue_part(cr, req, path, who) {
-            return;
+        if let Some(a) = continue_part(req, path, who) {
+            return a;
         }
         let text = format!(
             "Message from {}: {} is blocked here.",
             filter_name(),
             who.site
         );
-        let _ = write!(
-            cr.get_mut(),
+        return format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
              Connection: close\r\nContent-Length: {}\r\n\r\n{text}",
             text.len()
-        );
-        let _ = cr.get_mut().flush();
-        return;
+        )
+        .into_bytes();
     }
     let Ok(mut bp) = TcpStream::connect_timeout(&who.blockpage, Duration::from_secs(5)) else {
         let text = format!("{} is blocked here.", who.site);
-        let _ = write!(
-            cr.get_mut(),
+        return format!(
             "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
             text.len()
-        );
-        return;
+        )
+        .into_bytes();
     };
     let _ = bp.set_read_timeout(Some(Duration::from_secs(15)));
     let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\n", req.method, path, who.site);
     for (k, v) in &req.headers {
         let lk = k.to_ascii_lowercase();
-        if lk != "host" && !proxy::HOP.contains(&lk.as_str()) && lk != "transfer-encoding" {
+        if lk != "host"
+            && !lk.starts_with(':')
+            && !proxy::HOP.contains(&lk.as_str())
+            && lk != "transfer-encoding"
+            && lk != "content-length"
+        {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
     }
-    // the block page's forms are small: pass the body as Content-Length
-    let body = read_body(cr, req, 64 * 1024).unwrap_or_default();
-    if req.header("content-length").is_none() && !body.is_empty() {
+    if !body.is_empty() {
         head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     head.push_str(&format!(
         "X-WSA-Client: {}\r\nX-WSA-Scheme: https\r\nConnection: close\r\n\r\n",
         who.ip
     ));
-    if bp.write_all(head.as_bytes()).is_err() || bp.write_all(&body).is_err() {
-        return;
+    if bp.write_all(head.as_bytes()).is_err() || bp.write_all(body).is_err() {
+        return Vec::new();
     }
     let mut answer = Vec::new();
     let _ = bp.read_to_end(&mut answer);
-    let c = cr.get_mut();
-    let _ = c.write_all(&answer);
-    let _ = c.flush();
+    answer
 }
 
 /// A request body (Content-Length or chunked) read whole, up to `max` bytes.
@@ -1213,7 +1266,7 @@ fn read_body(r: &mut impl BufRead, req: &Request, max: u64) -> io::Result<Vec<u8
     Ok(out)
 }
 
-fn dechunk(raw: &[u8]) -> Vec<u8> {
+pub(crate) fn dechunk(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut r = Cursor::new(raw);
     loop {
@@ -1848,7 +1901,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         on.keep_crl();
         assert_ne!(fs::read(&crl).unwrap(), der);
-        assert!(on.server_config("fine.example").is_ok());
+        assert!(on.server_config("fine.example", false).is_ok());
         // the list names the CA's key as its certificate does
         let ca_der = CertificateDer::pem_slice_iter(fs::read(&cert).unwrap().as_slice())
             .next()
@@ -2314,6 +2367,364 @@ mod tests {
             && l["error"].as_str().is_some_and(|e| !e.is_empty())));
         assert!(has("https", "untrusted", None));
         assert!(has("https", "end", None));
+    }
+
+    /// An HTTP/2 site (only HTTP/2) for `name` with a certificate from the CA given. Answers "page <path>" (the
+    /// EICAR file for /eicar...; /slow after a pause). Hands over every request it got.
+    fn h2_site(name: &str, by: (&KeyPair, &CertificateParams)) -> (u16, mpsc::Receiver<String>) {
+        let key = KeyPair::generate().unwrap();
+        let p = CertificateParams::new(vec![name.to_string()]).unwrap();
+        let cert = p.signed_by(&key, &Issuer::from_params(by.1, by.0)).unwrap();
+        let mut cfg = ServerConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+            )
+            .unwrap();
+        cfg.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(cfg));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let l = tokio::net::TcpListener::from_std(l).unwrap();
+                loop {
+                    let Ok((s, _)) = l.accept().await else {
+                        continue;
+                    };
+                    let (acceptor, tx) = (acceptor.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let Ok(t) = acceptor.accept(s).await else {
+                            return;
+                        };
+                        let Ok(mut conn) = h2::server::handshake(t).await else {
+                            return;
+                        };
+                        while let Some(Ok((req, mut respond))) = conn.accept().await {
+                            let tx = tx.clone();
+                            tokio::spawn(async move {
+                                let (parts, mut body) = req.into_parts();
+                                let mut got = Vec::new();
+                                while let Some(Ok(c)) = body.data().await {
+                                    let _ = body.flow_control().release_capacity(c.len());
+                                    got.extend_from_slice(&c);
+                                }
+                                let path = parts.uri.path().to_string();
+                                let _ = tx.send(format!(
+                                    "{} {} host={} body={}",
+                                    parts.method,
+                                    path,
+                                    parts.uri.authority().map_or("", |a| a.as_str()),
+                                    String::from_utf8_lossy(&got)
+                                ));
+                                if path == "/slow" {
+                                    tokio::time::sleep(Duration::from_millis(500)).await;
+                                }
+                                let text: Vec<u8> = if path.starts_with("/eicar") {
+                                    crate::scan::tests::EICAR.to_vec()
+                                } else {
+                                    format!("page {path}").into_bytes()
+                                };
+                                let resp = http::Response::builder()
+                                    .status(200)
+                                    .header("content-length", text.len())
+                                    .body(())
+                                    .unwrap();
+                                let mut send = respond.send_response(resp, false).unwrap();
+                                let _ = send.send_data(bytes::Bytes::from(text), true);
+                            });
+                        }
+                    });
+                }
+            });
+        });
+        (port, rx)
+    }
+
+    /// A browser that offers HTTP/2: CONNECT through the proxy, then TLS trusting `trust`. The protocol chosen and
+    /// the TLS connection.
+    async fn h2_browse(
+        proxy: u16,
+        site: &str,
+        port: u16,
+        trust: &str,
+    ) -> (
+        String,
+        tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
+    ) {
+        let mut s = TcpStream::connect(("127.0.0.1", proxy)).unwrap();
+        write!(
+            s,
+            "CONNECT {site}:{port} HTTP/1.1\r\nHost: {site}:{port}\r\n\r\n"
+        )
+        .unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            assert!(s.read(&mut b).unwrap() > 0);
+            head.push(b[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 200"));
+        s.set_nonblocking(true).unwrap();
+        let s = tokio::net::TcpStream::from_std(s).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(
+            CertificateDer::pem_slice_iter(trust.as_bytes()).map(Result::unwrap),
+        );
+        let mut cfg = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let t = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+            .connect(ServerName::try_from(site.to_string()).unwrap(), s)
+            .await
+            .unwrap();
+        let alpn =
+            String::from_utf8_lossy(t.get_ref().1.alpn_protocol().unwrap_or(b"")).into_owned();
+        (alpn, t)
+    }
+
+    /// One HTTP/2 request: the status and the body.
+    async fn h2_req(
+        send: &h2::client::SendRequest<bytes::Bytes>,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (u16, String) {
+        let mut send = send.clone().ready().await.unwrap();
+        let mut b = http::Request::builder()
+            .method(method)
+            .uri(format!("https://localhost{path}"));
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
+        let (resp, mut up) = send
+            .send_request(b.body(()).unwrap(), body.is_empty())
+            .unwrap();
+        if !body.is_empty() {
+            up.send_data(bytes::Bytes::from(body.to_string()), true)
+                .unwrap();
+        }
+        let (parts, mut rb) = resp.await.unwrap().into_parts();
+        let mut got = Vec::new();
+        while let Some(Ok(c)) = rb.data().await {
+            let _ = rb.flow_control().release_capacity(c.len());
+            got.extend_from_slice(&c);
+        }
+        (
+            parts.status.as_u16(),
+            String::from_utf8_lossy(&got).into_owned(),
+        )
+    }
+
+    #[test]
+    fn inspected_http2() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |name: &str, text: &str| {
+            let p = dir.path().join(name);
+            fs::write(&p, text).unwrap();
+            p
+        };
+        let (ins_pem, ins_key, _, _) = ca("Test inspection CA");
+        let (web_pem, _, web_key, web_params) = ca("Test web root");
+        let (h2port, h2_rx) = h2_site("localhost", (&web_key, &web_params));
+        let (h1port, h1_rx) = site("localhost", Some((&web_key, &web_params)));
+        let c = Config::parse(
+            "[[group]]\nname = \"Students\"\nsubnets = [\"127.0.0.0/8\"]\nblock_categories = [\"dl:programs\"]\n\
+             deny = [\"localhost/games\"]",
+        )
+        .unwrap();
+        let mut p = c.build(&mut |_| {});
+        p.scan = crate::scan::Scan {
+            on: true,
+            socket: crate::scan::tests::fake_clamd(dir.path()),
+            ..Default::default()
+        };
+        let bp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bp_addr = bp.local_addr().unwrap();
+        let (bp_tx, bp_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for mut s in bp.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let req = proxy::parse_request(&mut r).unwrap().unwrap();
+                let _ = bp_tx.send(format!(
+                    "{} {} host={} client={} scheme={}{}",
+                    req.method,
+                    req.target,
+                    req.header("host").unwrap_or(""),
+                    req.header("x-wsa-client").unwrap_or(""),
+                    req.header("x-wsa-scheme").unwrap_or(""),
+                    req.header("x-wsa-download")
+                        .map(|d| format!(" dl={d}"))
+                        .unwrap_or_default()
+                ));
+                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 12\r\nConnection: close\r\n\r\nblock page!\n");
+            }
+        });
+        let conf = w(
+            "inspect.json",
+            &serde_json::json!({"enabled": true, "groups": ["Students"], "built_in": true,
+                "ca_cert": w("ca.pem", &ins_pem), "ca_key": w("ca.key", &ins_key),
+                "banking": dir.path().join("banking.txt")})
+            .to_string(),
+        );
+        let pport = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let pconf = w(
+            "proxy.json",
+            &serde_json::json!({"enabled": true, "port": pport, "allow": [], "blockpage": bp_addr.to_string(),
+                "connect_ports": [h2port, h1port]})
+            .to_string(),
+        );
+        let log = dir.path().join("flows.jsonl");
+        let mut sh = Shared::new(
+            Arc::new(RwLock::new(p)),
+            log.clone(),
+            Arc::new(AtomicU64::new(0)),
+        );
+        sh.dial_local = true;
+        sh.inspect_conf = conf.clone();
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(
+            CertificateDer::pem_slice_iter(web_pem.as_bytes()).map(Result::unwrap),
+        );
+        sh.test_roots = Some(roots);
+        let sh = Arc::new(sh);
+        proxy::spawn(pconf, Arc::clone(&sh));
+        let t0 = Instant::now();
+        while TcpStream::connect(("127.0.0.1", pport)).is_err()
+            || sh.inspect.read().unwrap().is_none()
+        {
+            assert!(t0.elapsed() < Duration::from_secs(5), "proxy did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            // the site speaks HTTP/2: so does the device, through the inspection CA
+            let (alpn, t) = h2_browse(pport, "localhost", h2port, &ins_pem).await;
+            assert_eq!(alpn, "h2");
+            let (send, conn) = h2::client::handshake(t).await.unwrap();
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            // two requests at once on one connection: the quick one is not held up by the slow one
+            let slow = h2_req(&send, "GET", "/slow", &[], "");
+            let quick = async {
+                let r = h2_req(&send, "GET", "/one", &[("sec-fetch-dest", "document")], "").await;
+                (r, Instant::now())
+            };
+            let ((s, sd), ((q, qd), qt)) =
+                tokio::join!(async { (slow.await, Instant::now()) }, quick);
+            assert_eq!((s.0, s.1.as_str()), (200, "page /slow"));
+            assert_eq!((q, qd.as_str()), (200, "page /one"));
+            assert!(qt < sd, "the quick request waited for the slow one");
+            let got: Vec<String> = (0..2)
+                .map(|_| h2_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+                .collect();
+            assert!(
+                got.iter().any(|g| g.starts_with("GET /one host=localhost")),
+                "{got:?}"
+            );
+            // a body goes up
+            assert_eq!(
+                h2_req(&send, "POST", "/two", &[], "abc").await,
+                (200, "page /two".to_string())
+            );
+            assert!(
+                h2_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .ends_with("body=abc")
+            );
+            // a path entry: the block page, nothing reaches the site
+            let (st, b) = h2_req(&send, "GET", "/games/x", &[], "").await;
+            assert_eq!((st, b.as_str()), (403, "block page!\n"));
+            assert_eq!(
+                bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                "GET /games/x host=localhost client=127.0.0.1 scheme=https"
+            );
+            assert!(h2_rx.try_recv().is_err());
+            // the connection goes on after a block
+            assert_eq!(
+                h2_req(&send, "GET", "/after", &[], "").await.1,
+                "page /after"
+            );
+            let _ = h2_rx.recv_timeout(Duration::from_secs(5));
+            // a program download (a rule for it): the block page naming the file
+            let (_, b) = h2_req(&send, "GET", "/files/Setup%20Tool.exe?v=2", &[], "").await;
+            assert_eq!(b, "block page!\n");
+            assert_eq!(
+                bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                "GET /files/Setup%20Tool.exe?v=2 host=localhost client=127.0.0.1 scheme=https \
+                 dl=category=dl:programs; file=Setup%20Tool.exe"
+            );
+            let _ = h2_rx.recv_timeout(Duration::from_secs(5));
+            // a file with a virus: the block page naming it
+            let (_, b) = h2_req(&send, "GET", "/eicar.txt", &[], "").await;
+            assert_eq!(b, "block page!\n");
+            assert_eq!(
+                bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                "GET /eicar.txt host=localhost client=127.0.0.1 scheme=https \
+                 dl=category=virus; file=eicar.txt; virus=Eicar-Test-Signature"
+            );
+            drop(send);
+
+            // a site that speaks only HTTP/1.1: the device that offered HTTP/2 gets HTTP/1.1, and it works
+            let (alpn, mut t) = h2_browse(pport, "localhost", h1port, &ins_pem).await;
+            assert_eq!(alpn, "http/1.1");
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            t.write_all(b"GET /old HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            let mut a = Vec::new();
+            let _ = t.read_to_end(&mut a).await;
+            let a = String::from_utf8_lossy(&a);
+            assert!(
+                a.starts_with("HTTP/1.1 200") && a.ends_with("page /old"),
+                "{a}"
+            );
+            assert!(
+                h1_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .starts_with("GET /old")
+            );
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let lines: Vec<serde_json::Value> = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let has = |action: &str, path: Option<&str>| {
+            lines.iter().any(|l| {
+                l["proto"] == "https"
+                    && l["action"] == action
+                    && path.is_none_or(|p| l["path"] == p)
+            })
+        };
+        assert!(has("allow", Some("/one")));
+        assert!(!has("allow", Some("/slow"))); // not a page
+        assert!(has("block", Some("/games/x")));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l["category"] == "virus" && l["file"] == "eicar.txt")
+        );
+        assert!(lines.iter().any(|l| l["category"] == "dl:programs"));
+        assert!(has("end", None));
     }
 
     #[test]

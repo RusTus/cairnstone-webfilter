@@ -73,8 +73,15 @@ def _write(path: str, text: str, mode: int) -> None:
 
 
 def save(d: dict) -> None:
-    _write(CONF, json.dumps({**{k: d[k] for k in DEFAULTS}, "ca_cert": CERT, "ca_key": KEY, "banking": BANKING},
-                            indent=1), 0o644)
+    # keys this page does not show (such as "http2", set by hand: see the admin guide) are kept as they are
+    try:
+        with open(CONF) as f:
+            raw = json.load(f)
+        kept = {k: v for k, v in raw.items() if k not in DEFAULTS} if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        kept = {}
+    _write(CONF, json.dumps({**kept, **{k: d[k] for k in DEFAULTS}, "ca_cert": CERT, "ca_key": KEY,
+                             "banking": BANKING}, indent=1), 0o644)
 
 
 def _read(path: str) -> str:

@@ -18,6 +18,7 @@ mod dnsserver;
 mod downloads;
 mod fdwatch;
 mod flows;
+mod h2proxy;
 mod inbound;
 mod inspect;
 mod limits;

@@ -94,9 +94,12 @@ st, I = call(ad, "PUT", "/api/settings/inspection", on)
 check("on, sites tidied", st == 200 and I["enabled"] and I["groups"] == [grp] and I["exempt"] == ["health.example", "intranet"], I)
 conf = json.load(open(f"{tmp}/inspect.json"))
 check("bridge off unless asked for", conf["bridge"] is False, conf)
+conf["http2"] = False  # set by hand (admin guide): the page keeps it
+json.dump(conf, open(f"{tmp}/inspect.json", "w"))
 st, I = call(ad, "PUT", "/api/settings/inspection", {**on, "bridge": True})
 conf = json.load(open(f"{tmp}/inspect.json"))
 check("on the bridge too", st == 200 and I["bridge"] is True and conf["bridge"] is True and "bridge_on" in I, I)
+check("a hand-set key is kept on save", conf.get("http2") is False and "http2" not in I, conf)
 check("settings for the filter", conf["enabled"] and conf["ca_cert"] == pem and conf["ca_key"] == key
       and oct(os.stat(f"{tmp}/inspect.json").st_mode & 0o777) == "0o644", conf)
 check("tenant restriction off by default", conf["m365_tenants"] == [] and conf["m365_context"] == ""

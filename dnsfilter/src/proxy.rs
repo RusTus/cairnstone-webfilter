@@ -708,18 +708,38 @@ pub(crate) fn download_check(
     dest: Option<&str>,
     r: &mut impl BufRead,
 ) -> Option<(Outcome, crate::downloads::Kind, String)> {
-    let code: u16 = status.split(' ').nth(1).and_then(|c| c.parse().ok())?;
-    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
-        return None;
-    }
-    if !checks_downloads(&*sh.policy.read().ok()?, ip) {
+    if !wants_download_check(sh, ip, method, status) {
         return None;
     }
     let chunked = headers.iter().any(|(k, v)| {
         k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
     });
     let first = peek(r, chunked);
-    let (kind, file) = crate::downloads::sniff_for(path, headers, &first, dest)?;
+    download_verdict(sh, ip, site, path, headers, dest, &first)
+}
+
+/// Whether an answer is one a download rule may apply to (a successful answer to a device whose group has rules).
+pub(crate) fn wants_download_check(sh: &Shared, ip: IpAddr, method: &str, status: &str) -> bool {
+    let Some(code) = status.split(' ').nth(1).and_then(|c| c.parse::<u16>().ok()) else {
+        return false;
+    };
+    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
+        return false;
+    }
+    sh.policy.read().is_ok_and(|p| checks_downloads(&p, ip))
+}
+
+/// The download rule's decision for an answer, from its first bytes.
+pub(crate) fn download_verdict(
+    sh: &Shared,
+    ip: IpAddr,
+    site: &str,
+    path: &str,
+    headers: &[(String, String)],
+    dest: Option<&str>,
+    first: &[u8],
+) -> Option<(Outcome, crate::downloads::Kind, String)> {
+    let (kind, file) = crate::downloads::sniff_for(path, headers, first, dest)?;
     let o = verdict_download(&*sh.policy.read().ok()?, ip, site, kind)?;
     Some((o, kind, file))
 }
@@ -747,25 +767,8 @@ pub(crate) fn virus_check(
     headers: &[(String, String)],
     r: &mut impl BufRead,
 ) -> Scanned {
-    let code: u16 = status
-        .split(' ')
-        .nth(1)
-        .and_then(|c| c.parse().ok())
-        .unwrap_or(0);
-    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
+    let Some((scan, n)) = scan_wanted(sh, site, method, status, headers) else {
         return Scanned::Skip;
-    }
-    let (scan, n) = {
-        let Ok(p) = sh.policy.read() else {
-            return Scanned::Skip;
-        };
-        if !p.scan.on || p.trusted_downloads.has(site) {
-            return Scanned::Skip;
-        }
-        match crate::scan::wanted(&p.scan, headers) {
-            Some(n) => (p.scan.clone(), n),
-            None => return Scanned::Skip,
-        }
     };
     let Some(_held) = crate::scan::hold(n) else {
         scan_trouble("too many files being scanned at once; some pass unscanned");
@@ -775,7 +778,44 @@ pub(crate) fn virus_check(
     if r.take(n).read_to_end(&mut body).is_err() || body.len() as u64 != n {
         return Scanned::Broken;
     }
-    let hit = match crate::scan::clamd(&scan.socket, &body, scan.timeout) {
+    let found = crate::scan::clamd(&scan.socket, &body, scan.timeout);
+    let hit = scan_result(sh, ip, path, headers, found);
+    Scanned::Done(body, hit)
+}
+
+/// Whether an answer is a file to scan: the scanning settings and its length.
+pub(crate) fn scan_wanted(
+    sh: &Shared,
+    site: &str,
+    method: &str,
+    status: &str,
+    headers: &[(String, String)],
+) -> Option<(crate::scan::Scan, u64)> {
+    let code: u16 = status
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    if !(200..300).contains(&code) || code == 204 || method == "HEAD" {
+        return None;
+    }
+    let p = sh.policy.read().ok()?;
+    if !p.scan.on || p.trusted_downloads.has(site) {
+        return None;
+    }
+    let n = crate::scan::wanted(&p.scan, headers)?;
+    Some((p.scan.clone(), n))
+}
+
+/// What clamd found, as the outcome to act on (None: clean, or not scanned).
+pub(crate) fn scan_result(
+    sh: &Shared,
+    ip: IpAddr,
+    path: &str,
+    headers: &[(String, String)],
+    found: crate::scan::Found,
+) -> Option<(Outcome, String, String)> {
+    match found {
         crate::scan::Found::Clean => None,
         crate::scan::Found::Failed(e) => {
             scan_trouble(&format!("{e}; files pass unscanned"));
@@ -797,8 +837,12 @@ pub(crate) fn virus_check(
             };
             Some((o, crate::scan::file_name(path, headers), name))
         }
-    };
-    Scanned::Done(body, hit)
+    }
+}
+
+/// Too many files being scanned at once (said at most once a minute).
+pub(crate) fn scan_busy() {
+    scan_trouble("too many files being scanned at once; some pass unscanned");
 }
 
 /// A scanning problem, written to the journal at most once a minute.

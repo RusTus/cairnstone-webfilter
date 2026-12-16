@@ -437,6 +437,12 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   "Suggested: don't inspect" and a **Don't inspect…** button (adds it to your own list, with a reason, in the change
   history). A device that rejects 3 or more sites is marked "May not have the CA"; its device page shows the same
   under **Inspection certificate**, and the wall shows one warning.
+  **HTTP/2**: inspected connections use HTTP/2 when both the device and the site speak it (most browsers and big
+  sites do), and HTTP/1.1 otherwise, on their own: nothing to set. HTTP/2 lets a browser send many requests at once
+  over one connection, so pages load as fast as without inspection. If a site ever misbehaves only through
+  inspection, HTTP/2 can be turned off for all devices as a test: add `"http2": false` to
+  `/etc/wsa/inspect.json` and restart the filter (`systemctl restart wsa-dns`). The page keeps that setting when you
+  save it; remove the line (and restart) to turn HTTP/2 back on.
   **On the bridge too**: devices that do not use the proxy are inspected as their HTTPS (IPv4) crosses the
   bridge - no proxy settings needed, only the CA. Their QUIC and IPv6 HTTPS are stopped so browsers use IPv4 HTTPS;
   a device's first connection after it is added waits about a second; the sites then see the box's management
