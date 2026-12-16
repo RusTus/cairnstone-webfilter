@@ -5837,15 +5837,19 @@ function idsChecks(f) {
 }
 
 async function idsPage(main) {
-  const f = { hours: 24, sev: 0, quiet: false, device: '', scanner: true };
+  const f = { hours: 24, sev: 0, quiet: false, device: '', scanner: true, page: 0, key: '' };
+  // how many alerts a page shows (remembered in this browser)
+  f.per = (function () { try { return Number(localStorage.getItem('ids-per')) || 25; } catch (e) { return 25; } })();
+  if ([25, 50, 100].indexOf(f.per) < 0) f.per = 25;
   async function draw() {
-    let s, r;
+    let s, r, q;
     try {
       s = await api('/api/ids');
-      const q = '?hours=' + f.hours + (f.sev ? '&sev=' + f.sev : '') + (f.quiet ? '' : '&quiet=false') +
+      q = '?hours=' + f.hours + (f.sev ? '&sev=' + f.sev : '') + (f.quiet ? '' : '&quiet=false') +
         (f.device ? '&device=' + encodeURIComponent(f.device) : '') + (f.scanner ? '' : '&scanner=false');
       r = await api('/api/ids/alerts' + q);
     } catch (e) { return; }
+    if (q !== f.key) { f.key = q; f.page = 0; }  // other filters: back to the first page
     const root = document.getElementById('ids-root');
     if (!root) return;
     const on = s.enabled;
@@ -5891,8 +5895,9 @@ async function idsPage(main) {
     } else {
       const bs = r.by_sev;
       const sl = (s.silenced || []);
+      const SIL_SHOWN = 5;  // the rest behind "Show all" (a long list buries the cards under it)
       const silencedCard = card('amber', 'belloff', 'Silenced rules', '<div class="card-body">' + (sl.length ? '<ul class="silenced-list">' +
-        sl.map(function (x) {
+        (f.allSilenced ? sl : sl.slice(0, SIL_SHOWN)).map(function (x) {
           return '<li><div><b>' + esc(x.reputation ? 'IP-reputation rules (CINS, DShield, Spamhaus DROP, Known Compromised, 3CORESec)' :
               x.family || x.sig || 'Rule ' + x.sid) + '</b><div class="sub">' +
             (x.reputation ? '<span class="badge b-plain">All groups</span> Still alerts if more severe than ' + esc(SEV_WORD[x.sev] || 'Medium') +
@@ -5903,9 +5908,14 @@ async function idsPage(main) {
             esc(ago(x.t).toLowerCase()) + '</div></div>' + (ME.role === 'admin' ? '<button type="button" class="btn ghost small-btn" data-unsilence="' +
             esc(x.family || x.reputation ? '' : x.sid) + '" data-ufam="' + esc(x.family || '') + '" data-urep="' + (x.reputation ? '1' : '') +
             '" data-udev="' + esc(x.device || '') + '">' + icon('undo') + 'Undo</button>' : '') + '</li>';
-        }).join('') + '</ul>' : '<p class="muted">None. Known false positives (a phone system tripping a router rule) can be ' +
-        'silenced from an alert: still listed here, never raised as an alert.</p>') + '</div>', null, 'ids_silence');
-      const rows = r.alerts.map(function (a) {
+        }).join('') + '</ul>' + (sl.length > SIL_SHOWN ? '<button type="button" class="link-btn small" id="ids-sil-all">' +
+          (f.allSilenced ? 'Show fewer' : 'Show all ' + esc(num(sl.length))) + '</button>' : '') : '<p class="muted">None. Known false positives (a phone system tripping a router rule) can be ' +
+        'silenced from an alert: still listed here, never raised as an alert.</p>') + '</div>',
+        sl.length ? '<span class="muted small">' + esc(num(sl.length)) + '</span>' : null, 'ids_silence');
+      const pages = Math.max(1, Math.ceil(r.alerts.length / f.per));
+      if (f.page >= pages) f.page = pages - 1;
+      const first = f.page * f.per;
+      const rows = r.alerts.slice(first, first + f.per).map(function (a) {
         const sv = SEV[a.sev] || SEV[3];
         return '<tr' + (a.quiet ? ' class="dim"' : '') + '><td class="nowrap">' + esc(timeShort(a.t)) + '<div><span class="badge ' +
           sv[1] + '">' + sv[0] + '</span></div></td><td><b>' + esc(a.sig) + '</b><div class="sub">' + esc(a.cat) + ' · rule ' + esc(a.sid) +
@@ -5932,7 +5942,12 @@ async function idsPage(main) {
         esc((r.names[f.device] || {}).name || f.device) + icon('x') + '</button>' : '');
       const table = r.alerts.length ? '<div class="table-wrap"><table class="ids-table"><thead><tr><th>Time</th><th>Rule</th>' +
         '<th>Device</th><th>Other side</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-        (r.total > r.alerts.length ? '<p class="hint pad">Newest ' + esc(num(r.alerts.length)) + ' of ' + esc(num(r.total)) + '.</p>' : '')
+        '<div class="ids-foot"><span class="muted small">' + esc(num(first + 1)) + '\u2013' +
+        esc(num(Math.min(first + f.per, r.alerts.length))) + ' of ' + esc(num(r.alerts.length)) +
+        (r.total > r.alerts.length ? ' (the newest of ' + esc(num(r.total)) + ')' : '') + '</span><span id="ids-pager"></span>' +
+        '<label class="ids-per muted small">Show <select id="ids-per">' + [25, 50, 100].map(function (n) {
+          return '<option value="' + n + '"' + (f.per === n ? ' selected' : '') + '>' + n + '</option>';
+        }).join('') + '</select></label></div>'
         : '<p class="empty">' + (s.state === 'active' ? 'No alerts in this time.' : 'No alerts yet.') + '</p>';
       const tops = '<div class="card-body"><h3 class="sub-head">Rules seen most</h3><ol class="top-list">' +
         (r.top_rules.map(function (x) {
@@ -5945,7 +5960,7 @@ async function idsPage(main) {
         }).join('') || '<li class="muted">None</li>') + '</ol></div>';
       body = '<div class="grid stats">' + statCard('red', 'bug', num(bs['1'] || 0), 'High severity') +
         statCard('amber', 'alert', num(bs['2'] || 0), 'Medium') + statCard('blue', 'info', num(bs['3'] || 0), 'Low') +
-        '</div><div class="filters ids-filters">' + chips + '</div>' + (r.scanners || []).map(function (x) {
+        '</div><div id="scan-slot"></div><div class="filters ids-filters">' + chips + '</div>' + (r.scanners || []).map(function (x) {
           return '<p class="notice scan-note">' + icon('search') + '<span><b>Trusted scanner:</b> <a href="#/device?ip=' +
             encodeURIComponent(x.ips[0]) + '">' + esc(x.name || x.ips[0]) + '</a> · ' + esc(x.always ? 'always on' : 'on ' + x.window_text) +
             (x.always ? '' : ' (' + (x.active ? 'on now' : 'off now') + ')') + ' · ' + esc(num(x.quieted)) + ' alert' + (x.quieted === 1 ? '' : 's') +
@@ -5956,7 +5971,20 @@ async function idsPage(main) {
         '<div class="stack">' + card('purple', 'chart', 'Summary', tops) + silencedCard + settings +
         '<div class="btn-row"><button type="button" class="btn ghost" id="ids-off">Turn off intrusion detection</button></div></div></div>';
     }
+    // virus scanning sits under the counts, above the long alert list (its own element, kept across redraws)
+    const scanEl = document.getElementById('scan-root');
+    if (scanEl && root.contains(scanEl)) scanEl.remove();
     root.innerHTML = body;
+    const slot = document.getElementById('scan-slot');
+    if (scanEl) { if (slot) slot.replaceWith(scanEl); else root.after(scanEl); }
+    const pg = document.getElementById('ids-pager');
+    if (pg && r.alerts.length > f.per) {
+      pg.appendChild(pager(f.page, (f.page + 1) * f.per < r.alerts.length, function (n) {
+        f.page = n; draw();
+        const t = document.querySelector('.ids-grid');
+        if (t) t.scrollIntoView({ block: 'start' });
+      }));
+    }
     wire(s);
   }
   function homes() { return document.getElementById('ids-home').value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
@@ -5974,6 +6002,12 @@ async function idsPage(main) {
     on('ids-quiet', 'change', function (ev) { f.quiet = ev.target.checked; draw(); });
     on('ids-scanner', 'change', function (ev) { f.scanner = ev.target.checked; draw(); });
     on('ids-dev', 'click', function () { f.device = ''; draw(); });
+    on('ids-sil-all', 'click', function () { f.allSilenced = !f.allSilenced; draw(); });
+    on('ids-per', 'change', function (ev) {
+      f.per = Number(ev.target.value); f.page = 0;
+      try { localStorage.setItem('ids-per', String(f.per)); } catch (e) { /* not kept */ }
+      draw();
+    });
     document.querySelectorAll('[data-silence]').forEach(function (b) {
       b.addEventListener('click', function () { silenceChooser(b, b.dataset.silence, b.dataset.sdev, b.dataset.ssig, draw, b.dataset.st, b.dataset.ssev); });
     });
