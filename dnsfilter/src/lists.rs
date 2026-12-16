@@ -291,11 +291,41 @@ mod tests {
                 .iter()
                 .any(|(c, s)| c == "doh" && s == "akadns.net")
         );
-        assert!(
-            !builtin_exceptions()
-                .iter()
-                .any(|(_, s)| s.contains("icloud") || s == "dns.google")
-        );
+        assert!(!builtin_exceptions().iter().any(|(_, s)| s == "dns.google"));
+        // iCloud leaves the encrypted-DNS category, but Private Relay and Apple's DoH stay blocked by name
+        let mut l = DomainLists::default();
+        l.add_list(
+            "doh",
+            "mask.icloud.com\ngateway.icloud.com\np169-content.icloud.com\np56-fmip.icloud.com\n\
+             apple-dns.net\ndoh.dns.apple.com\nweather-edge.apple.com\n"
+                .as_bytes(),
+        )
+        .unwrap();
+        l.exempt(&builtin_exceptions());
+        for n in [
+            "gateway.icloud.com",
+            "p169-content.icloud.com",
+            "p56-fmip.icloud.com",
+            "gateway.fe2.apple-dns.net",
+            "weather-edge.apple.com",
+        ] {
+            assert_eq!(l.lookup(n), None, "{n}");
+        }
+        assert_eq!(l.lookup("other.apple-dns.net"), Some("doh"));
+        assert_eq!(l.lookup("doh.dns.apple.com"), Some("doh"));
+        let mut names = DomainLists::default();
+        crate::policy::DOH_SERVERS
+            .iter()
+            .for_each(|d| names.add_domain("doh", d));
+        for n in [
+            "mask.icloud.com",
+            "mask-h2.icloud.com",
+            "mask-api.icloud.com",
+            "doh.dns.apple.com",
+        ] {
+            assert_eq!(names.lookup(n), Some("doh"), "{n}");
+        }
+        assert_eq!(names.lookup("gateway.icloud.com"), None);
     }
 
     #[test]

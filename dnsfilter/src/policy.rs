@@ -274,6 +274,11 @@ pub const DOH_SERVERS: &[&str] = &[
     "dns.alidns.com",
     "doh.pub",
     "dns.twnic.tw",
+    // Apple: its own DoH, and iCloud Private Relay (Apple's documented names for turning it off on a network)
+    "doh.dns.apple.com",
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+    "mask-api.icloud.com",
 ];
 
 fn d_ttl() -> u32 {

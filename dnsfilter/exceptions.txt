@@ -4,7 +4,8 @@
 # An administrator's own corrections (Policy page) still come after these.
 
 # Encrypted DNS: mail and CDN names, not DoH/DoT servers
-# (still caught: iCloud Private Relay, mask.icloud.com and apple-dns.net; dns.google; cloudflare-dns.com)
+# (still caught: apple-dns.net's other names; dns.google; cloudflare-dns.com. iCloud Private Relay and Apple's own
+# DoH, mask*.icloud.com and doh.dns.apple.com, are blocked by name in the filter itself, so iCloud can come out)
 doh mail.yahoo.com
 doh imap.mail.yahoo.com
 doh imap.aol.com
@@ -13,6 +14,10 @@ doh yimg.com
 doh news-edge.apple.com
 doh akadns.net
 doh safebrowsing.apple
+# iCloud (Drive, Photos, Find My, its gateway and Apple's front ends for it) and the Weather app
+doh icloud.com
+doh fe2.apple-dns.net
+doh weather-edge.apple.com
 
 # Games: app stores, avatars and graphics drivers
 games gravatar.com
