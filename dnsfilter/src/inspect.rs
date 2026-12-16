@@ -563,6 +563,42 @@ fn failed_text(site: &str, e: &io::Error, cert: bool) -> String {
 
 #[cfg(test)]
 #[test]
+fn parts_and_where_they_came_from() {
+    let req = |h: &[(&str, &str)]| Request {
+        method: "GET".into(),
+        target: "/a.png".into(),
+        version: "HTTP/1.1".into(),
+        headers: h
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    };
+    assert!(is_part(&req(&[("Sec-Fetch-Dest", "image")])));
+    assert!(!is_part(&req(&[("Sec-Fetch-Dest", "document")])));
+    assert!(!is_part(&req(&[("Accept", "image/png")]))); // no Sec-Fetch-Dest: a page, as before
+    let from = |h: &[(&str, &str)]| from_site(&req(h));
+    assert_eq!(
+        from(&[("Referer", "https://www.Pinterest.com:443/pin/1?x=y")]).as_deref(),
+        Some("www.pinterest.com")
+    );
+    assert_eq!(
+        from(&[
+            ("Origin", "https://www.pinterest.com"),
+            ("Referer", "https://x.example/")
+        ])
+        .as_deref(),
+        Some("www.pinterest.com")
+    );
+    assert_eq!(
+        from(&[("Origin", "null"), ("Referer", "https://x.example/")]).as_deref(),
+        Some("x.example")
+    );
+    assert_eq!(from(&[("Referer", "https://[2001:db8::1]/")]), None);
+    assert_eq!(from(&[]), None);
+}
+
+#[cfg(test)]
+#[test]
 fn failed_pages_say_who_and_why() {
     let reset = io::Error::from(io::ErrorKind::ConnectionReset);
     let t = failed_text("www.example.com", &reset, false);
@@ -904,8 +940,96 @@ fn is_page(req: &Request) -> bool {
     }
 }
 
+/// A request a page makes for its parts (an image, a script, a font, a fetch): the browser says so in
+/// Sec-Fetch-Dest. Without that header it is taken for a page, as before.
+fn is_part(req: &Request) -> bool {
+    req.header("sec-fetch-dest").is_some_and(|d| {
+        !["document", "iframe", "frame"]
+            .iter()
+            .any(|x| d.eq_ignore_ascii_case(x))
+    })
+}
+
+/// The site of the page a request came from (Origin, else Referer), lowercased.
+fn from_site(req: &Request) -> Option<String> {
+    let v = req
+        .header("origin")
+        .filter(|o| *o != "null")
+        .or_else(|| req.header("referer"))?;
+    let rest = v.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = match host.strip_prefix('[') {
+        Some(_) => return None, // an address, never a site with a pass
+        None => host.split(':').next()?,
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// A part of a page this device was let through to (its warning's Continue), from a site that is only warned
+/// about (Pinterest's images on pinimg.com): let through too, until that page's pass ends, and the browser sent
+/// back to the same address, which now goes to the real site. Never for blocked sites. Returns whether it did.
+fn continue_part(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who: &Who) -> bool {
+    let Some(from) = from_site(req) else {
+        return false;
+    };
+    let host = req
+        .header("host")
+        .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
+        .unwrap_or_else(|| who.site.to_ascii_lowercase());
+    if crate::policy::base_domain(&from) == crate::policy::base_domain(&host) {
+        return false;
+    }
+    let category = {
+        let Ok(p) = who.sh.policy.read() else {
+            return false;
+        };
+        let Some(until) = p.passes.until(who.ip, &from) else {
+            return false;
+        };
+        let (_, action, category, _) = proxy::verdict_url(&p, who.ip, &host, None);
+        if action != "warn" {
+            return false;
+        }
+        p.passes.grant_until(who.ip, &host, until);
+        category
+    };
+    who.sh.write_log(serde_json::json!({
+        "t": proxy::now_secs(), "client": who.ip.to_string(), "server": null, "port": 443, "proto": "https",
+        "sni": host, "alpn": [], "ech": false, "group": who.group, "action": "continue", "category": category,
+        "how": "page", "from": from,
+    }));
+    let _ = write!(
+        cr.get_mut(),
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://{host}{path}\r\nCache-Control: no-store\r\n\
+         Connection: close\r\nContent-Length: 0\r\n\r\n"
+    );
+    let _ = cr.get_mut().flush();
+    true
+}
+
 /// Send the request to the block page (plain HTTP on this box, with the client's address) and its answer back.
+/// A page's parts never get the page itself (nobody sees it, and a picture cannot show it): a part of a
+/// continued page is let through (`continue_part`), anything else a short refusal.
 fn to_block_page(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who: &Who) {
+    if is_part(req) && !path.starts_with("/__") {
+        if continue_part(cr, req, path, who) {
+            return;
+        }
+        let text = format!(
+            "Message from {}: {} is blocked here.",
+            filter_name(),
+            who.site
+        );
+        let _ = write!(
+            cr.get_mut(),
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
+             Connection: close\r\nContent-Length: {}\r\n\r\n{text}",
+            text.len()
+        );
+        let _ = cr.get_mut().flush();
+        return;
+    }
     let Ok(mut bp) = TcpStream::connect_timeout(&who.blockpage, Duration::from_secs(5)) else {
         let text = format!("{} is blocked here.", who.site);
         let _ = write!(

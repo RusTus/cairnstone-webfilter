@@ -71,7 +71,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
   -addext basicConstraints=critical,CA:TRUE -keyout "$T/sites-ca.key" -out "$T/sites-ca.pem" 2>/dev/null
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=fine.example \
   -keyout "$T/site.key" -out "$T/site.csr" 2>/dev/null
-printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example,DNS:warn.example,DNS:warn3.example\n' > "$T/san"
+printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example,DNS:warn.example,DNS:warn3.example,DNS:warnimg.example,DNS:warnimg2.example\n' > "$T/san"
 openssl x509 -req -in "$T/site.csr" -CA "$T/sites-ca.pem" -CAkey "$T/sites-ca.key" -CAcreateserial -days 2 \
   -extfile "$T/san" -out "$T/site.pem" 2>/dev/null
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/ca.key" 2>/dev/null
@@ -154,7 +154,7 @@ r = s.recv(512); print('.'.join(str(b) for b in r[-4:]))" "$1" 2>/dev/null || tr
 }
 
 printf 'casino.example\n' > "$T/gambling.txt"
-printf 'warn.example\nwarn2.example\nwarn3.example\n' > "$T/social.txt"
+printf 'warn.example\nwarn2.example\nwarn3.example\nwarnimg.example\nwarnimg2.example\n' > "$T/social.txt"
 cat > "$T/filter.toml" <<EOF
 block_ipv4 = "10.7.0.2"
 log_file = "$T/dns.jsonl"
@@ -308,6 +308,21 @@ check "inline: Continue, pressed on the warning page" \
   "$(get "$T/ca.pem" warn3.example /__continue -X POST -d site=warn3.example | grep -c '"ok":true' | tr -d ' ')" "1"
 check "inline: at once after Continue, the real site under the inspection CA (no wait, no new lookup)" \
   "$(get "$T/ca.pem" warn3.example /now)" "site page /now"
+# a continued page's parts on other warned sites (Pinterest's images on pinimg.com): let through for the rest of
+# its pass (the browser sent back to the same address); never from a page without one, never a blocked site
+img() { get "$T/ca.pem" "$1" "$2" -H "Sec-Fetch-Dest: ${4:-image}" -H "$3" "${@:5}"; }
+check "a warned site's image from a page with no pass: a short refusal, not the page" \
+  "$(img warnimg.example /a.png 'Referer: https://fine.example/' | grep -c 'is blocked here' | tr -d ' ')" "1"
+check "a blocked site's image from a continued page: still refused" \
+  "$(img www.casino.example /c.png 'Referer: https://warn3.example/' | grep -c 'is blocked here' | tr -d ' ')" "1"
+check "a warned site's image from a continued page: sent back to the same address" \
+  "$(img warnimg.example /p.png 'Referer: https://warn3.example/x' image -o /dev/null -w '%{http_code} %{redirect_url}')" \
+  "307 https://warnimg.example/p.png"
+check "... which now opens the real site" "$(img warnimg.example /p.png 'Referer: https://warn3.example/x')" "site page /p.png"
+check "a second warned site, a fetch named by Origin: through after one redirect" \
+  "$(img warnimg2.example /q 'Origin: https://warn3.example' empty -L)" "site page /q"
+check "both logged as continued from the page" \
+  "$(grep '"how":"page"' "$T/flows.jsonl" | grep -c '"from":"warn3.example"' | tr -d ' ')" "2"
 check "inline: a blocked name still gets the block page's address" "$(lookup www.casino.example)" "10.7.0.2"
 check "box address with inspection on the bridge too: the block page with the inspection CA" \
   "$(box "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"

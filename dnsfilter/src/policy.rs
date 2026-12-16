@@ -472,21 +472,35 @@ impl Passes {
             m.insert((client, base_domain(name)), t + secs);
         }
     }
+    /// The same pass as one already given, ending when that one does (a continued page's warned image site).
+    pub fn grant_until(&self, client: IpAddr, name: &str, until: u64) {
+        if let Ok(mut m) = self.0.lock() {
+            let t = now();
+            m.retain(|_, u| *u > t);
+            if until > t {
+                m.insert((client, base_domain(name)), until);
+            }
+        }
+    }
     pub fn has(&self, client: IpAddr, name: &str) -> bool {
-        let Ok(m) = self.0.lock() else { return false };
+        self.until(client, name).is_some()
+    }
+    /// When CLIENT's pass for NAME (or a domain above it) ends; None without one.
+    pub fn until(&self, client: IpAddr, name: &str) -> Option<u64> {
+        let m = self.0.lock().ok()?;
         if m.is_empty() {
-            return false;
+            return None;
         }
         let t = now();
         let n = name.trim_end_matches('.').to_ascii_lowercase();
         let mut rest = n.as_str();
         loop {
-            if m.get(&(client, rest.to_string())).is_some_and(|u| *u > t) {
-                return true;
+            if let Some(u) = m.get(&(client, rest.to_string())).filter(|u| **u > t) {
+                return Some(*u);
             }
             match rest.split_once('.') {
                 Some((_, r)) if r.contains('.') => rest = r,
-                _ => return false,
+                _ => return None,
             }
         }
     }
