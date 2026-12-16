@@ -71,6 +71,41 @@ def connect() -> sqlite3.Connection:
     return db
 
 
+def fix_block_categories(db, log_dir: str = LOG_DIR) -> int:
+    """Once: rows written before a row's category followed its blocks took the hour's last category, so a site's
+    blocks could be counted under a category nothing was blocked for (microsoft.com's blocks as app:m365, which is
+    only monitored). Puts right the hours the logs on disk still hold (today and yesterday); returns rows changed."""
+    if _meta(db, "block_categories_fixed") == "1":
+        return 0
+    from .activity import parse_line
+    from . import users
+    from .devices import site_of
+    binds = users.bindings()
+    cat: dict[tuple, str] = {}
+    for name, kind in (("dns.jsonl", "dns"), ("flows.jsonl", "conn")):
+        for path in (os.path.join(log_dir, name + ".1"), os.path.join(log_dir, name)):
+            try:
+                f = open(path, "rb")
+            except OSError:
+                continue
+            with f:
+                for raw in f:
+                    if b'"block"' not in raw and b'"audit"' not in raw and b'"warn"' not in raw:   # (quick skip)
+                        continue
+                    e = parse_line(kind, raw.decode("utf-8", "replace"))
+                    if not e or e.action not in BLOCKED or not e.category or e.category == "quic":
+                        continue
+                    site = site_of(e.site) if e.site and e.site != "?" else (e.server or "?")
+                    cat[(e.t - e.t % 3600, e.client, site, _who(binds, e.client, e.t))] = e.category
+    n = 0
+    with db:
+        for (hour, client, site, user), c in cat.items():
+            n += db.execute("UPDATE hourly SET category = ? WHERE hour = ? AND client = ? AND site = ? AND user = ? "
+                            "AND category != ?", (c, hour, client, site, user, c)).rowcount
+        db.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('block_categories_fixed', '1')")
+    return n
+
+
 def _meta(db, k: str, default: str = "") -> str:
     r = db.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
     return r[0] if r else default
@@ -150,7 +185,11 @@ class Ingest:
             site = site_of(e.site) if e.site and e.site != "?" else (e.server or "?")
             key = (hour, e.client, site, _who(binds, e.client, e.t))
             r = rows.setdefault(key, ["", 0, 0, 0, 0, 0])
-            if e.category and e.category not in ("quic",):
+            stopped = e.action in BLOCKED and e.category != "quic"
+            # the row's category: what its blocks and warnings were for (one hour can hold a site's allowed or
+            # monitored names under another category: microsoft.com's app:m365 beside a blocked ads name), else the
+            # last one seen
+            if e.category and e.category not in ("quic",) and (stopped or not (r[2] or r[3])):
                 r[0] = e.category
             if e.kind == "dns" and e.action != "continue":
                 r[1] += 1
@@ -166,7 +205,9 @@ class Ingest:
             db.executemany(
                 "INSERT INTO hourly (hour, client, site, user, category, lookups, blocks, warns, continues, bytes) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (hour, client, site, user) DO UPDATE SET "
-                "category = CASE WHEN excluded.category != '' THEN excluded.category ELSE category END, "
+                "category = CASE WHEN excluded.category = '' THEN category "
+                "WHEN excluded.blocks + excluded.warns > 0 OR blocks + warns = 0 THEN excluded.category "
+                "ELSE category END, "
                 "lookups = lookups + excluded.lookups, blocks = blocks + excluded.blocks, "
                 "warns = warns + excluded.warns, continues = continues + excluded.continues, "
                 "bytes = bytes + excluded.bytes",
@@ -226,6 +267,8 @@ def start() -> None:
             try:
                 db = db or connect()
                 with _LOCK:
+                    if (n := fix_block_categories(db)):
+                        print(f"history: {n} hours' blocked category put right", flush=True)
                     _ingest.run_once(db)
             except Exception as e:  # never let the web UI die for this
                 print(f"history: {e}", flush=True)

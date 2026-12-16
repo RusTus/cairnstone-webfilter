@@ -116,5 +116,34 @@ check("the same totals as the Reports page for that span",
 os.remove(history.DB)
 check("no stored history: the counts in memory", wall.history_day(now, ttl=0) is None)
 
+# one site, one hour: its blocks are under the category they were for, not the last one seen (microsoft.com's
+# blocked ads name beside its monitored app:m365 names counted every block as app:m365)
+logs = tempfile.mkdtemp()
+h0 = now - now % 3600 - 7200
+with open(os.path.join(logs, "dns.jsonl"), "w") as f:
+    f.writelines([dns(h0 + i, "192.0.2.8", "ads.microsoft.com", "block", "ads") for i in range(3)])
+    f.writelines([dns(h0 + 10 + i, "192.0.2.8", "login.microsoft.com", "monitor", "app:m365") for i in range(5)])
+    f.writelines([dns(h0 + 20, "192.0.2.9", "teams.microsoft.com", "monitor", "app:m365")])
+db = history.connect()
+ing = history.Ingest(logs)
+ing.run_once(db)
+got = dict(db.execute("SELECT client, category FROM hourly WHERE site = 'microsoft.com'").fetchall())
+check("a site's blocks are under the category they were for", got.get("192.0.2.8") == "ads", got)
+check("... and an hour with no blocks keeps the last category", got.get("192.0.2.9") == "app:m365", got)
+with open(os.path.join(logs, "dns.jsonl"), "a") as f:
+    f.writelines([dns(h0 + 40, "192.0.2.8", "login.microsoft.com", "monitor", "app:m365")])
+ing.run_once(db)   # a later round with only a monitored name: the stored blocks' category stays
+got = dict(db.execute("SELECT client, category FROM hourly WHERE site = 'microsoft.com'").fetchall())
+check("a later round of monitored names leaves the blocks' category", got.get("192.0.2.8") == "ads", got)
+cats = wall.history_day(now, ttl=0)["categories"]
+check("the wall's blocked categories never show a monitored app", cats == [["ads", 3]], cats)
+# rows written the old way are put right once from the logs still on disk
+db.execute("UPDATE hourly SET category = 'app:m365' WHERE client = '192.0.2.8'")
+db.commit()
+check("old rows put right from the logs on disk", history.fix_block_categories(db, logs) == 1
+      and db.execute("SELECT category FROM hourly WHERE client = '192.0.2.8'").fetchone()[0] == "ads")
+check("... once", history.fix_block_categories(db, logs) == 0)
+db.close()
+
 print("all ok" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
