@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Screenshots from the agent (shots.py): off unless turned on per policy group, what is never kept (excluded programs,
+"""Screenshots from the agent (shots.py): off unless turned on per policy group or a screenshot group (PCs by name,
+people by user name or AD group; the higher group wins, else the policy group), what is never kept (excluded programs,
 excluded sites and categories, private windows, browser pages not known), keeping times per group and per person,
 the disk cap, and viewing with a reason. In-process, no server. Usage: test_shots.py"""
 import asyncio
@@ -118,7 +119,7 @@ async def main():
     r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
     check("the filter's own group comes first", r["shots"].get("every") == 900, r)
     pcs = (await a.get("/api/agent")).json()["pcs"]
-    check("the PCs list shows each PC's group and screenshots", all(p["shots"] == {"group": "Office", "on": True} for p in pcs), pcs)
+    check("the PCs list shows each PC's group and screenshots", all(p["shots"] == {"group": "Office", "on": True, "sgroup": ""} for p in pcs), pcs)
     awayblock._group_by_address = lambda ip: None   # the filter not answering: the group of its lookups
     r = (await b.post("/api/agent/events", json=rep, headers=hb)).json()
     st = await b.post("/api/agent/shot", json=shot(now - 60, user="EXAMPLE\\sam"), headers=hb)
@@ -205,6 +206,67 @@ async def main():
     idx = [json.loads(ln) for ln in open(os.path.join(tmp, "shots", "index.jsonl"))]
     check("taken on a switch: kept with why", st.json() == {"kept": True} and idx[-1].get("why") == "switch"
           and all("why" not in x for x in idx[:-1]), (st.text, idx))
+    # ---- screenshot groups ----
+    awayblock._group_by_address = lambda ip: None   # PC-0200 in Everyone again (screenshots off there)
+    from wsaweb import agentident
+    sess = lambda u, pc="PC-0042": {**rep, "computer": pc, "sessions": [{"user": u, "records": []}]}  # noqa: E731
+    sg = lambda name, **k: {"name": name, "pcs": [], "users": [], "ad": [], "every": 10, "keep": 14, **k}  # noqa: E731
+    off = {"Office": {"on": False}}
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": [sg("Empty")]})
+    check("a screenshot group needs a PC, person or AD group", st.status_code == 422, st.text)
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": [sg("Twice", pcs=["A"]), sg("twice", pcs=["B"])]})
+    check("two screenshot groups of the same name are refused", st.status_code == 422, st.text)
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": [sg("Odd", pcs=["A"], every=7)]})
+    check("a screenshot group's settings from the lists only", st.status_code == 422, st.text)
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": [
+        sg("Under review", pcs=["pc-02*"], every=5, keep=3), sg("People", users=["pat"], every=30),
+        sg("By AD", ad=["Screenshot Review"], every=15)]})
+    check("screenshot groups saved, in order", st.status_code == 200
+          and [g["name"] for g in st.json()["sgroups"]] == ["Under review", "People", "By AD"], st.text)
+    first_id = [json.loads(x) for x in open(auth.ADMIN_LOG)][-1].get("id")
+    r = (await b.post("/api/agent/events", json=sess("EXAMPLE\\lee", "PC-0200"), headers=hb)).json()
+    check("by PC name (a pattern): on, with its group's settings, though the PC's policy group is off",
+          r["shots"].get("every") == 300, r)
+    r = (await a.post("/api/agent/events", json=sess("EXAMPLE\\lee"), headers=ha)).json()
+    check("a PC and person in no screenshot group: the policy group's (off)", r["shots"] == {}, r)
+    r = (await a.post("/api/agent/events", json=sess("EXAMPLE\\Pat"), headers=ha)).json()
+    check("by person (any PC, domain and case aside)", r["shots"].get("every") == 1800, r)
+    r = (await b.post("/api/agent/events", json=sess("EXAMPLE\\pat", "PC-0200"), headers=hb)).json()
+    check("in two: the higher group wins", r["shots"].get("every") == 300, r)
+    pcs = {p["computer"]: p for p in (await a.get("/api/agent")).json()["pcs"]}
+    check("the PCs list says which screenshot group", pcs["PC-0200"]["shots"].get("sgroup") == "Under review"
+          and pcs["PC-0200"]["shots"]["on"], pcs["PC-0200"]["shots"])
+    agentident._GROUPS["sam"] = (time.time(), ["Domain Users", "Screenshot Review"])
+    r = (await a.post("/api/agent/events", json=sess("EXAMPLE\\sam"), headers=ha)).json()
+    check("by AD group", r["shots"].get("every") == 900, r)
+    before = len(shots._index())
+    st = await a.post("/api/agent/shot", json=shot(int(time.time()) - 20, user="EXAMPLE\\sam"), headers=ha)
+    e = shots._index()[-1]
+    check("a screenshot of a person in a screenshot group is kept, with that group", st.json() == {"kept": True}
+          and e.get("sgroup") == "By AD" and e["group"] == "Office" and len(shots._index()) == before + 1, (st.text, e))
+    st = await a.post("/api/agent/shot", json=shot(int(time.time()) - 20, user="EXAMPLE\\lee"), headers=ha)
+    check("on the same PC, another person in no screenshot group: refused", st.status_code == 403, st.text)
+    await b.post("/api/agent/shot", json=shot(int(time.time()) - 20, user="EXAMPLE\\lee"), headers=hb)
+    check("kept for the screenshot group's days (3)", shots.keep_days(shots._index()[-1], shots._load()) == 3)
+    r = (await a.get("/api/shots", params={"person": "EXAMPLE\\sam", "reason": "Reviewing the new screenshot groups"})).json()
+    check("the person's page says which screenshot group", r["sgroup"] == "By AD" and "By AD (screenshot group)" in r["keep"], r)
+    # undo from the Admin log: only the newest change
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": [sg("People", users=["pat"], every=30)]})
+    log = [json.loads(x) for x in open(auth.ADMIN_LOG)]
+    last = log[-1]
+    check("the change is in the Admin log, with what changed", last["action"] == "shots-settings" and last.get("id")
+          and "Under review: removed" in last["screenshot_groups"] and "By AD: removed" in last["screenshot_groups"], last)
+    st = await a.post("/api/shots/revert", json={"id": first_id})
+    check("an older change is not undone over a newer one", st.status_code == 409, st.text)
+    st = await a.post("/api/shots/revert", json={"id": last["id"]})
+    g = (await a.get("/api/shots/settings")).json()
+    check("undo: the screenshot groups as they were", st.status_code == 200
+          and [x["name"] for x in g["sgroups"]] == ["Under review", "People", "By AD"], (st.text, g["sgroups"]))
+    st = await a.post("/api/shots/revert", json={"id": last["id"]})
+    check("... once", st.status_code == 409, st.text)
+    st = await a.put("/api/shots/settings", json={**base, "groups": off, "sgroups": []})
+    r = (await b.post("/api/agent/events", json=sess("EXAMPLE\\lee", "PC-0200"), headers=hb)).json()
+    check("screenshot groups removed: the policy group's again (off)", r["shots"] == {}, r)
     await a.aclose()
     await b.aclose()
 

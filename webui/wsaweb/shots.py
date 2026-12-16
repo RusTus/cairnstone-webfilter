@@ -1,4 +1,6 @@
-"""Screenshots from the Cairnstone Agent (agent part 3): off unless an administrator turns them on for a policy group.
+"""Screenshots from the Cairnstone Agent (agent part 3): off unless an administrator turns them on for a policy group,
+or puts a PC or a person in a screenshot group (by PC name, user name or AD group; the higher group wins, else the
+policy group's settings apply).
 
 When on, the agent takes one at a random moment in each period (5, 10, 15 or 30 minutes) while the person is at the
 keyboard (never idle or locked, never with an excluded program in front) and sends it by itself
@@ -111,6 +113,79 @@ def group_settings(group: str, d: dict | None = None) -> dict:
             "words": bool(g.get("words"))}
 
 
+# ---- screenshot groups: screenshots for particular PCs or people, without a policy group of their own ----
+SG_KEYS = ("every", "keep", "notice", "switch", "switch_after", "switch_cap", "first_not", "stay", "words")
+NAME_RE = re.compile(r"^[^\x00-\x1f<>]{1,60}$")
+
+
+def sgroups(d: dict | None = None) -> list[dict]:
+    """The screenshot groups, highest first: {name, pcs, users, ad, on: True, every...}."""
+    out = []
+    for g in ((d if d is not None else _load()).get("sgroups") or []):
+        if not isinstance(g, dict) or not g.get("name"):
+            continue
+        st = group_settings("", {"groups": {"": {**g, "on": True}}})
+        out.append({"name": str(g["name"]), "pcs": list(g.get("pcs") or []), "users": list(g.get("users") or []),
+                    "ad": list(g.get("ad") or []), **st})
+    return out
+
+
+def _bare(user: str) -> str:
+    """A user name without its domain (CORP\\jo, jo@corp.example: jo), lowercased."""
+    u = (user or "").strip().lower()
+    return u.rpartition("\\")[2].partition("@")[0]
+
+
+def _ad_groups(user: str) -> set[str]:
+    """The person's AD groups, lowercased: as the agent or a domain controller logon gave them (looked up in the
+    background when not known yet; empty until then)."""
+    from . import agentident, users
+    key = _bare(user)
+    if not key:
+        return set()
+    g = agentident._GROUPS.get(key)
+    if g:
+        return {x.lower() for x in g[1]}
+    seen = [b for b in users.bindings().values() if _bare(b.get("user", "")) == key and b.get("groups")]
+    if seen:
+        return {x.lower() for x in max(seen, key=lambda b: b.get("t", 0))["groups"]}
+    if time.time() - _ASKED.get(key, 0) > 3600:   # (once an hour: the directory may not be set up)
+        _ASKED[key] = time.time()
+        try:
+            agentident._groups_later([key])
+        except Exception:   # noqa: BLE001 - no directory: by PC and name only
+            pass
+    return set()
+
+
+_ASKED: dict[str, float] = {}
+
+
+def covering(pc: str, user: str, d: dict | None = None) -> dict | None:
+    """The screenshot group a PC or the person on it is in (the higher one when several), else None."""
+    import fnmatch
+    pc, me = (pc or "").strip().lower(), _bare(user)
+    ad = None
+    for g in sgroups(d):
+        if pc and any(fnmatch.fnmatchcase(pc, x.lower()) for x in g["pcs"]):
+            return g
+        if me and any(_bare(x) == me for x in g["users"]):
+            return g
+        if g["ad"] and me:
+            ad = _ad_groups(user) if ad is None else ad
+            if any(x.lower() in ad for x in g["ad"]):
+                return g
+    return None
+
+
+def effective(group: str, pc: str = "", user: str = "", d: dict | None = None) -> tuple[dict, str]:
+    """The screenshot settings for a PC (and the person on it): its screenshot group's, else its policy group's.
+    Returns (settings, screenshot group name or "")."""
+    d = d if d is not None else _load()
+    sg = covering(pc, user, d)
+    return (sg, sg["name"]) if sg else (group_settings(group, d), "")
+
+
 def settings(d: dict | None = None) -> dict:
     d = d if d is not None else _load()
     from . import branding
@@ -140,16 +215,18 @@ def _group_of(ip: str) -> str:
     return g if g and g in _group_names() else group_of([ip])
 
 
-def told(ip: str) -> dict:
-    """For the PCs list: the group the PC's address is in and whether screenshots are on for it."""
+def told(ip: str, pc: str = "", user: str = "") -> dict:
+    """For the PCs list: the group the PC's address is in, whether screenshots are on for it, and the screenshot
+    group that puts them on (by the PC's name or the person signed in), if any."""
     g = _group_of(ip)
-    return {"group": g, "on": group_settings(g)["on"]}
+    st, sg = effective(g, pc, user)
+    return {"group": g, "on": st["on"], "sgroup": sg}
 
 
-def for_pc(ip: str, group: str | None = None) -> dict:
+def for_pc(ip: str, group: str | None = None, pc: str = "", user: str = "") -> dict:
     """What the agent is told (in the answer to its reports): screenshots off ({}) or how."""
     d = _load()
-    g = group_settings(_group_of(ip) if group is None else group, d)
+    g, _ = effective(_group_of(ip) if group is None else group, pc, user, d)
     if not g["on"]:
         return {}
     s = settings(d)
@@ -294,7 +371,13 @@ def _path(e: dict) -> str:
 def keep_days(e: dict, d: dict) -> int:
     from .worktime import norm_user
     own = (d.get("people") or {}).get(norm_user(e.get("user", "")))
-    return own if isinstance(own, int) and 1 <= own <= 90 else group_settings(e.get("group", ""), d)["keep"]
+    if isinstance(own, int) and 1 <= own <= 90:
+        return own
+    if e.get("sgroup"):   # taken for a screenshot group: its days, while it is there
+        for g in sgroups(d):
+            if g["name"] == e["sgroup"]:
+                return g["keep"]
+    return group_settings(e.get("group", ""), d)["keep"]
 
 
 def prune(now: float | None = None, force: bool = False) -> int:
@@ -359,10 +442,11 @@ async def upload(request: Request):
         return {"kept": False, "why": "too old"}
     ip = request.client.host if request.client else ""
     group = _group_of(ip)
-    if not group_settings(group)["on"]:
+    user = agent._said(body.get("user"))
+    st, sg = effective(group, p.get("computer", ""), user)
+    if not st["on"]:   # (the person in front, not only the PC: a shared PC's other users are not covered)
         _tally("off", now)
         raise HTTPException(403, "Screenshots are off for this PC's group.")
-    user = agent._said(body.get("user"))
     app = str(body.get("app") or "").lower()[:100]
     if app and not agent.APP_RE.fullmatch(app):
         raise HTTPException(422, "Not understood.")
@@ -371,7 +455,7 @@ async def upload(request: Request):
     if why:
         return {"kept": False, "why": why}
     e = {"id": secrets.token_hex(12), "t": t, "pc": pid, "computer": p.get("computer", ""), "user": user, "ip": ip,
-         "app": app, "group": group, "size": len(jpg)}
+         "app": app, "group": group, "size": len(jpg), **({"sgroup": sg} if sg else {})}
     if body.get("why") in WHY and body["why"] != "random":   # (any agent may say so: it only labels the shot)
         e["why"] = body["why"]
     if agent.settings(d)["titles"] and (title := " ".join(str(body.get("title") or "").split())[:300]):
@@ -400,7 +484,7 @@ def get_settings(user: str = Depends(admin_user)):
     if not d.get("notice_text"):
         s["notice_text"] = notice_default(org, any(g["switch"] for g in gs), any(_what(g) for g in gs))
     used = sum(e.get("size", 0) for e in _index())
-    return {**s, "groups": {g: group_settings(g, d) for g in _group_names()}, "every_choices": list(EVERY),
+    return {**s, "groups": {g: group_settings(g, d) for g in _group_names()}, "sgroups": sgroups(d), "every_choices": list(EVERY),
             "switch_after_choices": list(SWITCH_AFTER), "switch_cap_choices": list(SWITCH_CAP), "stay_choices": list(STAY),
             "used_mb": round(used / 1048576, 1), "count": len(_index()), "tally": tally()}
 
@@ -418,8 +502,16 @@ class GroupShots(BaseModel):
     words: bool = False
 
 
+class ScreenshotGroup(GroupShots):
+    name: str = Field(min_length=1, max_length=60)
+    pcs: list[str] = Field(default_factory=list, max_length=500)
+    users: list[str] = Field(default_factory=list, max_length=500)
+    ad: list[str] = Field(default_factory=list, max_length=100)
+
+
 class ShotSettings(BaseModel):
     groups: dict[str, GroupShots] = Field(default_factory=dict)
+    sgroups: list[ScreenshotGroup] = Field(default_factory=list, max_length=50)
     notice_text: str = Field("", max_length=1500)
     exclude_apps: list[str] = Field(default_factory=list, max_length=300)
     exclude_sites: list[str] = Field(default_factory=list, max_length=500)
@@ -453,19 +545,47 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
     for a in body.exclude_apps:
         if a.strip() and (a := clean(a)) not in apps:
             apps.append(a)
+    sg_out, seen = [], set()
+    for x in body.sgroups:
+        name = " ".join(x.name.split())
+        if not NAME_RE.match(name):
+            raise HTTPException(422, "A screenshot group needs a name (up to 60 characters).")
+        if name.lower() in seen:
+            raise HTTPException(422, f"Two screenshot groups are called {name}.")
+        seen.add(name.lower())
+        if x.every not in EVERY or x.switch_after not in SWITCH_AFTER or x.switch_cap not in SWITCH_CAP or x.stay not in STAY:
+            raise HTTPException(422, f"{name}: pick from the lists.")
+        tidy = lambda xs, n: list(dict.fromkeys(" ".join(v.split())[:n] for v in xs if v.strip()))  # noqa: E731
+        pcs, users_, ad = tidy(x.pcs, 63), tidy(x.users, 120), tidy(x.ad, 256)
+        if bad := [v for v in pcs + users_ if re.search(r"[\x00-\x1f<>\"]", v)]:
+            raise HTTPException(422, f"{name}: not a PC or user name: {bad[0]}")
+        if not (pcs or users_ or ad):
+            raise HTTPException(422, f"{name}: add at least one PC, person or AD group.")
+        sg_out.append({"name": name, "pcs": pcs, "users": users_, "ad": ad,
+                       **{k: v for k, v in x.model_dump().items() if k in SG_KEYS}})
     notice = " ".join(body.notice_text.split())
     org = settings()["org"]
     if notice in {notice_default(org, a, b) for a in (False, True) for b in (False, True)}:
         notice = ""   # the box's own words, unchanged: kept as the box's (they follow On a switch)
     with _LOCK:
         d = _load()
+        prev = {k: d[k] for k in ("groups", "sgroups", "notice_text", "exclude_apps", "exclude_sites", "exclude_cats",
+                                  "cap_mb") if k in d}
         before = {g: group_settings(g, d)["on"] for g in names}
-        d.update(groups={g: x.model_dump() for g, x in body.groups.items()},
+        before_sg = {g["name"]: g for g in sgroups(d)}
+        d.update(groups={g: x.model_dump() for g, x in body.groups.items()}, sgroups=sg_out,
                  notice_text=notice, exclude_apps=apps, exclude_sites=sites,
                  exclude_cats=list(dict.fromkeys(body.exclude_cats)), cap_mb=body.cap_mb)
         _write_json(CONF, d)
     on = [g for g, x in body.groups.items() if x.on]
-    audit(user, "shots-settings", on=",".join(on) or "none",
+    sgc = [f"{g['name']}: added" for g in sg_out if g["name"] not in before_sg]
+    sgc += [f"{n}: removed" for n in before_sg if n not in {g["name"] for g in sg_out}]
+    sgc += [f"{g['name']}: changed" for g in sg_out if g["name"] in before_sg
+            and any(before_sg[g["name"]].get(k) != g[k] for k in ("pcs", "users", "ad", *SG_KEYS))]
+    if [g["name"] for g in sg_out if g["name"] in before_sg] != [n for n in before_sg if n in {g["name"] for g in sg_out}]:
+        sgc.append("order changed")
+    audit(user, "shots-settings", id=secrets.token_hex(6), before=prev, screenshot_groups="; ".join(sgc) or "none",
+          on=",".join(on) or "none",
           changed=",".join(g for g in names if before[g] != (g in on)) or "none",
           keep=",".join(f"{g}:{x.keep}" for g, x in body.groups.items() if x.on),
           switch=",".join(g for g, x in body.groups.items() if x.on and x.switch) or "none",
@@ -473,6 +593,38 @@ def put_settings(body: ShotSettings, user: str = Depends(admin_user)):
                             for g, x in body.groups.items() if x.on and (x.first_not or x.stay or x.words)) or "none")
     prune(force=True)
     return get_settings(user)
+
+
+class Revert(BaseModel):
+    id: str = Field(min_length=1, max_length=32)
+
+
+@router.post("/api/shots/revert")
+def revert(body: Revert, user: str = Depends(admin_user)):
+    """Undo a change to the screenshot settings (Admin log): the settings as they were before it. Only the newest
+    such change, so a later one is never undone with it."""
+    from .adminlog import _tail
+    rows = [r for r in _tail() if r.get("action") == "shots-settings"]
+    e = next((r for r in rows if r.get("id") == body.id), None)
+    if e is None or not isinstance(e.get("before"), dict):
+        raise HTTPException(404, "That change is not in the admin log.")
+    if any(r.get("reverts") == body.id for r in rows):
+        raise HTTPException(409, "That change was undone already.")
+    gone = {r.get("reverts") for r in rows if r.get("reverts")}
+    standing = [r for r in rows if not r.get("reverts") and r.get("id") not in gone]
+    if not standing or standing[-1] is not e:
+        raise HTTPException(409, "The screenshot settings were changed again since: undo the newer change first.")
+    with _LOCK:
+        d = _load()
+        for k in ("groups", "sgroups", "notice_text", "exclude_apps", "exclude_sites", "exclude_cats", "cap_mb"):
+            d.pop(k, None)
+        d.update(e["before"])
+        _write_json(CONF, d)
+    audit(user, "shots-settings", id=secrets.token_hex(6), reverts=body.id,
+          on=",".join(g for g, x in (d.get("groups") or {}).items() if isinstance(x, dict) and x.get("on")) or "none",
+          screenshot_groups=", ".join(g["name"] for g in sgroups(d)) or "none")
+    prune(force=True)
+    return {"ok": True}
 
 
 @router.get("/api/shots")
@@ -490,9 +642,13 @@ def list_shots(person: str = Query(..., min_length=1, max_length=260), days: int
     got.sort(key=lambda e: -e["t"])
     audit(user, "person-shots", person=person, days=days, count=len(got), reason=reason)
     own = (d.get("people") or {}).get(me)
-    groups = sorted({e.get("group", "") for e in got})
-    return {"person": person, "shots": got[:500], "count": len(got), "own_keep": own,
-            "keep": {g: group_settings(g, d)["keep"] for g in groups}}
+    keep = {}
+    for e in got:   # each screenshot's days: its screenshot group's, else its policy group's
+        label = f"{e['sgroup']} (screenshot group)" if e.get("sgroup") else e.get("group", "")
+        keep.setdefault(label, keep_days({**e, "user": ""}, d))
+    sg = covering("", person, d)
+    return {"person": person, "shots": got[:500], "count": len(got), "own_keep": own, "keep": keep,
+            "sgroup": sg["name"] if sg else ""}
 
 
 @router.get("/api/shots/{sid}.jpg")

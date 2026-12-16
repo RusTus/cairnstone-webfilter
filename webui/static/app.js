@@ -1756,7 +1756,7 @@ async function settingsPage(main) {
           (p.screen_off && p.screen_off.length ? ' <span class="badge b-warn" title="No window titles or screenshots from ' + esc(p.screen_off.join(', ')) +
             ' until they turn on Screen Recording for wsa-agent (System Settings, Privacy &amp; Security)">Screen Recording off</span>' : '') + '</td><td>' + esc(p.user || '-') +
           (p.shots && !p.off ? '<div class="muted small" title="The policy group this box puts the PC\'s address in, and whether screenshots are on for it (Screenshots, below)">' +
-            esc(p.shots.group || 'no group') + ': screenshots ' + (p.shots.on ? 'on' : 'off') + '</div>' : '') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
+            (p.shots.sgroup ? esc(p.shots.sgroup) + ' (screenshot group): screenshots on' : esc(p.shots.group || 'no group') + ': screenshots ' + (p.shots.on ? 'on' : 'off')) + '</div>' : '') + '</td><td>' + (p.ip ? devLink(p.ip) : '-') + '</td><td>' + esc(p.version || '-') + (p.behind && !p.off ? ' <span class="badge b-plain" title="This box has ' + esc(x.latest) + '">Older</span>' : '') +
           '</td><td>' + esc(p.last ? ago(p.last) : '-') + '</td><td class="actions"><button type="button" class="btn ghost small" data-agoff="' + esc(p.id) + '" data-off="' + (p.off ? '0' : '1') + '">' +
           (p.off ? 'Turn on' : 'Turn off') + '</button><button type="button" class="btn ghost small" data-agforget="' + esc(p.id) + '">Forget</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="empty">No PCs yet.</p>';
@@ -1896,31 +1896,50 @@ async function settingsPage(main) {
       try { await api('/api/agent/signing', { method: 'DELETE' }); redraw(); } catch (e) { alert(e.message); }
     });
   }
-  async function drawShotSettings(slot) {
-    const x = await api('/api/shots/settings');
-    const wt = await api('/api/worktime');
+  const SG_BLANK = { name: '', pcs: [], users: [], ad: [], every: 10, keep: 14, notice: true, switch: false, switch_after: 30, switch_cap: 12, first_not: false, stay: 0, words: false };
+  async function drawShotSettings(slot, kept) {
+    const x = kept || await api('/api/shots/settings');
+    const wt = kept ? kept.wt : await api('/api/worktime');
+    x.wt = wt;
+    if (!x.saved) x.saved = { groups: JSON.parse(JSON.stringify(x.groups)), sgroups: x.sgroups.map(function (g) { return g.name; }) };
     const groups = Object.keys(x.groups);
-    const rows = groups.map(function (g) {
-      const s = x.groups[g];
-      return '<tr><td>' + esc(g) + '</td><td><label class="check-row"><input type="checkbox" name="on:' + esc(g) + '"' + (s.on ? ' checked' : '') + '> On</label></td>' +
-        '<td><select name="every:' + esc(g) + '" aria-label="How often for ' + esc(g) + '">' + x.every_choices.map(function (m) {
+    // the settings cells (How often to Staff are told), the same for a policy group and a screenshot group
+    const cells = function (k, s, label) {
+      return '<td><select name="every:' + esc(k) + '" aria-label="How often for ' + esc(label) + '">' + x.every_choices.map(function (m) {
           return '<option value="' + m + '"' + (m === s.every ? ' selected' : '') + '>Every ' + m + ' min</option>';
-        }).join('') + '</select></td><td><input type="number" min="1" max="90" name="keep:' + esc(g) + '" value="' + s.keep + '" aria-label="Days kept for ' + esc(g) + '" class="num-in"> days</td>' +
-        '<td><label class="check-row"><input type="checkbox" name="switch:' + esc(g) + '"' + (s.switch ? ' checked' : '') + '> On</label>' +
-        '<span class="sh-sw"><select name="swafter:' + esc(g) + '" aria-label="Seconds on the new program first, ' + esc(g) + '">' + x.switch_after_choices.map(function (n) {
+        }).join('') + '</select></td><td><input type="number" min="1" max="90" name="keep:' + esc(k) + '" value="' + s.keep + '" aria-label="Days kept for ' + esc(label) + '" class="num-in"> days</td>' +
+        '<td><label class="check-row"><input type="checkbox" name="switch:' + esc(k) + '"' + (s.switch ? ' checked' : '') + '> On</label>' +
+        '<span class="sh-sw"><select name="swafter:' + esc(k) + '" aria-label="Seconds on the new program first, ' + esc(label) + '">' + x.switch_after_choices.map(function (n) {
           return '<option value="' + n + '"' + (n === s.switch_after ? ' selected' : '') + '>after ' + n + ' s</option>';
-        }).join('') + '</select><select name="swcap:' + esc(g) + '" aria-label="At most an hour, ' + esc(g) + '">' + x.switch_cap_choices.map(function (n) {
+        }).join('') + '</select><select name="swcap:' + esc(k) + '" aria-label="At most an hour, ' + esc(label) + '">' + x.switch_cap_choices.map(function (n) {
           return '<option value="' + n + '"' + (n === s.switch_cap ? ' selected' : '') + '>up to ' + n + ' an hour</option>';
         }).join('') + '</select></span></td>' +
-        '<td><span class="sh-what"><label class="check-row"><input type="checkbox" name="first:' + esc(g) + '"' + (s.first_not ? ' checked' : '') + '> First Not work of the day</label>' +
-        '<select name="stay:' + esc(g) + '" aria-label="Not work in front for a long time, ' + esc(g) + '">' + x.stay_choices.map(function (n) {
+        '<td><span class="sh-what"><label class="check-row"><input type="checkbox" name="first:' + esc(k) + '"' + (s.first_not ? ' checked' : '') + '> First Not work of the day</label>' +
+        '<select name="stay:' + esc(k) + '" aria-label="Not work in front for a long time, ' + esc(label) + '">' + x.stay_choices.map(function (n) {
           return '<option value="' + n + '"' + (n === s.stay ? ' selected' : '') + '>' + (n ? 'Not work for ' + n + ' min, and each ' + n + ' min after' : 'Long Not work: off') + '</option>';
         }).join('') + '</select>' +
-        '<label class="check-row"><input type="checkbox" name="words:' + esc(g) + '"' + (s.words ? ' checked' : '') + '> A watched word in a title</label></span></td>' +
-        '<td><label class="check-row"><input type="checkbox" name="notice:' + esc(g) + '"' + (s.notice ? ' checked' : '') + '> Notice at sign-in</label></td></tr>';
+        '<label class="check-row"><input type="checkbox" name="words:' + esc(k) + '"' + (s.words ? ' checked' : '') + '> A watched word in a title</label></span></td>' +
+        '<td><label class="check-row"><input type="checkbox" name="notice:' + esc(k) + '"' + (s.notice ? ' checked' : '') + '> Notice at sign-in</label></td>';
+    };
+    const sgRows = x.sgroups.map(function (g, i) {
+      const k = 'sg' + i, label = g.name || 'the new screenshot group';
+      return '<tr class="sg-row"><td><input name="sgname:' + k + '" value="' + esc(g.name) + '" maxlength="60" placeholder="Name, e.g. Under review" aria-label="Screenshot group name" required></td>' +
+        '<td><span class="badge b-warn">On</span><span class="sg-move">' +
+        (i ? '<button type="button" class="btn ghost small" data-sgup="' + i + '" title="Move up: the higher group wins">' + icon('chevron-up') + 'Up</button>' : '') +
+        '<button type="button" class="btn ghost small" data-sgdel="' + i + '">' + icon('x') + 'Remove</button></span></td>' + cells(k, g, label) + '</tr>' +
+        '<tr class="sg-who"><td colspan="7"><div class="sg-who-grid">' +
+        '<label>PCs by name<textarea name="sgpcs:' + k + '" rows="2" placeholder="PC-0123, LAB-*">' + esc(g.pcs.join('\n')) + '</textarea></label>' +
+        '<label>People by user name<textarea name="sgusers:' + k + '" rows="2" placeholder="jsmith">' + esc(g.users.join('\n')) + '</textarea></label>' +
+        '<label>AD groups<textarea name="sgad:' + k + '" rows="2" placeholder="Screenshot review">' + esc(g.ad.join('\n')) + '</textarea></label>' +
+        '</div></td></tr>';
     }).join('');
-    const on = groups.filter(function (g) { return x.groups[g].on; }).length;
-    slot.innerHTML = card('red', 'monitor', 'Screenshots', '<div class="card-body"><p>Off unless turned on for a policy group. When on, the agent takes one at a random moment in ' +
+    const rows = groups.map(function (g) {
+      const s = x.groups[g];
+      return '<tr><td>' + esc(g) + '</td><td><label class="check-row"><input type="checkbox" name="on:' + esc(g) + '"' + (s.on ? ' checked' : '') + '> On</label></td>' + cells(g, s, g) + '</tr>';
+    }).join('');
+    const on = groups.filter(function (g) { return x.groups[g].on; }).length + x.sgroups.length;
+    const head = '<thead><tr><th>Group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>On a switch</th><th>What is on screen</th><th>Staff are told</th></tr></thead>';
+    slot.innerHTML = card('red', 'monitor', 'Screenshots', '<div class="card-body"><p>Off unless turned on for a policy group, or for particular PCs or people in a screenshot group. When on, the agent takes one at a random moment in ' +
       'each period, only while the person is at the keyboard. This box keeps it only when the program in front is not excluded and, with a browser in front, ' +
       'the browser extension reported a page that is not excluded and not in a private window: with no page known, nothing is kept. They are seen only by ' +
       'administrators, in Usage for a person, with a reason written to the Admin log, and deleted by themselves after the days below.</p>' +
@@ -1931,7 +1950,12 @@ async function settingsPage(main) {
       'terms list. The agent takes it within a minute or two, only if the same program is still in front.</p>' +
       '<p class="form-warn">' + icon('alert') + '<span>Tell staff first. Several US states require written notice of electronic monitoring (for example New York, Connecticut and Delaware); ' +
       'the notice text below is a start, and checking it is yours (or your lawyer\'s).</span></p></div>' +
-      '<form id="sh-f"><div class="table-wrap"><table><thead><tr><th>Policy group</th><th>Screenshots</th><th>How often</th><th>Kept</th><th>On a switch</th><th>What is on screen</th><th>Staff are told</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<form id="sh-f"><div class="card-body sg-intro"><p><b>Screenshot groups</b> turn screenshots on for particular PCs (by name; * matches any characters) or people ' +
+      '(by user name, or by AD group), on any PC they use, without a policy group of their own. When a PC or the person on it is in one, its settings apply; ' +
+      'in several, the higher one wins. Everyone else follows their policy group\'s row.</p>' +
+      '<button type="button" class="btn ghost" id="sg-add">' + icon('plus') + 'Add screenshot group</button></div>' +
+      '<div class="table-wrap"><table>' + head + '<tbody>' +
+      (sgRows ? sgRows + '<tr class="sg-sep"><td colspan="7">Policy groups: for everyone not in a screenshot group</td></tr>' : '') + rows + '</tbody></table></div>' +
       '<div class="card-body form-grid">' +
       '<label class="wide">Notice shown at sign-in<textarea name="notice_text" rows="3" maxlength="1500">' + esc(x.notice_text) + '</textarea></label>' +
       '<label>Programs never kept (one per line)<textarea name="exclude_apps" rows="5">' + esc(x.exclude_apps.join('\n')) + '</textarea></label>' +
@@ -1945,21 +1969,55 @@ async function settingsPage(main) {
       '<div class="btn-row wide"><button class="btn" type="submit">' + icon('check') + 'Save</button></div><p class="form-error wide" id="sh-err" hidden></p></div></form>',
       on ? '<span class="badge b-warn">On for ' + on + (on === 1 ? ' group' : ' groups') + '</span>' : '<span class="badge b-plain">Off</span>', 'shots');
     const f = document.getElementById('sh-f');
+    const lines = function (t) { return t.split(/[\n,]+/).map(function (v) { return v.trim(); }).filter(Boolean); };
+    const settingsOf = function (k) {
+      return { every: Number(f.elements['every:' + k].value), keep: Number(f.elements['keep:' + k].value), notice: f.elements['notice:' + k].checked,
+        switch: f.elements['switch:' + k].checked, switch_after: Number(f.elements['swafter:' + k].value), switch_cap: Number(f.elements['swcap:' + k].value),
+        first_not: f.elements['first:' + k].checked, stay: Number(f.elements['stay:' + k].value), words: f.elements['words:' + k].checked };
+    };
+    const read = function () {   // what the form says now (kept when a screenshot group is added, moved or removed)
+      const g = {};
+      groups.forEach(function (n) { g[n] = Object.assign({ on: f.elements['on:' + n].checked }, settingsOf(n)); });
+      const sg = x.sgroups.map(function (_, i) {
+        const k = 'sg' + i;
+        return Object.assign({ name: f.elements['sgname:' + k].value.trim(), pcs: lines(f.elements['sgpcs:' + k].value),
+          users: lines(f.elements['sgusers:' + k].value), ad: f.elements['sgad:' + k].value.split('\n').map(function (v) { return v.trim(); }).filter(Boolean) }, settingsOf(k));
+      });
+      return { groups: g, sgroups: sg };
+    };
+    const redrawWith = function (change) {
+      const now = read();
+      change(now.sgroups);
+      x.groups = now.groups; x.sgroups = now.sgroups;
+      x.notice_text = f.notice_text.value; x.exclude_apps = lines(f.exclude_apps.value); x.exclude_sites = lines(f.exclude_sites.value);
+      x.exclude_cats = Array.from(f.querySelectorAll('[name=cat]:checked')).map(function (c) { return c.value; }); x.cap_mb = Number(f.cap_mb.value);
+      drawShotSettings(slot, x);
+    };
     if (ME.role !== 'admin') f.querySelectorAll('input, select, textarea, button').forEach(function (el) { el.disabled = true; });
+    else {
+      document.getElementById('sg-add').addEventListener('click', function () {
+        redrawWith(function (sg) { sg.unshift(JSON.parse(JSON.stringify(SG_BLANK))); });
+        const first = f.querySelector('[name="sgname:sg0"]'); if (first) first.focus();
+      });
+      f.querySelectorAll('[data-sgup]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const i = Number(b.dataset.sgup);
+          redrawWith(function (sg) { const t = sg[i - 1]; sg[i - 1] = sg[i]; sg[i] = t; });
+        });
+      });
+      f.querySelectorAll('[data-sgdel]').forEach(function (b) {
+        b.addEventListener('click', function () { const i = Number(b.dataset.sgdel); redrawWith(function (sg) { sg.splice(i, 1); }); });
+      });
+    }
     f.addEventListener('submit', async function (ev) {
       ev.preventDefault();
       const err = document.getElementById('sh-err'); err.hidden = true;
-      const g = {};
-      groups.forEach(function (n) {
-        g[n] = { on: f.elements['on:' + n].checked, every: Number(f.elements['every:' + n].value), keep: Number(f.elements['keep:' + n].value), notice: f.elements['notice:' + n].checked,
-          switch: f.elements['switch:' + n].checked, switch_after: Number(f.elements['swafter:' + n].value), switch_cap: Number(f.elements['swcap:' + n].value),
-          first_not: f.elements['first:' + n].checked, stay: Number(f.elements['stay:' + n].value), words: f.elements['words:' + n].checked };
-      });
-      const turning = groups.filter(function (n) { return g[n].on && !x.groups[n].on; });
+      const now = read();
+      const turning = groups.filter(function (n) { return now.groups[n].on && !x.saved.groups[n].on; })
+        .concat(now.sgroups.filter(function (g) { return x.saved.sgroups.indexOf(g.name) < 0; }).map(function (g) { return g.name + ' (screenshot group)'; }));
       if (turning.length && !confirm('Turn screenshots on for ' + turning.join(', ') + '? Make sure staff have been told.')) return;
-      const lines = function (t) { return t.split(/[\s,]+/).filter(Boolean); };
       try {
-        await api('/api/shots/settings', { method: 'PUT', body: { groups: g, notice_text: f.notice_text.value, exclude_apps: lines(f.exclude_apps.value),
+        await api('/api/shots/settings', { method: 'PUT', body: { groups: now.groups, sgroups: now.sgroups, notice_text: f.notice_text.value, exclude_apps: lines(f.exclude_apps.value),
           exclude_sites: lines(f.exclude_sites.value), exclude_cats: Array.from(f.querySelectorAll('[name=cat]:checked')).map(function (c) { return c.value; }), cap_mb: Number(f.cap_mb.value) } });
         await drawShotSettings(slot);
       } catch (e) { err.textContent = e.message; err.hidden = false; }
@@ -4516,6 +4574,7 @@ async function personShots(slot, q) {
     }).join('') + '</select></label></form>' +
     (r.count ? Object.keys(days).map(function (d) { return '<h3 class="shot-day">' + esc(d) + '</h3><div class="shots">' + days[d].join('') + '</div>'; }).join('')
       : '<p class="empty">No screenshots of this person in this period.</p>') +
+    (r.sgroup ? '<p class="muted small">In the screenshot group <b>' + esc(r.sgroup) + '</b> (Settings, Agent, Screenshots): its settings apply on any PC they sign in to.</p>' : '') +
     '<p class="muted small">Taken at random moments while the person was at the keyboard, and, where on, when they moved to another program or tab (Settings, Agent). Looking was written to the Admin log with your reason.</p></div>',
     r.count ? esc(num(r.count)) + (r.count > r.shots.length ? ' (newest ' + r.shots.length + ')' : '') : null, 'shots');
   const sf = document.getElementById('shk-f');
@@ -8327,7 +8386,7 @@ async function adminLogPage(main) {
         (r.role === 'viewer' ? ' <span class="muted">(help desk)</span>' : '');
     }
     const skip = { t: 1, user: 1, action: 1, changes: 1, id: 1, reverts: 1, undone: 1 };
-    let out = Object.keys(r).filter(function (k) { return !skip[k]; }).map(function (k) {
+    let out = Object.keys(r).filter(function (k) { return !skip[k] && !(k === 'before' && r.action === 'shots-settings'); }).map(function (k) {
       return '<span class="muted">' + esc(k) + ':</span> ' + esc(val(r[k]));
     }).join(' · ');
     if (Array.isArray(r.changes) && r.changes.length) {
@@ -8339,7 +8398,7 @@ async function adminLogPage(main) {
     return out;
   }
   function undoCell(r) {
-    if (r.action !== 'policy' || !r.id) return '';
+    if ((r.action !== 'policy' && r.action !== 'shots-settings') || !r.id || r.reverts) return '';
     if (r.undone) return '<span class="badge b-plain">Undone</span>';
     return '<button type="button" class="btn ghost small-btn" data-undo="' + esc(r.id) + '">' + icon('refresh') + 'Undo</button>';
   }
@@ -8353,10 +8412,12 @@ async function adminLogPage(main) {
       b.addEventListener('click', async function () {
         const r = rows.find(function (x) { return x.id === b.dataset.undo; });
         const n = r && r.changes ? r.changes.length : 0;
-        if (!confirm('Undo this policy change' + (n > 1 ? ' (' + n + ' settings)' : '') + '? Lists are merged: anything added since stays.')) return;
+        const shot = r && r.action === 'shots-settings';
+        if (!confirm(shot ? 'Undo this change to the screenshot settings? They go back to how they were before it.'
+          : 'Undo this policy change' + (n > 1 ? ' (' + n + ' settings)' : '') + '? Lists are merged: anything added since stays.')) return;
         b.disabled = true;
         try {
-          const x = await api('/api/policy/revert', { method: 'POST', body: { id: b.dataset.undo } });
+          const x = await api(shot ? '/api/shots/revert' : '/api/policy/revert', { method: 'POST', body: { id: b.dataset.undo } });
           if (x.skipped && x.skipped.length) alert('Undone, except: ' + x.skipped.join('; ') + '.');
           load();
         } catch (e) { alert(e.message); b.disabled = false; }

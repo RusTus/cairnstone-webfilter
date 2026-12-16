@@ -1119,7 +1119,18 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
   background: color-mix(in srgb, var(--green) 6%, var(--card)); }
 .ag-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .ag-cmd .btn { flex: none; }
-".sh-what { display:flex; flex-direction:column; gap:6px; min-width:15rem; }
+.sh-what { display:flex; flex-direction:column; gap:6px; min-width:15rem; }
+.sg-intro { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-bottom: 4px; }
+.sg-intro p { margin: 0; flex: 1 1 28rem; }
+.sg-row td { background: color-mix(in srgb, var(--amber) 6%, var(--card)); }
+.sg-row input[name^="sgname"] { min-width: 11rem; font-weight: 600; }
+.sg-move { display: inline-flex; gap: 6px; margin-left: 8px; flex-wrap: wrap; }
+.sg-who td { background: color-mix(in srgb, var(--amber) 6%, var(--card)); border-top: 0; padding-top: 0; }
+.sg-who-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sg-who-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.sg-who-grid textarea { width: 100%; box-sizing: border-box; }
+.sg-sep td { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding-top: 14px; }
+@media (max-width: 720px) { .sg-who-grid { grid-template-columns: 1fr; } }
 .sh-sw { display: inline-flex; gap: 6px; margin-left: 8px; flex-wrap: wrap; }
 .sh-tally { margin: 8px 0 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px;
   background: color-mix(in srgb, var(--blue) 6%, var(--card)); }
