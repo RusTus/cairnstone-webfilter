@@ -346,6 +346,45 @@ def stats(events: list[Event], now: int) -> dict:
                        for e in recent[-8:][::-1]]}
 
 
+_day = {"at": 0.0, "data": None}
+_day_lock = threading.Lock()
+
+
+def history_day(now: int, ttl: float = 60) -> dict | None:
+    """The last 24 hours' lookups, blocks (warnings included), hourly bars and top blocked categories from stored
+    history (history.py, every lookup ever logged; kept on disk): right after a restart and on busy networks, where
+    the events in memory hold only part of the day. None when there is no history yet (the counts in memory are
+    used). Cached for a minute (the history is written once a minute)."""
+    with _day_lock:
+        if _day["data"] is not None and time.time() - _day["at"] < ttl:
+            return _day["data"]
+        from . import history
+        since = now - WINDOW
+        try:
+            db = history.connect()
+            try:
+                rows = db.execute("SELECT hour, SUM(lookups), SUM(blocks + warns) FROM hourly WHERE hour >= ? "
+                                  "GROUP BY hour", (since - 1800,)).fetchall()
+                cats = db.execute("SELECT category, SUM(blocks + warns) AS b FROM hourly WHERE hour >= ? AND "
+                                  "category != '' GROUP BY category HAVING b > 0 ORDER BY b DESC LIMIT 6",
+                                  (since - 1800,)).fetchall()
+            finally:
+                db.close()
+        except Exception:   # noqa: BLE001 - no history: the counts in memory
+            rows, cats = [], []
+        data = None
+        if rows:
+            hours = [[0, 0] for _ in range(24)]
+            for hour, n, b in rows:   # each stored hour in the bar its middle falls in
+                h = max(0, min(23, (hour + 1800 - since) // 3600))
+                hours[h][0] += n or 0
+                hours[h][1] += b or 0
+            data = {"lookups": sum(r[1] or 0 for r in rows), "blocks": sum(r[2] or 0 for r in rows), "hours": hours,
+                    "categories": [[c, b] for c, b in cats]}
+        _day.update(at=time.time(), data=data)
+        return data
+
+
 def recent_blocks(mine: list[Event], now: int, ident=None, n: int = 8) -> list[dict]:
     """The newest blocks, each on the device that asked: lookups through a DC credited to the PC (via.py), or named
     from the DCs' DNS log when that answer is known already (never waits). One row per lookup."""
@@ -403,6 +442,8 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     al = sorted(al + ids.box_alert(now) + scan.box_alert(now) + health.box_alert(now) + certreject.box_alert(now)
                 + agentident.box_alert(now), key=lambda a: (LEVELS[a["level"]], -a["last"]))[:60]
     s = stats(events, now)
+    if day := history_day(now):   # the whole day from stored history (the events in memory may hold only part)
+        s.update(day)
     s["recent"] = recent_blocks(mine, now, ident)
     names = {}
     for r in s["recent"]:

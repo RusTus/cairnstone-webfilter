@@ -262,7 +262,10 @@ class _Alerts:
                 first = self.inode is None
                 self.inode, self.rest = st.st_ino, b""
                 self.pos = max(0, st.st_size - FIRST_READ) if first else 0
-            if st.st_size > self.pos:
+                if first:   # (a restart soon after the nightly rotation: the last day too)
+                    from .activity import rotated_tail
+                    self.rest = rotated_tail(EVE, FIRST_READ - st.st_size)
+            if st.st_size > self.pos or self.rest.endswith(b"\n"):
                 with open(EVE, "rb") as f:
                     f.seek(self.pos)
                     data = self.rest + f.read(st.st_size - self.pos)

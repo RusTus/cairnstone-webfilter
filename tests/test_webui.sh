@@ -112,6 +112,7 @@ echo "--- policy groups by who"
 python3 webui/tests/test_assign.py || fail=1
 python3 webui/tests/test_alert_titles.py || fail=1
 python3 webui/tests/test_flow_reader.py || fail=1
+python3 webui/tests/test_wall_restart.py || fail=1
 python3 webui/tests/test_unnamed.py || fail=1
 echo "--- users"
 python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" "$tmp/logs" || fail=1

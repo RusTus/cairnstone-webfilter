@@ -106,13 +106,37 @@ def parse_line(kind: str, line: str) -> Event | None:
         return None
 
 
+def rotated_tail(path: str, budget: int) -> bytes:
+    """The newest `budget` bytes of the log rotated out last (PATH.1, kept uncompressed for a day), from the start
+    of a line; b"" when there is none. Read on start, so a restart soon after the nightly rotation still shows the
+    last day rather than only the minutes since midnight."""
+    if budget <= 0:
+        return b""
+    try:
+        with open(path + ".1", "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            start = max(0, size - budget)
+            f.seek(start)
+            data = f.read(size - start)
+    except OSError:
+        return b""
+    if start:
+        cut = data.find(b"\n")
+        data = data[cut + 1:] if cut >= 0 else b""
+    if data and not data.endswith(b"\n"):
+        data += b"\n"
+    return data
+
+
 class Tail:
     """Follows one log file across appends and rotation (new inode or shrunk file: start again)."""
 
-    def __init__(self, path: str, kind: str, through: list | None = None):
+    def __init__(self, path: str, kind: str, through: list | None = None, rotated: bool = False):
         """`through`: where lookups passing through (other sites, the don't-filter list) go; None: dropped,
-        so reports, alerts and counts only see this site's own traffic."""
+        so reports, alerts and counts only see this site's own traffic. `rotated`: on the first read, also the
+        newest part of the log rotated out last (see rotated_tail), within the same FIRST_READ."""
         self.path, self.kind, self.through = path, kind, through
+        self.rotated = rotated
         self.inode = None
         self.pos = 0
         self.rest = b""
@@ -126,7 +150,9 @@ class Tail:
             first = self.inode is None
             self.inode, self.rest = st.st_ino, b""
             self.pos = max(0, st.st_size - FIRST_READ) if first else 0
-        if st.st_size == self.pos:
+            if first and self.rotated:
+                self.rest = rotated_tail(self.path, FIRST_READ - st.st_size)
+        if st.st_size == self.pos and not self.rest:
             return []
         with open(self.path, "rb") as f:
             f.seek(self.pos)
@@ -150,8 +176,8 @@ class Tail:
 class Store:
     def __init__(self, log_dir: str = LOG_DIR, max_events: int = MAX_EVENTS):
         self._new_through: list[Event] = []
-        self.tails = [Tail(os.path.join(log_dir, "dns.jsonl"), "dns", self._new_through),
-                      Tail(os.path.join(log_dir, "flows.jsonl"), "conn")]
+        self.tails = [Tail(os.path.join(log_dir, "dns.jsonl"), "dns", self._new_through, rotated=True),
+                      Tail(os.path.join(log_dir, "flows.jsonl"), "conn", rotated=True)]
         self.events: deque[Event] = deque(maxlen=max_events)
         self.through: deque[Event] = deque(maxlen=max_events // 4)  # passing through, kept apart
         self.lock = threading.Lock()
