@@ -563,13 +563,27 @@ pub fn serve(
     let mut s = StreamOwned::new(conn, up);
     while s.conn.is_handshaking() {
         if let Err(e) = s.conn.complete_io(&mut s.sock) {
-            who.log_bad_certificate(&e.to_string(), server);
+            // a certificate the site sent that does not check out (TLS errors come as InvalidData), or the
+            // connection to the site failing (cut off, timed out): told apart, only the first is the site's
+            // certificate
+            let cert = e.kind() == io::ErrorKind::InvalidData;
+            if cert {
+                who.log_bad_certificate(&e.to_string(), server);
+            }
             if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
-                let text = format!(
-                    "{} could not be opened safely: its certificate is not valid ({e}).\n\
-                     This is a problem with the site, not with this network's filter.",
-                    who.site
-                );
+                let text = if cert {
+                    format!(
+                        "{} could not be opened safely: its certificate is not valid ({e}).\n\
+                         This is a problem with the site, not with this network's filter.",
+                        who.site
+                    )
+                } else {
+                    format!(
+                        "{} could not be reached: the connection to it failed ({e}).\n\
+                         Please try again in a minute.",
+                        who.site
+                    )
+                };
                 let _ = write!(
                     cr.get_mut(),
                     "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n\

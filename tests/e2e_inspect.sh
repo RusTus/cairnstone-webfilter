@@ -32,6 +32,12 @@ ip -n wsi-c addr add 10.9.0.5/24 dev c0 && ip -n wsi-c link set c0 up
 ip -n wsi-r addr add 10.9.0.1/24 dev r0 && ip -n wsi-r link set r0 up
 ip -n wsi-r addr add 10.7.0.1/24 dev r1 && ip -n wsi-r link set r1 up
 ip -n wsi-f addr add 10.7.0.2/24 dev m0 && ip -n wsi-f route add default via 10.7.0.1
+# a second address of the box's own on the LAN side (as where its management port is on the LAN): its own
+# connections to the sites' network cross its own bridge, like a device's
+ip link add s0 netns wsi-f type veth peer name s1 netns wsi-f
+ip -n wsi-f link set s1 master br0 && ip -n wsi-f link set s1 up
+ip -n wsi-f addr add 10.9.0.9/24 dev s0 && ip -n wsi-f link set s0 up
+ip netns exec wsi-f sysctl -qw net.ipv4.conf.s0.arp_ignore=1  # (answers ARP for its own address only)
 # the client reaches the box's own address (where blocked names point) through the router
 ip -n wsi-c route add 10.7.0.0/24 via 10.9.0.1
 ip netns exec wsi-r sysctl -qw net.ipv4.ip_forward=1
@@ -236,6 +242,15 @@ check "box address: an exempt site is passed on to the block page service, told 
   "$(ip netns exec wsi-c curl -s --noproxy "*" --max-time 8 -k --resolve exempt.example:443:10.7.0.2 https://exempt.example/ || true)" "SELFSIGNED for 10.9.0.5"
 check "box address: no site name (by address), passed on" \
   "$(ip netns exec wsi-c curl -s --noproxy "*" --max-time 8 -k https://10.7.0.2/ || true)" "SELFSIGNED for 10.9.0.5"
+check "the box's own lookups across its own bridge are never changed" \
+  "$(ip netns exec wsi-f python3 -I -c "
+import socket, sys
+q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03www\x06casino\x07example\x00\x00\x01\x00\x01'
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.bind(('10.9.0.9', 0)); s.sendto(q, ('10.9.0.1', 53))
+r = s.recv(512); print('.'.join(str(b) for b in r[-4:]))" 2>/dev/null || true)" "10.9.0.1"
+check "the box's own connection to a blocked site across its own bridge goes through" \
+  "$(ip netns exec wsi-f curl -s --noproxy '*' --max-time 8 --interface 10.9.0.9 --cacert "$T/sites-ca.pem" \
+     --resolve www.casino.example:443:10.9.0.1 https://www.casino.example/own || true)" "site page /own"
 check "box address: shown pages are logged" \
   "$(grep '"how":"blockpage"' "$T/flows.jsonl" | grep -c '"sni":"www.casino.example"' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
 

@@ -146,6 +146,16 @@ pub(crate) fn now_secs() -> u64 {
 }
 
 /// This box's addresses (getifaddrs).
+/// This box's own addresses (kept fresh every few seconds), for the checks that have no `Shared` at hand.
+static OWN: std::sync::LazyLock<RwLock<Vec<IpAddr>>> =
+    std::sync::LazyLock::new(|| RwLock::new(local_addrs()));
+
+/// Is `ip` this box itself? Its own traffic is never filtered: where its management port is on the LAN, its own
+/// connections (to the real site after Continue, updates, lookups) cross its own bridge like a device's.
+pub fn is_own(ip: IpAddr) -> bool {
+    ip.is_loopback() || OWN.read().is_ok_and(|o| o.contains(&ip.to_canonical()))
+}
+
 pub fn local_addrs() -> Vec<IpAddr> {
     let mut out = Vec::new();
     let mut ifa: *mut libc::ifaddrs = std::ptr::null_mut();
@@ -218,8 +228,12 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
                     }
                 }
                 let c = ProxyConf::load(&conf_path);
+                let mine = local_addrs();
+                if let Ok(mut o) = OWN.write() {
+                    o.clone_from(&mine);
+                }
                 if let Ok(mut l) = shared.local.write() {
-                    *l = local_addrs();
+                    *l = mine;
                 }
                 let want = c.enabled.then_some(c.port);
                 if listener.as_ref().map(|x| x.0) != want {

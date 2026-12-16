@@ -740,6 +740,10 @@ fn check_answer(
     watch: bool,
     warn_inline: bool,
 ) -> Option<Vec<u8>> {
+    // this box's own lookups (through a DNS server across its own bridge): never changed
+    if proxy::is_own(client) {
+        return None;
+    }
     let p = policy.read().ok()?;
     let s = safe.read().ok()?;
     let out = dnsrw::process_inline(payload, client, &p, &s, warn_inline)?;
@@ -825,6 +829,14 @@ fn handle_flow(
     };
     let pkt = msg.get_payload();
     let now = Instant::now();
+    // this box's own connections crossing its own bridge (its management port on the LAN): never filtered
+    if packet::parse_tcp(pkt)
+        .map(|s| s.src)
+        .or(packet::parse(pkt).map(|u| u.src))
+        .is_some_and(proxy::is_own)
+    {
+        return false;
+    }
     let (decision, event, seg) = if let Some(seg) = packet::parse_tcp(pkt) {
         let (d, e) = flows.tcp(&seg, &p, now);
         (d, e, Some(seg))
