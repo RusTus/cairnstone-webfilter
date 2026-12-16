@@ -488,10 +488,12 @@ controller. `-Install` removes every other copy for the same box, under its name
   **All IP-reputation rules on this device** silences every group of CINS, DShield, Spamhaus DROP (inbound), Known
   Compromised and 3CORESec at once, for an exposed device such as a VPN endpoint (scan, exploit, malware, command-server
   and Tor rules are never included). A hit still alerts when it is more severe than the one you silenced from, when the
-  device itself opened the connection, or when the listed address really connected: Suricata sends a record of each
-  connection when it ends to the web UI (memory only, never written to disk), and more than 2 packets back (UDP) or an
-  accepted TCP connection with data counts. That last check comes when the connection ends: a connection that is still
-  open (a working VPN tunnel) is checked when it closes.
+  device itself opened the connection, or when the listed address really connected: Suricata writes a record of each
+  connection when it ends to a 32 MB memory-only area (/run/wsaflows, never disk) that the web UI reads and empties,
+  and more than 2 packets back (UDP) or an accepted TCP connection with data counts. That last check comes when the
+  connection ends: a connection that is still open (a working VPN tunnel) is checked when it closes. Suricata never
+  waits for the web UI: if the area fills it drops records and detection carries on. **Connection checks** (Settings
+  card) shows how many records were missed in the last hour, and more than 5% raises a warning on the wall screen.
   **Trusted vulnerability scanner** (device page, About this device, administrators): for a scanner such as Greenbone
   that attacks your own network on purpose. Alerts on connections it opens to addresses inside your own networks
   (HOME_NET), and the replies, raise nothing on the wall, by email, webhook or phone; the Intrusions page still lists

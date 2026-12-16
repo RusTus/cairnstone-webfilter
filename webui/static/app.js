@@ -5754,6 +5754,16 @@ function idsKeeping(c) {
     '<span class="muted small">' + esc(num(c.drops)) + ' of ' + esc(num(c.packets + c.drops)) + ' packets (' + span + ')</span>';
 }
 
+// connection records read against connections Suricata ended: what the "really connected" check (silence all
+// IP-reputation rules on a device) may have missed
+function idsChecks(f) {
+  if (!f) return '<span class="muted">No figures yet (they come once a minute)</span>';
+  const span = f.minutes >= 55 ? 'last hour' : 'last ' + f.minutes + ' min';
+  if (!f.missed) return '<span class="badge b-ok">All read</span> <span class="muted small">' + esc(num(f.ended)) + ' connections (' + span + ')</span>';
+  return '<span class="badge ' + (f.pct >= 5 ? 'b-bad' : f.pct >= 1 ? 'b-warn' : 'b-ok') + '">Missed ' + esc(f.pct) + '%</span> ' +
+    '<span class="muted small">' + esc(num(f.missed)) + ' of ' + esc(num(f.ended)) + ' connections (' + span + ')</span>';
+}
+
 async function idsPage(main) {
   const f = { hours: 24, sev: 0, quiet: false, device: '', scanner: true };
   async function draw() {
@@ -5784,9 +5794,13 @@ async function idsPage(main) {
       state + '</dd><dt>Watching</dt><dd>' + esc(s.interface ? 'LAN port ' + s.interface : 'No bridge yet') + '</dd><dt>Rules</dt><dd>' +
       (s.rules.count ? esc(num(s.rules.count)) + ' · updated ' + esc(ago(s.rules.updated).toLowerCase()) : 'Not downloaded') +
       (s.update_failed ? ' <span class="badge b-bad">Last update failed</span>' : '') + '</dd>' + (on ? '<dt>Keeping up</dt><dd>' +
-      idsKeeping(s.capture) + '</dd>' : '') + '</dl>' + (on && s.capture && s.capture.pct >= 1 ? '<p class="hint">Packets it ' +
+      idsKeeping(s.capture) + '</dd><dt>Connection checks</dt><dd>' + idsChecks(s.flows) + '</dd>' : '') + '</dl>' +
+      (on && s.capture && s.capture.pct >= 1 ? '<p class="hint">Packets it ' +
       'could not keep up with go through unchecked (traffic itself is never slowed). Fewer rules, less traffic on this ' +
       'port or a faster box help; Status shows the box\u2019s load.</p>' : '') +
+      (on && s.flows && s.flows.pct >= 1 ? '<p class="hint">Connection checks tell whether an address on an IP-reputation ' +
+      'list really got through to a device whose IP-reputation rules are silenced. Missed connections were not checked, ' +
+      'so such a hit stays silent. The box was too busy to read them all; detection itself carried on.</p>' : '') +
       '<label>Your own networks (HOME_NET)<textarea id="ids-home" rows="3" class="mono" spellcheck="false">' +
       esc(s.home.join('\n')) + '</textarea></label><p class="hint">Addresses of your devices, one per line. Rules use ' +
       'it to tell inside from outside.</p><div class="btn-row"><button type="button" class="btn ghost" id="ids-save">' +
@@ -6503,10 +6517,11 @@ const ALERT_TITLES = {
   ca_missing: function (a) { return 'Inspection CA missing on ' + num(a.count) + ' PC(s)' +
     (a.groups && a.groups.length ? ' in ' + a.groups.join(', ') : '') + (a.incomplete ? ', ' + a.incomplete + ' with an incomplete chain' : ''); },
   ids_drops: function (a) { return 'Intrusion detection is not keeping up: missed ' + a.pct + '% of the traffic in the last hour'; },
+  ids_flows_missed: function (a) { return 'Connection checks missed ' + a.pct + '% of connections in the last hour'; },
 };
 // where a box-wide alert is fixed (no device to open)
 const ALERT_PAGES = { cert_rejected: ['#/settings?tab=inspection', 'Inspection'], ca_missing: ['#/settings?tab=inspection', 'Inspection'],
-  ids_drops: ['#/intrusions', 'Intrusions'] };
+  ids_drops: ['#/intrusions', 'Intrusions'], ids_flows_missed: ['#/intrusions', 'Intrusions'] };
 const LEVEL_BADGE = { critical: ['Critical', 'b-bad'], serious: ['Serious', 'b-serious'], warning: ['Warning', 'b-warn'], info: ['Info', 'b-info'] };
 async function wallPage(main) {
   let set;

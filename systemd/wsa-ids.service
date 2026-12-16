@@ -1,6 +1,7 @@
 [Unit]
 Description=Intrusion detection (Suricata, watches a copy of the LAN port's traffic)
-After=network.target wsa-dns.service
+After=network.target wsa-dns.service run-wsaflows.mount
+Wants=run-wsaflows.mount
 # Off until turned on in the web UI (Intrusions page); needs rules (wsa-ids-update) first.
 ConditionPathExists=/var/lib/suricata/rules/suricata.rules
 
@@ -25,7 +26,8 @@ UMask=0027
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/log/wsa/ids
+# /run/wsaflows: connection records for the web UI (memory only)
+ReadWritePaths=/var/log/wsa/ids -/run/wsaflows
 Restart=on-failure
 RestartSec=10
 

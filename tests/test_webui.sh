@@ -23,7 +23,7 @@ export WSA_LOG_DIR="$tmp/logs" WSA_SENSE_STATE="$tmp/sense.json" WSA_LISTS_CONF=
   WSA_WEB_CERT="$tmp/web.pem" WSA_HISTORY_EVERY=0 WSA_BUILTIN_CERT="$tmp/builtin.pem" \
   WSA_ACME_DIR="$tmp/acme" WSA_LE_DIR="$tmp/le" WSA_CERTBOT="$PWD/webui/tests/fake_certbot.py" \
   WSA_CERT_DEPLOY="$PWD/tools/wsa-cert-deploy" WSA_ACME_GODADDY="$PWD/webui/tests/fake_godaddy.py" WSA_WEB_RESTART="touch $tmp/restarted" \
-  WSA_INBOUND="$tmp/inbound.json" WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_FLOW_SOCK="$tmp/ids-flow.sock" WSA_IDS_RULES="$tmp/suricata.rules" \
+  WSA_INBOUND="$tmp/inbound.json" WSA_IDS_CONF="$tmp/ids.conf" WSA_IDS_EVE="$tmp/ids/eve.json" WSA_IDS_FLOW_FILE="$tmp/ids-flow.json" WSA_IDS_RULES="$tmp/suricata.rules" \
   WSA_SYSTEMCTL="$PWD/webui/tests/fake_systemctl.py" FAKE_SYSTEMCTL_STATE="$tmp/systemctl.json" \
   FAKE_RULES_SRC="$tmp/rules.src" WSA_BRIDGE_CONF="$tmp/bridge" WSA_ASSISTANT_CONF="$tmp/assistant.json" \
   WSA_BACKUP_BIN="python3 -I $PWD/tools/wsa-backup" WSA_ROOT="$tmp/root" WSA_ROLLBACK_RUN="" \
@@ -111,6 +111,7 @@ python3 webui/tests/test_searches.py "$u" "$tmp/logs" || fail=1
 echo "--- policy groups by who"
 python3 webui/tests/test_assign.py || fail=1
 python3 webui/tests/test_alert_titles.py || fail=1
+python3 webui/tests/test_flow_reader.py || fail=1
 python3 webui/tests/test_unnamed.py || fail=1
 echo "--- users"
 python3 webui/tests/test_users.py "$u" "$tmp/state/assign.json" "$tmp/logs" || fail=1

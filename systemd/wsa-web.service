@@ -1,6 +1,7 @@
 [Unit]
 Description=Web filter management interface (HTTPS, port 8443 unless Settings, Web interface says otherwise)
-After=network.target wsa-dns.service
+After=network.target wsa-dns.service run-wsaflows.mount
+Wants=run-wsaflows.mount
 
 [Service]
 # Runs as root: it signs administrators in through PAM and reads service state.
@@ -15,14 +16,12 @@ EnvironmentFile=-/etc/wsa/web.env
 # wsa/shots: the agent's screenshots (Settings, Agent, Screenshots), root only like wsa/web
 StateDirectory=wsa/web wsa/shots
 StateDirectoryMode=0700
-# /run/wsa-web: the socket intrusion detection sends its connection records to (memory only)
-RuntimeDirectory=wsa-web
-RuntimeDirectoryMode=0755
 NoNewPrivileges=yes
 ProtectSystem=strict
 # writes: filter.toml and lists.conf (Policy and Status pages), the admin log, and removes lists turned off;
-# certbot's folders for the box's Let's Encrypt certificate (Status page); loading ppdev at boot (Hardware bypass)
-ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists -/var/lib/wsa/backups -/var/lib/private/wsa-requests /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt /etc/modules-load.d
+# intrusion detection's connection records
+# (/run/wsaflows, read then emptied); certbot's folders for the box's Let's Encrypt certificate (Status page); loading ppdev at boot (Hardware bypass)
+ReadWritePaths=/etc/wsa /var/log/wsa -/var/lib/wsa/lists -/var/lib/wsa/backups -/var/lib/private/wsa-requests /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt /etc/modules-load.d -/run/wsaflows
 ProtectHome=yes
 PrivateTmp=yes
 Restart=always

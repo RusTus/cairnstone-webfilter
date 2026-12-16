@@ -115,7 +115,7 @@ systemctl mask suricata.service >/dev/null 2>&1 || true
 install -m 644 "$SRC/systemd/etc/ids.yaml" /etc/wsa/ids.yaml
 [ -e /etc/wsa/ids.conf ] || printf '%s\n' '# Intrusion detection settings (Intrusions page of the web UI).' \
   'HOME_NET="[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16]"' > /etc/wsa/ids.conf
-for u in wsa-ids.service wsa-ids-update.service wsa-ids-update.timer; do
+for u in wsa-ids.service wsa-ids-update.service wsa-ids-update.timer run-wsaflows.mount; do
   install -m 644 "$SRC/systemd/$u" "/etc/systemd/system/$u"
 done
 # Virus scanning (off until turned on in the web UI). ClamAV is installed without starting it (Debian would start
@@ -257,7 +257,9 @@ if [ -e /etc/wsa/gateway.nft ]; then
 fi
 # (restarted on the new code only when it is on)
 systemctl try-restart wsa-away.service >/dev/null 2>&1 || true
-# intrusion detection, when on, picks up its settings (ids.yaml: connection records to the web UI's socket)
+# intrusion detection, when on, picks up its settings (ids.yaml: connection records to /run/wsaflows, a 32 MB
+# memory-only area; older versions used a socket in /run/wsa-web)
+systemctl enable --now run-wsaflows.mount >/dev/null 2>&1 || echo "Warning: could not set up /run/wsaflows." >&2
 systemctl try-restart wsa-ids.service >/dev/null 2>&1 || true
 SERVICES="wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify"
 failed=""

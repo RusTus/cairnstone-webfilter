@@ -104,6 +104,10 @@ function describe1(a) {
     case 'ids_drops': return { icon: 'bug', title: 'Intrusion detection is not keeping up',
       why: 'It missed ' + a.pct + '% of the traffic in the last hour, so attacks in that part were not checked. Traffic itself ' +
         'is not slowed. The box is too busy: see the Intrusions page.' };
+    case 'ids_flows_missed': return { icon: 'bug', title: 'Connection checks are missing connections',
+      why: 'Intrusion detection could not hand over ' + a.pct + '% of the connections in the last hour, so an address on an ' +
+        'IP-reputation list that really got through may not have been noticed on devices with those rules silenced. ' +
+        'Detection itself carried on. The box is too busy: see the Intrusions page.' };
     case 'unfiltered': return { icon: 'plug', title: 'Filtering is OFF',
       why: 'Traffic is passing through unfiltered (fail-open).' + (a.reason ? ' Reason: ' + a.reason : '') };
     case 'flapping': return { icon: 'plug', title: 'Bypass relays are flapping',

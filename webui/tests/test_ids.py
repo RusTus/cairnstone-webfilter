@@ -210,16 +210,14 @@ ts0 = int(time.time())
 
 
 def flow_record(src, dst, back, t, alerted=True):
-    """A connection record as Suricata sends it to the web UI's socket (compact JSON, one datagram)."""
-    import socket
+    """A connection record as Suricata writes it to the memory-only file (compact JSON, one line)."""
     ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime(t))
     rec = {"timestamp": ts, "flow_id": 7, "event_type": "flow", "src_ip": src, "src_port": 40001, "dest_ip": dst,
            "dest_port": 500, "proto": "UDP", "app_proto": "failed",
            "flow": {"pkts_toserver": back + 1, "pkts_toclient": back, "bytes_toserver": 300, "bytes_toclient": 400,
                     "start": ts, "end": ts, "age": 1, "state": "established", "reason": "timeout", "alerted": alerted}}
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    s.sendto(json.dumps(rec, separators=(",", ":")).encode(), f"{tmp}/ids-flow.sock")
-    s.close()
+    with open(f"{tmp}/ids-flow.json", "a") as f:
+        f.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
 with open(f"{tmp}/ids/eve.json", "a") as f:
@@ -234,13 +232,9 @@ with open(f"{tmp}/ids/eve.json", "a") as f:
                  eve(ts0, 2404300, "ET CNC Feodo Tracker Reported CnC Server group 1", 2, "203.0.113.56", DEV,
                      "A Network Trojan was detected")):
         f.write(line + "\n")
-for _ in range(50):   # the server's reader thread binds the socket at start
-    if os.path.exists(f"{tmp}/ids-flow.sock"):
-        break
-    time.sleep(0.1)
 flow_record("203.0.113.50", DEV, 1, ts0)   # answered once: a scanner
 flow_record("203.0.113.51", DEV, 4, ts0)   # answered 4 times: it got further
-time.sleep(0.5)
+time.sleep(2.5)   # read once a second
 
 
 def on_wall():
@@ -328,6 +322,7 @@ def stats(drops_per_min, minutes=60, packets_per_min=5000):
 
 
 check("no figures yet", call("GET", "/api/ids")[1]["capture"] is None)
+check("connection checks: no figures yet", "flows" in call("GET", "/api/ids")[1] and call("GET", "/api/ids")[1]["flows"] is None)
 stats(0)
 c = call("GET", "/api/ids")[1]["capture"]
 check("keeping up: nothing missed", c == {"packets": 300000, "drops": 0, "minutes": 60, "pct": 0.0}, c)

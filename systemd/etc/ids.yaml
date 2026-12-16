@@ -48,13 +48,14 @@ outputs:
       types:
         - alert:
             tagged-packets: no
-  # one record per connection when it ends, to the web UI's socket (memory only, never disk): whether an address on an
-  # IP-reputation list really got through (Intrusions, silence all IP-reputation rules on a device). Nobody
-  # listening: Suricata drops them and carries on.
+  # one record per connection when it ends, to a 32 MB memory-only area (run-wsaflows.mount, never disk) that the
+  # web UI reads and empties: whether an address on an IP-reputation list really got through (Intrusions, silence
+  # all IP-reputation rules on a device). A plain file, so Suricata never waits for the reader: when the area is
+  # full it drops records and carries on (the Intrusions page counts what was missed).
   - eve-log:
       enabled: yes
-      filetype: unix_dgram
-      filename: /run/wsa-web/ids-flow.sock
+      filetype: regular
+      filename: /run/wsaflows/flow.json
       types:
         - flow
   # once a minute: how many packets were seen and how many the kernel dropped because Suricata fell behind

@@ -38,8 +38,12 @@ FIRST_READ = 32 << 20
 QUIET = re.compile(r"^(ET INFO|ET POLICY|ET HUNTING|ET GAMES|ET CHAT|ET USER_AGENTS|SURICATA )")
 
 SILENCE = os.path.join(STATE_DIR, "ids-silence.json")
-# Suricata's connection records (eve "flow", one per connection when it ends) come to this socket, never to disk
-FLOW_SOCK = os.environ.get("WSA_IDS_FLOW_SOCK", "/run/wsa-web/ids-flow.sock")
+# Suricata's connection records (eve "flow", one per connection when it ends) go to a file in a 32 MB memory-only
+# mount (run-wsaflows.mount), never disk. Suricata never waits for us: when the area is full it drops records.
+FLOW_FILE = os.environ.get("WSA_IDS_FLOW_FILE", "/run/wsaflows/flow.json")
+FLOW_EMPTY_AT = int(os.environ.get("WSA_IDS_FLOW_EMPTY_AT", str(8 << 20)))   # read, then emptied past this size
+FLOW_MISS_WARN = 5.0   # % of connection records missed in the last hour that raises a wall warning
+FLOW_MISS_MIN = 200    # ... once at least this many connections ended
 LINKS = os.path.join(STATE_DIR, "ids-links.json")
 LINK_KEEP = 3600   # a listed address that really connected within this long of its alert escalates the alert
 router = APIRouter(prefix="/api/ids")
@@ -335,7 +339,7 @@ def credit(a: dict, dev, other, rs, nets=()) -> list[tuple]:
 ALERTS = _Alerts()
 
 
-# ---- connection records (Suricata eve "flow" on FLOW_SOCK): did a listed address really get through? ----
+# ---- connection records (Suricata eve "flow" in FLOW_FILE): did a listed address really get through? ----
 _SRC_IP = re.compile(rb'"src_ip":"([^"]{1,64})"')
 
 
@@ -444,33 +448,107 @@ class _Flows:
 FLOWS = _Flows()
 
 
+class _FlowReader:
+    """Reads the connection-record file every second (whole lines; a line cut off when the area filled is skipped),
+    and empties it once past FLOW_EMPTY_AT. Counts what it read per minute, to compare with what Suricata ended."""
+    def __init__(self):
+        self.pos, self.rest = 0, b""
+        self.started = time.time()
+        self.per_min: dict[int, int] = {}
+
+    def step(self, now: float | None = None) -> int:
+        now = now or time.time()
+        try:
+            size = os.stat(FLOW_FILE).st_size
+        except OSError:
+            return 0
+        if size < self.pos:   # emptied (by us, or the mount came back): start again
+            self.pos, self.rest = 0, b""
+        if size == self.pos:
+            return 0
+        with open(FLOW_FILE, "rb") as f:
+            f.seek(self.pos)
+            data = self.rest + f.read(min(size - self.pos, 64 << 20))
+            self.pos = f.tell()
+        lines = data.split(b"\n")
+        self.rest = lines.pop()
+        if len(self.rest) > 1 << 20:   # no end of line in sight: a cut-off record followed by more junk
+            self.rest = b""
+        n = 0
+        for raw in lines:
+            i = raw.rfind(b'{"timestamp":')
+            if i > 0:   # a record cut off when the area filled, then the next one on the same line: keep the next
+                raw = raw[i:]
+            if b'"event_type":"flow"' not in raw:
+                continue
+            n += 1
+            try:
+                FLOWS.take(raw, now)
+            except Exception as x:   # noqa: BLE001 - one odd record never stops the reading
+                print(f"wsa-web: ids flow: {x!r}", flush=True)
+        if n:
+            m = int(now // 60)
+            self.per_min[m] = self.per_min.get(m, 0) + n
+            for k in [k for k in self.per_min if k < m - 120]:
+                del self.per_min[k]
+        if self.pos >= FLOW_EMPTY_AT:
+            try:
+                os.truncate(FLOW_FILE, 0)   # Suricata appends: its next record lands at the start
+                self.pos = 0
+            except OSError as x:
+                print(f"wsa-web: ids flow: cannot empty {FLOW_FILE}: {x!r}", flush=True)
+        return n
+
+    def read_since(self, since: float) -> int:
+        return sum(n for m, n in self.per_min.items() if m * 60 >= since)
+
+
+READER = _FlowReader()
+
+
+def flow_checks(now: float | None = None, window: int = 3600) -> dict | None:
+    """Connections Suricata ended (its stats) against connection records read, since the reader started or in the
+    last hour: what the "really connected" check missed. None without recent figures."""
+    now = now or time.time()
+    since = max(now - window, READER.started + 60)   # whole minutes the reader was there for
+    try:
+        with open(STATS, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - (256 << 10)))
+            data = f.read()
+    except OSError:
+        return None
+    ended, first, last = 0, None, None
+    for raw in data.split(b"\n"):
+        if b'"stats"' not in raw:
+            continue
+        try:
+            e = json.loads(raw)
+            t = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+            st = e["stats"]["flow"]["end"]["state"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if t - 60 < since:   # the minute it covers started before we were reading
+            continue
+        d = [v for k, v in st.items() if k.endswith("_delta") and isinstance(v, int) and v >= 0]
+        ended += sum(d)
+        first, last = first or t - 60, t
+    if last is None or last < now - 300:
+        return None
+    read = READER.read_since(first)
+    missed = max(0, ended - read)
+    return {"ended": ended, "read": min(read, ended), "missed": missed, "minutes": round((last - first) / 60),
+            "pct": round(100.0 * missed / ended, 1) if ended else 0.0}
+
+
 def _flow_loop() -> None:
-    """Read Suricata's connection records as fast as they come: Suricata waits while the socket is full."""
-    import socket
     while True:
         try:
-            os.makedirs(os.path.dirname(FLOW_SOCK), exist_ok=True)
-            try:
-                os.unlink(FLOW_SOCK)
-            except FileNotFoundError:
-                pass
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            for opt in (getattr(socket, "SO_RCVBUFFORCE", 33), socket.SO_RCVBUF):
-                try:
-                    s.setsockopt(socket.SOL_SOCKET, opt, 16 << 20)
-                    break
-                except OSError:
-                    continue
-            s.bind(FLOW_SOCK)
-            while True:
-                raw = s.recv(65536)
-                try:
-                    FLOWS.take(raw)
-                except Exception as x:   # noqa: BLE001 - one odd record never stops the reading
-                    print(f"wsa-web: ids flow: {x!r}", flush=True)
-        except OSError as x:
-            print(f"wsa-web: ids flow socket: {x!r}", flush=True)
-            time.sleep(10)
+            READER.step()
+        except Exception as x:   # noqa: BLE001 - keep reading
+            print(f"wsa-web: ids flow: {x!r}", flush=True)
+        time.sleep(1)
 
 
 def start() -> None:
@@ -643,10 +721,15 @@ def box_alert(now: int) -> list[dict]:
     st = _state(SERVICE, "is-active")
     if st in ("active", "activating", "reloading"):
         c = capture(now) if st == "active" else None
+        out = []
         if c and c["pct"] >= DROP_WARN and c["packets"] + c["drops"] >= DROP_MIN_PACKETS:
-            return [{"id": "ids|drops", "kind": "ids_drops", "level": "warning", "pct": c["pct"], "drops": c["drops"],
-                     "last": now, "box": True}]
-        return []
+            out.append({"id": "ids|drops", "kind": "ids_drops", "level": "warning", "pct": c["pct"], "drops": c["drops"],
+                        "last": now, "box": True})
+        fc = flow_checks(now) if st == "active" else None
+        if fc and fc["pct"] >= FLOW_MISS_WARN and fc["ended"] >= FLOW_MISS_MIN:
+            out.append({"id": "ids|flows", "kind": "ids_flows_missed", "level": "warning", "pct": fc["pct"],
+                        "missed": fc["missed"], "ended": fc["ended"], "last": now, "box": True})
+        return out
     return [{"id": "svc|wsa-ids", "kind": "service", "level": "critical", "service": "Intrusion detection",
              "state": st, "last": now, "box": True}]
 
@@ -658,7 +741,7 @@ def _status() -> dict:
     upd = _state(UPDATE, "is-active")
     return {"enabled": on, "state": _state(SERVICE, "is-active"), "rules": _rules(),
             "updating": upd in ("activating", "active"), "update_failed": _state(UPDATE, "is-failed") == "failed",
-            "home": _read_conf()["home"], "interface": _lan(), "capture": capture() if on else None, "memory": system().get("mem_total"), "silenced": silenced()}
+            "home": _read_conf()["home"], "interface": _lan(), "capture": capture() if on else None, "flows": flow_checks() if on else None, "memory": system().get("mem_total"), "silenced": silenced()}
 
 
 @router.get("")

@@ -196,6 +196,9 @@ def describe(a: dict) -> str:
     if k == "ids_drops":
         return (f"Intrusion detection is not keeping up: it missed {a.get('pct')}% of the traffic in the last hour "
                 "(the box is too busy; traffic itself is not slowed)")
+    if k == "ids_flows_missed":
+        return (f"Connection checks missed {a.get('pct')}% of connections in the last hour: an IP-reputation hit on a "
+                "device with those rules silenced may have stayed silent (the box is too busy; detection carried on)")
     if k == "unfiltered":
         return "Traffic is passing unfiltered (fail-open)" + (f": {a['reason']}" if a.get("reason") else "")
     if k == "flapping":
