@@ -311,7 +311,7 @@ mod tests {
         ] {
             assert_eq!(l.lookup(n), None, "{n}");
         }
-        assert_eq!(l.lookup("other.apple-dns.net"), Some("doh"));
+        assert_eq!(l.lookup("news-edge.fe2.apple-dns.net"), None);
         assert_eq!(l.lookup("doh.dns.apple.com"), Some("doh"));
         let mut names = DomainLists::default();
         crate::policy::DOH_SERVERS
