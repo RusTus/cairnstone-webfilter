@@ -54,7 +54,11 @@ jobs:
           path: out/
           retention-days: 1
   mac:
-    # the Mac agent needs Apple's SDK (cgo), so it is built on a Mac: one universal file for Apple silicon and Intel
+    # the Mac agent needs Apple's SDK (cgo), so it is built on a Mac: one universal file for Apple silicon and Intel.
+    # Only with repository variable MAC_BUILDS=on (for now: GitHub's Mac runners are too slow to come). Without it
+    # the release gets only the box's own programs, and the agents already on it (and their version) stay as they
+    # are, so no PC or Mac is offered an "update" that is not one
+    if: vars.MAC_BUILDS == 'on'
     runs-on: macos-latest
     permissions:
       contents: read
@@ -123,6 +127,7 @@ jobs:
           retention-days: 1
   publish:
     needs: [build, mac-sign]
+    if: always() && needs.build.result == 'success' && (needs.mac-sign.result == 'success' || vars.MAC_BUILDS != 'on')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -132,6 +137,7 @@ jobs:
           name: programs
           path: out
       - uses: actions/download-artifact@v4
+        if: vars.MAC_BUILDS == 'on'
         with:
           name: mac
           path: out
@@ -139,8 +145,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MAC_BUILDS: ${{ vars.MAC_BUILDS }}
         run: |
           cd out
+          if [ "$MAC_BUILDS" != on ]; then
+            sha256sum -c wsa-*-x86_64.sha256
+            gh release upload dev wsa-*-x86_64 wsa-*-x86_64.sha256 wsa-*-x86_64.commit --clobber
+            exit 0
+          fi
           sha256sum -c wsa-*-x86_64.sha256 wsa-agent-*.exe.sha256 wsa-agent-mac.sha256
           gh release view dev >/dev/null 2>&1 || gh release create dev --prerelease \
             --title "Development build" --notes "Built automatically from main. Not signed - for testing only."

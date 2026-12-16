@@ -213,6 +213,8 @@ jobs:
     # LaunchDaemon; a watcher connects and the daemon names its user from the kernel
     runs-on: macos-latest
     needs: agent
+    # only with repository variable MAC_BUILDS=on (for now: GitHub's Mac runners are too slow to come; Mac code unchanged)
+    if: vars.MAC_BUILDS == 'on'
     defaults:
       run:
         working-directory: agent
