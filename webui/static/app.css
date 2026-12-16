@@ -545,6 +545,11 @@ tr.dim td { color: var(--muted); }
 /* intrusions */
 .ids-filters { border: 0; padding: 0 0 14px; align-items: center; }
 .ids-filters .check-row { color: var(--muted) !important; }
+.ids-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 16px; border-top: 1px solid var(--line); }
+.ids-foot .pager { padding: 0; }
+.ids-per { display: flex; align-items: center; gap: 6px; }
+.ids-per select { width: auto; padding: 4px 8px; }
 .ids-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .top-list { margin: 0 0 14px; padding-left: 0; list-style: none; display: grid; gap: 8px; }
 .top-list li { line-height: 1.35; }
