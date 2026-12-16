@@ -490,7 +490,16 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                 if l.1 != g {
                     *l = (open_log(&path), g); // reload or log rotation: reopen
                 }
-                check_answer(answer, client, server, &policy, &safe, l.0.as_mut(), false)
+                check_answer(
+                    answer,
+                    client,
+                    server,
+                    &policy,
+                    &safe,
+                    l.0.as_mut(),
+                    false,
+                    false,
+                )
             });
         dnsserver::spawn(cfg.dns_server_file.clone(), dnsserver::STATUS.into(), check);
     }
@@ -522,6 +531,7 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
                             &safe,
                             dns_log.as_mut(),
                             true,
+                            false,
                         );
                     }
                 }
@@ -695,8 +705,17 @@ fn handle(
     if udp.src_port != 53 {
         return None;
     }
-    check_answer(udp.payload, udp.dst, udp.src, policy, safe, log, false)
-        .map(|b| udp.with_payload(&b))
+    check_answer(
+        udp.payload,
+        udp.dst,
+        udp.src,
+        policy,
+        safe,
+        log,
+        false,
+        divert::running(),
+    )
+    .map(|b| udp.with_payload(&b))
 }
 
 /// Watch only blocks nothing: what would be blocked or warned is logged as "audit" (Would block).
@@ -708,7 +727,9 @@ fn watched(action: &'static str) -> &'static str {
 }
 
 /// Check one DNS answer for the device it is going to (crossing the bridge, or from DNS server mode); Some(new
-/// answer) when it must be changed. Logged.
+/// answer) when it must be changed. Logged. `warn_inline`: see `dnsrw::process_inline` (answers crossing the
+/// bridge while inspection on the bridge runs).
+#[allow(clippy::too_many_arguments)]
 fn check_answer(
     payload: &[u8],
     client: IpAddr,
@@ -717,10 +738,11 @@ fn check_answer(
     safe: &RwLock<SafeTargets>,
     log: Option<&mut LineWriter<fs::File>>,
     watch: bool,
+    warn_inline: bool,
 ) -> Option<Vec<u8>> {
     let p = policy.read().ok()?;
     let s = safe.read().ok()?;
-    let out = dnsrw::process(payload, client, &p, &s)?;
+    let out = dnsrw::process_inline(payload, client, &p, &s, warn_inline)?;
     let app = p.apps.by_name(&out.qname);
     // addresses of protected apps (Teams, Zoom...): never stopped by another app's greeting or port rule
     if let Some(a) = app.filter(|a| p.apps.is_protected(a)) {

@@ -201,11 +201,27 @@ fn reset_sections(msg: &mut Message) {
 }
 
 /// Process one DNS message going to `client`. None: not a DNS response we handle (passes unchanged).
+#[cfg(test)]
 pub fn process(
     payload: &[u8],
     client: IpAddr,
     policy: &Policy,
     safe: &SafeTargets,
+) -> Option<Outcome> {
+    process_inline(payload, client, policy, safe, false)
+}
+
+/// As `process`. `warn_inline`: inspection on the bridge is running and this answer crosses the bridge, so a
+/// warned name keeps its real address: the warning page shows inside the connection to the real site (for
+/// inspected devices), and Continue lets the next connection straight through, with no DNS to wait for or undo.
+/// That holds whoever asked (a device, or a DNS server such as a domain controller asking for many). Blocked names
+/// are still answered with the block page's address.
+pub fn process_inline(
+    payload: &[u8],
+    client: IpAddr,
+    policy: &Policy,
+    safe: &SafeTargets,
+    warn_inline: bool,
 ) -> Option<Outcome> {
     let msg = Message::from_vec(payload).ok()?;
     if msg.metadata.message_type != MessageType::Response || msg.metadata.op_code != OpCode::Query {
@@ -304,6 +320,10 @@ pub fn process(
             .filter(|ip| !policy.is_block_page(*ip))
             .collect();
         remember_real(&qname, &real);
+        if is_warn && warn_inline {
+            out.action = Action::Warn { category };
+            return Some(out);
+        }
         // a warning is answered briefly, so Continue takes effect soon
         let ttl = if is_warn { 5 } else { policy.block_ttl };
         let mut m = msg.clone();
@@ -503,6 +523,35 @@ mod tests {
             }
         );
         assert!(o.rewritten.is_none());
+    }
+
+    #[test]
+    fn warned_names_keep_their_address_when_the_bridge_inspects() {
+        let mut p = policy();
+        for g in &mut p.groups {
+            g.actions
+                .insert("gambling".into(), crate::policy::Act::Warn);
+        }
+        let r = response(
+            "www.casino.example.",
+            RecordType::A,
+            vec![a("www.casino.example.", "198.51.100.7")],
+        );
+        let o = process_inline(&r, client(), &p, &SafeTargets::default(), true).unwrap();
+        assert_eq!(
+            o.action,
+            Action::Warn {
+                category: "gambling".into()
+            }
+        );
+        assert!(o.rewritten.is_none(), "the real address goes through");
+        // not inspecting on the bridge: the warning page's address, as before
+        let o = process_inline(&r, client(), &p, &SafeTargets::default(), false).unwrap();
+        assert!(o.rewritten.is_some());
+        // blocked names: the block page's address either way
+        let p = policy();
+        let o = process_inline(&r, client(), &p, &SafeTargets::default(), true).unwrap();
+        assert!(matches!(o.action, Action::Block { .. }) && o.rewritten.is_some());
     }
 
     #[test]

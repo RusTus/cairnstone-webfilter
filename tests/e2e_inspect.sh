@@ -65,7 +65,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
   -addext basicConstraints=critical,CA:TRUE -keyout "$T/sites-ca.key" -out "$T/sites-ca.pem" 2>/dev/null
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=fine.example \
   -keyout "$T/site.key" -out "$T/site.csr" 2>/dev/null
-printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example,DNS:warn.example\n' > "$T/san"
+printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example,DNS:warn.example,DNS:warn3.example\n' > "$T/san"
 openssl x509 -req -in "$T/site.csr" -CA "$T/sites-ca.pem" -CAkey "$T/sites-ca.key" -CAcreateserial -days 2 \
   -extfile "$T/san" -out "$T/site.pem" 2>/dev/null
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/ca.key" 2>/dev/null
@@ -148,7 +148,7 @@ r = s.recv(512); print('.'.join(str(b) for b in r[-4:]))" "$1" 2>/dev/null || tr
 }
 
 printf 'casino.example\n' > "$T/gambling.txt"
-printf 'warn.example\nwarn2.example\n' > "$T/social.txt"
+printf 'warn.example\nwarn2.example\nwarn3.example\n' > "$T/social.txt"
 cat > "$T/filter.toml" <<EOF
 block_ipv4 = "10.7.0.2"
 log_file = "$T/dns.jsonl"
@@ -181,7 +181,10 @@ EOF
 }
 
 # GET a page from the client, trusting CA $1: prints the body ("" if it failed)
-get() { ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 -H 'Accept: text/html' --cacert "$1" --resolve "$2:443:10.9.0.1" "https://$2$3" || true; }
+get() {
+  local ca=$1 site=$2 path=$3; shift 3
+  ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 -H 'Accept: text/html' --cacert "$ca" --resolve "$site:443:10.9.0.1" "$@" "https://$site$path" || true
+}
 quic() {
   ip netns exec wsi-r timeout 3 python3 -c "import socket;s=socket.socket(2,2);s.bind(('10.9.0.1',443));print('got' if s.recv(99) else '')" > "$T/quic" 2>/dev/null &
   local rp=$!; sleep 0.5
@@ -282,6 +285,15 @@ check "not counted: a site that is not inspected" "$(rej exempt.example)" ""
 check "a page address on the block list: block page over HTTPS" \
   "$(get "$T/ca.pem" fine.example /secret/x)" "BLOCKPAGE for 10.9.0.5 https"
 check "a blocked site: block page over HTTPS" "$(get "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
+# inline (inspection on the bridge running): a warned site is warned inside the connection to the real site
+check "inline: DNS gives a warned name its real address" "$(lookup warn3.example)" "10.9.0.1"
+check "inline: the warning page inside the connection to the real site" "$(get "$T/ca.pem" warn3.example /)" \
+  "BLOCKPAGE for 10.9.0.5 https"
+check "inline: Continue, pressed on the warning page" \
+  "$(get "$T/ca.pem" warn3.example /__continue -X POST -d site=warn3.example | grep -c '"ok":true' | tr -d ' ')" "1"
+check "inline: at once after Continue, the real site under the inspection CA (no wait, no new lookup)" \
+  "$(get "$T/ca.pem" warn3.example /now)" "site page /now"
+check "inline: a blocked name still gets the block page's address" "$(lookup www.casino.example)" "10.7.0.2"
 check "box address with inspection on the bridge too: the block page with the inspection CA" \
   "$(box "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
 check "an exempt site is passed on unopened" "$(get "$T/sites-ca.pem" exempt.example /e)" "site page /e"

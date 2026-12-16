@@ -29,6 +29,15 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
+
+/// Inspection on the bridge is running: warned sites are then shown their warning page inside the connection
+/// (DNS answers them with their real address; see `dnsrw`), so Continue lets the next connection straight through.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Is inspection on the bridge running now?
+pub fn running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
 use std::time::{Duration, Instant};
 
 /// Where diverted connections arrive (an address on the loopback device; never reachable from outside).
@@ -386,6 +395,7 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
                                 k.clear();
                             }
                             dd.on.store(true, Ordering::Relaxed);
+                            RUNNING.store(true, Ordering::Relaxed);
                         } else {
                             teardown();
                         }
@@ -397,6 +407,7 @@ pub fn spawn(sh: Arc<Shared>, lan: Option<String>) -> Arc<Divert> {
                 }
             } else if !want && on {
                 dd.on.store(false, Ordering::Relaxed);
+                RUNNING.store(false, Ordering::Relaxed);
                 teardown();
                 if let Ok(mut k) = dd.known.lock() {
                     k.clear();
