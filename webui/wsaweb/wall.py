@@ -39,7 +39,8 @@ DEFAULT_LEVELS = {"malware": "critical", "phishing": "critical", "cryptojacking"
                   "virus": "critical"}
 CAT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 LIST_STALE = 3 * 86400
-KEEP_HOURS = (1, 2, 4, 8, 12, 24)  # how long an alert stays up after it was last seen (the admin's choice)
+KEEP_HOURS = (1, 2, 4, 8, 12, 24)
+STOPPED = ("block", "warn", "audit")  # what a group did when its rule warns about or blocks (audit: would have)  # how long an alert stays up after it was last seen (the admin's choice)
 
 router = APIRouter(prefix="/api/wall")
 _LOCK = threading.Lock()
@@ -64,6 +65,9 @@ def load() -> dict:
     lv = d.get("levels") if isinstance(d.get("levels"), dict) else {}
     d["levels"] = {**DEFAULT_LEVELS, **{k: v for k, v in lv.items() if isinstance(k, str) and CAT_RE.match(k)
                                         and (v in LEVELS or v == "off")}}
+    # remote-control programs the organisation uses for IT support: no remote-control alert while allowed
+    it = d.get("it_tools")
+    d["it_tools"] = sorted({x for x in it if isinstance(x, str) and CAT_RE.match(x)}) if isinstance(it, list) else []
     return d
 
 
@@ -127,7 +131,8 @@ def _vpn_mark(a: dict, e, subj: str) -> None:
 
 
 def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_all: int,
-           box: dict | None = None, levels: dict | None = None, extra: list[dict] | None = None) -> list[dict]:
+           box: dict | None = None, levels: dict | None = None, extra: list[dict] | None = None,
+           it_tools: set | frozenset = frozenset()) -> list[dict]:
     levels = DEFAULT_LEVELS if levels is None else levels
     since = now - WINDOW
     groups: dict[str, dict] = {}
@@ -185,13 +190,16 @@ def alerts(events: list[Event], now: int, ident: Ident, handled: dict, handled_a
             a["terms"] = ([e.search] + a["terms"])[:3]
     # remote-control and tunnel programs often used by scammers and attackers (AnyDesk, ScreenConnect...):
     # one alert per device and app, allowed or not; once marked handled it stays quiet for a day (these
-    # programs keep talking to their servers all the time they run)
+    # programs keep talking to their servers all the time they run). The organisation's own IT tools (ticked in
+    # Policy > Remote access) stay quiet while allowed; a group that warns about or blocks one still raises it.
     remote_level = levels.get("remote_tool", "serious")
     if remote_level != "off":
         from . import apps
         risky = apps.abused()
         for e in events:
             if e.t < since or not e.app or e.app not in risky:
+                continue
+            if e.app in it_tools and e.action not in STOPPED:
                 continue
             subj = vpnusers.subject(e.client, e.t)
             aid = f"remote|{subj}|{e.app}"
@@ -386,7 +394,7 @@ def feed(now: int | None = None, box: dict | None = None) -> dict:
     mine = via.credited(events)   # lookups through a domain controller credited to the PC that asked
     extra = (ids.wall_groups(now - WINDOW, d["levels"].get("ids", "critical")) + requests.wall_groups(d["levels"])
              + detect.wall_groups(mine, now, d["levels"], d["handled"]))
-    al = alerts(mine, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra)
+    al = alerts(mine, now, ident, d["handled"], d["handled_all"], box, d["levels"], extra, set(d["it_tools"]))
     from . import scan, health
     # an alert not seen again for the chosen hours goes by itself (problems with the box stay until fixed)
     keep = d["keep_hours"] * 3600
@@ -442,8 +450,11 @@ class Settings(BaseModel):
 def _out(d: dict) -> dict:
     cats = [x["category"] for x in status.lists()]
     known = list(dict.fromkeys([*DEFAULT_LEVELS, *cats, "deny-list"]))
+    from . import apps
+    risky = apps.abused()
     return {"mode": d["mode"], "key": d["key"], "keep_hours": d["keep_hours"], "keep_choices": list(KEEP_HOURS),
-            "levels": {c: d["levels"].get(c, "off") for c in known}}
+            "levels": {c: d["levels"].get(c, "off") for c in known}, "it_tools": d["it_tools"],
+            "it_tool_names": [risky.get(x, x) for x in d["it_tools"]]}
 
 
 @router.get("/settings")
@@ -486,6 +497,28 @@ def put_settings(body: Settings, user: str = Depends(current_user)):
     if old != body.mode:
         _audit(user, "wall-screen", **{"from": old, "to": body.mode})
     return _out(d)
+
+
+class ItTool(BaseModel):
+    app: str
+    on: bool
+
+
+@router.put("/it-tools")
+def put_it_tool(body: ItTool, user: str = Depends(current_user)):
+    """Mark a remote-control program as the organisation's IT tool (no remote-control alert while allowed), or not."""
+    from . import apps
+    risky = apps.abused()
+    if body.app not in risky:
+        raise HTTPException(422, f"{body.app[:40]!r} is not one of the remote-control programs.")
+    with _LOCK:
+        d = load()
+        was = body.app in d["it_tools"]
+        d["it_tools"] = sorted((set(d["it_tools"]) | {body.app}) if body.on else (set(d["it_tools"]) - {body.app}))
+        save(d)
+    if was != body.on:
+        _audit(user, "it-tool", app=body.app, name=risky[body.app], on=body.on)
+    return {"it_tools": d["it_tools"]}
 
 
 class Keep(BaseModel):

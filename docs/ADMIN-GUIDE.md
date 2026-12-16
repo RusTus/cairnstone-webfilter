@@ -196,6 +196,12 @@ used it this week.
 Alert: **Remote-control program in use** (Alerts page, Security, default Serious) shows on the wall screen when a device
 uses one of these, blocked or not: a scam may be going on right now. Marked as handled, it stays quiet for a day.
 
+Your own IT company's tool (TeamViewer, say): tick **Our IT tool (no alert)** on its tile. The tick is for the whole
+box (every group) and saved at once. The program then raises no remote-control alert (wall, email, phone, webhook)
+while it is allowed or monitored; its use still shows on the device timeline and in Activity. A group that sets it to
+Warn or Block (or would, in Audit only) still raises the alert. Nothing is ticked out of the box; the tick shows in
+the Admin log and goes into backups (wall.json).
+
 In **Audit only** app connections show as "Would block" in Activity. Set to **Warn**, an app's websites show the
 warning page; a program's own connections have no page to show, so they are blocked. Try new app blocks in Audit
 only first.

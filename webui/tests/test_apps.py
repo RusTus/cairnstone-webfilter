@@ -66,6 +66,25 @@ check("handled: quiet for a day even while it keeps talking", not q, q)
 off = alerts([ev(900, "anydesk")], 1000, FakeIdent(), {}, 0, {}, levels={"remote_tool": "off"})
 check("level off: no remote alert", not [x for x in off if x["kind"] == "remote"])
 
+# the organisation's own IT tool (ticked in Policy > Remote access): quiet while allowed or monitored, still raised
+# where a group warns about or blocks it; other programs keep the configured level; the events themselves are untouched
+def tv(t, action="allow"):
+    return Event(t, "dns", "192.0.2.9", "router1.teamviewer.com", action, None, "Everyone", None, "A", app="teamviewer",
+                 how="name")
+
+
+evs = [tv(900), tv(910, "monitor"), ev(920, "anydesk")]
+it = alerts(list(evs), 1000, FakeIdent(), {}, 0, {}, levels={"remote_tool": "warning"}, it_tools={"teamviewer"})
+rem = {x["app"]: x for x in it if x["kind"] == "remote"}
+check("IT tool allowed or monitored: no remote alert", "teamviewer" not in rem, rem)
+check("unapproved program still alerts at the configured level", rem.get("anydesk", {}).get("level") == "warning", rem)
+check("the events themselves are kept (timeline)", len(evs) == 3 and evs[0].app == "teamviewer")
+for act in ("warn", "block", "audit"):
+    w = [x for x in alerts([tv(900, act)], 1000, FakeIdent(), {}, 0, {}, it_tools={"teamviewer"}) if x["kind"] == "remote"]
+    check(f"IT tool where a group sets it to {act}: still alerts", w and w[0]["level"] == "serious", w)
+un = [x for x in alerts([tv(900)], 1000, FakeIdent(), {}, 0, {}) if x["kind"] == "remote"]
+check("not ticked: TeamViewer alerts as before", un and un[0]["app"] == "teamviewer", un)
+
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})
 call("POST", "/api/history/refresh")
 
@@ -144,5 +163,21 @@ with open(local) as f:
 st, log = call("GET", "/api/adminlog")
 check("change in the admin log", st == 200 and any(x.get("what") == "protected-apps" for x in log.get("rows", [])),
       (st, str(log)[:200]))
+
+# ticking an IT tool (box-wide), as the Policy page does
+st, r = call("GET", "/api/apps")
+check("nothing ticked as an IT tool at first", st == 200 and r.get("it_tools") == [], r.get("it_tools"))
+st, r = call("PUT", "/api/wall/it-tools", {"app": "teamviewer", "on": True})
+check("tick TeamViewer as our IT tool", st == 200 and r.get("it_tools") == ["teamviewer"], (st, r))
+check("not a remote-control program: refused", call("PUT", "/api/wall/it-tools", {"app": "steam", "on": True})[0] == 422)
+check("unknown program: refused", call("PUT", "/api/wall/it-tools", {"app": "nope", "on": True})[0] == 422)
+check("the app list shows the tick", call("GET", "/api/apps")[1].get("it_tools") == ["teamviewer"])
+st, w = call("GET", "/api/wall/settings")
+check("the wall setting names it", st == 200 and w.get("it_tool_names") == ["TeamViewer"], w.get("it_tool_names"))
+st, log = call("GET", "/api/adminlog")
+check("tick in the admin log", any(x.get("action") == "it-tool" and x.get("app") == "teamviewer" and x.get("on") is True
+                                   for x in log.get("rows", [])), str(log)[:300])
+st, r = call("PUT", "/api/wall/it-tools", {"app": "teamviewer", "on": False})
+check("untick: alerts come back", st == 200 and r.get("it_tools") == [], r)
 
 sys.exit(1 if fails else 0)

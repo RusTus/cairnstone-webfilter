@@ -3463,6 +3463,7 @@ async function policyPage(main) {
     const n = SEEN_APPS[a.id];
     return n && n.devices ? 'Seen on ' + num(n.devices) + (n.devices === 1 ? ' device' : ' devices') + ' this week' : '';
   }
+  function itTool(id) { return ((A && A.it_tools) || []).indexOf(id) >= 0; }
   function appTile(a, g) {
     const on = g.block_categories.indexOf('app:' + a.id) >= 0, pon = g.block_categories.indexOf('app:' + a.id + ':ports') >= 0;
     const how = [];
@@ -3474,7 +3475,8 @@ async function policyPage(main) {
       '<input type="checkbox" data-app="' + esc(a.id) + '"' + (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(a.name) + (a.protected ? ' <span class="badge b-info prot-badge" title="Protected: ' +
       'checked first, never stopped by another app\'s rule">' + icon('shield') + 'Protected</span>' : '') +
-      (a.abused ? ' <span class="badge b-bad prot-badge" title="Often used by scammers and attackers">' + icon('alert') +
+      (a.abused && itTool(a.id) ? ' <span class="badge b-ok prot-badge" title="Your IT tool: no remote-control alert while allowed">' +
+        icon('check') + 'IT tool</span>' : a.abused ? ' <span class="badge b-bad prot-badge" title="Often used by scammers and attackers">' + icon('alert') +
         'Often abused</span>' : '') + '</b>' +
       '<small class="app-how">' + how.map(function (h) { return '<span>' + h + '</span>'; }).join('') + '</small>' +
       (a.breaks ? '<small class="muted">Breaks: ' + esc(a.breaks) + '</small>' : '') +
@@ -3484,6 +3486,9 @@ async function policyPage(main) {
       '</span></label>' +
       '<div class="app-extra">' + (on ? actPick(g, 'app:' + a.id, a.name, on, false) : '') + (a.ports.length ? '<label class="check-row' + (on ? '' : ' muted') + '"><input type="checkbox" data-app-ports="' +
         esc(a.id) + '"' + (pon ? ' checked' : '') + (on ? '' : ' disabled') + '> Also by port (rough)</label>' : '') +
+      (a.abused && !a.protected ? '<label class="check-row" title="For every group: no remote-control alert while it is allowed or ' +
+        'monitored. A group set to Warn or Block still raises it."><input type="checkbox" data-it-tool="' + esc(a.id) + '"' +
+        (itTool(a.id) ? ' checked' : '') + (ME.role === 'admin' ? '' : ' disabled') + '> Our IT tool (no alert)</label>' : '') +
       '<button type="button" class="link-btn" data-app-why="' + esc(a.id) + '">What would this break?</button></div></div>';
   }
   function appsBody(g) {
@@ -3500,7 +3505,7 @@ async function policyPage(main) {
         const on = risky.filter(function (a) { return g.block_categories.indexOf('app:' + a.id) >= 0; }).length;
         return risky.length ? '<div class="app-risky">' + icon('alert') + '<span><b>Remote-control programs and tunnels often used by ' +
           'scammers and attackers</b><small class="muted">' + esc(num(on)) + ' of ' + esc(num(risky.length)) + ' blocked for this group. ' +
-          'Your own IT company\'s tool can stay open with an exception.</small></span><button type="button" class="btn small-btn" id="app-risky">' +
+          'Your own IT company\'s tool can stay open with an exception, and ticked as your IT tool so it raises no alert.</small></span><button type="button" class="btn small-btn" id="app-risky">' +
           (on === risky.length ? 'Review' : 'Block them') + '</button></div>' : '';
       })() +
       kinds.map(function (k) {
@@ -3927,6 +3932,14 @@ async function policyPage(main) {
         if (!cb.checked) { setRule('app:' + a.id + ':ports', false); setAct(g, 'app:' + a.id, ''); }
         changed(); draw();
         if (cb.checked) appPreview(a, false, function () { setRule('app:' + a.id, false); draw(); });
+      });
+    });
+    main.querySelectorAll('[data-it-tool]').forEach(function (cb) {
+      cb.addEventListener('change', async function () {  // box-wide, saved at once (not part of the group's Save)
+        try {
+          const r = await api('/api/wall/it-tools', { method: 'PUT', body: { app: cb.dataset.itTool, on: cb.checked } });
+          A.it_tools = r.it_tools; draw();
+        } catch (e) { cb.checked = !cb.checked; alert(e.message); }
       });
     });
     main.querySelectorAll('[data-app-ports]').forEach(function (cb) {
@@ -6599,7 +6612,10 @@ async function wallPage(main) {
     const THREATS = ['dns_tunnel', 'beacon', 'lookalike', 'big_upload', 'first_vpn', 'server_browse', 'iot_browse'];
     function row(c) {
       return '<div class="level-row"><span><b>' + esc(names[c] || catName(c)) + '</b>' + (CAT_HELP[c] && !names[c] ?
-        '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
+        '<small class="muted">' + esc(CAT_HELP[c]) + '</small>' : '') + (c === 'remote_tool' ? '<small class="muted it-note">' +
+        ((set.it_tool_names || []).length ? 'Not for your IT tools: ' + esc(set.it_tool_names.join(', ')) + ' (still alerts where a group warns or blocks it). ' :
+          'Your own IT company\'s tool can be ticked as your IT tool so it raises no alert. ') +
+        '<a href="#/policy">Policy, Remote access</a></small>' : '') + '</span><select data-level="' + esc(c) + '" class="lv-' +
         esc(lv[c]) + '">' + opts.map(function (o) {
           return '<option value="' + o[0] + '"' + (lv[c] === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
         }).join('') + '</select></div>';
@@ -8227,7 +8243,8 @@ async function adminLogPage(main) {
   const LABELS = { 'sign-in': 'Sign-in', 'two-step sign-in': 'Two-step sign-in', policy: 'Policy', backup: 'Backup',
     request: 'Access request', alerts: 'Alerts', mode: 'Policy mode', 'device-name': 'Device name', assistant: 'Assistant',
     certificate: 'Certificate', ids: 'Intrusion detection', report: 'Diagnostic report', 'summary report': 'Summary report',
-    siem: 'Syslog / SIEM', setup: 'Getting started', branding: 'Branding' };
+    siem: 'Syslog / SIEM', setup: 'Getting started', branding: 'Branding',
+    'it-tool': 'IT tool (no alert)', 'alert-levels': 'Alert levels' };
   function change(c) {  // one policy change
     if (c.change) return 'Group ' + c.group + ' ' + c.change;
     const a = c.from, b = c.to;

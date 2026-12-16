@@ -94,7 +94,8 @@ router = APIRouter(prefix="/api/apps")
 @router.get("")
 def get_apps(user: str = Depends(current_user)):
     d = load()
-    return {**d, "how": HOW}
+    from . import wall
+    return {**d, "how": HOW, "it_tools": wall.load()["it_tools"]}
 
 
 @router.get("/preview")
