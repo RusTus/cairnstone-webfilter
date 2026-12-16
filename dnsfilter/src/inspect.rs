@@ -513,6 +513,68 @@ pub fn block_page(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>)
     }
 }
 
+/// Who is speaking on the pages this program writes itself: the name set in Settings, Branding (else "this
+/// network's web filter"), so nobody takes the page for the site's own.
+fn filter_name() -> String {
+    let path = std::env::var("WSA_BRANDING").unwrap_or_else(|_| "/etc/wsa/branding.json".into());
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| {
+            v["name"]
+                .as_str()
+                .map(|n| n.trim().chars().take(80).collect::<String>())
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "this network's web filter".into())
+}
+
+/// The page when the real site could not be opened: who says so, what happened and the likely cause.
+fn failed_text(site: &str, e: &io::Error, cert: bool) -> String {
+    let (what, why) = if cert {
+        (
+            format!(
+                "{site} could not be opened safely. The certificate it sent is not valid ({e})."
+            ),
+            "a problem with the site itself (an expired or wrong certificate), not with this network.",
+        )
+    } else {
+        let why = match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                "the site did not answer in time: it is down or very slow right now."
+            }
+            io::ErrorKind::ConnectionRefused => "the site is not accepting connections right now.",
+            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => {
+                "the site, or something on the way to it, cut the connection off."
+            }
+            _ => "the site could not be reached from this network just now.",
+        };
+        (
+            format!("{site} could not be reached. The connection to it failed ({e})."),
+            why,
+        )
+    };
+    format!(
+        "Message from {}: {what}\n\nLikely cause: {why}\n\
+         Please try again in a minute. If it keeps happening, tell your IT team.",
+        filter_name()
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn failed_pages_say_who_and_why() {
+    let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+    let t = failed_text("www.example.com", &reset, false);
+    assert!(t.starts_with("Message from ") && t.contains("could not be reached"));
+    assert!(t.contains("cut the connection off") && !t.contains("certificate"));
+    let bad = io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid peer certificate: Expired",
+    );
+    assert!(failed_text("www.example.com", &bad, true).contains("not valid"));
+}
+
 /// An inspected site that is allowed now but cannot be reached from here (no real address known): a short page
 /// inside the site's own TLS, instead of a certificate error.
 pub fn unreachable_page(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) {
@@ -522,8 +584,10 @@ pub fn unreachable_page(ins: &Inspector, who: &Who, client: TcpStream, first: Ve
     let mut cr = BufReader::with_capacity(16 * 1024, c);
     if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
         let text = format!(
-            "{} could not be reached from this network just now (no address found for it).\n\
-             Please try again in a minute.",
+            "Message from {}: {} could not be reached. No address was found for it.\n\n\
+             Likely cause: the site's name could not be looked up just now.\n\
+             Please try again in a minute. If it keeps happening, tell your IT team.",
+            filter_name(),
             who.site
         );
         let _ = write!(
@@ -571,19 +635,7 @@ pub fn serve(
                 who.log_bad_certificate(&e.to_string(), server);
             }
             if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
-                let text = if cert {
-                    format!(
-                        "{} could not be opened safely: its certificate is not valid ({e}).\n\
-                         This is a problem with the site, not with this network's filter.",
-                        who.site
-                    )
-                } else {
-                    format!(
-                        "{} could not be reached: the connection to it failed ({e}).\n\
-                         Please try again in a minute.",
-                        who.site
-                    )
-                };
+                let text = failed_text(who.site, &e, cert);
                 let _ = write!(
                     cr.get_mut(),
                     "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n\
@@ -1851,7 +1903,7 @@ mod tests {
         let mut t = browse(pport, "localhost", bad, &ins_pem).unwrap();
         let a = get(&mut t, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(
-            a.starts_with("HTTP/1.1 502") && a.contains("certificate is not valid"),
+            a.starts_with("HTTP/1.1 502") && a.contains("is not valid"),
             "{a}"
         );
 
