@@ -5,8 +5,11 @@
 //!
 //! - Inspected group, a site name, not exempt, blocked or warned: the block page inside the site's TLS
 //!   (`inspect::block_page`, the same as the proxy and the bridge), logged with `"how":"blockpage"`.
-//! - The same, but the name is allowed now (Continue was just pressed and the device still has the box's address
-//!   from DNS, for a few seconds): on to the real site, inspected as usual, so Continue never comes back here.
+//! - The same, but the name is allowed now (Continue was pressed; the device still has the box's address from DNS,
+//!   for a few seconds, or for as long as it asks a DNS server whose answers are rewritten for its own group): on
+//!   to the real site, inspected as usual. Its address comes from the DNS answers this filter rewrote
+//!   (`dnsrw::real_addrs`), as the box's own lookups may only give the box's address. None known: a "could not
+//!   be reached" page inside the site's TLS, never the self-signed certificate.
 //! - Anything else (a group that is not inspected, an exempt site, no site name, the box's own name): passed on
 //!   unopened to the block page service's own HTTPS (its self-signed certificate, as before), `BACKEND`.
 //!
@@ -191,21 +194,57 @@ fn serve(mut client: TcpStream, ip: IpAddr, sh: &Shared) {
                 Some(dst) => {
                     crate::divert::serve_hello(client, first, sni, ech, ip, dst, sh, false)
                 }
-                // the box's own name, or a name that does not resolve: as before
-                None => pass_on(client, &first),
+                // never the self-signed certificate here: a page inside the site's TLS saying so
+                None => {
+                    eprintln!(
+                        "wsa-dns: HTTPS block pages: no real address for {target} (allowed for {ip}); \
+                         DNS answers only this box"
+                    );
+                    let Some(ins) = ins else { return };
+                    let blockpage = sh
+                        .conf
+                        .read()
+                        .map(|c| c.blockpage)
+                        .unwrap_or_else(|_| proxy::ProxyConf::default().blockpage);
+                    let who = crate::inspect::Who {
+                        sh,
+                        ip,
+                        site: &site,
+                        group: &group,
+                        blockpage,
+                        log_paths: ins.conf.log_paths,
+                        log_searches: ins.conf.log_searches,
+                    };
+                    crate::inspect::unreachable_page(&ins, &who, client, first);
+                }
             }
         }
         Route::PassOn => pass_on(client, &first),
     }
 }
 
-/// The real site's address, never this box itself.
+/// The real site's address, never this box itself: first from DNS answers this filter rewrote (the box's own
+/// lookups go through the network's DNS servers, whose answers it may have rewritten to this box), then the
+/// box's resolver. IPv4 first.
 fn real_site(name: &str, sh: &Shared) -> Option<SocketAddr> {
     let local = sh.local.read().map(|l| l.clone()).unwrap_or_default();
-    (name, 443)
-        .to_socket_addrs()
-        .ok()?
-        .find(|a| sh.dial_local || !proxy::forbidden(a.ip(), &local))
+    let block = |ip: IpAddr| {
+        sh.policy
+            .read()
+            .map(|p| p.is_block_page(ip))
+            .unwrap_or(false)
+    };
+    let ok = |ip: IpAddr| (sh.dial_local || !proxy::forbidden(ip, &local)) && !block(ip);
+    let mut ips = crate::dnsrw::real_addrs(name);
+    if !ips.iter().any(|ip| ok(*ip))
+        && let Ok(a) = (name, 443).to_socket_addrs()
+    {
+        ips.extend(a.map(|a| a.ip()));
+    }
+    let pick = |v4: bool| ips.iter().copied().find(|ip| ip.is_ipv4() == v4 && ok(*ip));
+    pick(true)
+        .or_else(|| pick(false))
+        .map(|ip| SocketAddr::new(ip, 443))
 }
 
 /// The PROXY protocol (v1) line that tells the block page service which device this is.

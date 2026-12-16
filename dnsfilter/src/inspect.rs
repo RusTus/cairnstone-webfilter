@@ -513,6 +513,30 @@ pub fn block_page(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>)
     }
 }
 
+/// An inspected site that is allowed now but cannot be reached from here (no real address known): a short page
+/// inside the site's own TLS, instead of a certificate error.
+pub fn unreachable_page(ins: &Inspector, who: &Who, client: TcpStream, first: Vec<u8>) {
+    let Some(c) = accept(ins, who, client, first) else {
+        return;
+    };
+    let mut cr = BufReader::with_capacity(16 * 1024, c);
+    if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
+        let text = format!(
+            "{} could not be reached from this network just now (no address found for it).\n\
+             Please try again in a minute.",
+            who.site
+        );
+        let _ = write!(
+            cr.get_mut(),
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n\
+             Cache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}",
+            text.len()
+        );
+        let _ = cr.get_mut().flush();
+    }
+    close(cr.get_mut());
+}
+
 /// HTTPS in an inspected group: request by request, each address checked; then on to the real site.
 pub fn serve(
     ins: &Inspector,

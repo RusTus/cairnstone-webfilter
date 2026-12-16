@@ -35,9 +35,12 @@ ip -n wsi-f addr add 10.7.0.2/24 dev m0 && ip -n wsi-f route add default via 10.
 # the client reaches the box's own address (where blocked names point) through the router
 ip -n wsi-c route add 10.7.0.0/24 via 10.9.0.1
 ip netns exec wsi-r sysctl -qw net.ipv4.ip_forward=1
-# the box looks up the sites' names (a warned site after Continue) in its own hosts file
+# the box looks up the sites' names (a warned site after Continue) in its own hosts file. As on a network whose DNS
+# servers' own lookups are filtered too, the warned names give only the box's own address there: the real one is
+# known only from the DNS answers the filter rewrote (warn.example) or not at all (warn2.example).
 mkdir -p /etc/netns/wsi-f
-printf '10.9.0.1 fine.example warn.example www.casino.example exempt.example\n' > /etc/netns/wsi-f/hosts
+printf '10.9.0.1 fine.example www.casino.example exempt.example\n10.7.0.2 warn.example warn2.example\n' \
+  > /etc/netns/wsi-f/hosts
 ip netns exec wsi-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
 ip netns exec wsi-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 # as Debian and Ubuntu set it (loose reverse-path check)
@@ -83,10 +86,16 @@ srv = http.server.ThreadingHTTPServer(('0.0.0.0', 443), H)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain('$T/site.pem', '$T/site.key')
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True); srv.serve_forever()" </dev/null >/dev/null 2>&1 &
 PIDS+=($!)
-# the block page (on the filter box)
+# the block page (on the filter box); its Continue form tells the filter, as the real one does
 ip netns exec wsi-f python3 -c "
-import http.server
+import http.server, socket
 class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        s = socket.socket(socket.AF_UNIX); s.connect('$T/dns.sock')
+        s.sendall(('continue %s %s\\n' % (self.headers.get('X-WSA-Client'), self.headers.get('Host'))).encode())
+        b = ('CONTINUED ' + s.recv(200).decode().strip() + '\\n').encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         b = ('BLOCKPAGE for ' + str(self.headers.get('X-WSA-Client')) + ' ' + str(self.headers.get('X-WSA-Scheme')) + '\n').encode()
         self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -117,9 +126,29 @@ while True:
 PY
 ip netns exec wsi-f python3 -I "$T/bp.py" "$T/bp.pem" "$T/bp.key" </dev/null >/dev/null 2>&1 &
 PIDS+=($!)
+# the network's DNS server (beyond the bridge): every name is at 10.9.0.1
+cat > "$T/ns.py" <<'PY'
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("10.9.0.1", 53))
+while True:
+    q, a = s.recvfrom(512)
+    end = q.index(b"\0", 12) + 5
+    s.sendto(q[:2] + b"\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00" + q[12:end]
+             + b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04" + bytes([10, 9, 0, 1]), a)
+PY
+ip netns exec wsi-r python3 -I "$T/ns.py" </dev/null >/dev/null 2>&1 &
+PIDS+=($!)
+# a lookup from the client through the bridge: prints the address it got
+lookup() {
+  ip netns exec wsi-c python3 -I -c "
+import socket, struct, sys
+q = b'\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' + b''.join(bytes([len(p)]) + p.encode() for p in sys.argv[1].split('.')) + b'\0\x00\x01\x00\x01'
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3); s.sendto(q, ('10.9.0.1', 53))
+r = s.recv(512); print('.'.join(str(b) for b in r[-4:]))" "$1" 2>/dev/null || true
+}
 
 printf 'casino.example\n' > "$T/gambling.txt"
-printf 'warn.example\n' > "$T/social.txt"
+printf 'warn.example\nwarn2.example\n' > "$T/social.txt"
 cat > "$T/filter.toml" <<EOF
 block_ipv4 = "10.7.0.2"
 log_file = "$T/dns.jsonl"
@@ -177,7 +206,10 @@ check "bridge only: the site's own certificate" "$(get "$T/sites-ca.pem" fine.ex
 
 # HTTPS to the box's own address (DNS points blocked and warned names there), the group inspected (not on the
 # bridge here): the page inside a certificate for the site's own name from the inspection CA
-box() { ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 --cacert "$1" --resolve "$2:443:10.7.0.2" "https://$2$3" || true; }
+box() {
+  local ca=$1 site=$2 path=$3; shift 3
+  ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 --cacert "$ca" --resolve "$site:443:10.7.0.2" "$@" "https://$site$path" || true
+}
 for _ in $(seq 20); do grep -q "HTTPS block pages on" "$T/wsa-dns.err" && break; sleep 0.5; done
 check "box address: a blocked site, the block page with the inspection CA (no certificate error)" \
   "$(box "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
@@ -186,12 +218,17 @@ check "box address: the certificate names the site and comes from the inspection
   "$(echo "$sc" | grep -qE '^subject=.*CN ?= ?www\.casino\.example' && echo "$sc" | grep -qE '^issuer=.*Test inspection CA' \
      && echo "$sc" | grep -q 'Verify return code: 0' && echo yes)" "yes"
 check "box address: a warned site, the warning page" "$(box "$T/ca.pem" warn.example /)" "BLOCKPAGE for 10.9.0.5 https"
-cont=$(ip netns exec wsi-f python3 -I -c "
-import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'continue 10.9.0.5 warn.example\n')
-print(s.recv(200).decode().strip())" "$T/dns.sock")
-check "Continue (as the warning page sends it)" "$(echo "$cont" | grep -c '"ok":true' | tr -d ' ')" "1"
-check "box address after Continue (the device still has the box's address): on to the real site, inspected" \
+check "DNS through the bridge: a warned name is answered with the box's address" "$(lookup warn.example)" "10.7.0.2"
+check "Continue, pressed on the warning page" \
+  "$(box "$T/ca.pem" warn.example /__continue -X POST -d site=warn.example | grep -c '"ok":true' | tr -d ' ')" "1"
+check "after Continue, a new connection to the box's address: the real site, under the inspection CA" \
   "$(box "$T/ca.pem" warn.example /after)" "site page /after"
+cont=$(ip netns exec wsi-f python3 -I -c "
+import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'continue 10.9.0.5 warn2.example\n')
+print(s.recv(200).decode().strip())" "$T/dns.sock")
+check "Continue for a site whose real address is not known here" "$(echo "$cont" | grep -c '"ok":true' | tr -d ' ')" "1"
+check "... a page saying it could not be reached, under the inspection CA (never the self-signed certificate)" \
+  "$(box "$T/ca.pem" warn2.example / | grep -c 'could not be reached' | tr -d ' ')" "1"
 check "box address: an exempt site is passed on to the block page service, told the device" \
   "$(ip netns exec wsi-c curl -s --noproxy "*" --max-time 8 -k --resolve exempt.example:443:10.7.0.2 https://exempt.example/ || true)" "SELFSIGNED for 10.9.0.5"
 check "box address: no site name (by address), passed on" \

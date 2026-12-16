@@ -14,6 +14,67 @@ use hickory_proto::rr::rdata::{A, AAAA, CNAME};
 use hickory_proto::rr::{DNSClass, Name, RData, Record, RecordType};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::{LazyLock, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The real addresses behind names this filter answered with the block page's address: after Continue, the
+/// filter itself must reach the real site, and its own lookups (through the network's DNS servers, whose answers
+/// may have been rewritten here too) can only give it the block page's address. Kept for a while, bounded.
+/// name -> (addresses, kept until)
+type RealAddrs = HashMap<String, (Vec<IpAddr>, u64)>;
+static REAL: LazyLock<Mutex<RealAddrs>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const REAL_SECS: u64 = 600;
+const REAL_MAX: usize = 4096;
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn real_key(name: &str) -> String {
+    name.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// Remember `ips` as the real addresses of `name` (added to what is known, never the block page's address).
+pub(crate) fn remember_real(name: &str, ips: &[IpAddr]) {
+    if ips.is_empty() {
+        return;
+    }
+    let Ok(mut m) = REAL.lock() else { return };
+    let t = now_secs();
+    if m.len() >= REAL_MAX {
+        m.retain(|_, (_, until)| *until > t);
+        if m.len() >= REAL_MAX {
+            // still full: drop the ones that run out soonest
+            let mut v: Vec<(String, u64)> = m.iter().map(|(k, (_, u))| (k.clone(), *u)).collect();
+            v.sort_by_key(|(_, u)| *u);
+            for (k, _) in v.into_iter().take(REAL_MAX / 8) {
+                m.remove(&k);
+            }
+        }
+    }
+    let e = m.entry(real_key(name)).or_insert_with(|| (Vec::new(), 0));
+    for ip in ips {
+        if !e.0.contains(ip) {
+            e.0.push(*ip);
+        }
+    }
+    e.0.truncate(16);
+    e.1 = t + REAL_SECS;
+}
+
+/// The real addresses of `name` seen in answers this filter rewrote in the last few minutes.
+pub(crate) fn real_addrs(name: &str) -> Vec<IpAddr> {
+    let Ok(m) = REAL.lock() else {
+        return Vec::new();
+    };
+    match m.get(&real_key(name)) {
+        Some((ips, until)) if *until > now_secs() => ips.clone(),
+        _ => Vec::new(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -232,6 +293,17 @@ pub fn process(
         return Some(out);
     }
     if let Some(category) = blocked {
+        let real: Vec<IpAddr> = msg
+            .answers
+            .iter()
+            .filter_map(|r| match &r.data {
+                RData::A(a) => Some(IpAddr::V4(a.0)),
+                RData::AAAA(a) => Some(IpAddr::V6(a.0)),
+                _ => None,
+            })
+            .filter(|ip| !policy.is_block_page(*ip))
+            .collect();
+        remember_real(&qname, &real);
         // a warning is answered briefly, so Continue takes effect soon
         let ttl = if is_warn { 5 } else { policy.block_ttl };
         let mut m = msg.clone();
@@ -419,6 +491,9 @@ mod tests {
         );
         let m = Message::from_vec(&o.rewritten.unwrap()).unwrap();
         assert_eq!(m.answers[0].ttl, 5);
+        // the real address is kept, for the filter itself to reach the site after Continue
+        let real: IpAddr = "198.51.100.7".parse().unwrap();
+        assert!(real_addrs("WWW.Casino.example.").contains(&real));
         p.passes.grant(client(), "www.casino.example", 60);
         let o = process(&r, client(), &p, &SafeTargets::default()).unwrap();
         assert_eq!(
@@ -428,6 +503,16 @@ mod tests {
             }
         );
         assert!(o.rewritten.is_none());
+    }
+
+    #[test]
+    fn real_addresses_kept_once() {
+        remember_real("a.example", &[]);
+        assert!(real_addrs("a.example").is_empty());
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        remember_real("b.example.", &[ip, ip]);
+        assert_eq!(real_addrs("b.example"), vec![ip]);
+        assert!(real_addrs("c.example").is_empty());
     }
 
     #[test]
