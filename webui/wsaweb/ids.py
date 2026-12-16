@@ -40,8 +40,13 @@ QUIET = re.compile(r"^(ET INFO|ET POLICY|ET HUNTING|ET GAMES|ET CHAT|ET USER_AGE
 SILENCE = os.path.join(STATE_DIR, "ids-silence.json")
 # Suricata's connection records (eve "flow", one per connection when it ends) go to a file in a 32 MB memory-only
 # mount (run-wsaflows.mount), never disk. Suricata never waits for us: when the area is full it drops records.
+# What has been read is given back to the mount (a hole punched in the file: Suricata carries on writing at the
+# end, nothing it wrote is lost), at most every FLOW_FREE_EVERY bytes read.
 FLOW_FILE = os.environ.get("WSA_IDS_FLOW_FILE", "/run/wsaflows/flow.json")
-FLOW_EMPTY_AT = int(os.environ.get("WSA_IDS_FLOW_EMPTY_AT", str(8 << 20)))   # read, then emptied past this size
+FLOW_FREE_EVERY = int(os.environ.get("WSA_IDS_FLOW_FREE_EVERY", str(1 << 20)))
+# where punching holes is not possible: emptied once past this size, and only when all of it has been read
+FLOW_EMPTY_AT = int(os.environ.get("WSA_IDS_FLOW_EMPTY_AT", str(8 << 20)))
+LINKS_SAVE_EVERY = 5.0   # seconds: the evidence file is written at most this often (not once per connection)
 FLOW_MISS_WARN = 5.0   # % of connection records missed in the last hour that raises a wall warning
 FLOW_MISS_MIN = 200    # ... once at least this many connections ended
 LINKS = os.path.join(STATE_DIR, "ids-links.json")
@@ -378,6 +383,7 @@ class _Flows:
         self.lock = threading.Lock()
         self.loaded = False
         self.pruned = 0.0
+        self.dirty, self.saved = False, 0.0
 
     def _load(self):
         if self.loaded:
@@ -402,6 +408,13 @@ class _Flows:
             os.replace(tmp, LINKS)
         except OSError:
             pass
+
+    def flush(self) -> None:
+        """Writes the evidence when something changed (the reader calls it after each round; take() at most every
+        LINKS_SAVE_EVERY): rewriting the whole file per connection held the reader up for minutes on busy days."""
+        if self.dirty:
+            self.dirty, self.saved = False, time.time()
+            self._save()
 
     def take(self, raw: bytes, now: float | None = None) -> None:
         alerted = b'"alerted":true' in raw
@@ -433,7 +446,9 @@ class _Flows:
                 lst = self.links.setdefault((src, dst), [])
                 lst.append((t, why))
                 del lst[:-20]
-                self._save()
+                self.dirty = True
+            if self.dirty and now - self.saved >= LINKS_SAVE_EVERY:
+                self.flush()
             if now - self.pruned > 60:
                 self.pruned, cut = now, now - LINK_KEEP
                 self.watch = {k: v for k, v in self.watch.items() if v > cut}
@@ -451,28 +466,61 @@ class _Flows:
 FLOWS = _Flows()
 
 
+def _punch(fd: int, length: int) -> bool:
+    """Gives the first LENGTH bytes of the file back to the mount without changing its size or where anything is
+    (fallocate PUNCH_HOLE | KEEP_SIZE; tmpfs has it). False where it cannot."""
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        f = libc.fallocate
+        f.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong]
+        return f(fd, 0x02 | 0x01, 0, length) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def _first_data(fd: int, size: int) -> int:
+    """Where the file's data starts (past the holes punched in it already); its end when it holds none."""
+    try:
+        return os.lseek(fd, 0, os.SEEK_DATA)
+    except OSError:   # ENXIO: holes only (or no SEEK_DATA here): nothing to read
+        return size
+
+
 class _FlowReader:
-    """Reads the connection-record file every second (whole lines; a line cut off when the area filled is skipped),
-    and empties it once past FLOW_EMPTY_AT. Counts what it read per minute, to compare with what Suricata ended."""
+    """Reads the connection-record file every second (whole lines; a line cut off when the area filled is skipped)
+    and gives what it read back to the memory-only mount by punching a hole where it was, so nothing Suricata
+    writes meanwhile is lost (emptying the file threw away whatever arrived while a slow round was being read).
+    Counts what it read per minute, to compare with what Suricata ended."""
     def __init__(self):
-        self.pos, self.rest = 0, b""
+        self.pos, self.rest, self.inode, self.freed = None, b"", None, 0
+        self.can_punch = True
         self.started = time.time()
         self.per_min: dict[int, int] = {}
 
     def step(self, now: float | None = None) -> int:
         now = now or time.time()
         try:
-            size = os.stat(FLOW_FILE).st_size
+            fd = os.open(FLOW_FILE, os.O_RDWR)
         except OSError:
             return 0
-        if size < self.pos:   # emptied (by us, or the mount came back): start again
-            self.pos, self.rest = 0, b""
+        try:
+            return self._step(fd, now)
+        finally:
+            os.close(fd)
+
+    def _step(self, fd: int, now: float) -> int:
+        st = os.fstat(fd)
+        size = st.st_size
+        if self.pos is None or st.st_ino != self.inode or size < self.pos:   # first look, or a new file: from
+            self.inode, self.rest, self.freed = st.st_ino, b"", 0              # the first record still in it
+            self.pos = _first_data(fd, size)
         if size == self.pos:
             return 0
-        with open(FLOW_FILE, "rb") as f:
-            f.seek(self.pos)
-            data = self.rest + f.read(min(size - self.pos, 64 << 20))
-            self.pos = f.tell()
+        os.lseek(fd, self.pos, os.SEEK_SET)
+        chunk = os.read(fd, min(size - self.pos, 16 << 20))
+        self.pos += len(chunk)
+        data = self.rest + chunk
         lines = data.split(b"\n")
         self.rest = lines.pop()
         if len(self.rest) > 1 << 20:   # no end of line in sight: a cut-off record followed by more junk
@@ -489,18 +537,32 @@ class _FlowReader:
                 FLOWS.take(raw, now)
             except Exception as x:   # noqa: BLE001 - one odd record never stops the reading
                 print(f"wsa-web: ids flow: {x!r}", flush=True)
+        FLOWS.flush()
         if n:
             m = int(now // 60)
             self.per_min[m] = self.per_min.get(m, 0) + n
             for k in [k for k in self.per_min if k < m - 120]:
                 del self.per_min[k]
-        if self.pos >= FLOW_EMPTY_AT:
+        self._free(fd)
+        return n
+
+    def _free(self, fd: int) -> None:
+        if self.can_punch:
+            if self.pos - self.freed >= FLOW_FREE_EVERY:
+                if _punch(fd, self.pos):
+                    self.freed = self.pos
+                else:
+                    self.can_punch = False
+                    print(f"wsa-web: ids flow: cannot free read parts of {FLOW_FILE}; emptying it when all is read",
+                          flush=True)
+            return
+        # no holes here: empty it, but only when everything in it has been read (never what came meanwhile)
+        if self.pos >= FLOW_EMPTY_AT and os.fstat(fd).st_size == self.pos:
             try:
-                os.truncate(FLOW_FILE, 0)   # Suricata appends: its next record lands at the start
-                self.pos = 0
+                os.ftruncate(fd, 0)
+                self.pos, self.rest = 0, b""
             except OSError as x:
                 print(f"wsa-web: ids flow: cannot empty {FLOW_FILE}: {x!r}", flush=True)
-        return n
 
     def read_since(self, since: float) -> int:
         return sum(n for m, n in self.per_min.items() if m * 60 >= since)
