@@ -4,8 +4,9 @@
 # An administrator's own corrections (Policy page) still come after these.
 
 # Encrypted DNS: mail and CDN names, not DoH/DoT servers
-# (still caught: dns.google; cloudflare-dns.com. iCloud Private Relay and Apple's own DoH, mask*.icloud.com and
-# doh.dns.apple.com, are blocked by name in the filter itself, so iCloud and Apple's front ends can come out)
+# (still caught: dns.google; cloudflare-dns.com. iCloud Private Relay and Apple's own DoH, mask*.icloud.com,
+# apple-native-relay, mask.apple-dns.net and doh.dns.apple.com, are
+# blocked by name in the filter itself, so iCloud and Apple's front ends can come out)
 doh mail.yahoo.com
 doh imap.mail.yahoo.com
 doh imap.aol.com

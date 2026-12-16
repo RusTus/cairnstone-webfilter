@@ -321,11 +321,22 @@ mod tests {
             "mask.icloud.com",
             "mask-h2.icloud.com",
             "mask-api.icloud.com",
+            "mask-h.icloud.com",
             "doh.dns.apple.com",
+            "apple-native-relay.apple.com",
+            "apple-native-relay.mask.apple-dns.net",
+            "mask-api.fe2.apple-dns.net",
         ] {
             assert_eq!(names.lookup(n), Some("doh"), "{n}");
         }
-        assert_eq!(names.lookup("gateway.icloud.com"), None);
+        for n in [
+            "gateway.icloud.com",
+            "gateway.fe2.apple-dns.net",
+            "attester.gateway.fe2.apple-dns.net",
+            "sharedstreams.fe2.apple-dns.net",
+        ] {
+            assert_eq!(names.lookup(n), None, "{n}");
+        }
     }
 
     #[test]

@@ -279,6 +279,11 @@ pub const DOH_SERVERS: &[&str] = &[
     "mask.icloud.com",
     "mask-h2.icloud.com",
     "mask-api.icloud.com",
+    "mask-h.icloud.com",
+    // Private Relay for Apple's own services, and its front ends under apple-dns.net (which leaves the category)
+    "apple-native-relay.apple.com",
+    "mask.apple-dns.net",
+    "mask-api.fe2.apple-dns.net",
 ];
 
 fn d_ttl() -> u32 {
