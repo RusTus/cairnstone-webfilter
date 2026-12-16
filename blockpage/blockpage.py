@@ -52,6 +52,8 @@ LOGO = os.environ.get("WSA_BRANDING_LOGO", "/etc/wsa/branding-logo")
 LANGUAGE = os.environ.get("WSA_LANGUAGE", "/etc/wsa/language.json")  # Settings, Language (written by the web UI)
 STAFF = os.path.join(REQUESTS_DIR, "staff-status.data")  # written by the web interface: what "My status" shows
 PAC = os.environ.get("WSA_PROXY_PAC", "/etc/wsa/proxy.pac")  # Settings, Proxy: browser setup file (WPAD)
+# the HTTPS inspection CA's revocation list (signed each day by the filter), named in each site certificate it makes
+CRL = os.environ.get("WSA_INSPECT_CRL", "/var/lib/wsa/inspect.crl")
 _here = os.path.dirname(os.path.abspath(__file__))
 TEXTS = os.environ.get("WSA_BLOCKPAGE_TEXTS") or next(
     (p for p in (os.path.join(_here, "blockpage-texts.json"), os.path.join(_here, "texts.json")) if os.path.exists(p)),
@@ -706,6 +708,8 @@ class Handler(BaseHTTPRequestHandler):
         client = client_of(self.client_address[0], self.headers.get("X-WSA-Client"))
         if self.path.split("?")[0] == "/__logo" and self.command in ("GET", "HEAD"):
             return self.send_logo()
+        if self.path.split("?")[0] == "/__inspect.crl" and self.command in ("GET", "HEAD"):
+            return self.send_crl()
         if self.path.split("?")[0] in ("/wpad.dat", "/proxy.pac") and self.command in ("GET", "HEAD") and self.send_pac():
             return
         if site.rstrip(".") in PROBES and self.command in ("GET", "HEAD"):
@@ -796,6 +800,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "GET":
             self.wfile.write(lg[0])
+
+    def send_crl(self):
+        try:
+            with open(CRL, "rb") as f:
+                data = f.read(1 << 20)
+        except OSError:
+            data = b""
+        self.send_response(200 if data else 404)
+        if data:
+            self.send_header("Content-Type", "application/pkix-crl")
+            self.send_header("Cache-Control", "max-age=3600")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(data)
 
     def do_continue(self, client: str, theme: str):
         try:

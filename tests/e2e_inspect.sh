@@ -108,6 +108,23 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(('127.0.0.1', 80), H).serve_forever()" </dev/null >/dev/null 2>&1 &
 PIDS+=($!)
+# the block page's plain HTTP on the box's own address, as far as the revocation list goes (the real one serves the
+# file the filter writes; blockpage/test_blockpage.py checks that)
+cat > "$T/crl.py" <<'PY'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            b = open(sys.argv[1], "rb").read() if self.path == "/__inspect.crl" else b""
+        except OSError:
+            b = b""
+        self.send_response(200 if b else 404); self.send_header("Content-Length", str(len(b))); self.end_headers()
+        self.wfile.write(b)
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("10.7.0.2", 80), H).serve_forever()
+PY
+ip netns exec wsi-f python3 -I "$T/crl.py" "$T/inspect.crl" </dev/null >/dev/null 2>&1 &
+PIDS+=($!)
 # the block page service's own HTTPS inside the box (self-signed), told the device by a PROXY line first
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Self-signed block page" \
   -keyout "$T/bp.key" -out "$T/bp.pem" 2>/dev/null
@@ -181,7 +198,8 @@ EOF
 inspect() {
   cat > "$T/inspect.json" <<EOF
 {"enabled": true, "groups": ["Everyone"], "exempt": ["exempt.example"], "built_in": true, "log_paths": true,
- "bridge": $1, "ca_cert": "$T/ca.pem", "ca_key": "$T/ca.key", "banking": "$T/none", "trust": "$T/trust.pem"}
+ "bridge": $1, "ca_cert": "$T/ca.pem", "ca_key": "$T/ca.key", "banking": "$T/none", "trust": "$T/trust.pem",
+ "crl": "$T/inspect.crl"}
 EOF
   touch -d "+$2 seconds" "$T/inspect.json"  # a new modification time each time
 }
@@ -259,6 +277,18 @@ for _ in $(seq 20); do grep -q "inspection on the bridge (LAN" "$T/wsa-dns.err" 
 check "rules loaded" "$(ip netns exec wsi-f nft list table inet wsa_inspect >/dev/null 2>&1 && echo yes)" "yes"
 check "inspected: the page loads with the box's certificate" "$(get "$T/ca.pem" fine.example /a)" "site page /a"
 check "inspected again (keep going)" "$(get "$T/ca.pem" fine.example /b?x=1)" "site page /b?x=1"
+# revocation: the site certificate says where its CA's revocation list is, and a client that insists on checking
+# (as Windows' own curl does) fetches it from the box and accepts the certificate
+ip netns exec wsi-c timeout 8 openssl s_client -connect 10.9.0.1:443 -servername fine.example </dev/null 2>/dev/null \
+  | openssl x509 > "$T/leaf.pem" 2>/dev/null || true
+check "revocation: the site certificate names the box's list" \
+  "$(openssl x509 -in "$T/leaf.pem" -noout -ext crlDistributionPoints 2>/dev/null | grep -o 'URI:.*' | tr -d ' ')" \
+  "URI:http://10.7.0.2/__inspect.crl"
+check "revocation: a strict check without the list fails" \
+  "$(openssl verify -crl_check -CAfile "$T/ca.pem" "$T/leaf.pem" 2>&1 | grep -c 'unable to get certificate CRL')" "1"
+check "revocation: a strict client fetches the list from the box and accepts the certificate" \
+  "$(ip netns exec wsi-c env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY timeout 10 openssl verify -crl_check -crl_download -CAfile "$T/ca.pem" "$T/leaf.pem" 2>&1 | tail -1)" \
+  "$T/leaf.pem: OK"
 check "the site's own certificate is no longer seen" "$(get "$T/sites-ca.pem" fine.example /a)" ""
 # certificate rejections: only a client that got our certificate and turned it down counts
 rej() { grep '"action":"untrusted"' "$T/flows.jsonl" 2>/dev/null | grep "\"sni\":\"$1\"" | grep -o '"certainty":"[a-z]*"' | sort -u | tr -d '\n' || true; }

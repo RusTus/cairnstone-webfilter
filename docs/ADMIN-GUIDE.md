@@ -422,6 +422,13 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   devices, exempt sites and banks get the block page's own self-signed certificate (a browser warning; on an HSTS
   site a warned page cannot be continued there). The HTTPS inspection card shows **HTTPS block pages**: when one was
   last shown with the inspection CA and how many in the last day.
+  **Revocation check**: each certificate the box makes for a site says where to check whether it was revoked: a
+  list the box signs with the inspection CA every day and the block page serves at
+  `http://<block page address>/__inspect.crl` (nothing is ever revoked on it). Browsers do not need it, but programs
+  that insist on a revocation check (Windows' own curl, some desktop apps and sign-in windows) refuse a certificate
+  without one. Devices must reach the block page address over plain HTTP (port 80). With a CA from Certificate
+  Services, its own revocation list (named in the box's CA certificate) must be reachable too, as for any certificate
+  that CA issues.
   **Rejected certificate**: a device that refuses the box's certificate is counted only on real evidence. **Certain**:
   it sent an error (unknown CA, bad certificate, access denied) right after the box's certificate. **Likely**: it hung
   up right after the certificate, without an error (counted only when it happens 3 or more times). Sites that cannot
