@@ -3,8 +3,11 @@
 
 Blocked names resolve to this box, so the browser comes here with the blocked site in its Host header. The
 page asks the DNS filter (over its local socket) why that site is blocked for this computer, and says so.
-Serves HTTP (port 80) and HTTPS (443, with the box's own certificate - browsers warn for HTTPS sites,
-which is unavoidable without installing a certificate on every device).
+Serves HTTP (port 80) and HTTPS (with the box's own self-signed certificate - browsers warn for HTTPS sites).
+The filter (wsa-dns) answers the box's port 443 itself: devices in groups with HTTPS inspection get the page inside
+a certificate for the site's own name from the inspection CA (relayed here as plain HTTP, like the proxy); all
+others are passed on, unopened, to this service's HTTPS on WSA_HTTPS_HOST:WSA_HTTPS_PORT (127.0.0.1:8444), each
+connection preceded by a PROXY protocol line naming the device (only trusted there).
 
 Warn mode: the page warns instead, with a Continue button; continuing is logged by the filter and opens the
 site for that device for a while.
@@ -902,9 +905,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
 
-    def __init__(self, addr, handler, ctx=None):
+    def __init__(self, addr, handler, ctx=None, proxied=False):
         super().__init__(addr, handler)
         self.ctx, self.tls, self.slots = ctx, ctx is not None, threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.proxied = proxied
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
@@ -920,6 +924,11 @@ class Server(ThreadingHTTPServer):
         try:
             if self.ctx:
                 request.settimeout(10)
+                if self.proxied:   # from the filter on this box: the device's own address first
+                    client_address = proxy_line(request, client_address)
+                    if client_address is None:
+                        self.shutdown_request(request)
+                        return
                 try:
                     request = self.ctx.wrap_socket(request, server_side=True)
                 except (ssl.SSLError, OSError):
@@ -930,20 +939,46 @@ class Server(ThreadingHTTPServer):
             self.slots.release()
 
 
-def serve(port: int, tls: bool):
+def proxy_line(sock, peer):
+    """A PROXY protocol (v1) line, sent by the filter on this box before the device's TLS: the device's address.
+    None: not from this box, or not such a line."""
+    if peer[0].removeprefix("::ffff:") not in ("127.0.0.1", "::1"):
+        return None
+    line = b""
+    try:
+        while not line.endswith(b"\r\n") and len(line) < 108:
+            c = sock.recv(1)
+            if not c:
+                return None
+            line += c
+    except OSError:
+        return None
+    parts = line.decode("ascii", "replace").split()
+    if len(parts) != 6 or parts[0] != "PROXY" or parts[1] not in ("TCP4", "TCP6"):
+        return None
+    try:
+        ipaddress.ip_address(parts[2])
+        return (parts[2], int(parts[4]))
+    except ValueError:
+        return None
+
+
+def serve(port: int, tls: bool, host: str = ""):
     ctx = None
     if tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(CERT)
-    Server(("", port), Handler, ctx).serve_forever()
+    # HTTPS on this box only: the filter passes connections on with a PROXY line
+    Server((host, port), Handler, ctx, proxied=tls and host in ("127.0.0.1", "::1")).serve_forever()
 
 
 def main():
     http_port = int(os.environ.get("WSA_HTTP_PORT", "80"))
-    https_port = int(os.environ.get("WSA_HTTPS_PORT", "443"))
+    https_port = int(os.environ.get("WSA_HTTPS_PORT", "8444"))
+    https_host = os.environ.get("WSA_HTTPS_HOST", "127.0.0.1")
     threads = [threading.Thread(target=serve, args=(http_port, False), daemon=True)]
     if os.path.exists(CERT) and https_port:
-        threads.append(threading.Thread(target=serve, args=(https_port, True), daemon=True))
+        threads.append(threading.Thread(target=serve, args=(https_port, True, https_host), daemon=True))
     else:
         print(f"blockpage: no certificate at {CERT}, HTTPS off", file=sys.stderr)
     for t in threads:

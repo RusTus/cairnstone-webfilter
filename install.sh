@@ -224,15 +224,6 @@ check_out=$(/usr/local/sbin/wsa-dns --config /etc/wsa/filter.toml check 2>&1) \
 ui_step "Downloading category lists"
 /usr/local/sbin/wsa-lists update || echo "Warning: some lists did not download; the daily update will retry."
 ui_step "Certificates for the block page and web interface"
-if [ ! -e /etc/wsa/blockpage.pem ]; then
-  # Self-signed certificate for the block page over HTTPS (browsers warn; a trusted certificate comes later)
-  ( umask 077
-    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Web filter" \
-      -addext "subjectAltName=IP:${mgmt_ip:-127.0.0.1}" -keyout /etc/wsa/blockpage.key \
-      -out /etc/wsa/blockpage.crt 2>/dev/null
-    cat /etc/wsa/blockpage.key /etc/wsa/blockpage.crt > /etc/wsa/blockpage.pem
-    rm -f /etc/wsa/blockpage.key )
-fi
 # The web interface's own built-in certificate (its own key: the block page runs as a less trusted user and
 # must not hold the key of the admin pages). Used until a Let's Encrypt or own certificate is set (Status page).
 if [ ! -e /etc/wsa/web-builtin.pem ]; then
@@ -246,6 +237,19 @@ fi
 # older installs copied the block page's certificate (and key): give the web interface its own
 if [ ! -e /etc/wsa/web.pem ] || cmp -s /etc/wsa/web.pem /etc/wsa/blockpage.pem; then
   install -m 600 /etc/wsa/web-builtin.pem /etc/wsa/web.pem
+fi
+# Self-signed certificate for the block page over HTTPS, for devices that are not inspected (browsers warn; inspected
+# groups get the page with the inspection CA from the filter instead). Made again when the box's address changed.
+bp_name=$(hostname -s 2>/dev/null || echo wsa)
+if [ ! -e /etc/wsa/blockpage.pem ] || { [ -n "$mgmt_ip" ] && \
+     ! openssl x509 -in /etc/wsa/blockpage.pem -noout -ext subjectAltName 2>/dev/null | grep -qw "IP Address:$mgmt_ip"; }; then
+  ( umask 077
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$bp_name" \
+      -addext "subjectAltName=DNS:$bp_name,IP:${mgmt_ip:-127.0.0.1}" -keyout /etc/wsa/blockpage.key \
+      -out /etc/wsa/blockpage.crt 2>/dev/null
+    cat /etc/wsa/blockpage.key /etc/wsa/blockpage.crt > /etc/wsa/blockpage.pem.new
+    mv /etc/wsa/blockpage.pem.new /etc/wsa/blockpage.pem
+    rm -f /etc/wsa/blockpage.key )
 fi
 
 ui_step "Starting services"

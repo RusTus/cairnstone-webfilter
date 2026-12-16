@@ -172,12 +172,28 @@ lines += [untrusted("192.0.2.50", s, "certain", "sent bad_certificate after our 
 lines += [untrusted("192.0.2.53", "d.example", "likely", "hung up after our certificate")] * 2       # twice: not enough
 lines += [untrusted("192.0.2.53", "e.example", "likely", "reset the connection after our certificate")] * 3
 lines += [untrusted("192.0.2.54", "f.example", None, "connection timed out")]                     # an older filter's line
+check("HTTPS block pages: none shown yet", call(ad, "GET", "/api/settings/inspection")[1]["blockpages"]["count"] == 0)
+now_t = int(time.time())
+
+
+def shown(ip, site, action, how="blockpage"):
+    return json.dumps({"t": now_t, "client": ip, "server": None, "port": 443, "proto": "https", "sni": site, "alpn": [],
+                       "ech": False, "group": grp, "action": action, "category": "social", "how": how})
+
+
+lines += [shown("192.0.2.60", "social.example", "warn"), shown("192.0.2.61", "blocked.example", "block"),
+          shown("192.0.2.61", "fine.example", "allow"),                        # not a block page
+          json.dumps({"t": now_t, "client": "192.0.2.61", "server": "198.51.100.1", "port": 443, "proto": "https",
+                      "sni": "x.example", "alpn": [], "ech": False, "group": grp, "action": "block", "category": "social"})]
 os.makedirs(f"{tmp}/logs", exist_ok=True)
 with open(f"{tmp}/logs/flows.jsonl", "a") as f:
     f.write("\n".join(lines) + "\n")
 time.sleep(1.5)
 st, r = call(ad, "GET", "/api/inspection/rejections")
 sites = {x["site"]: x for x in r.get("sites", [])}
+b = call(ad, "GET", "/api/settings/inspection")[1]["blockpages"]
+check("HTTPS block pages: counted (block and warn on the box's address), with the last", b["count"] == 2
+      and b["last"] == now_t, b)
 check("rejections: counted per site, with the devices", st == 200 and sorted(sites["a.example"]["devices"])
       == ["192.0.2.50", "192.0.2.51", "192.0.2.52"] and sites["a.example"]["sure"], r)
 check("rejections: a site 3 devices reject is suggested for don't inspect", sites["a.example"]["suggest"]

@@ -514,6 +514,15 @@ fn serve(client: TcpStream, peer: SocketAddr, sh: &Shared) {
 }
 
 pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &Shared) {
+    let Some((first, sni, ech)) = read_hello(&mut client) else {
+        return;
+    };
+    serve_hello(client, first, sni, ech, ip, dst, sh, true);
+}
+
+/// The device's TLS greeting: what it sent so far, the site name (lower case) and whether it used ECH.
+/// None when nothing came.
+pub(crate) fn read_hello(client: &mut TcpStream) -> Option<(Vec<u8>, Option<String>, bool)> {
     let _ = client.set_nodelay(true);
     let _ = client.set_read_timeout(Some(Duration::from_secs(10)));
     let mut first = Vec::new();
@@ -527,7 +536,7 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
         hello = tls::parse(&first);
     }
     if first.is_empty() {
-        return;
+        return None;
     }
     let (sni, ech) = match &hello {
         Hello::Complete(h) => (
@@ -538,6 +547,23 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
         ),
         _ => (None, false),
     };
+    Some((first, sni, ech))
+}
+
+/// After the greeting: the block page, inspection, or (exempt sites) passed on unopened. `bridge`: only when
+/// inspection on the bridge is on (the bridge's own connections); false: whenever the device's group is inspected
+/// (a connection to the box's own address, blockhttps.rs).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn serve_hello(
+    client: TcpStream,
+    first: Vec<u8>,
+    sni: Option<String>,
+    ech: bool,
+    ip: IpAddr,
+    dst: SocketAddr,
+    sh: &Shared,
+    bridge: bool,
+) {
     let blockpage = sh
         .conf
         .read()
@@ -558,7 +584,7 @@ pub(crate) fn serve_to(mut client: TcpStream, ip: IpAddr, dst: SocketAddr, sh: &
     let inspected = sni.is_some()
         && ins
             .as_ref()
-            .is_some_and(|i| i.conf.bridge && i.group(group.as_deref()));
+            .is_some_and(|i| (i.conf.bridge || !bridge) && i.group(group.as_deref()));
     if !ok {
         proxy::log_conn(
             sh, ip, None, 443, "https", &site, &group, action, &category, ech,

@@ -415,6 +415,13 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   built-in exceptions (system updates, sign-in, calls, apps that pin their certificates), banks (the Banking
   category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
   reason, never passed on.
+  **Block page for HTTPS**: blocked and warned names point to the box's own address, and the filter answers HTTPS
+  there itself. Devices in inspected groups get the block page, or the warning page with a working Continue, inside a
+  certificate for the site's own name from the inspection CA: no certificate error, even on sites browsers only open
+  over HTTPS (HSTS). After Continue, a device that still has the box's address goes on to the real site. Other
+  devices, exempt sites and banks get the block page's own self-signed certificate (a browser warning; on an HSTS
+  site a warned page cannot be continued there). The HTTPS inspection card shows **HTTPS block pages**: when one was
+  last shown with the inspection CA and how many in the last day.
   **Rejected certificate**: a device that refuses the box's certificate is counted only on real evidence. **Certain**:
   it sent an error (unknown CA, bad certificate, access denied) right after the box's certificate. **Likely**: it hung
   up right after the certificate, without an error (counted only when it happens 3 or more times). Sites that cannot

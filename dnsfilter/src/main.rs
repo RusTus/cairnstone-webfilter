@@ -10,6 +10,7 @@
 
 mod apps;
 mod awayfilter;
+mod blockhttps;
 mod conntrack;
 mod divert;
 mod dnsrw;
@@ -471,6 +472,8 @@ fn run(path: PathBuf, cfg: Config, policy: Policy) -> ExitCode {
     sh.inspect_conf = cfg.inspect_file.clone();
     let shared = Arc::new(sh);
     proxy::spawn(cfg.proxy_file.clone(), Arc::clone(&shared));
+    // HTTPS to the box's own address (blocked names): the block page with the inspection CA for inspected groups
+    blockhttps::spawn(Arc::clone(&shared));
     // DNS server mode (off until Settings, Network turns it on): answers checked like those crossing the bridge
     {
         let (policy, safe, path, generation) = (

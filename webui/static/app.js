@@ -1643,6 +1643,7 @@ async function settingsPage(main) {
         (I.proxy_on || (I.bridge && I.bridge_on) ? '' : '<p class="form-warn">' + icon('alert') + '<span>' +
           (I.bridge ? 'The bridge is not set up on this box. ' : '') + 'Inspection works through <a href="#/settings?tab=proxy">proxy mode</a>' +
           (I.bridge_on ? ' or on the bridge (switch above)' : '') + '.</span></p>') +
+        (I.enabled && I.groups.length ? inspBlockpages(I.blockpages) : '') +
         '</div>', null, 'inspect_on') +
       card('purple', 'shield', 'Inspection CA', '<div class="card-body form-grid">' + ca + '</div>', null, 'inspect_ca') +
       card('teal', 'ban', 'Never inspected', '<div class="card-body form-grid">' +
@@ -5625,6 +5626,18 @@ async function brandingPage(main) {
     try { await logoDone(await api('/api/branding/logo', { method: 'DELETE' })); }
     catch (e) { $('bd-logo-err').textContent = e.message; $('bd-logo-err').hidden = false; }
   });
+}
+
+// HTTPS block and warning pages shown with the inspection CA on the box's own address (inspection.py blockpages)
+function inspBlockpages(b) {
+  if (!b) return '';
+  return '<p class="st-cur"><b>HTTPS block pages</b> ' + (b.count
+    ? '<span class="badge b-ok">Working</span> <span class="muted">last shown ' + esc(ago(b.last).toLowerCase()) + ', ' +
+      esc(num(b.count)) + ' in the last day</span>'
+    : '<span class="badge">None yet</span> <span class="muted">none shown in the last day</span>') + '</p>' +
+    (b.count ? '' : '<p class="hint">Inspected devices see the block page (and the warning page with Continue) for a ' +
+      'blocked HTTPS site, with no certificate error. None so far: nobody in an inspected group opened a blocked site, ' +
+      'or their DNS does not come from this box.</p>');
 }
 
 // Devices and programs that turn down the inspection certificate (certreject.py): only real rejections, with the

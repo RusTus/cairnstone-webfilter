@@ -143,12 +143,31 @@ def _subject(name: str) -> str:
     return f"/CN={name} inspection CA/O={name}"
 
 
+def blockpages(now: float | None = None, hours: int = 24) -> dict:
+    """HTTPS block and warning pages the filter showed with the inspection CA on the box's own address (where
+    blocked names point; blockhttps.rs logs them with "how": "blockpage") in the last day: how many, the last."""
+    import time
+    from .activity import STORE
+    since = (now or time.time()) - hours * 3600
+    n, last = 0, None
+    for e in STORE.snapshot():
+        if e.kind == "conn" and e.how == "blockpage" and e.t >= since and e.action in ("block", "warn"):
+            n += 1
+            last = e.t if last is None or e.t > last else last
+    return {"count": n, "last": last, "hours": hours}
+
+
 @router.get("")
 def get_inspection(user: str = Depends(any_user)):
     d = load()
+    try:
+        shown = blockpages()
+    except Exception as e:   # noqa: BLE001 - the page still shows the settings
+        print(f"inspection: block pages: {e!r}", flush=True)
+        shown = None
     return {**d, "ca": cert_info(_read(CERT)), "pending": bool(_read(PENDING_CSR)), "csr": _read(PENDING_CSR) or None,
             "available_groups": _groups(), "built_in_list": BUILT_IN, "banking_sites": _banking(),
-            "proxy_on": _proxy_on(), "bridge_on": _bridge_on()}
+            "proxy_on": _proxy_on(), "bridge_on": _bridge_on(), "blockpages": shown}
 
 
 class InspectIn(BaseModel):

@@ -501,7 +501,7 @@ fn outcome(policy: &Policy, v: Verdict, group: Option<String>) -> Outcome {
 
 /// SafeSearch: for a group with it on, Google / Bing / YouTube / DuckDuckGo are reached at their safe
 /// addresses (as the bridge does through DNS). The site's own name is still what the browser sees.
-fn connect_name(policy: &Policy, client: IpAddr, host: &str) -> String {
+pub(crate) fn connect_name(policy: &Policy, client: IpAddr, host: &str) -> String {
     match policy.group_for(client) {
         Some(g) if g.safe_search && !policy.audit_for(g) => {
             safe_search_target(host).unwrap_or(host).to_string()

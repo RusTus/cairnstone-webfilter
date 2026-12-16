@@ -29,7 +29,7 @@ PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
 DEFAULTS = {"enabled": False, "port": 3128, "allow": PRIVATE, "address": "", "direct": [], "direct_local": True,
             "fail_open": True}
 NAME = re.compile(r"^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$")
-RESERVED = {8443: "the web interface"}
+RESERVED = {8443: "the web interface", 8444: "the block page (inside the box)"}
 
 router = APIRouter(prefix="/api/settings/proxy")
 

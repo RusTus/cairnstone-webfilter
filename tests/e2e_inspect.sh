@@ -15,7 +15,7 @@ cleanup() {
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
   [ -n "${DNS_PID:-}" ] && kill "$DNS_PID" 2>/dev/null || true
   for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
-  rm -rf "$T"
+  rm -rf "$T" /etc/netns/wsi-f
 }
 trap cleanup EXIT
 for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
@@ -32,6 +32,12 @@ ip -n wsi-c addr add 10.9.0.5/24 dev c0 && ip -n wsi-c link set c0 up
 ip -n wsi-r addr add 10.9.0.1/24 dev r0 && ip -n wsi-r link set r0 up
 ip -n wsi-r addr add 10.7.0.1/24 dev r1 && ip -n wsi-r link set r1 up
 ip -n wsi-f addr add 10.7.0.2/24 dev m0 && ip -n wsi-f route add default via 10.7.0.1
+# the client reaches the box's own address (where blocked names point) through the router
+ip -n wsi-c route add 10.7.0.0/24 via 10.9.0.1
+ip netns exec wsi-r sysctl -qw net.ipv4.ip_forward=1
+# the box looks up the sites' names (a warned site after Continue) in its own hosts file
+mkdir -p /etc/netns/wsi-f
+printf '10.9.0.1 fine.example warn.example www.casino.example exempt.example\n' > /etc/netns/wsi-f/hosts
 ip netns exec wsi-f sysctl -qw net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
 ip netns exec wsi-f sysctl -qw net.netfilter.nf_conntrack_acct=1 2>/dev/null || true
 # as Debian and Ubuntu set it (loose reverse-path check)
@@ -56,7 +62,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
   -addext basicConstraints=critical,CA:TRUE -keyout "$T/sites-ca.key" -out "$T/sites-ca.pem" 2>/dev/null
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=fine.example \
   -keyout "$T/site.key" -out "$T/site.csr" 2>/dev/null
-printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example\n' > "$T/san"
+printf 'subjectAltName=DNS:fine.example,DNS:www.casino.example,DNS:exempt.example,DNS:warn.example\n' > "$T/san"
 openssl x509 -req -in "$T/site.csr" -CA "$T/sites-ca.pem" -CAkey "$T/sites-ca.key" -CAcreateserial -days 2 \
   -extfile "$T/san" -out "$T/site.pem" 2>/dev/null
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$T/ca.key" 2>/dev/null
@@ -87,10 +93,35 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(('127.0.0.1', 80), H).serve_forever()" </dev/null >/dev/null 2>&1 &
 PIDS+=($!)
+# the block page service's own HTTPS inside the box (self-signed), told the device by a PROXY line first
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=Self-signed block page" \
+  -keyout "$T/bp.key" -out "$T/bp.pem" 2>/dev/null
+cat > "$T/bp.py" <<'PY'
+import socket, ssl, sys, threading
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.bind(("127.0.0.1", 8444)); l.listen(16)
+def one(c):
+    try:
+        line = b""
+        while not line.endswith(b"\r\n") and len(line) < 108:
+            line += c.recv(1)
+        t = ctx.wrap_socket(c, server_side=True); t.recv(4096)
+        b = ("SELFSIGNED for " + line.decode().split()[2] + "\n").encode()
+        t.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + str(len(b)).encode() + b"\r\n\r\n" + b)
+        t.close()
+    except Exception:
+        c.close()
+while True:
+    c, _ = l.accept()
+    threading.Thread(target=one, args=(c,), daemon=True).start()
+PY
+ip netns exec wsi-f python3 -I "$T/bp.py" "$T/bp.pem" "$T/bp.key" </dev/null >/dev/null 2>&1 &
+PIDS+=($!)
 
 printf 'casino.example\n' > "$T/gambling.txt"
+printf 'warn.example\n' > "$T/social.txt"
 cat > "$T/filter.toml" <<EOF
-block_ipv4 = "10.9.0.250"
+block_ipv4 = "10.7.0.2"
 log_file = "$T/dns.jsonl"
 socket = "$T/dns.sock"
 heartbeat_file = "$T/heartbeat"
@@ -102,10 +133,14 @@ lan_port = "lan"
 [[list]]
 category = "gambling"
 path = "$T/gambling.txt"
+[[list]]
+category = "social"
+path = "$T/social.txt"
 [[group]]
 name = "Everyone"
 subnets = ["0.0.0.0/0"]
-block_categories = ["gambling"]
+block_categories = ["gambling", "social"]
+category_actions = ["social=warn"]
 deny = ["fine.example/secret"]
 EOF
 inspect() {
@@ -124,6 +159,12 @@ quic() {
   ip netns exec wsi-c python3 -c "import socket;s=socket.socket(2,2);[s.sendto(b'quic',('10.9.0.1',443)) for _ in range(3)]"
   wait "$rp" 2>/dev/null || true; cat "$T/quic"
 }
+# the test servers are up before anything is checked
+for _ in $(seq 40); do
+  ip netns exec wsi-f ss -Hltn | grep -q '127.0.0.1:80 ' && ip netns exec wsi-f ss -Hltn | grep -q '127.0.0.1:8444 ' \
+    && ip netns exec wsi-r ss -Hltn | grep -q ':443 ' && break
+  sleep 0.25
+done
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
 sleep 1
@@ -133,6 +174,30 @@ ip netns exec wsi-f "$BIN" --config "$T/filter.toml" 2> "$T/wsa-dns.err" &
 DNS_PID=$!
 sleep 2
 check "bridge only: the site's own certificate" "$(get "$T/sites-ca.pem" fine.example /a)" "site page /a"
+
+# HTTPS to the box's own address (DNS points blocked and warned names there), the group inspected (not on the
+# bridge here): the page inside a certificate for the site's own name from the inspection CA
+box() { ip netns exec wsi-c curl -s --noproxy '*' --max-time 8 --cacert "$1" --resolve "$2:443:10.7.0.2" "https://$2$3" || true; }
+for _ in $(seq 20); do grep -q "HTTPS block pages on" "$T/wsa-dns.err" && break; sleep 0.5; done
+check "box address: a blocked site, the block page with the inspection CA (no certificate error)" \
+  "$(box "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
+sc=$(ip netns exec wsi-c openssl s_client -connect 10.7.0.2:443 -servername www.casino.example -CAfile "$T/ca.pem" </dev/null 2>/dev/null)
+check "box address: the certificate names the site and comes from the inspection CA" \
+  "$(echo "$sc" | grep -qE '^subject=.*CN ?= ?www\.casino\.example' && echo "$sc" | grep -qE '^issuer=.*Test inspection CA' \
+     && echo "$sc" | grep -q 'Verify return code: 0' && echo yes)" "yes"
+check "box address: a warned site, the warning page" "$(box "$T/ca.pem" warn.example /)" "BLOCKPAGE for 10.9.0.5 https"
+cont=$(ip netns exec wsi-f python3 -I -c "
+import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'continue 10.9.0.5 warn.example\n')
+print(s.recv(200).decode().strip())" "$T/dns.sock")
+check "Continue (as the warning page sends it)" "$(echo "$cont" | grep -c '"ok":true' | tr -d ' ')" "1"
+check "box address after Continue (the device still has the box's address): on to the real site, inspected" \
+  "$(box "$T/ca.pem" warn.example /after)" "site page /after"
+check "box address: an exempt site is passed on to the block page service, told the device" \
+  "$(ip netns exec wsi-c curl -s --noproxy "*" --max-time 8 -k --resolve exempt.example:443:10.7.0.2 https://exempt.example/ || true)" "SELFSIGNED for 10.9.0.5"
+check "box address: no site name (by address), passed on" \
+  "$(ip netns exec wsi-c curl -s --noproxy "*" --max-time 8 -k https://10.7.0.2/ || true)" "SELFSIGNED for 10.9.0.5"
+check "box address: shown pages are logged" \
+  "$(grep '"how":"blockpage"' "$T/flows.jsonl" | grep -c '"sni":"www.casino.example"' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
 
 inspect true 2
 for _ in $(seq 20); do grep -q "inspection on the bridge (LAN" "$T/wsa-dns.err" && break; sleep 0.5; done
@@ -180,6 +245,8 @@ check "not counted: a site that is not inspected" "$(rej exempt.example)" ""
 check "a page address on the block list: block page over HTTPS" \
   "$(get "$T/ca.pem" fine.example /secret/x)" "BLOCKPAGE for 10.9.0.5 https"
 check "a blocked site: block page over HTTPS" "$(get "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
+check "box address with inspection on the bridge too: the block page with the inspection CA" \
+  "$(box "$T/ca.pem" www.casino.example /)" "BLOCKPAGE for 10.9.0.5 https"
 check "an exempt site is passed on unopened" "$(get "$T/sites-ca.pem" exempt.example /e)" "site page /e"
 check "QUIC from an inspected device is dropped" "$(quic)" ""
 ip -n wsi-c route add 169.254.0.0/16 dev c0

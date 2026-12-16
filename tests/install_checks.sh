@@ -15,6 +15,14 @@ block_ip=$(sed -n 's/^block_ipv4 *= *"\(.*\)"/\1/p' /etc/wsa/filter.toml | head 
 for u in wsa-dns wsa-blockpage wsa-guard wsa-web wsa-sense wsa-identify; do
   check "$u is running" "systemctl is-active -q $u"
 done
+# (after an update the filter takes port 443 a few seconds after the old block page service lets it go)
+for _ in $(seq 15); do ss -Hltnp 'sport = :443' | grep -q wsa-dns && break; sleep 1; done
+check "HTTPS block pages: the filter answers 443, the block page service only inside the box (8444)" \
+  "ss -Hltnp 'sport = :443' | grep -q wsa-dns && ss -Hltn 'sport = :8444' | grep -q '127.0.0.1:8444' && ! ss -Hltnp 'sport = :443' | grep -q python"
+check "HTTPS block pages: a device that is not inspected still gets the block page's own certificate" \
+  "echo | timeout 5 openssl s_client -connect $block_ip:443 -servername games.example 2>/dev/null | grep -q 'subject=.*CN *= *'"
+check "the block page's certificate names the box's address ($block_ip)" \
+  "openssl x509 -in /etc/wsa/blockpage.pem -noout -ext subjectAltName | grep -qw \"IP Address:$block_ip\""
 check "boot does not wait for the bridge to be online" \
   "systemctl cat systemd-networkd-wait-online.service | grep -q '^ExecStart=/bin/true'"
 check "wsa-lists.timer is on" "systemctl is-enabled -q wsa-lists.timer"

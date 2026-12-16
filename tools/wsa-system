@@ -44,7 +44,7 @@ UNDO = "/etc/wsa/network-undo"
 TIMESYNCD_CONF = "/etc/systemd/timesyncd.conf.d/wsa.conf"
 WEB_ENV = "/etc/wsa/web.env"
 WEB_PENDING = "/etc/wsa/web-pending.json"
-RESERVED_PORTS = {22: "SSH", 53: "DNS", 80: "the block page", 443: "the block page"}
+RESERVED_PORTS = {22: "SSH", 53: "DNS", 80: "the block page", 443: "the block page", 8444: "the block page (inside the box)"}
 HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 LABEL = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 ZONE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")

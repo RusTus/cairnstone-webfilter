@@ -365,5 +365,39 @@ except OSError as e:
 check("HTTPS: one silent connection does not hold up the others", ok)
 idle.close()
 
+# from the filter on this box (wsa-dns answers port 443): a PROXY line with the device's address, then its TLS
+a, b = socket.socketpair()
+a.sendall(b"PROXY TCP4 192.0.2.5 192.0.2.1 50000 443\r\n\x16\x03\x01")
+check("PROXY line: the device's address", bp.proxy_line(b, ("127.0.0.1", 9)) == ("192.0.2.5", 50000))
+check("PROXY line: the TLS after it is left unread", b.recv(3) == b"\x16\x03\x01")
+a.sendall(b"PROXY TCP4 192.0.2.5 192.0.2.1 50000 443\r\n")
+check("PROXY line: only from this box", bp.proxy_line(b, ("192.0.2.9", 9)) is None)
+a.close(); b.close()
+a, b = socket.socketpair()
+a.sendall(b"GET / HTTP/1.1\r\n")
+check("PROXY line: anything else is refused", bp.proxy_line(b, ("127.0.0.1", 9)) is None)
+a.close(); b.close()
+psrv = bp.Server(("127.0.0.1", 0), bp.Handler, ctx, proxied=True)
+threading.Thread(target=psrv.serve_forever, daemon=True).start()
+raw = socket.create_connection(("127.0.0.1", psrv.server_address[1]), timeout=5)
+raw.sendall(b"PROXY TCP4 192.0.2.5 192.0.2.1 50000 443\r\n")
+tls = cc.wrap_socket(raw, server_hostname="games.example")
+tls.sendall(b"GET / HTTP/1.1\r\nHost: games.example\r\nConnection: close\r\n\r\n")
+got = b""
+while True:
+    x = tls.recv(65536)
+    if not x:
+        break
+    got += x
+check("HTTPS from the filter: the page, for the device named in the PROXY line", got.startswith(b"HTTP/1.0 403") or got.startswith(b"HTTP/1.1 403"), got[:80])
+tls.close()
+raw = socket.create_connection(("127.0.0.1", psrv.server_address[1]), timeout=5)
+try:
+    cc.wrap_socket(raw, server_hostname="games.example")
+    ok = False
+except (ssl.SSLError, OSError):
+    ok = True
+check("HTTPS from the filter: without a PROXY line, nothing", ok)
+
 print("all ok" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
