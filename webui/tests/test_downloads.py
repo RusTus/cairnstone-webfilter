@@ -44,6 +44,10 @@ check("download alert at the download level", event_kind(e, DEFAULT_LEVELS) == (
 text = describe({"kind": "download", "category": "dl:scripts", "device": "192.0.2.9", "name": "PC-9",
                  "site": "x.example", "files": ["invoice.pdf.js"], "count": 1})
 check("alert text", text == "Download blocked (Scripts): PC-9 (192.0.2.9) → invoice.pdf.js from x.example", text)
+text = describe({"kind": "download", "category": "dl:scripts", "device": "192.0.2.9", "name": "PC-9",
+                 "site": "x.example", "files": ["invoice.pdf.js"], "count": 1, "monitored": True})
+check("a monitored download is not called blocked",
+      text == "Download allowed (monitored) (Scripts): PC-9 (192.0.2.9) → invoice.pdf.js from x.example", text)
 
 check("needs sign-in", call("GET", "/api/downloads")[0] == 401)
 call("POST", "/api/auth/login", {"username": "admin", "password": "admin"})

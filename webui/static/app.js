@@ -6671,10 +6671,13 @@ const WALL_MODES = [
   ['open', 'Anyone on the network', 'Anyone who can reach this web interface can open /wall without signing in.'],
 ];
 // warn and audit modes: say what really happened
+// what really happened, in place of "blocked" (before any ": file" after it): warned, monitored or audit only
 function modeTitle(a, t) {
-  if (a.continued) return t.replace(/ blocked$/, '') + ': continued past the warning';
-  if (a.warned) return t.replace(/ blocked$/, '') + ': warning shown';
-  if (a.audit) return t.replace(/ blocked$/, ' (would be blocked)');
+  const b = / blocked(?=:|$)/;
+  if (a.continued) return t.replace(b, ': continued past the warning');
+  if (a.warned) return t.replace(b, ': warning shown');
+  if (a.monitored) return t.replace(b, ' allowed (monitored)');
+  if (a.audit) return t.replace(b, ' (would be blocked)');
   return t;
 }
 function everyText(secs) { return secs >= 90 ? Math.round(secs / 60) + ' min' : secs + ' s'; }

@@ -31,7 +31,7 @@ function describe(a) {
   } else if (a.warned) {
     d.title = d.title.replace(/ blocked$/, '') + ': warning shown';
   } else if (a.monitored) {  // a category set to Monitor: let through, watched
-    d.title = d.title.replace(/ blocked$/, ' (monitored)');
+    d.title = d.title.replace(/ blocked$/, ' allowed (monitored)');
     d.why = 'Monitored: this category is allowed for this group but watched. ' + d.why;
   } else if (a.audit) {  // enforcement off: it was let through
     d.title = d.title.replace(/ blocked$/, ' (would be blocked)');

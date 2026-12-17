@@ -140,7 +140,8 @@ def describe(a: dict) -> str:
     if k == "download":
         from .downloads import KINDS
         what = KINDS.get(a.get("category") or "", {}).get("name", "File")
-        verb = "would have been blocked (audit mode)" if a.get("audit") else "blocked"
+        verb = ("would have been blocked (audit mode)" if a.get("audit") else "allowed (monitored)" if a.get("monitored")
+                else "warned, and they continued" if a.get("continued") else "warned" if a.get("warned") else "blocked")
         files = ", ".join(a.get("files") or []) or "a file"
         return f"Download {verb} ({what}): {who} → {files} from {a.get('site')}{n}"
     if k == "virus":
