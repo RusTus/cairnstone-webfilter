@@ -528,6 +528,8 @@ struct RedirectsInner {
     recent: HashMap<(IpAddr, String), (String, u64)>,
     /// site -> the sites it sends people to, with when last seen
     seen: HashMap<String, HashMap<String, u64>>,
+    /// site -> the names its pages asked for that were blocked (from Referer/Origin), with when last and how often
+    parts: HashMap<String, HashMap<String, (u64, u32)>>,
     /// When the maps were last cleaned (at most every 10 s, so a flood of redirects cannot keep rescanning them)
     cleaned: u64,
 }
@@ -600,6 +602,50 @@ impl Redirects {
         let m = self.0.lock().ok()?;
         let (from, t) = m.recent.get(&(client, base_domain(name)))?;
         (*t + CAME_FROM_SECS > now()).then(|| from.clone())
+    }
+    /// A page on `from` asked for `host`, which was blocked: remembered for "What it needed" when it is
+    /// another site (a page's own blocked parts are not something to allow separately).
+    pub fn note_part(&self, from: &str, host: &str) {
+        let (fb, h) = (
+            base_domain(from),
+            host.trim_end_matches('.').to_ascii_lowercase(),
+        );
+        if fb == base_domain(&h) || h.is_empty() {
+            return;
+        }
+        let Ok(mut m) = self.0.lock() else { return };
+        let t = now();
+        if m.parts.len() >= REDIRECTS_MAX && m.cleaned + 10 <= t {
+            m.cleaned = t;
+            m.parts.retain(|_, v| {
+                v.retain(|_, w| w.0 + SEEN_SECS > t);
+                !v.is_empty()
+            });
+        }
+        if m.parts.len() < REDIRECTS_MAX || m.parts.contains_key(&fb) {
+            let list = m.parts.entry(fb).or_default();
+            if list.len() < 50 || list.contains_key(&h) {
+                let e = list.entry(h).or_insert((t, 0));
+                *e = (t, e.1.saturating_add(1));
+            }
+        }
+    }
+    /// The blocked names `name`'s pages asked for in the last week: (name, when last, how often), most recent first.
+    pub fn parts(&self, name: &str) -> Vec<(String, u64, u32)> {
+        let Ok(m) = self.0.lock() else { return vec![] };
+        let t = now();
+        let mut v: Vec<(String, u64, u32)> = m
+            .parts
+            .get(&base_domain(name))
+            .map(|x| {
+                x.iter()
+                    .filter(|(_, w)| w.0 + SEEN_SECS > t)
+                    .map(|(k, w)| (k.clone(), w.0, w.1))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v
     }
     /// The other sites `name` sent people to in the last week, most recent first.
     pub fn targets(&self, name: &str) -> Vec<String> {
@@ -1691,6 +1737,21 @@ mod tests {
             r.targets("poker.example"),
             vec!["cards.example".to_string()]
         );
+        // what a site's pages needed that was blocked
+        r.note_part("www.shop.example", "cdn.shop.example"); // its own part: not listed
+        r.note_part("www.shop.example", "pay.cards.example");
+        r.note_part("shop.example", "PAY.cards.example.");
+        r.note_part("www.shop.example", "fonts.other.example");
+        let p = r.parts("shop.example");
+        assert_eq!(p.len(), 2);
+        let pay = p.iter().find(|x| x.0 == "pay.cards.example").unwrap();
+        assert_eq!(pay.2, 2);
+        assert!(r.parts("cards.example").is_empty());
+        for i in 0..REDIRECTS_MAX + 500 {
+            r.note_part(&format!("s{i}.example"), "x.other.example");
+        }
+        assert!(r.0.lock().unwrap().parts.len() <= REDIRECTS_MAX);
+        assert_eq!(r.parts("www.shop.example").len(), 2);
     }
 
     #[test]

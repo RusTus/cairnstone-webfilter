@@ -80,13 +80,14 @@ r = call("GET", "/api/requests")[1]
 x = next(i for i in r["items"] if i["site"] == "www.poker.example")
 check("a request says where it sends people, and where it came from", x["redirects"] == ["cards.example"]
       and x["from"] == "ads.example", x)
+check("...and what its pages needed that was blocked", x.get("needs") == ["chips-cdn.example"], x)
 check("only the sites it sends people to can be allowed with it",
       call("POST", f"/api/requests/{x['id']}", {"decision": "allow", "also": ["other.example"]})[0] == 422)
-st, y = call("POST", f"/api/requests/{x['id']}", {"decision": "allow", "span": "1h", "also": ["cards.example"]})
+st, y = call("POST", f"/api/requests/{x['id']}", {"decision": "allow", "span": "1h", "also": ["cards.example", "chips-cdn.example"]})
 allow = next(g for g in tomllib.load(open(filt, "rb"))["group"] if g["name"] == group)["allow"]
-check("...allowed together, for the same time", st == 200 and y["also"] == ["cards.example"] and y["until"]
-      and "poker.example" in allow and "cards.example" in allow, (st, y, allow))
-for site in ("poker.example", "cards.example"):  # (leave the for-a-while list as the next tests expect it)
+check("...allowed together, for the same time", st == 200 and y["also"] == ["cards.example", "chips-cdn.example"] and y["until"]
+      and "poker.example" in allow and "cards.example" in allow and "chips-cdn.example" in allow, (st, y, allow))
+for site in ("poker.example", "cards.example", "chips-cdn.example"):  # (leave the for-a-while list as the next tests expect it)
     check(f"...ending {site} works", call("POST", "/api/allow-temp", {"group": group, "site": site, "action": "end"})[0] == 200)
 check("...or on the wall screen", not [a for a in call("GET", "/api/wall/feed")[1]["alerts"] if a["kind"] == "request"])
 # several at once, and always decline

@@ -498,6 +498,14 @@ controller. `-Install` removes every other copy for the same box, under its name
   pattern, or address range), then Always allow, Always block, filter bypass (encrypted DNS) and the category lists,
   with the list entry that matched, its line in the list and where the list comes from. Hover the magnifier for a
   one-line summary. It uses today's settings and says when the result at the time was different.
+- **What it needed**: a site that opens blank or half broken usually needs another name that is blocked (fonts,
+  sign-in, a payment or video service, a bot check). The puzzle piece on an Activity row or a device's timeline, the
+  bottom of the **Why?** panel and **Check a site** on the Policy page list them. *Its pages asked for these*: the
+  filter saw a page of the site ask for the name (Referer/Origin, in inspected HTTPS or the proxy) and blocked it;
+  kept 7 days, ticked. *Blocked right after it was opened*: the same device had the name blocked within 10 seconds of
+  opening the site ("after 3 of 4 visits"); it may be something else on the PC, so not ticked. Each has **Allow** and
+  **Don't inspect** (with a reason for the Admin log); **Allow the ticked…** allows several at once. On **Requests**,
+  the certain ones are offered as **Also allow** with the request.
 - **Intrusions**: alerts from intrusion detection (off by default; needs about 540 MB of memory). It watches a copy
   of the traffic, so it never slows browsing; when the box is too busy it misses packets instead. **Keeping up**
   (Settings card) shows how many it missed in the last hour, and more than 5% raises a warning on the wall screen.

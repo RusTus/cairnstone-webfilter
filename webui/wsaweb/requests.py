@@ -123,6 +123,12 @@ def redirects(site: str) -> list[str] | None:
     return [x for x in d.get("to") or [] if isinstance(x, str) and SITE.match(x)][:5]
 
 
+def needed_by(site: str) -> list[str]:
+    """Other names `site`'s pages asked for that were blocked (What it needed, the certain ones), most recent first."""
+    from .needs import certain
+    return [p["host"] for p in certain(site) or []][:10]
+
+
 def collect() -> list[dict]:
     """Picks up new requests from the block page; returns all of them, oldest first."""
     with _LOCK:
@@ -186,14 +192,17 @@ def get_requests(user: str = Depends(current_user)):
     from .devices import Ident
     items = collect()
     ident = Ident()
-    out, sent = [], {}
+    out, sent, needed = [], {}, {}
     for r in list(reversed(items))[:200]:
         extra = {}
         if r["status"] == "pending":
             # one question per site, and none after the filter fails to answer (each can wait 3 s)
             if r["site"] not in sent and None not in sent.values():
                 sent[r["site"]] = redirects(r["site"])
+                if sent[r["site"]] is not None:
+                    needed[r["site"]] = needed_by(r["site"])
             extra["redirects"] = sent.get(r["site"]) or []
+            extra["needs"] = [x for x in needed.get(r["site"]) or [] if x not in extra["redirects"]]
         out.append({**r, "name": ident.admin_name(r["client"]) or ident.auto_name(r["client"]),
                     "user": ident.user(r["client"]) if hasattr(ident, "user") else None, **extra})
     return {"enabled": enabled(), "pending": sum(r["status"] == "pending" for r in items), "items": out,
@@ -223,7 +232,7 @@ class Decision(BaseModel):
     group: str = Field(default="", max_length=64)  # allow: for this policy group (default: the person's)
     note: str = Field(default="", max_length=300)
     span: str = Field(default="", max_length=8)  # allow: "" for good, or 1h / today / week
-    also: list[str] = Field(default=[], max_length=5)  # allow: also the sites it sends people to (see redirects)
+    also: list[str] = Field(default=[], max_length=15)  # allow: also the sites it sends people to (see redirects) or needed
     remember: bool = False   # decline: decline new requests for this site from now on (auto_decline)
 
 
@@ -350,10 +359,10 @@ def decide(rid: str, body: Decision, user: str = Depends(current_user)):
         group = body.group or r["group"]
         if not group:
             raise HTTPException(422, "Choose the policy group to allow it for.")
-        seen = (redirects(r["site"]) or []) if body.also else []
+        seen = [*(redirects(r["site"]) or []), *needed_by(r["site"])] if body.also else []
         also = [x for x in dict.fromkeys(a.strip().lower() for a in body.also) if x in seen]
         if len(also) != len(set(body.also)):
-            raise HTTPException(422, "Only the sites this one sends people to can be allowed with it.")
+            raise HTTPException(422, "Only the sites this one sends people to, or that its pages needed, can be allowed with it.")
         fields = _allow(r, group, body.span, also, user)
     got = _apply({rid: {**fields, "by": user, "decided": int(time.time()), "note": _text(body.note, 300)}})
     if not got:

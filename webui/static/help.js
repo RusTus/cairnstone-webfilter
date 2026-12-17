@@ -54,6 +54,23 @@ const HELP = {
       'Lansweeper (Account settings, Developer tools, API clients).',
     ],
   },
+  needs: {
+    title: 'What it needed',
+    short: 'Other names blocked while a site loaded',
+    body: [
+      'A page is often built from other sites: fonts, sign-in, payments, a video player. When one of those is blocked the page can ' +
+      'open blank or half broken, and nothing says why. This lists them.',
+      'Its pages asked for these: the filter saw a page of the site ask for the name (from the request’s Referer or Origin) and ' +
+      'blocked it. Seen in inspected HTTPS and the proxy, kept for 7 days. These are ticked.',
+      'Blocked right after it was opened: the same device had the name blocked within a few seconds of opening the site. Often ' +
+      'right, but it can be something else running on the PC at the same time, so these are not ticked. "After 3 of 4 visits" ' +
+      'means it was blocked after most of the visits: a good sign it belongs to the site.',
+      'Allow… or Allow the ticked… adds them to the Always allow list of the groups you choose. Don’t inspect adds a name to the ' +
+      'HTTPS inspection exemptions (for a part that refuses the inspection certificate), with a reason for the Admin log.',
+      'It shows in the Why? panel, in Check a site on the Policy page, on Activity rows and the device timeline, and in Requests as ' +
+      'Also allow.',
+    ],
+  },
   site_check: {
     title: 'Check a site',
     short: 'What every policy group does with a site, and why',

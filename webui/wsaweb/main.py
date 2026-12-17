@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import certreject, scanners, awayblock, dnsvia, phone, signin, extension, inbound, review, sites, terminal, update  # noqa: F401 (routers)
-from . import agent, agentdash, agentident, elkdns, agentmac, agentmsi, agentsign, appcat, shots, connection, worktime  # noqa: F401 (routers)
+from . import agent, agentdash, agentident, elkdns, agentmac, agentmsi, agentsign, appcat, shots, connection, worktime, needs  # noqa: F401 (routers)
 from . import person, activity, adminlog, corrections, alerts, apps, detect, downloads, scan, assistant, auth, backup, bypass, branding, golive, health, limits, certs, devices, directory, explain, history, inspection, language, proxy, settings, ids, lists, policy, requests, searches, setup, siem, status, summary, sync, tempallow, quarantine, manager, allowreview, staffstatus, lansweeper, users, vpnusers, wall, webconf
 
 STATIC = os.environ.get("WSA_STATIC", os.path.join(os.path.dirname(__file__), "..", "static"))
@@ -55,6 +55,7 @@ app.include_router(summary.router)
 app.include_router(siem.router)
 app.include_router(branding.router)
 app.include_router(explain.router)
+app.include_router(needs.router)
 app.include_router(settings.router)
 app.include_router(bypass.router)
 app.include_router(health.router)

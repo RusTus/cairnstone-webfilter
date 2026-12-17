@@ -141,6 +141,8 @@ echo "--- HTTPS inspection"
 python3 webui/tests/test_inspection.py "$u" "$tmp" || fail=1
 echo "--- why (explain)"
 python3 webui/tests/test_explain.py "$u" || fail=1
+echo "--- what it needed"
+python3 webui/tests/test_needs.py "$u" "$tmp/logs" || fail=1
 echo "--- branding"
 python3 webui/tests/test_branding.py "$u" || fail=1
 echo "--- history"

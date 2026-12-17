@@ -307,6 +307,15 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
                         serde_json::json!({"name": name, "to": p.redirects.targets(name)})
                             .to_string()
                     }
+                    (["needs", name], Ok(p)) => {
+                        let parts: Vec<_> = p
+                            .redirects
+                            .parts(name)
+                            .into_iter()
+                            .map(|(h, t, n)| serde_json::json!({"host": h, "last": t, "count": n}))
+                            .collect();
+                        serde_json::json!({"name": name, "parts": parts}).to_string()
+                    }
                     (["continue", ip, name], Ok(p)) => match ip.parse() {
                         Ok(ip) => continue_to(&p, ip, name, &log_file),
                         Err(_) => r#"{"error":"bad address"}"#.into(),

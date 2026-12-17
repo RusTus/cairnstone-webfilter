@@ -3,6 +3,7 @@
 runs the real binary (`wsa-dns --config FILTER explain CLIENT NAME`) when FAKE_DNS_REAL names one; otherwise it
 answers with a fixed example. Usage: fake_dns_socket.py SOCKET FILTER"""
 import json
+import time
 import os
 import socket
 import subprocess
@@ -31,6 +32,11 @@ def answer(line: str) -> str:
     if len(parts) == 2 and parts[0] == "redirects":
         # (a test site that sends people elsewhere, as the filter would have seen it)
         return json.dumps({"name": parts[1], "to": ["cards.example"] if parts[1].endswith("poker.example") else []})
+    if len(parts) == 2 and parts[0] == "needs":
+        # (names a test site's pages asked for that were blocked, as the filter would have seen them)
+        parts_of = {"poker.example": ["chips-cdn.example"], "landing.example": ["api.helper.example"]}
+        return json.dumps({"name": parts[1], "parts": [{"host": h, "last": int(time.time()) - 60, "count": 3}
+                                                       for h in parts_of.get(".".join(parts[1].split(".")[-2:]), [])]})
     if len(parts) != 3 or parts[0] != "explain":
         return json.dumps({"error": "usage"})
     _, ip, name = parts

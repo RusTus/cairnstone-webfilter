@@ -1204,6 +1204,12 @@ fn to_block_page(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who:
 /// page did not answer). A page's parts never get the page itself (nobody sees it, and a picture cannot show it):
 /// a part of a continued page is let through (`continue_part`), anything else a short refusal.
 pub(crate) fn block_answer(req: &Request, path: &str, who: &Who, body: &[u8]) -> Vec<u8> {
+    if !path.starts_with("/__")
+        && let Some(from) = from_site(req)
+        && let Ok(p) = who.sh.policy.read()
+    {
+        p.redirects.note_part(&from, who.site);
+    }
     if is_part(req) && !path.starts_with("/__") {
         if let Some(a) = continue_part(req, path, who) {
             return a;
@@ -2715,13 +2721,24 @@ mod tests {
                     .ends_with("body=abc")
             );
             // a path entry: the block page, nothing reaches the site
-            let (st, b) = h2_req(&send, "GET", "/games/x", &[], "").await;
+            let (st, b) = h2_req(
+                &send,
+                "GET",
+                "/games/x",
+                &[("referer", "https://www.shop.example/cart")],
+                "",
+            )
+            .await;
             assert_eq!((st, b.as_str()), (403, "block page!\n"));
             assert_eq!(
                 bp_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
                 "GET /games/x host=localhost client=127.0.0.1 scheme=https"
             );
             assert!(h2_rx.try_recv().is_err());
+            // ...and the site the page came from "needed" it (What it needed)
+            let parts = sh.policy.read().unwrap().redirects.parts("shop.example");
+            assert_eq!(parts.len(), 1);
+            assert_eq!(parts[0].0, "localhost");
             // the connection goes on after a block
             assert_eq!(
                 h2_req(&send, "GET", "/after", &[], "").await.1,

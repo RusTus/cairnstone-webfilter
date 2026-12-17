@@ -483,11 +483,13 @@ async function activity(main) {
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
           '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
-          (e.site ? whyBtn(e.client, e.site, e) : '') + allowRowBtn(e) + '</td></tr>';
+          (e.site ? whyBtn(e.client, e.site, e) : '') + allowRowBtn(e) +
+          (e.site && e.action !== 'through' && !/^[0-9.:]+$/.test(e.site) ? needsBtn(e.site, e.client, e.group, true) : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
     if (page || more) t.appendChild(pg);
     wireWhy(t);
     wireAllow(t);
+    wireNeeds(t);
     t.querySelectorAll('[data-device]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/device?ip=' + encodeURIComponent(b.dataset.device); });
     });
@@ -2635,7 +2637,8 @@ async function allowPanel(o, done) {
   if (o.entry && choices.indexOf(o.entry) < 0) choices.push(o.entry);
   const par = parentOf(o.site);
   if (par && choices.indexOf(par) < 0) choices.push(par);
-  const sec = ALLOW_WARN_CATS.indexOf(o.category) >= 0;
+  const multi = o.sites && o.sites.length > 1 ? o.sites : null;  // What it needed: allow several at once
+  const sec = ALLOW_WARN_CATS.indexOf(o.category) >= 0 || (o.categories || []).some(function (c) { return ALLOW_WARN_CATS.indexOf(c) >= 0; });
   const bg = document.createElement('div');
   bg.id = 'allowpv';
   bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Allow a site"><div class="card-head">' +
@@ -2647,11 +2650,13 @@ async function allowPanel(o, done) {
       'it is a mistake.</p>' : '') +
     (o.category === 'deny-list' ? '<p class="notice">It is on this group’s Always block list: Always allow wins, but you may ' +
       'rather take it off that list on the Policy page.</p>' : '') +
-    '<h3 class="sub-head">What to allow</h3>' + choices.map(function (c, i) {
+    '<h3 class="sub-head">What to allow</h3>' + (multi ? multi.map(function (c) {
+      return '<label class="check-row"><input type="checkbox" data-al-site="' + esc(c) + '" checked> <span class="mono">' + esc(c) + '</span></label>';
+    }).join('') : choices.map(function (c, i) {
       return '<label class="check-row"><input type="radio" name="al-site" value="' + esc(c) + '"' + (i === 0 ? ' checked' : '') + '> <span class="mono">' +
         esc(c) + '</span>' + (i === 0 ? ' <span class="muted">(this site and its subdomains)</span>' : c === par ? ' <span class="muted">' +
         '(the whole domain)</span>' : ' <span class="muted">(the entry that matched)</span>') + '</label>';
-    }).join('') +
+    }).join('')) +
     '<h3 class="sub-head">For which policy groups</h3>' + groups.map(function (g) {
       return '<label class="check-row"><input type="checkbox" data-al-group="' + esc(g) + '"' + (g === o.group ? ' checked' : '') + '> ' +
         esc(g) + (g === o.group ? ' <span class="muted">(the device’s group)</span>' : '') + '</label>';
@@ -2667,18 +2672,27 @@ async function allowPanel(o, done) {
   bg.querySelector('.why-x').addEventListener('click', close);
   bg.querySelector('#al-cancel').addEventListener('click', close);
   bg.querySelector('#al-go').addEventListener('click', async function (ev) {
-    const site = bg.querySelector('[name="al-site"]:checked').value;
+    const sites = multi ? Array.prototype.filter.call(bg.querySelectorAll('[data-al-site]'), function (c) { return c.checked; })
+      .map(function (c) { return c.dataset.alSite; }) : [bg.querySelector('[name="al-site"]:checked').value];
+    const site = sites.join(', ');
     const gs = Array.prototype.filter.call(bg.querySelectorAll('[data-al-group]'), function (c) { return c.checked; })
       .map(function (c) { return c.dataset.alGroup; });
     const er = bg.querySelector('#al-err');
     if (!gs.length) { er.textContent = 'Pick at least one group.'; er.hidden = false; return; }
+    if (!sites.length) { er.textContent = 'Pick at least one site.'; er.hidden = false; return; }
     if (sec && !confirm('Allow ' + site + ' although it is in a security category?')) return;
     const span = bg.querySelector('#al-span').value;
     const btn = ev.currentTarget;
     btn.disabled = true;
-    let r;
-    try { r = await api('/api/review/allow', { method: 'POST', body: { site: site, groups: gs, span: span } }); }
-    catch (e) { er.textContent = e.message; er.hidden = false; btn.disabled = false; return; }
+    let r, done_n = 0;
+    try {
+      for (const one of sites) { r = await api('/api/review/allow', { method: 'POST', body: { site: one, groups: gs, span: span } }); done_n++; }
+    } catch (e) {
+      er.textContent = (done_n ? 'Allowed ' + sites.slice(0, done_n).join(', ') + '; then: ' : '') + e.message; er.hidden = false;
+      btn.disabled = false;
+      if (done_n && done) done(site, gs);
+      return;
+    }
     bg.querySelector('#al-msg').textContent = 'Allowed: ' + site + ' for ' + gs.join(', ') + ', ' + untilText(r.until) + '.' +
       (r.already && r.already.length ? ' It was already allowed for good in ' + r.already.join(', ') + ', so it stays that way there.' : '');
     bg.querySelector('#al-go').hidden = true;
@@ -2709,6 +2723,105 @@ function allowRowBtn(e) {
 function wireAllow(root, done) {
   root.querySelectorAll('[data-allow-now]').forEach(function (b) {
     b.addEventListener('click', function () { allowPanel(JSON.parse(b.dataset.allowNow), done); });
+  });
+}
+// ---- What it needed: other names blocked while a site loaded (its pages asked for them, or right after it on the device) ----
+function needsBtn(site, client, group, iconOnly) {
+  if (iconOnly) return '<button type="button" class="icon-btn small needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
+    esc(client || '') + '" data-needs-group="' + esc(group || '') + '" title="What it needed: other names blocked while ' + esc(site) +
+    ' loaded" aria-label="What it needed">' + icon('puzzle') + '</button>';
+  return '<button type="button" class="btn btn-quiet small-btn needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
+    esc(client || '') + '" data-needs-group="' + esc(group || '') + '" title="Other names blocked while ' + esc(site) + ' loaded">' +
+    icon('puzzle') + 'What it needed</button>';
+}
+function wireNeeds(root) {
+  root.querySelectorAll('[data-needs-site]').forEach(function (b) {
+    b.addEventListener('click', function () { showNeeds(b.dataset.needsSite, b.dataset.needsClient, b.dataset.needsGroup); });
+  });
+}
+function showNeeds(site, client, group) {
+  const old = document.getElementById('needspv');
+  if (old) old.remove();
+  const bg = document.createElement('div');
+  bg.id = 'needspv';
+  bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="What it needed"><div class="card-head">' +
+    '<span class="i">' + icon('puzzle') + '</span><h2>What ' + esc(site) + ' needed</h2><button type="button" class="icon-btn why-x" title="Close">' +
+    icon('x') + '</button></div><div class="card-body"><div class="needs-out"></div></div></aside>';
+  document.body.appendChild(bg);
+  const close = function () { bg.remove(); };
+  bg.querySelector('.why-back').addEventListener('click', close);
+  bg.querySelector('.why-x').addEventListener('click', close);
+  needsInto(bg.querySelector('.needs-out'), site, client, group, true);
+}
+function needsRow(p, sure, d, admin, group) {
+  const g = p.group || group || '';
+  const when = sure ? num(p.count) + (p.count === 1 ? ' time' : ' times') + ', last ' + ago(p.last).toLowerCase()
+    : 'after ' + num(p.visits) + ' of ' + num(d.visits) + (d.visits === 1 ? ' visit' : ' visits') + ', last ' + ago(p.last).toLowerCase() +
+      (p.devices > 1 ? ', ' + num(p.devices) + ' devices' : '');
+  return '<li class="needs-row">' + (admin ? '<input type="checkbox" data-need="' + esc(p.host) + '" data-need-cat="' + esc(p.category || '') +
+    '" data-need-group="' + esc(g) + '"' + (sure ? ' checked' : '') + ' aria-label="Pick ' + esc(p.host) + '">' : '') +
+    '<div class="needs-main"><span class="mono">' + esc(p.host) + '</span>' +
+    (p.category ? ' <span class="badge b-info">' + esc(catName(p.category === 'deny-list' ? 'Always block' : p.category)) + '</span>' : '') +
+    (p.never_inspect ? ' <span class="badge b-plain" title="On the Don\u2019t inspect list">Not inspected</span>' : '') +
+    '<div class="muted small">' + esc(when) + '</div></div>' +
+    (admin ? '<span class="needs-act"><button type="button" class="btn ghost small-btn" data-allow-now="' + esc(JSON.stringify({ site: p.host,
+      group: g, category: p.category || '', entry: '' })) + '">' + icon('check') + 'Allow</button>' +
+      (p.never_inspect ? '' : '<button type="button" class="btn ghost small-btn" data-need-noinsp="' + esc(p.host) + '" title="Add ' +
+        esc(p.host) + ' to Don\u2019t inspect">' + icon('eyeoff') + 'Don\u2019t inspect</button>') + '</span>' : '') + '</li>';
+}
+// fills `el` with what `site` needed (on `client`, when given); `lead`: a line saying what this is, for a panel of its own
+async function needsInto(el, site, client, group, lead) {
+  el.innerHTML = '<p class="muted">Looking…</p>';
+  let d;
+  try { d = await api('/api/needs?site=' + encodeURIComponent(site) + (client ? '&client=' + encodeURIComponent(client) : '')); }
+  catch (e) { el.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
+  const admin = ME.role === 'admin';
+  const again = function () { needsInto(el, site, client, group, lead); };
+  const none = !d.certain.length && !d.likely.length;
+  el.innerHTML = '<div class="needs">' + (lead ? '' : '<h3 class="sub-head">' + icon('puzzle') + 'What it needed' + helpTip('needs') + '</h3>') +
+    (lead ? '<p class="hint">Other names that were blocked while ' + esc(site) + ' loaded. A page that opens blank or half broken ' +
+      'usually needs one of these.' + helpTip('needs') + '</p>' : '') +
+    (!d.filter ? '<p class="notice">The filter did not answer, so only the likely ones are shown.</p>' : '') +
+    (none ? '<p class="muted">Nothing blocked was seen while ' + esc(site) + ' loaded' + (client ? ' on this device' : '') + '.' +
+      (d.visits ? '' : ' It was not opened' + (client ? ' on this device' : '') + ' lately, so there is nothing to go by.') + '</p>' : '') +
+    (d.certain.length ? '<p class="needs-kind"><b>Its pages asked for these</b> <span class="muted small">(seen in inspected traffic, last 7 days)</span></p>' +
+      '<ul class="needs-list">' + d.certain.map(function (p) { return needsRow(p, true, d, admin, group); }).join('') + '</ul>' : '') +
+    (d.likely.length ? '<p class="needs-kind"><b>Blocked right after it was opened</b> <span class="muted small">(same device, within ' +
+      esc(num(d.secs)) + ' s; may be something else on the PC)</span></p>' +
+      '<ul class="needs-list">' + d.likely.map(function (p) { return needsRow(p, false, d, admin, group); }).join('') + '</ul>' : '') +
+    (admin && !none ? '<div class="btn-row"><button type="button" class="btn small-btn" data-need-all>' + icon('check') + 'Allow the ticked…</button>' +
+      '<button type="button" class="btn ghost small-btn" data-need-noinsp-all>' + icon('eyeoff') + 'Don\u2019t inspect the ticked…</button></div>' : '') +
+    '<p class="form-error needs-err" hidden></p></div>';
+  wireAllow(el, again);
+  const err = el.querySelector('.needs-err');
+  const ticked = function () { return Array.prototype.filter.call(el.querySelectorAll('[data-need]'), function (c) { return c.checked; }); };
+  const noInspect = async function (names) {
+    const why = prompt('Don\u2019t inspect ' + names.join(', ') + ' (and everything under ' + (names.length === 1 ? 'it' : 'them') + ')?\n\n' +
+      'Why? (goes to the Admin log)', 'Needed by ' + site);
+    if (why === null) return;
+    try {
+      for (const n of names) await api('/api/inspection/rejections/exempt', { method: 'POST', body: { site: n, reason: why } });
+    } catch (e) { err.textContent = e.message; err.hidden = false; return; }
+    again();
+  };
+  el.querySelectorAll('[data-need-noinsp]').forEach(function (b) {
+    b.addEventListener('click', function () { noInspect([b.dataset.needNoinsp]); });
+  });
+  const all = el.querySelector('[data-need-all]');
+  if (all) all.addEventListener('click', function () {
+    const t = ticked();
+    if (!t.length) { err.textContent = 'Tick the names to allow first.'; err.hidden = false; return; }
+    err.hidden = true;
+    const gs = t.map(function (c) { return c.dataset.needGroup; }).filter(Boolean);
+    allowPanel({ site: t[0].dataset.need, sites: t.map(function (c) { return c.dataset.need; }), group: group || gs[0] || '',
+      category: t.length === 1 ? t[0].dataset.needCat : '', categories: t.map(function (c) { return c.dataset.needCat; }), entry: '' }, again);
+  });
+  const nall = el.querySelector('[data-need-noinsp-all]');
+  if (nall) nall.addEventListener('click', function () {
+    const t = ticked().filter(function (c) { return !c.closest('li').querySelector('.b-plain'); }).map(function (c) { return c.dataset.need; });
+    if (!t.length) { err.textContent = 'Tick names that are still inspected first.'; err.hidden = false; return; }
+    err.hidden = true;
+    noInspect(t);
   });
 }
 // #/allow?site=&group=&category=: the block page's "Administrator: allow this site" link
@@ -2749,8 +2862,9 @@ async function showWhy(client, site, then) {
   body.innerHTML = '<p class="muted">Asking the filter…</p>';
   try {
     const d = await api('/api/explain?client=' + encodeURIComponent(client) + '&name=' + encodeURIComponent(site));
-    body.innerHTML = whyHtml(d, then);
+    body.innerHTML = whyHtml(d, then) + '<div class="why-needs"></div>';
     wireAllow(body, function () { showWhy(client, site, then); });
+    needsInto(body.querySelector('.why-needs'), site, client, d.group);
   } catch (e) { body.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
 }
 
@@ -3205,7 +3319,7 @@ function searchList(rows, showWho) {
   }).join('') + '</ul>';
 }
 
-function timelineHtml(all, shown) {
+function timelineHtml(all, shown, ip) {
   if (!all.length) return '<p class="empty">No activity in this time range.</p>';
   const visits = all.slice(0, shown);
   let day = '', out = '<ol class="timeline">';
@@ -3229,7 +3343,7 @@ function timelineHtml(all, shown) {
       (v.actions.indexOf('safesearch') >= 0 ? ' <span class="badge b-info">SafeSearch</span>' : '') +
       '</div>' + (others.length ? '<div class="tl-hosts">' + esc(others.join(', ')) + '</div>' : '') +
       ((v.searches || []).length ? '<div class="tl-searches">' + v.searches.map(searchChip).join('') + '</div>' : '') +
-      '<div class="tl-meta">' + esc(bits.join(' · ')) + '</div></div></li>';
+      '<div class="tl-meta">' + esc(bits.join(' · ')) + (ip && !/^[0-9.:]+$/.test(v.site) ? ' ' + needsBtn(v.site, ip, '') : '') + '</div></div></li>';
   });
   return out + '</ol>' + (all.length > shown ? '<button type="button" class="btn btn-quiet" id="more">Show more (' +
     num(all.length - shown) + ' earlier)</button>' : '');
@@ -3336,7 +3450,7 @@ async function devicePage(main) {
       ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
         '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
       '<div id="agent-slot"></div><div id="ext-slot"></div><div id="dshots-slot"></div>' +
-      card('teal', 'clock', 'Timeline', '<div class="card-body" id="tl-body">' + timelineHtml(d.timeline, d.timeline.length) + '</div>',
+      card('teal', 'clock', 'Timeline', '<div class="card-body" id="tl-body">' + timelineHtml(d.timeline, d.timeline.length, d.ip) + '</div>',
         tlPage ? 'Page ' + (tlPage + 1) + ', not live' : esc(num(d.timeline.length)) + (d.timeline_more ? '+' : '') + ' visits', 'timeline');
     if (!tlPage && d.timeline.length) tlNewest = d.timeline[0].start;
     if (tlPage || d.timeline_more) document.getElementById('tl-body').appendChild(pager(tlPage, d.timeline_more, function (to) {
@@ -3345,6 +3459,7 @@ async function devicePage(main) {
       draw().then(function () { const tb = document.getElementById('tl-body'); if (tb) tb.scrollIntoView({ block: 'start' }); });
     }, d.timeline_pages));
 
+    wireNeeds(main);
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
       b.addEventListener('click', function () { location.hash = '#/activity?client=' + encodeURIComponent(ip) +
@@ -4277,7 +4392,8 @@ async function policyPage(main) {
     let r;
     try { r = await api('/api/explain/all?name=' + encodeURIComponent(site)); }
     catch (e) { out.innerHTML = '<p class="form-error pad">' + esc(e.message) + '</p>'; return; }
-    out.innerHTML = siteCheckHtml(r);
+    out.innerHTML = siteCheckHtml(r) + '<div class="card-body why-needs"></div>';
+    needsInto(out.querySelector('.why-needs'), r.name || site, '', '');
     wireAllow(out, async function () {
       try {
         const fresh = await api('/api/policy');
@@ -7894,6 +8010,11 @@ async function requestsPage(main) {
       ((r.redirects || []).length ? '<div class="req-also"><span class="muted small">' + esc(r.site) + ' sends people to ' +
         (r.redirects.length === 1 ? 'another site' : 'other sites') + '. Without ' + (r.redirects.length === 1 ? 'it' : 'them') +
         ', the allowed site just ends on a block page:</span>' + r.redirects.map(function (x) {
+          return '<label class="check-row"><input type="checkbox" data-also="' + esc(r.id) + '" value="' + esc(x) + '" checked> Also allow <b>' +
+            esc(x) + '</b></label>';
+        }).join('') + '</div>' : '') +
+      ((r.needs || []).length ? '<div class="req-also"><span class="muted small">Its pages also asked for ' + (r.needs.length === 1 ?
+        'this name, which was blocked' : 'these names, which were blocked') + ' (What it needed):</span>' + r.needs.map(function (x) {
           return '<label class="check-row"><input type="checkbox" data-also="' + esc(r.id) + '" value="' + esc(x) + '" checked> Also allow <b>' +
             esc(x) + '</b></label>';
         }).join('') + '</div>' : '') + '</div>' +
