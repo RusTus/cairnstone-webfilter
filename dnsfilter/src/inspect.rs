@@ -1789,6 +1789,14 @@ mod tests {
                             }
                             return;
                         }
+                        if req.target == "/empty" {
+                            // an upload site's answer: nothing in it, the connection kept open
+                            let _ = r
+                                .get_mut()
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                            let _ = r.get_mut().flush();
+                            continue;
+                        }
                         let text = if req.target.starts_with("/eicar") {
                             String::from_utf8_lossy(crate::scan::tests::EICAR).into_owned()
                         } else {
@@ -2292,6 +2300,17 @@ mod tests {
                 .unwrap()
                 .starts_with("GET /files/Setup%20Tool.exe")
         );
+        // an upload answered with nothing ("Content-Length: 0", connection kept open) comes back at once: the
+        // download check has no first bytes to wait for
+        let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
+        let t0 = Instant::now();
+        let a = get(
+            &mut t,
+            "PUT /empty HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\nabc",
+        );
+        assert_eq!(a, "HTTP/1.1 200 OK\n");
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        let _ = good_rx.recv_timeout(Duration::from_secs(5));
         // a disk image: no rule for those here
         let mut t = browse(pport, "localhost", good, &ins_pem).unwrap();
         let a = get(&mut t, "GET /win.iso HTTP/1.1\r\nHost: localhost\r\n\r\n");

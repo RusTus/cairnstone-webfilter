@@ -714,7 +714,14 @@ pub(crate) fn download_check(
     let chunked = headers.iter().any(|(k, v)| {
         k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
     });
-    let first = peek(r, chunked);
+    // an empty answer ("Content-Length: 0", as upload sites send) has nothing to peek at: waiting for its first
+    // bytes would wait until the site gave up on the connection
+    let empty = !chunked
+        && headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .is_some_and(|(_, v)| v.trim() == "0");
+    let first = if empty { Vec::new() } else { peek(r, chunked) };
     download_verdict(sh, ip, site, path, headers, dest, &first)
 }
 
