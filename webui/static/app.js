@@ -3524,6 +3524,11 @@ async function policyPage(main) {
     return n && n.devices ? 'Seen on ' + num(n.devices) + (n.devices === 1 ? ' device' : ' devices') + ' this week' : '';
   }
   function itTool(id) { return ((A && A.it_tools) || []).indexOf(id) >= 0; }
+  // the app is really stopped for the group: ticked and set to Block or Warn (a program's own connections have no
+  // warning page, so Warn stops them too), not ticked on Monitor
+  function appStops(g, a) {
+    return g.block_categories.indexOf('app:' + a.id) >= 0 && actOf(g, 'app:' + a.id) !== 'monitor';
+  }
   function appTile(a, g) {
     const on = g.block_categories.indexOf('app:' + a.id) >= 0, pon = g.block_categories.indexOf('app:' + a.id + ':ports') >= 0;
     const how = [];
@@ -3562,7 +3567,7 @@ async function policyPage(main) {
       'blocking another app never stops them. Try a new block with Audit only first, and use "What would this break?" before saving.</p>' +
       (function () {
         const risky = A.apps.filter(function (a) { return a.abused && !a.protected; });
-        const on = risky.filter(function (a) { return g.block_categories.indexOf('app:' + a.id) >= 0; }).length;
+        const on = risky.filter(function (a) { return appStops(g, a); }).length;
         return risky.length ? '<div class="app-risky">' + icon('alert') + '<span><b>Remote-control programs and tunnels often used by ' +
           'scammers and attackers</b><small class="muted">' + esc(num(on)) + ' of ' + esc(num(risky.length)) + ' blocked for this group. ' +
           'Your own IT company\'s tool can stay open with an exception, and ticked as your IT tool so it raises no alert.</small></span><button type="button" class="btn small-btn" id="app-risky">' +
@@ -4332,6 +4337,7 @@ async function policyPage(main) {
   function riskyPanel() {
     const g = groups[sel];
     const risky = A.apps.filter(function (a) { return a.abused && !a.protected; });
+    const none = !risky.some(function (a) { return appStops(g, a); });
     const bg = document.createElement('div');
     bg.id = 'apppv';
     bg.innerHTML = '<div class="why-back"></div><aside class="why-panel" role="dialog" aria-label="Often abused apps"><div class="card-head">' +
@@ -4339,13 +4345,16 @@ async function policyPage(main) {
       'installing one of these so they can take over the computer; attackers use them to keep a way in. Untick any your own IT ' +
       'company uses, or keep them ticked and add its server as an exception (the app\'s "What would this break?").</p>' +
       '<ul class="risky-list">' + risky.map(function (a) {
-        const on = g.block_categories.indexOf('app:' + a.id) >= 0, seen = seenText(a);
-        return '<li><label class="check-row"><input type="checkbox" data-risky="' + esc(a.id) + '" checked> <span><b>' + esc(a.name) +
-          '</b>' + (on ? ' <span class="muted">(blocked already)</span>' : '') + (seen ? '<small class="app-seen">' + esc(seen) + '</small>' : '') +
+        // ticked: blocked now; when none is blocked yet, all are suggested except your IT tool
+        const on = appStops(g, a), seen = seenText(a), tick = none ? !itTool(a.id) : on;
+        return '<li><label class="check-row"><input type="checkbox" data-risky="' + esc(a.id) + '"' + (tick ? ' checked' : '') + '> <span><b>' +
+          esc(a.name) + '</b>' + (on ? ' <span class="muted">(blocked now)</span>' : '') +
+          (itTool(a.id) ? ' <span class="muted">(your IT tool)</span>' : '') + (seen ? '<small class="app-seen">' + esc(seen) + '</small>' : '') +
           '</span></label></li>';
       }).join('') + '</ul>' +
+      '<p class="hint">Unticked ones are set to Monitor (allowed and logged). Saved with the group\'s Save button.</p>' +
       (audOn(g) ? '<p class="hint">Audit only: nothing is stopped yet; they show as "Would block" in Activity.</p>' : '') +
-      '<div class="btn-row"><button type="button" class="btn" id="rk-ok">' + icon('check') + 'Block the ticked ones</button>' +
+      '<div class="btn-row"><button type="button" class="btn" id="rk-ok">' + icon('check') + 'Apply</button>' +
       '<button type="button" class="btn ghost" id="rk-cancel">Cancel</button></div></div></aside>';
     document.body.appendChild(bg);
     const close = function () { bg.remove(); };
@@ -4353,9 +4362,13 @@ async function policyPage(main) {
     bg.querySelector('#rk-cancel').addEventListener('click', close);
     bg.querySelector('#rk-ok').addEventListener('click', function () {
       bg.querySelectorAll('[data-risky]').forEach(function (c) {
-        const key = 'app:' + c.dataset.risky;
-        g.block_categories = g.block_categories.filter(function (x) { return x !== key; });
-        if (c.checked) g.block_categories.push(key);
+        const key = 'app:' + c.dataset.risky, ticked = g.block_categories.indexOf(key) >= 0;
+        if (c.checked) {
+          if (!ticked) g.block_categories.push(key);
+          if (actOf(g, key) === 'monitor') setAct(g, key, '');  // Block (Warn stays: it stops programs too)
+        } else if (ticked && actOf(g, key) !== 'monitor') {
+          setAct(g, key, 'monitor');  // allowed, still logged
+        }
       });
       changed(); close(); draw();
     });
