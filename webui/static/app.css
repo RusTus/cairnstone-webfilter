@@ -706,7 +706,7 @@ a.btn.ghost:hover { color: var(--link); }
 .warn-text svg.i { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 
 /* "Why?" panel: every step the filter takes */
-#why, #watch, #apppv { position: fixed; inset: 0; z-index: 50; }
+#why, #watch, #apppv, #appseen { position: fixed; inset: 0; z-index: 50; }
 #why[hidden] { display: none; }
 #allowpv { position: fixed; inset: 0; z-index: 60; }
 .why-back { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }

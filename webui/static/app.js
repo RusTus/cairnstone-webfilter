@@ -3523,6 +3523,39 @@ async function policyPage(main) {
     const n = SEEN_APPS[a.id];
     return n && n.devices ? 'Seen on ' + num(n.devices) + (n.devices === 1 ? ' device' : ' devices') + ' this week' : '';
   }
+  // "Seen on N devices this week" as a link: one device opens its page, more open the list
+  function seenLink(a) {
+    return '<button type="button" class="link-btn plain-link" data-seen-app="' + esc(a.id) + '" title="Which devices">' +
+      esc(seenText(a)) + '</button>';
+  }
+  async function seenDevices(id) {
+    const a = A.apps.find(function (x) { return x.id === id; });
+    let r;
+    try { r = await api('/api/apps/seen/devices?days=7&app=' + encodeURIComponent(id)); } catch (e) { alert(e.message); return; }
+    if (r.devices.length === 1) { location.hash = '#/device?ip=' + encodeURIComponent(r.devices[0].client); return; }
+    const bg = document.createElement('div');
+    bg.id = 'appseen';
+    bg.innerHTML = '<div class="why-back"></div><aside class="why-panel wide" role="dialog" aria-label="Devices using ' + esc(a.name) + '">' +
+      '<div class="card-head">' + icon('apps') + '<h2>' + esc(a.name) + ': devices this week</h2></div><div class="card-body">' +
+      (r.devices.length ? '<table class="table"><thead><tr><th>Device</th><th>User</th><th class="num">Connections</th><th>Last seen</th></tr></thead><tbody>' +
+        r.devices.map(function (d) {
+          return '<tr><td><a href="#/device?ip=' + encodeURIComponent(d.client) + '">' + esc(d.name || d.client) + '</a>' +
+            (d.name ? ' <span class="muted small mono">' + esc(d.client) + '</span>' : '') + '</td><td>' + esc(d.user || '') + '</td>' +
+            '<td class="num">' + esc(num(d.connections)) + '</td><td class="muted">' + esc(new Date(d.last * 1000).toLocaleString(...LOC({ weekday: 'short', hour: 'numeric' }))) + '</td></tr>';
+        }).join('') + '</tbody></table>' : '<p class="empty">Not seen this week.</p>') +
+      '<div class="btn-row"><button type="button" class="btn ghost" id="as-close">Close</button></div></div></aside>';
+    document.body.appendChild(bg);
+    const close = function () { bg.remove(); };
+    bg.querySelector('.why-back').addEventListener('click', close);
+    bg.querySelector('#as-close').addEventListener('click', close);
+    bg.querySelectorAll('a').forEach(function (l) { l.addEventListener('click', function () { document.querySelectorAll('#apppv, #appseen').forEach(function (x) { x.remove(); }); }); });
+  }
+  document.addEventListener('click', function (e) {
+    const b = e.target.closest && e.target.closest('[data-seen-app]');
+    if (!b || !document.body.contains(b)) return;
+    e.preventDefault(); e.stopPropagation();
+    seenDevices(b.dataset.seenApp);
+  }, true);
   function itTool(id) { return ((A && A.it_tools) || []).indexOf(id) >= 0; }
   // the app is really stopped for the group: ticked and set to Block or Warn (a program's own connections have no
   // warning page, so Warn stops them too), not ticked on Monitor
@@ -3545,7 +3578,7 @@ async function policyPage(main) {
         'Often abused</span>' : '') + '</b>' +
       '<small class="app-how">' + how.map(function (h) { return '<span>' + h + '</span>'; }).join('') + '</small>' +
       (a.breaks ? '<small class="muted">Breaks: ' + esc(a.breaks) + '</small>' : '') +
-      (seenText(a) ? '<small class="app-seen">' + esc(seenText(a)) + '</small>' : '') +
+      (seenText(a) ? '<small class="app-seen">' + seenLink(a) + '</small>' : '') +
       (exceptOf(g, a.id).length ? '<small class="app-except">' + icon('check') + 'Except ' +
         esc(exceptOf(g, a.id).slice(0, 2).join(', ') + (exceptOf(g, a.id).length > 2 ? '…' : '')) + '</small>' : '') +
       '</span></label>' +
@@ -4349,7 +4382,7 @@ async function policyPage(main) {
         const on = appStops(g, a), seen = seenText(a), tick = none ? !itTool(a.id) : on;
         return '<li><label class="check-row"><input type="checkbox" data-risky="' + esc(a.id) + '"' + (tick ? ' checked' : '') + '> <span><b>' +
           esc(a.name) + '</b>' + (on ? ' <span class="muted">(blocked now)</span>' : '') +
-          (itTool(a.id) ? ' <span class="muted">(your IT tool)</span>' : '') + (seen ? '<small class="app-seen">' + esc(seen) + '</small>' : '') +
+          (itTool(a.id) ? ' <span class="muted">(your IT tool)</span>' : '') + (seen ? '<small class="app-seen">' + seenLink(a) + '</small>' : '') +
           '</span></label></li>';
       }).join('') + '</ul>' +
       '<p class="hint">Unticked ones are set to Monitor (allowed and logged). Saved with the group\'s Save button.</p>' +

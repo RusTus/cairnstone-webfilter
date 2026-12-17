@@ -102,6 +102,11 @@ st, sn = call("GET", "/api/apps/seen?days=7")
 check("seen this week per app", st == 200 and sn["apps"].get("bittorrent") == {"connections": 12, "devices": 2, "port_only": 1},
       sn)
 
+st, sd = call("GET", "/api/apps/seen/devices?app=bittorrent&days=7")
+check("the devices behind Seen on N devices (not the port-only one), most used first",
+      st == 200 and len(sd["devices"]) == 2 and sd["devices"][0]["connections"] >= sd["devices"][1]["connections"]
+      and sum(d["connections"] for d in sd["devices"]) == 12 and all(d["last"] for d in sd["devices"]), sd)
+check("...unknown app refused", call("GET", "/api/apps/seen/devices?app=nope")[0] == 404)
 st, p = call("GET", "/api/apps/preview?app=bittorrent&group=Everyone&days=7")
 check("preview", st == 200, (st, p))
 check("preview counts greetings, not the port-only one", p.get("connections") == 12 and p.get("devices") == 2, p)

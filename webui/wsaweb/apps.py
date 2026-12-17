@@ -162,6 +162,29 @@ def seen(group: str = Query("", max_length=64), days: int = Query(7, ge=1, le=90
             "apps": {r[0]: {"connections": r[1] or 0, "devices": r[2] or 0, "port_only": r[3] or 0} for r in rows}}
 
 
+@router.get("/seen/devices")
+def seen_devices(app: str = Query(..., max_length=40), days: int = Query(7, ge=1, le=90),
+                 user: str = Depends(current_user)):
+    """The devices behind an app's "Seen on N devices" (by name or greeting, as counted there), most used first."""
+    if app not in by_id():
+        raise HTTPException(404, "Unknown app.")
+    from . import history
+    since = int(time.time()) - days * 86400
+    with history._LOCK:
+        db = history.connect()
+        try:
+            rows = db.execute(
+                "SELECT client, SUM(conns), MAX(hour) FROM apps_seen WHERE app = ? AND hour >= ? AND how != 'port' "
+                "GROUP BY client ORDER BY SUM(conns) DESC LIMIT 500", [app, since]).fetchall()
+        finally:
+            db.close()
+    from .devices import Ident
+    ident = Ident()
+    return {"app": app, "days": days,
+            "devices": [{"client": c, "name": ident.admin_name(c) or ident.auto_name(c), "user": ident.user(c),
+                         "connections": n or 0, "last": last} for c, n, last in rows]}
+
+
 class ProtectIn(BaseModel):
     protect: list[str] = Field(default_factory=list, max_length=200)
 
