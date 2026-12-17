@@ -1314,7 +1314,9 @@ fn request_head(
     }
     for (k, v) in &req.headers {
         let lk = k.to_ascii_lowercase();
+        // Expect: 100-continue is answered here (forward), so the site never waits for it
         if proxy::HOP.contains(&lk.as_str())
+            || lk == "expect"
             || (!tenant.is_empty() && TENANT_HEADERS.contains(&lk.as_str()))
         {
             continue;
@@ -1363,6 +1365,22 @@ fn forward(
     let s = sr.get_mut();
     if s.write_all(head.as_bytes()).is_err() {
         return Forwarded::Close(0, 0);
+    }
+    // a device that waits for "100 Continue" before sending its body (curl, some apps, large uploads): say it here,
+    // at once, instead of after the body it is waiting to send (it would wait its own timeout, a second or more)
+    let has_body = length.is_some_and(|n| n > 0) || te.is_some();
+    if has_body
+        && req
+            .header("expect")
+            .is_some_and(|e| e.trim().eq_ignore_ascii_case("100-continue"))
+    {
+        let c = cr.get_mut();
+        if c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")
+            .and_then(|_| c.flush())
+            .is_err()
+        {
+            return Forwarded::Close(0, 0);
+        }
     }
     let sent = match (length, te.is_some()) {
         (Some(n), _) => io::copy(&mut cr.take(n), s).ok(),
@@ -2213,6 +2231,23 @@ mod tests {
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap()
                 .ends_with("body=abc")
+        );
+        // Expect: 100-continue is answered by the box at once, before the body is sent
+        t.write_all(
+            b"POST /three HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n",
+        )
+        .unwrap();
+        t.flush().unwrap();
+        let mut cont = [0u8; 25];
+        t.read_exact(&mut cont).unwrap();
+        assert_eq!(&cont, b"HTTP/1.1 100 Continue\r\n\r\n");
+        let a = get(&mut t, "xyz");
+        assert_eq!(a, "HTTP/1.1 200 OK\npage /three");
+        assert!(
+            good_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .ends_with("body=xyz")
         );
         // a path entry: the block page, inside HTTPS; nothing reaches the site
         let a = get(&mut t, "GET /games/x HTTP/1.1\r\nHost: localhost\r\n\r\n");
