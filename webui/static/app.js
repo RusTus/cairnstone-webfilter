@@ -2727,17 +2727,31 @@ function wireAllow(root, done) {
 }
 // ---- What it needed: other names blocked while a site loaded (its pages asked for them, or right after it on the device) ----
 function needsBtn(site, client, group, iconOnly) {
-  if (iconOnly) return '<button type="button" class="icon-btn small needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
+  // hidden until needsReveal finds something to show for it
+  if (iconOnly) return '<button type="button" hidden class="icon-btn small needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
     esc(client || '') + '" data-needs-group="' + esc(group || '') + '" title="What it needed: other names blocked while ' + esc(site) +
     ' loaded" aria-label="What it needed">' + icon('puzzle') + '</button>';
-  return '<button type="button" class="btn btn-quiet small-btn needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
+  return '<button type="button" hidden class="btn btn-quiet small-btn needs-btn" data-needs-site="' + esc(site) + '" data-needs-client="' +
     esc(client || '') + '" data-needs-group="' + esc(group || '') + '" title="Other names blocked while ' + esc(site) + ' loaded">' +
     icon('puzzle') + 'What it needed</button>';
 }
 function wireNeeds(root) {
-  root.querySelectorAll('[data-needs-site]').forEach(function (b) {
+  const bs = Array.prototype.slice.call(root.querySelectorAll('[data-needs-site]'));
+  bs.forEach(function (b) {
     b.addEventListener('click', function () { showNeeds(b.dataset.needsSite, b.dataset.needsClient, b.dataset.needsGroup); });
   });
+  // shown only where something was blocked while the site loaded
+  const pairs = [], seen = {};
+  bs.forEach(function (b) {
+    const k = b.dataset.needsClient + ' ' + b.dataset.needsSite;
+    if (!seen[k] && pairs.length < 500) { seen[k] = 1; pairs.push([b.dataset.needsClient, b.dataset.needsSite]); }
+  });
+  if (!pairs.length) return;
+  api('/api/needs/which', { method: 'POST', body: { pairs: pairs } }).then(function (r) {
+    const have = {};
+    r.have.forEach(function (k) { have[k] = 1; });
+    bs.forEach(function (b) { if (have[b.dataset.needsClient + ' ' + b.dataset.needsSite]) b.hidden = false; });
+  }).catch(function () { /* none shown */ });
 }
 function showNeeds(site, client, group) {
   const old = document.getElementById('needspv');

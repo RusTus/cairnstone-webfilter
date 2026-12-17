@@ -11,6 +11,7 @@ import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from .auth import any_user
 
@@ -122,3 +123,47 @@ def needs(site: str = Query(min_length=1, max_length=253), client: str | None = 
         p["never_inspect"] = any(p["host"] == n or p["host"].endswith("." + n) for n in never)
     return {"site": site, "client": client, "certain": sure or [], "filter": sure is not None, "likely": maybe,
             "visits": visits, "secs": LIKELY_SECS, "t": int(time.time())}
+
+
+def which(events, pairs: list[tuple[str, str]], secs: int = LIKELY_SECS) -> set[tuple[str, str]]:
+    """Of (device, site) pairs, those with anything blocked right after the device opened the site (one pass)."""
+    from .activity import BLOCKED
+    want: dict[str, set[str]] = {}
+    for c, s in pairs:
+        want.setdefault(c, set()).add(base_domain(s))
+    opened: dict[tuple[str, str], int] = {}
+    hit: set[tuple[str, str]] = set()
+    for e in sorted((e for e in events if e.client in want and e.site and e.kind != "end"), key=lambda e: e.t):
+        b = base_domain(e.site)
+        if e.action not in BLOCKED:
+            if b in want[e.client]:
+                opened[(e.client, b)] = e.t
+            continue
+        if any(ch.isalpha() for ch in e.site.rsplit(".", 1)[-1]):  # a name, not an address
+            for wb in want[e.client]:
+                if wb != b and e.t - opened.get((e.client, wb), -10**9) <= secs:
+                    hit.add((e.client, wb))
+    return {(c, s) for c, s in pairs if (c, base_domain(s)) in hit}
+
+
+class Pairs(BaseModel):
+    pairs: list[tuple[str, str]] = Field(default=[], max_length=500)
+
+
+@router.post("/which")
+def needs_which(body: Pairs, _: str = Depends(any_user)):
+    """Which of these (device, site) pairs have something to show in What it needed, so the button shows only there."""
+    from .activity import STORE
+    pairs = [(c, s.lower().rstrip(".")) for c, s in body.pairs if SITE.match(s.lower().rstrip("."))]
+    have = which(STORE.snapshot(), pairs)
+    sure: dict[str, bool] = {}
+    down = False
+    for c, s in pairs:
+        b = base_domain(s)
+        if b not in sure and len(sure) < 200 and not down:
+            got = certain(b)
+            down = got is None  # the filter is not answering: no more waiting on it
+            sure[b] = bool(got)
+        if sure.get(b):
+            have.add((c, s))
+    return {"have": sorted(f"{c} {s}" for c, s in have)}

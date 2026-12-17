@@ -70,6 +70,8 @@ st, d2 = call("GET", "/api/needs?" + urllib.parse.urlencode({"site": "landing.ex
 check("another device opened nothing", st == 200 and d2["likely"] == [] and d2["visits"] == 0, d2)
 st, d3 = call("GET", "/api/needs?site=landing.example")
 check("no device: all devices", st == 200 and "fonts.blocked-cdn.example" in [p["host"] for p in d3["likely"]], d3)
+st, w = call("POST", "/api/needs/which", {"pairs": [[pc, "www.landing.example"], [pc, "plain-zz.example"], [other, "x.elsewhere.example"]]})
+check("which: only where something was blocked while it loaded", st == 200 and w["have"] == [f"{pc} www.landing.example"], (st, w))
 check("a bad name is refused", call("GET", "/api/needs?site=not%20a%20site")[0] == 422)
 check("a bad device address is refused", call("GET", "/api/needs?site=landing.example&client=nope")[0] == 422)
 # Don't inspect, and it shows
