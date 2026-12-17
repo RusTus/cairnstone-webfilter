@@ -471,7 +471,7 @@ async function activity(main) {
     });
     if (!rows.length) { t.innerHTML = '<p class="empty">Nothing matches.</p>'; if (page) t.appendChild(pg); return; }
     t.innerHTML = '<table><thead><tr><th>Time</th><th>Device</th><th>User</th><th>Address</th><th>Site</th><th>What</th><th>Result</th>' +
-      '<th>Category</th><th>Policy</th><th class="num">Data</th><th></th></tr></thead><tbody>' + rows.map(function (e) {
+      '<th>Category</th><th>Policy</th><th class="num">Data</th><th class="row-act"></th></tr></thead><tbody>' + rows.map(function (e) {
         const what = e.virus ? 'Virus' : e.file ? 'Download' : e.kind === 'dns' ? 'Lookup ' + (e.detail || '') : e.kind === 'end' ? 'Connection ' + duration(e.secs)
           : 'Connection ' + String(e.detail || '').toUpperCase();
         const data = e.kind === 'end' ? bytes(e.bytes_up + e.bytes_down) : '';
@@ -482,7 +482,7 @@ async function activity(main) {
           esc(e.site) + '">' + esc(e.site) + '</button>' +
           (e.file ? '<div class="sub dl-file">' + icon('download') + esc(e.file) + (e.virus ? ' \u00b7 ' + esc(e.virus) : '') + '</div>' : '') + '</td><td>' +
           esc(what) + '</td><td>' + actionBadge(e.action) + '</td><td>' + (e.category ? esc(catName(e.category)) : '') +
-          '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num">' +
+          '</td><td>' + esc(e.action === 'through' ? '' : e.group || '') + '</td><td class="num">' + esc(data) + '</td><td class="num row-act">' +
           (e.site ? whyBtn(e.client, e.site, e) : '') + allowRowBtn(e) +
           (e.site && e.action !== 'through' && !/^[0-9.:]+$/.test(e.site) ? needsBtn(e.site, e.client, e.group, true) : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
