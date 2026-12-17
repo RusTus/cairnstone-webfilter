@@ -379,7 +379,7 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
     a device nobody is signed in on to the sign-in page, so the phone shows its "Sign in to network" sheet. Once
     signed in, the checks get the usual answer. A device that does not sign in still browses with the group's policy.
 - **Lansweeper**: look devices and people up in your Lansweeper Cloud inventory (Pro or Enterprise plan). Make a
-  personal access token in Lansweeper Cloud (profile picture, Account settings, Developer tools, API clients, Create API
+  personal access token in Lansweeper Cloud (open your site, Settings at the bottom left, Developer tools, API clients, Create API
   client, Personal Access Token; tick the site), paste it, **Find my sites**, choose the site, **Save**, **Test
   connection**. Each device page then has an **In Lansweeper** card (found by network card, then address): make and
   model, serial number, OS, last user, location, warranty, and **Open in Lansweeper**. On the Users page, a person's
