@@ -2769,21 +2769,40 @@ function showNeeds(site, client, group) {
 }
 function needsRow(p, sure, d, admin, group) {
   const g = p.group || group || '';
-  const when = sure ? num(p.count) + (p.count === 1 ? ' time' : ' times') + ', last ' + ago(p.last).toLowerCase()
-    : 'after ' + num(p.visits) + ' of ' + num(d.visits) + (d.visits === 1 ? ' visit' : ' visits') + ', last ' + ago(p.last).toLowerCase() +
-      (p.devices > 1 ? ', ' + num(p.devices) + ' devices' : '');
-  return '<li class="needs-row">' + (admin ? '<input type="checkbox" data-need="' + esc(p.host) + '" data-need-cat="' + esc(p.category || '') +
+  const blocked = (sure ? p.blocked : p.blocked) > 0;
+  const of = sure ? p.count : p.visits;
+  const when = (sure ? num(p.count) + (p.count === 1 ? ' time' : ' times') : 'after ' + num(p.visits) + ' of ' + num(d.visits) +
+    (d.visits === 1 ? ' visit' : ' visits')) + (blocked && p.blocked < of ? ', blocked ' + num(p.blocked) : '') + ', last ' +
+    ago(p.last).toLowerCase() + (p.devices > 1 ? ', ' + num(p.devices) + ' devices' : '');
+  const why = (d.why || {})[p.host];
+  return '<li class="needs-row">' + (admin && blocked ? '<input type="checkbox" data-need="' + esc(p.host) + '" data-need-cat="' + esc(p.category || '') +
     '" data-need-group="' + esc(g) + '"' + (sure ? ' checked' : '') + ' aria-label="Pick ' + esc(p.host) + '">' : '') +
     '<div class="needs-main"><span class="mono">' + esc(p.host) + '</span>' +
     (p.category ? ' <span class="badge b-info">' + esc(catName(p.category === 'deny-list' ? 'Always block' : p.category)) + '</span>' : '') +
     (p.never_inspect ? ' <span class="badge b-plain" title="On the Don\u2019t inspect list">Not inspected</span>' : '') +
-    '<div class="muted small">' + esc(when) + '</div></div>' +
-    (admin ? '<span class="needs-act"><button type="button" class="btn ghost small-btn" data-allow-now="' + esc(JSON.stringify({ site: p.host,
-      group: g, category: p.category || '', entry: '' })) + '">' + icon('check') + 'Allow</button>' +
+    '<div class="muted small">' + esc(when) + '</div>' + (why ? '<div class="muted small needs-why">' + esc(why) + '</div>' : '') + '</div>' +
+    (admin ? '<span class="needs-act">' + (blocked ? '<button type="button" class="btn ghost small-btn" data-allow-now="' + esc(JSON.stringify({ site: p.host,
+      group: g, category: p.category || '', entry: '' })) + '">' + icon('check') + 'Allow</button>' : '') +
       (p.never_inspect ? '' : '<button type="button" class="btn ghost small-btn" data-need-noinsp="' + esc(p.host) + '" title="Add ' +
         esc(p.host) + ' to Don\u2019t inspect">' + icon('eyeoff') + 'Don\u2019t inspect</button>') + '</span>' : '') + '</li>';
 }
-// fills `el` with what `site` needed (on `client`, when given); `lead`: a line saying what this is, for a panel of its own
+// a device's last visit, in order: each name with its result and what decides it
+function needsTimeline(d, admin, group) {
+  const t0 = d.timeline[0].t;
+  return '<ol class="needs-tl">' + d.timeline.map(function (r) {
+    const why = (d.why || {})[r.host];
+    const g = r.group || group || '';
+    return '<li class="' + (r.blocked ? 'blocked' : '') + '"><span class="needs-tl-t mono small">+' + esc(num(r.t - t0)) + ' s</span>' +
+      '<span class="needs-tl-dot"></span><div class="needs-main"><span class="mono">' + esc(r.host) + '</span> ' + actionBadge(r.action) +
+      (r.own ? ' <span class="muted small">the site</span>' : '') +
+      (r.asked ? ' <span class="badge b-plain" title="A page of the site asked for it (Referer/Origin)">asked for by its pages</span>' : '') +
+      (r.category ? ' <span class="badge b-info">' + esc(catName(r.category === 'deny-list' ? 'Always block' : r.category)) + '</span>' : '') +
+      (why ? '<div class="muted small needs-why">' + esc(why) + '</div>' : '') + '</div>' +
+      (admin && r.blocked && !r.own ? '<span class="needs-act"><button type="button" class="btn ghost small-btn" data-allow-now="' +
+        esc(JSON.stringify({ site: r.host, group: g, category: r.category || '', entry: '' })) + '">' + icon('check') + 'Allow</button></span>' : '') + '</li>';
+  }).join('') + '</ol>';
+}
+// fills `el` with what `site` called (on `client`, when given); `lead`: a line saying what this is, for a panel of its own
 async function needsInto(el, site, client, group, lead) {
   el.innerHTML = '<p class="muted">Looking…</p>';
   let d;
@@ -2791,19 +2810,26 @@ async function needsInto(el, site, client, group, lead) {
   catch (e) { el.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; return; }
   const admin = ME.role === 'admin';
   const again = function () { needsInto(el, site, client, group, lead); };
-  const none = !d.certain.length && !d.likely.length;
+  const all7 = d.certain.map(function (p) { return [p, true]; }).concat(d.likely.map(function (p) { return [p, false]; }));
+  const blockedOnes = all7.filter(function (x) { return x[0].blocked > 0; });
+  const fine = all7.filter(function (x) { return !(x[0].blocked > 0); });
+  const none = !all7.length && !(d.timeline || []).length;
+  const row = function (x) { return needsRow(x[0], x[1], d, admin, group); };
   el.innerHTML = '<div class="needs">' + (lead ? '' : '<h3 class="sub-head">' + icon('puzzle') + 'What it needed' + helpTip('needs') + '</h3>') +
-    (lead ? '<p class="hint">Other names that were blocked while ' + esc(site) + ' loaded. A page that opens blank or half broken ' +
-      'usually needs one of these.' + helpTip('needs') + '</p>' : '') +
-    (!d.filter ? '<p class="notice">The filter did not answer, so only the likely ones are shown.</p>' : '') +
-    (none ? '<p class="muted">Nothing blocked was seen while ' + esc(site) + ' loaded' + (client ? ' on this device' : '') + '.' +
+    (lead ? '<p class="hint">The other names ' + esc(site) + ' called while it loaded, allowed or blocked, and what decided each. ' +
+      'A page that opens blank or half broken usually needs one of the blocked ones.' + helpTip('needs') + '</p>' : '') +
+    (!d.filter ? '<p class="notice">The filter did not answer, so only what Activity saw is shown.</p>' : '') +
+    (none ? '<p class="muted">' + esc(site) + ' called no other site' + (client ? ' on this device' : '') + '.' +
       (d.visits ? '' : ' It was not opened' + (client ? ' on this device' : '') + ' lately, so there is nothing to go by.') + '</p>' : '') +
-    (d.certain.length ? '<p class="needs-kind"><b>Its pages asked for these</b> <span class="muted small">(seen in inspected traffic, last 7 days)</span></p>' +
-      '<ul class="needs-list">' + d.certain.map(function (p) { return needsRow(p, true, d, admin, group); }).join('') + '</ul>' : '') +
-    (d.likely.length ? '<p class="needs-kind"><b>Blocked right after it was opened</b> <span class="muted small">(same device, within ' +
-      esc(num(d.secs)) + ' s; may be something else on the PC)</span></p>' +
-      '<ul class="needs-list">' + d.likely.map(function (p) { return needsRow(p, false, d, admin, group); }).join('') + '</ul>' : '') +
-    (admin && !none ? '<div class="btn-row"><button type="button" class="btn small-btn" data-need-all>' + icon('check') + 'Allow the ticked…</button>' +
+    ((d.timeline || []).length > 1 ? '<p class="needs-kind"><b>Last visit</b> <span class="muted small">(' +
+      esc(new Date(d.timeline[0].t * 1000).toLocaleString(...LOC({ weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' }))) +
+      '; each name the first time it came up, and what decides it today)</span></p>' + needsTimeline(d, admin, group) : '') +
+    (blockedOnes.length ? '<p class="needs-kind"><b>Blocked while it loaded</b> <span class="muted small">(last 7 days; ticked: its pages ' +
+      'asked for it, unticked: blocked within ' + esc(num(d.secs)) + ' s of opening it, may be something else on the PC)</span></p>' +
+      '<ul class="needs-list">' + blockedOnes.map(row).join('') + '</ul>' : '') +
+    (fine.length ? '<details class="needs-fine"><summary><b>Let through</b> <span class="muted small">(' + esc(num(fine.length)) +
+      (fine.length === 1 ? ' name' : ' names') + ', last 7 days)</span></summary><ul class="needs-list">' + fine.map(row).join('') + '</ul></details>' : '') +
+    (admin && blockedOnes.length ? '<div class="btn-row"><button type="button" class="btn small-btn" data-need-all>' + icon('check') + 'Allow the ticked…</button>' +
       '<button type="button" class="btn ghost small-btn" data-need-noinsp-all>' + icon('eyeoff') + 'Don\u2019t inspect the ticked…</button></div>' : '') +
     '<p class="form-error needs-err" hidden></p></div>';
   wireAllow(el, again);

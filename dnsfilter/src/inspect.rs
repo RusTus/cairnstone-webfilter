@@ -897,6 +897,7 @@ pub fn serve(
         if is_page(&req) {
             who.log(&path, out.1, &out.2.take(), server);
         }
+        note_from(&req, who, false);
         match forward(&mut cr, &mut sr, &req, &path, who, server, &tenant) {
             Forwarded::Again(u, d) => {
                 up_bytes += u;
@@ -1133,6 +1134,15 @@ pub(crate) fn is_part(req: &Request) -> bool {
     })
 }
 
+/// What it needed: a request from a page of another site (Referer/Origin), blocked or let through.
+pub(crate) fn note_from(req: &Request, who: &Who, blocked: bool) {
+    if let Some(from) = from_site(req)
+        && let Ok(p) = who.sh.policy.read()
+    {
+        p.redirects.note_part(&from, who.site, blocked);
+    }
+}
+
 /// The site of the page a request came from (Origin, else Referer), lowercased.
 fn from_site(req: &Request) -> Option<String> {
     let v = req
@@ -1204,11 +1214,8 @@ fn to_block_page(cr: &mut BufReader<ClientSide>, req: &Request, path: &str, who:
 /// page did not answer). A page's parts never get the page itself (nobody sees it, and a picture cannot show it):
 /// a part of a continued page is let through (`continue_part`), anything else a short refusal.
 pub(crate) fn block_answer(req: &Request, path: &str, who: &Who, body: &[u8]) -> Vec<u8> {
-    if !path.starts_with("/__")
-        && let Some(from) = from_site(req)
-        && let Ok(p) = who.sh.policy.read()
-    {
-        p.redirects.note_part(&from, who.site);
+    if !path.starts_with("/__") {
+        note_from(req, who, true);
     }
     if is_part(req) && !path.starts_with("/__") {
         if let Some(a) = continue_part(req, path, who) {

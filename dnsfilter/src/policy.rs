@@ -528,8 +528,8 @@ struct RedirectsInner {
     recent: HashMap<(IpAddr, String), (String, u64)>,
     /// site -> the sites it sends people to, with when last seen
     seen: HashMap<String, HashMap<String, u64>>,
-    /// site -> the names its pages asked for that were blocked (from Referer/Origin), with when last and how often
-    parts: HashMap<String, HashMap<String, (u64, u32)>>,
+    /// site -> the other names its pages asked for (from Referer/Origin): when last, how often, how often blocked
+    parts: HashMap<String, HashMap<String, (u64, u32, u32)>>,
     /// When the maps were last cleaned (at most every 10 s, so a flood of redirects cannot keep rescanning them)
     cleaned: u64,
 }
@@ -603,14 +603,14 @@ impl Redirects {
         let (from, t) = m.recent.get(&(client, base_domain(name)))?;
         (*t + CAME_FROM_SECS > now()).then(|| from.clone())
     }
-    /// A page on `from` asked for `host`, which was blocked: remembered for "What it needed" when it is
-    /// another site (a page's own blocked parts are not something to allow separately).
-    pub fn note_part(&self, from: &str, host: &str) {
+    /// A page on `from` asked for `host` (blocked or let through): remembered for "What it needed" when it is
+    /// another site (a page's own names are part of the site anyway).
+    pub fn note_part(&self, from: &str, host: &str, blocked: bool) {
         let (fb, h) = (
             base_domain(from),
             host.trim_end_matches('.').to_ascii_lowercase(),
         );
-        if fb == base_domain(&h) || h.is_empty() {
+        if h.is_empty() || fb == base_domain(&h) {
             return;
         }
         let Ok(mut m) = self.0.lock() else { return };
@@ -624,23 +624,24 @@ impl Redirects {
         }
         if m.parts.len() < REDIRECTS_MAX || m.parts.contains_key(&fb) {
             let list = m.parts.entry(fb).or_default();
-            if list.len() < 50 || list.contains_key(&h) {
-                let e = list.entry(h).or_insert((t, 0));
-                *e = (t, e.1.saturating_add(1));
+            if list.len() < 80 || list.contains_key(&h) {
+                let e = list.entry(h).or_insert((t, 0, 0));
+                *e = (t, e.1.saturating_add(1), e.2.saturating_add(blocked as u32));
             }
         }
     }
-    /// The blocked names `name`'s pages asked for in the last week: (name, when last, how often), most recent first.
-    pub fn parts(&self, name: &str) -> Vec<(String, u64, u32)> {
+    /// The other names `name`'s pages asked for in the last week: (name, when last, how often, how often blocked),
+    /// most recent first.
+    pub fn parts(&self, name: &str) -> Vec<(String, u64, u32, u32)> {
         let Ok(m) = self.0.lock() else { return vec![] };
         let t = now();
-        let mut v: Vec<(String, u64, u32)> = m
+        let mut v: Vec<(String, u64, u32, u32)> = m
             .parts
             .get(&base_domain(name))
             .map(|x| {
                 x.iter()
                     .filter(|(_, w)| w.0 + SEEN_SECS > t)
-                    .map(|(k, w)| (k.clone(), w.0, w.1))
+                    .map(|(k, w)| (k.clone(), w.0, w.1, w.2))
                     .collect()
             })
             .unwrap_or_default();
@@ -1025,8 +1026,15 @@ impl Policy {
             return ("block", Some("captive".into()), false, steps);
         }
         let allow = g.allow.lookup_entry(&name);
+        // an Always allow entry wins: say which blocked category it overrides, if any
+        let overrides = allow.as_ref().and_then(|_| {
+            self.lists
+                .lookup_entry(&name)
+                .filter(|e| g.block.contains(e.1))
+                .map(|e| e.1.to_string())
+        });
         steps.push(
-            json!({"step": "allow", "entry": allow.as_ref().map(|e| &e.0),
+            json!({"step": "allow", "entry": allow.as_ref().map(|e| &e.0), "overrides": overrides,
             "result": if allow.is_some() { "stop" } else { "pass" }}),
         );
         if allow.is_some() {
@@ -1348,6 +1356,13 @@ mod tests {
             p.decide_for(g, b, "school-casino-lesson.example"),
             Verdict::AllowListed
         ));
+        // the Why? steps say which blocked category the Always allow entry overrides
+        let st = &p.explain(b, "school-casino-lesson.example")["steps"][0];
+        assert_eq!(
+            (st["step"].as_str(), st["overrides"].as_str()),
+            (Some("allow"), Some("gambling"))
+        );
+        assert!(p.explain(b, "casino2.example")["steps"][0]["overrides"].is_null());
         for (ip, name) in [
             (a, "game.example"),
             (b, "fine.example"),
@@ -1738,17 +1753,19 @@ mod tests {
             vec!["cards.example".to_string()]
         );
         // what a site's pages needed that was blocked
-        r.note_part("www.shop.example", "cdn.shop.example"); // its own part: not listed
-        r.note_part("www.shop.example", "pay.cards.example");
-        r.note_part("shop.example", "PAY.cards.example.");
-        r.note_part("www.shop.example", "fonts.other.example");
+        r.note_part("www.shop.example", "cdn.shop.example", true); // its own part: not listed
+        r.note_part("www.shop.example", "pay.cards.example", true);
+        r.note_part("shop.example", "PAY.cards.example.", false);
+        r.note_part("www.shop.example", "fonts.other.example", false);
         let p = r.parts("shop.example");
         assert_eq!(p.len(), 2);
         let pay = p.iter().find(|x| x.0 == "pay.cards.example").unwrap();
-        assert_eq!(pay.2, 2);
+        assert_eq!((pay.2, pay.3), (2, 1));
+        let fonts = p.iter().find(|x| x.0 == "fonts.other.example").unwrap();
+        assert_eq!((fonts.2, fonts.3), (1, 0));
         assert!(r.parts("cards.example").is_empty());
         for i in 0..REDIRECTS_MAX + 500 {
-            r.note_part(&format!("s{i}.example"), "x.other.example");
+            r.note_part(&format!("s{i}.example"), "x.other.example", true);
         }
         assert!(r.0.lock().unwrap().parts.len() <= REDIRECTS_MAX);
         assert_eq!(r.parts("www.shop.example").len(), 2);

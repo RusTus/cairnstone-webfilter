@@ -312,7 +312,9 @@ fn spawn_socket(path: PathBuf, policy: Arc<RwLock<Policy>>, log_file: PathBuf) {
                             .redirects
                             .parts(name)
                             .into_iter()
-                            .map(|(h, t, n)| serde_json::json!({"host": h, "last": t, "count": n}))
+                            .map(|(h, t, n, b)| {
+                                serde_json::json!({"host": h, "last": t, "count": n, "blocked": b})
+                            })
                             .collect();
                         serde_json::json!({"name": name, "parts": parts}).to_string()
                     }

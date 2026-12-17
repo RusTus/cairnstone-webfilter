@@ -126,7 +126,7 @@ def redirects(site: str) -> list[str] | None:
 def needed_by(site: str) -> list[str]:
     """Other names `site`'s pages asked for that were blocked (What it needed, the certain ones), most recent first."""
     from .needs import certain
-    return [p["host"] for p in certain(site) or []][:10]
+    return [p["host"] for p in certain(site) or [] if p["blocked"]][:10]
 
 
 def collect() -> list[dict]:

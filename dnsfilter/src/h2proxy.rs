@@ -271,6 +271,7 @@ async fn stream(
     if inspect::is_page(&view) {
         who.log(&path, out.1, &out.2.take(), server);
     }
+    inspect::note_from(&view, who, false);
 
     // on to the site
     let mut up_req = http::Request::builder()

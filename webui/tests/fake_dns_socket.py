@@ -34,9 +34,11 @@ def answer(line: str) -> str:
         return json.dumps({"name": parts[1], "to": ["cards.example"] if parts[1].endswith("poker.example") else []})
     if len(parts) == 2 and parts[0] == "needs":
         # (names a test site's pages asked for that were blocked, as the filter would have seen them)
-        parts_of = {"poker.example": ["chips-cdn.example"], "landing.example": ["api.helper.example"]}
-        return json.dumps({"name": parts[1], "parts": [{"host": h, "last": int(time.time()) - 60, "count": 3}
-                                                       for h in parts_of.get(".".join(parts[1].split(".")[-2:]), [])]})
+        # (host, how often blocked of 3)
+        parts_of = {"poker.example": [("chips-cdn.example", 3)],
+                    "landing.example": [("api.helper.example", 3), ("cdn.ok-helper.example", 0)]}
+        return json.dumps({"name": parts[1], "parts": [{"host": h, "last": int(time.time()) - 60, "count": 3, "blocked": b}
+                                                       for h, b in parts_of.get(".".join(parts[1].split(".")[-2:]), [])]})
     if len(parts) != 3 or parts[0] != "explain":
         return json.dumps({"error": "usage"})
     _, ip, name = parts

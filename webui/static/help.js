@@ -56,19 +56,20 @@ const HELP = {
   },
   needs: {
     title: 'What it needed',
-    short: 'Other names blocked while a site loaded',
+    short: 'The other sites a site called while it loaded, and what decided each',
     body: [
-      'A page is often built from other sites: fonts, sign-in, payments, a video player. When one of those is blocked the page can ' +
-      'open blank or half broken, and nothing says why. This lists them.',
-      'Its pages asked for these: the filter saw a page of the site ask for the name (from the request’s Referer or Origin) and ' +
-      'blocked it. Seen in inspected HTTPS and the proxy, kept for 7 days. These are ticked.',
-      'Blocked right after it was opened: the same device had the name blocked within a few seconds of opening the site. Often ' +
-      'right, but it can be something else running on the PC at the same time, so these are not ticked. "After 3 of 4 visits" ' +
-      'means it was blocked after most of the visits: a good sign it belongs to the site.',
+      'A page is often built from other sites: fonts, sign-in, payments, a video player, a bot check. When one of those is ' +
+      'blocked the page can open blank or half broken, and nothing says why. This shows what it called.',
+      'Last visit (from a device): each name the site called, in order, the first time it came up: Allowed, Blocked, Warned or ' +
+      'Would block, and what decides it today: the category list and entry, an Always allow or Always block entry, or an ' +
+      'Always allow that overrides a blocked category. "Asked for by its pages" means a page of the site asked for it (its ' +
+      'Referer or Origin, seen in inspected HTTPS and the proxy); the rest came up on the device within a few seconds.',
+      'Blocked while it loaded: the last 7 days. Ticked ones its pages asked for; unticked ones were blocked within a few ' +
+      'seconds of opening it on the same device, which can be something else on the PC. Let through: what it called that was allowed.',
       'Allow… or Allow the ticked… adds them to the Always allow list of the groups you choose. Don’t inspect adds a name to the ' +
       'HTTPS inspection exemptions (for a part that refuses the inspection certificate), with a reason for the Admin log.',
-      'It shows in the Why? panel, in Check a site on the Policy page, on Activity rows and the device timeline, and in Requests as ' +
-      'Also allow.',
+      'The button shows on Activity rows and the device timeline only when the site called another site. It is also in the ' +
+      'Why? panel and Check a site, and on Requests the blocked ones are offered as Also allow.',
     ],
   },
   site_check: {

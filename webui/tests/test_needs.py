@@ -50,28 +50,42 @@ with open(os.path.join(logdir, "dns.jsonl"), "a") as f:
         dns(now - 296, pc, "img.landing.example", "block", "ads"),         # its own name: not another site
         dns(now - 296, other, "x.elsewhere.example", "block", "ads"),      # another device
         dns(now - 60, pc, "landing.example", "pass"),                      # visit 2
+        dns(now - 59, pc, "maps.fine-helper.example", "pass"),             # let through
         dns(now - 58, pc, "fonts.blocked-cdn.example", "block", "ads"),
         dns(now - 55, pc, "api.helper.example", "block", "ads"),           # also certain: listed there only
         dns(now - 30, pc, "much-later.example", "block", "ads"),           # too long after
+        dns(now - 600, pc, "solo-zz.example", "pass"),                     # a site that called nothing else
+        dns(now - 500, pc, "solo-zz.example", "pass"),
     ]:
         f.write(json.dumps(line) + "\n")
 time.sleep(1.2)
 st, d = call("GET", "/api/needs?" + urllib.parse.urlencode({"site": "https://www.Landing.example/offer?x=1", "client": pc}))
 check("a whole address is taken as its site", st == 200 and d["site"] == "www.landing.example", (st, d))
-check("certain: from the filter", st == 200 and [p["host"] for p in d["certain"]] == ["api.helper.example"]
-      and d["certain"][0]["count"] == 3 and d["certain"][0]["category"] == "ads" and d["filter"], d)
-hosts = [p["host"] for p in d.get("likely", [])]
-check("likely: blocked right after a visit on the device", "fonts.blocked-cdn.example" in hosts, hosts)
-f = next((p for p in d.get("likely", []) if p["host"] == "fonts.blocked-cdn.example"), {})
-check("...after both visits", f.get("visits") == 2 and d["visits"] == 2 and f.get("category") == "ads", (f, d.get("visits")))
+sure = {p["host"]: p for p in d.get("certain", [])}
+check("certain: from the filter, blocked and let through", st == 200 and set(sure) == {"api.helper.example", "cdn.ok-helper.example"}
+      and sure["api.helper.example"]["blocked"] == 3 and sure["cdn.ok-helper.example"]["blocked"] == 0
+      and sure["api.helper.example"]["category"] == "ads" and d["filter"], d)
+near = {p["host"]: p for p in d.get("likely", [])}
+check("likely: what the device reached right after a visit", {"fonts.blocked-cdn.example", "maps.fine-helper.example"} <= set(near), near)
+f = near.get("fonts.blocked-cdn.example", {})
+check("...after both visits, blocked both times", f.get("visits") == 2 and f.get("blocked") == 2 and d["visits"] == 2
+      and f.get("category") == "ads", (f, d.get("visits")))
+check("...let through: not blocked", near.get("maps.fine-helper.example", {}).get("blocked") == 0, near)
 check("...not its own names, other devices, before or long after, or what is certain",
-      not {"img.landing.example", "x.elsewhere.example", "late.tracker-z.example", "much-later.example", "api.helper.example"} & set(hosts), hosts)
+      not {"img.landing.example", "x.elsewhere.example", "late.tracker-z.example", "much-later.example", "api.helper.example"} & set(near), near)
+tl = [(r["host"], r["action"], r["own"]) for r in d.get("timeline", [])]
+check("timeline: the last visit in order, with each result", tl == [
+    ("landing.example", "pass", True), ("maps.fine-helper.example", "pass", False),
+    ("fonts.blocked-cdn.example", "block", False), ("api.helper.example", "block", False)], tl)
+check("...marks what its pages asked for", [r["asked"] for r in d.get("timeline", [])] == [False, False, False, True], d.get("timeline"))
+check("...and says what decides each today", all(isinstance(d["why"].get(h), str) and d["why"][h] for h, _, _ in tl), d.get("why"))
 st, d2 = call("GET", "/api/needs?" + urllib.parse.urlencode({"site": "landing.example", "client": other}))
-check("another device opened nothing", st == 200 and d2["likely"] == [] and d2["visits"] == 0, d2)
+check("another device opened nothing", st == 200 and d2["likely"] == [] and d2["visits"] == 0 and d2["timeline"] == [], d2)
 st, d3 = call("GET", "/api/needs?site=landing.example")
-check("no device: all devices", st == 200 and "fonts.blocked-cdn.example" in [p["host"] for p in d3["likely"]], d3)
-st, w = call("POST", "/api/needs/which", {"pairs": [[pc, "www.landing.example"], [pc, "plain-zz.example"], [other, "x.elsewhere.example"]]})
-check("which: only where something was blocked while it loaded", st == 200 and w["have"] == [f"{pc} www.landing.example"], (st, w))
+check("no device: all devices, no timeline", st == 200 and "fonts.blocked-cdn.example" in [p["host"] for p in d3["likely"]]
+      and d3["timeline"] == [] and d3["why"] == {}, d3)
+st, w = call("POST", "/api/needs/which", {"pairs": [[pc, "www.landing.example"], [pc, "solo-zz.example"], [other, "x.elsewhere.example"]]})
+check("which: only sites that called another site", st == 200 and w["have"] == [f"{pc} www.landing.example"], (st, w))
 check("a bad name is refused", call("GET", "/api/needs?site=not%20a%20site")[0] == 422)
 check("a bad device address is refused", call("GET", "/api/needs?site=landing.example&client=nope")[0] == 422)
 # Don't inspect, and it shows
