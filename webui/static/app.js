@@ -407,17 +407,18 @@ function actUser(e) {
     '">' + esc(e.user) + '</button>' + dc(e.dc) : '') + (thru ? (e.user ? ' ' : '') + thru : '') + (also ? '<div class="sub">' + (e.user ? 'Also: ' : 'Service: ') + also + '</div>' : '');
 }
 
-// Page buttons under a long table: Newest (back to the live first page), Newer, Older. `go(n)` shows page n (0 = newest).
 // The host and outside port of an away address (https://name:port)
 function awayHost(u) { try { return new URL(u).hostname; } catch (e) { return u; } }
 function awayPort(u) { try { return new URL(u).port || '443'; } catch (e) { return '443'; } }
 
-function pager(page, more, go) {
+// Page buttons under a long table: Newest (back to the live first page), Newer, Older. `go(n)` shows page n (0 = newest).
+// `pages`: how many there are, when known ("Page 1 of 4").
+function pager(page, more, go, pages) {
   const d = document.createElement('div');
   d.className = 'pager';
   d.innerHTML = '<button type="button" class="btn ghost small-btn" data-to="0"' + (page ? '' : ' disabled') + '>Newest</button>' +
     '<button type="button" class="btn ghost small-btn" data-to="' + (page - 1) + '"' + (page ? '' : ' disabled') + '>Newer</button>' +
-    '<span class="muted small">Page ' + (page + 1) + '</span>' +
+    '<span class="muted small">Page ' + (page + 1) + (pages ? ' of ' + Math.max(pages, page + 1) : '') + '</span>' +
     '<button type="button" class="btn ghost small-btn" data-to="' + (page + 1) + '"' + (more ? '' : ' disabled') + '>Older</button>';
   d.querySelectorAll('button').forEach(function (b) {
     b.addEventListener('click', function () { go(Number(b.dataset.to)); });
@@ -3342,7 +3343,7 @@ async function devicePage(main) {
       if (to && !tlPage) tlUntil = tlNewest;
       tlPage = to;
       draw().then(function () { const tb = document.getElementById('tl-body'); if (tb) tb.scrollIntoView({ block: 'start' }); });
-    }));
+    }, d.timeline_pages));
 
     sizeBars(main); sizeChart(main);
     main.querySelectorAll('[data-site]').forEach(function (b) {
@@ -4663,7 +4664,7 @@ async function dayView(slot, days, q, day, page) {
     if (rows.length > per) {
       document.getElementById('tl-pager').appendChild(pager(page, (page + 1) * per < rows.length, function (n) {
         dayView(slot, days, q, t.day, n).catch(function (x) { alert(x.message); });
-      }));
+      }, Math.ceil(rows.length / per)));
     }
   }
   const sb = document.getElementById('tl-sum-go');
@@ -5983,7 +5984,7 @@ async function idsPage(main) {
         f.page = n; draw();
         const t = document.querySelector('.ids-grid');
         if (t) t.scrollIntoView({ block: 'start' });
-      }));
+      }, Math.ceil(r.alerts.length / f.per)));
     }
     wire(s);
   }

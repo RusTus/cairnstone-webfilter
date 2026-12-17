@@ -677,7 +677,7 @@ def clues(events: list[Event]) -> list[dict]:
 
 
 # ---- one device ----
-def timeline(events: list[Event], limit: int = 400, offset: int = 0, until: int = 0) -> list[dict]:
+def timeline(events: list[Event], limit: int = 400, offset: int = 0, until: int = 0, count: list | None = None) -> list[dict]:
     """Visits, newest first. A connection's usage line arrives when it ends, so its span (start = end - secs)
     can reach back over earlier activity: spans are merged per site after sorting by start. Pages: `offset`
     visits skipped among those started by `until` (when the first page was seen, so new visits don't shift them)."""
@@ -715,6 +715,8 @@ def timeline(events: list[Event], limit: int = 400, offset: int = 0, until: int 
     visits.sort(key=lambda v: v["start"], reverse=True)
     if until:
         visits = [v for v in visits if v["start"] <= until]
+    if count is not None:
+        count.append(len(visits))
     out = []
     for v in visits[offset:offset + limit]:
         v["hosts"] = [h for h, _ in v["hosts"].most_common(4)]
@@ -807,8 +809,10 @@ def _group_now(ip: str, last: str | None) -> dict:
 
 
 def _timeline_page(mine: list[Event], page: int, until: int) -> dict:
-    tl = timeline(mine, TL_PAGE + 1, page * TL_PAGE, until if page else 0)
-    return {"timeline": tl[:TL_PAGE], "timeline_more": len(tl) > TL_PAGE, "timeline_page": page}
+    n: list[int] = []
+    tl = timeline(mine, TL_PAGE + 1, page * TL_PAGE, until if page else 0, n)
+    return {"timeline": tl[:TL_PAGE], "timeline_more": len(tl) > TL_PAGE, "timeline_page": page,
+            "timeline_pages": max(1, -(-n[0] // TL_PAGE))}
 
 
 @router.get("/{addr}")

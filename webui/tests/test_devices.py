@@ -57,6 +57,9 @@ tl4 = timeline([ev(1000, "poker.example", action="audit", cat="gambling"), ev(10
 check("...a real block in the same visit wins", tl4[0]["stop"] == "block", tl4)
 many = [ev(10000 + i * 1000, f"s{i}.example") for i in range(250)]
 p1, p2 = timeline(many, 100), timeline(many, 100, 100, many[-1].t)
+from wsaweb.devices import _timeline_page  # noqa: E402
+check("timeline says how many pages", _timeline_page(many, 0, 0)["timeline_pages"] == 3
+      and _timeline_page(many[:5], 0, 0)["timeline_pages"] == 1 and _timeline_page([], 0, 0)["timeline_pages"] == 1)
 check("timeline pages: newest first, the next page goes on where the first stopped",
       p1[0]["site"] == "s249.example" and p1[-1]["site"] == "s150.example" and p2[0]["site"] == "s149.example", (p1[-1], p2[0]))
 later = many + [ev(10000 + 300 * 1000, "new.example")]
