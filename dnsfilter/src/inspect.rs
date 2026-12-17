@@ -85,6 +85,12 @@ pub const BUILT_IN: &[&str] = &[
     "msauth.net",
     "msftauth.net",
     "edge.microsoft.com",
+    // Outlook's and Office's setup: Autodiscover, device registration, client settings (Microsoft asks for no
+    // inspection)
+    "autodiscover-s.outlook.com",
+    "enterpriseregistration.windows.net",
+    "clientconfig.microsoftonline-p.net",
+    "officeclient.microsoft.com",
 ];
 
 /// Microsoft's sign-in hosts: with a tenant restriction set, these are inspected (even though BUILT_IN exempts some)
@@ -2015,11 +2021,17 @@ mod tests {
             "teams.live.com",
             "statics.teams.cdn.live.net",
             "edge.microsoft.com",
+            "autodiscover-s.outlook.com",
+            "enterpriseregistration.windows.net",
+            "clientconfig.microsoftonline-p.net",
+            "officeclient.microsoft.com",
         ] {
             assert_eq!(on.exempt(h), Some("built-in"), "{h}");
         }
         assert_eq!(on.exempt("notoffice.com"), None);
         assert_eq!(on.exempt("live.com"), None);
+        assert_eq!(on.exempt("outlook.live.com"), None); // personal webmail stays inspected
+        assert_eq!(on.exempt("www.outlook.com"), None);
         let hs = on.tenant_headers("login.windows.net");
         assert_eq!(
             hs.iter()
