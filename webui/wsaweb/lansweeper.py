@@ -1,7 +1,7 @@
 """Settings, Lansweeper: look devices and people up in the organisation's Lansweeper Cloud inventory.
 
 Uses the Lansweeper Data API (GraphQL, https://api.lansweeper.com/api/v2/graphql) with a personal access token made in
-Lansweeper Cloud (the site's Settings, Developer tools, API clients), sent as "Authorization: Token ...". The token is
+Lansweeper Cloud (the site's gear at the top right, API client management), sent as "Authorization: Token ...". The token is
 kept in CONF (mode 600) and never sent back to the browser. HTTPS with the certificate checked, as always.
 
 A device is looked up by its network card (MAC) and its address; a person by the user name Lansweeper saw last logged
@@ -76,7 +76,7 @@ def _gql(token: str, query: str) -> dict:
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise Problem("Lansweeper refused the token (it may have expired, or not include this site). Make a new one "
-                          "in Lansweeper Cloud: open your site, Settings (bottom left), Developer tools, API clients. "
+                          "in Lansweeper Cloud: open your site, the gear at the top right, API client management. "
                           "Check the API client has this site ticked under Sites.")
         if e.code == 429:
             raise Problem("Lansweeper says too many requests: wait a minute.")

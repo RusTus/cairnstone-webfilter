@@ -51,7 +51,7 @@ const HELP = {
       'On the Users page, a person\u2019s details list the computers Lansweeper saw them last logged on to.',
       'Read only: nothing is changed in Lansweeper. Answers are kept for 5 minutes, so a change in Lansweeper can take that long to show.',
       'Disconnect wipes the token and site from this box. To stop the token working everywhere, delete its API client in ' +
-      'Lansweeper (open your site, Settings at the bottom left, Developer tools, API clients).',
+      'Lansweeper (open your site, the gear at the top right, API client management).',
     ],
   },
   needs: {

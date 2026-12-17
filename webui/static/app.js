@@ -1395,8 +1395,8 @@ async function settingsPage(main) {
         (c.left_out.length ? '<p class="hint">Lansweeper did not know these fields, so they are left out: ' + esc(c.left_out.join(', ')) + '.</p>' : '') +
         '</form>', c.enabled ? '<span class="badge b-ok">On</span>' : '<span class="badge b-plain">Off</span>', 'lansweeper') +
       card('teal', 'info', 'Making the token', '<div class="card-body"><ol class="steps-list">' +
-        '<li>In Lansweeper Cloud, open your site (not Account settings), then <b>Settings</b> at the bottom of the left menu.</li>' +
-        '<li><b>Developer tools</b>, <b>API clients</b>, <b>Create API client</b>, <b>Personal Access Token (PAT)</b>.</li>' +
+        '<li>In Lansweeper Cloud, open your site (not Account settings), then the <b>gear</b> at the top right (Site settings).</li>' +
+        '<li><b>API client management</b>, <b>Create API client</b>, <b>Personal Access Token (PAT)</b>. If the tab is locked (crown), your plan has no API access.</li>' +
         '<li>Give it a name (for example "Web filter"), an expiry date, and tick the site with your devices. <b>Create</b>.</li>' +
         '<li>Copy the token (Lansweeper shows it only once), paste it here, then <b>Find my sites</b>.</li></ol>' +
         '<p class="hint">Needs a Lansweeper Pro or Enterprise plan. Read only: the filter never changes anything in Lansweeper. ' +
@@ -1431,7 +1431,7 @@ async function settingsPage(main) {
     const fg = body.querySelector('#ls-forget');
     if (fg) fg.addEventListener('click', async function () {
       if (!confirm('Disconnect Lansweeper? The token and site are wiped from this box. The token still works in ' +
-        'Lansweeper until you delete its API client there (open your site, Settings at the bottom left, Developer tools, API clients).')) return;
+        'Lansweeper until you delete its API client there (open your site, the gear at the top right, API client management).')) return;
       try {
         await api('/api/lansweeper', { method: 'DELETE' });
         await drawLansweeper(body);
