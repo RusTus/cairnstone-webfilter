@@ -3503,7 +3503,7 @@ async function policyPage(main) {
     const off = !c.downloaded && !on;
     // every category can have its own action except the security ones the filter always blocks
     const locked = LOCKED_CATS.indexOf(c.category) >= 0;
-    const act = on && !locked ? actOf(g, c.category) : '';
+    const act = on && !locked ? actOf(g, c.category) || 'block' : '';
     const pick = !locked && !off ? actPick(g, c.category, catName(c.category), on, true) : '';
     return '<label class="tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + (off ? ' disabled' : '') + '"><input type="checkbox" data-cat="' +
       esc(c.category) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '><span class="tile-box">' + icon('check') +
@@ -3569,7 +3569,7 @@ async function policyPage(main) {
     if (a.names.length) how.push('Site names');
     if (a.detect.length) how.push('Protocol greeting');
     if (a.ports.length) how.push(pon ? 'Port (rough)' : '<s>Port</s>');
-    const act = on ? actOf(g, 'app:' + a.id) : '';
+    const act = on ? actOf(g, 'app:' + a.id) || 'block' : '';
     return '<div class="app-tile tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + (a.protected ? ' prot' : '') + '"><label class="app-main">' +
       '<input type="checkbox" data-app="' + esc(a.id) + '"' + (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') +
       '</span><span class="tile-text"><b>' + esc(a.name) + (a.protected ? ' <span class="badge b-info prot-badge" title="Protected: ' +
@@ -3719,7 +3719,7 @@ async function policyPage(main) {
     return '<div class="card-body"><p class="hint app-intro">Stops files that can run or hide malware, by what the file is ' +
       '(its name, its type and its first bytes), not just by how its address ends. ' + where + ' ' + mode + '</p>' +
       '<div class="tiles dl-tiles">' + Object.keys(DL.kinds).map(function (k) {
-        const on = g.block_categories.indexOf(k) >= 0, act = on ? actOf(g, k) : '';
+        const on = g.block_categories.indexOf(k) >= 0, act = on ? actOf(g, k) || 'block' : '';
         return '<label class="tile' + (on ? ' on' : '') + (act ? ' act-' + act : '') + '"><input type="checkbox" data-cat="' + esc(k) + '"' +
           (on ? ' checked' : '') + '><span class="tile-box">' + icon('check') + '</span><span class="tile-text"><b>' + esc(DL.kinds[k].name) +
           '</b><small>' + esc(DL.kinds[k].help) + '</small>' + actPick(g, k, DL.kinds[k].name, on, true) + '</span></label>';

@@ -1199,6 +1199,8 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 /* policy: a category's own action, and the Audit tick */
 .cat-act { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
 .cat-act select { font-size: 12px; padding: 3px 6px; flex: 1 1 0; width: 0; min-width: 0; }
+.tile.on.act-block { border-color: var(--red); background: color-mix(in srgb, var(--red) 9%, var(--card)); }
+.tile.on.act-block .tile-box { background: var(--red); border-color: var(--red); }
 .tile.on.act-warn { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--card)); }
 .tile.on.act-warn .tile-box { background: var(--amber); border-color: var(--amber); }
 .tile.on.act-monitor { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, var(--card)); }
