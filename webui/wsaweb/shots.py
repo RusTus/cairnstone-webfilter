@@ -651,6 +651,30 @@ def list_shots(person: str = Query(..., min_length=1, max_length=260), days: int
             "sgroup": sg["name"] if sg else ""}
 
 
+@router.get("/api/shots/device/count")
+def device_count(ip: str = Query(..., min_length=2, max_length=45), hours: int = Query(24, ge=1, le=24 * 92),
+                 user: str = Depends(admin_user)):
+    """How many screenshots a device has in the last `hours` (only the number: looking at them needs a reason)."""
+    since = time.time() - hours * 3600
+    got = [e for e in _index() if e.get("ip") == ip and e["t"] >= since]
+    return {"ip": ip, "hours": hours, "count": len(got),
+            "people": sorted({e.get("user", "") for e in got if e.get("user")})}
+
+
+@router.get("/api/shots/device")
+def device_shots(ip: str = Query(..., min_length=2, max_length=45), hours: int = Query(24, ge=1, le=24 * 92),
+                 reason: str = Query("", max_length=300), user: str = Depends(admin_user)):
+    """One device's screenshots, newest first (a device page). Each look needs a reason, written to the Admin log."""
+    reason = " ".join(reason.split())
+    if len(reason) < REASON_MIN:
+        raise HTTPException(422, "Say why you are looking (at least 10 characters): it goes in the Admin log.")
+    prune()
+    since = time.time() - hours * 3600
+    got = sorted((e for e in _index() if e.get("ip") == ip and e["t"] >= since), key=lambda e: -e["t"])
+    audit(user, "device-shots", device=ip, hours=hours, count=len(got), reason=reason)
+    return {"ip": ip, "shots": got[:500], "count": len(got)}
+
+
 @router.get("/api/shots/{sid}.jpg")
 def get_shot(sid: str, user: str = Depends(admin_user)):
     if not ID_RE.fullmatch(sid):

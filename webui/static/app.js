@@ -3335,7 +3335,7 @@ async function devicePage(main) {
         'device and site: which policy group and why, each check, and the list line that matched.</p></form>', null, 'why') +
       ((d.searches || []).length ? card('purple', 'search', 'Searches', '<div class="card-body">' + searchList(d.searches, false) +
         '</div>', esc(num(d.searches.length)) + (d.searches.length === 1 ? ' search' : ' searches'), 'searches') : '') +
-      '<div id="agent-slot"></div><div id="ext-slot"></div>' +
+      '<div id="agent-slot"></div><div id="ext-slot"></div><div id="dshots-slot"></div>' +
       card('teal', 'clock', 'Timeline', '<div class="card-body" id="tl-body">' + timelineHtml(d.timeline, d.timeline.length) + '</div>',
         tlPage ? 'Page ' + (tlPage + 1) + ', not live' : esc(num(d.timeline.length)) + (d.timeline_more ? '+' : '') + ' visits', 'timeline');
     if (!tlPage && d.timeline.length) tlNewest = d.timeline[0].start;
@@ -3353,6 +3353,7 @@ async function devicePage(main) {
     lsDeviceCard(document.getElementById('ls-slot'), d.ip, (d.about || {}).mac || '', d.auto_name || d.name || '');
     deviceExtCard(document.getElementById('ext-slot'), d.ip, hours);
     deviceAgentCard(document.getElementById('agent-slot'), d.ip, hours);
+    deviceShotsCard(document.getElementById('dshots-slot'), d.ip, hours);
     document.getElementById('why-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       const v = ev.target.site.value.trim().replace(/^https?:\/\//, '').split('/')[0];
@@ -4770,7 +4771,7 @@ function shotViewer(r, i, slot, q) {
         await api('/api/shots/' + x.id, { method: 'DELETE' });
         r.shots.splice(i, 1); r.count -= 1;
         v.remove(); document.removeEventListener('keydown', keys);
-        personShots(slot, q);
+        if (q && q.redraw) q.redraw(); else personShots(slot, q);
       } catch (e) { alert(e.message); }
     }
   };
@@ -4787,6 +4788,46 @@ function shotViewer(r, i, slot, q) {
 const APP_KINDS = { office: 'Office', business: 'Business (ERP, accounts)', development: 'Development', design: 'Design', engineering: 'Engineering (CAD)',
   communication: 'Communication', browser: 'Browser', remote: 'Remote access', system: 'System and tools', media: 'Music and video', games: 'Games', social: 'Social and chat' };
 function appKind(id) { return APP_KINDS[id] || id; }
+// On a device's page (admins): how many screenshots it has in the period; showing them asks why (Admin log).
+async function deviceShotsCard(slot, ip, hours) {
+  if (!slot || ME.role !== 'admin') return;
+  let c;
+  try { c = await api('/api/shots/device/count?ip=' + encodeURIComponent(ip) + '&hours=' + hours); } catch (e) { return; }
+  if (!c.count) { slot.innerHTML = ''; return; }
+  const period = hours <= 24 ? 'the last ' + hours + ' hours' : 'the last ' + Math.round(hours / 24) + ' days';
+  const head = esc(num(c.count)) + (c.count === 1 ? ' screenshot' : ' screenshots');
+  slot.innerHTML = card('purple', 'monitor', 'Screenshots', '<div class="card-body" id="dshots-body"><p>' + head + ' in ' + esc(period) +
+    (c.people.length ? ' <span class="muted">(' + esc(c.people.join(', ')) + ')</span>' : '') + '.</p>' +
+    '<form class="fix-form" id="dshots-f"><label class="wide">Why you are looking<input name="reason" required minlength="10" maxlength="300" ' +
+    'placeholder="For example: their manager asked, ticket 1234"></label><button type="submit" class="btn">' + icon('monitor') + 'Show screenshots</button></form>' +
+    '<p class="muted small">Your name and reason are written to the Admin log.</p></div>', head, 'shots');
+  const f = document.getElementById('dshots-f');
+  f.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    const q = { reason: f.reason.value.trim() };
+    let r;
+    try { r = await api('/api/shots/device?' + new URLSearchParams({ ip: ip, hours: hours, reason: q.reason }).toString()); } catch (e) { alert(e.message); return; }
+    const body = document.getElementById('dshots-body');
+    q.redraw = function () { show(); };
+    function show() {
+      const when = function (t) { return new Date(t * 1000).toLocaleTimeString(...LOC({ hour: '2-digit', minute: '2-digit' })); };
+      const days = {};
+      r.shots.forEach(function (x, i) {
+        const d = new Date(x.t * 1000).toLocaleDateString(...LOC({ weekday: 'short', month: 'short', day: 'numeric' }));
+        (days[d] = days[d] || []).push('<button type="button" class="shot" data-shot="' + i + '" title="' + esc(when(x.t) + ' · ' + x.app + (x.title ? ' · ' + x.title : '')) + '">' +
+          '<img loading="lazy" alt="Screenshot at ' + esc(when(x.t)) + '" src="/api/shots/' + esc(x.id) + '.jpg"><span>' + esc(when(x.t)) + ' · ' + esc(x.app) +
+          (x.user && c.people.length > 1 ? ' · ' + esc(x.user) : '') + '</span></button>');
+      });
+      body.innerHTML = (r.shots.length ? Object.keys(days).map(function (d) {
+        return '<h3 class="shot-day">' + esc(d) + '</h3><div class="shots">' + days[d].join('') + '</div>';
+      }).join('') : '<p class="empty">No screenshots in this period.</p>') +
+        (r.count > r.shots.length ? '<p class="muted small">The newest ' + esc(num(r.shots.length)) + ' of ' + esc(num(r.count)) + '.</p>' : '') +
+        '<p class="muted small">Looking was written to the Admin log with your reason.</p>';
+      body.querySelectorAll('[data-shot]').forEach(function (b) { b.addEventListener('click', function () { shotViewer(r, Number(b.dataset.shot), body, q); }); });
+    }
+    show();
+  });
+}
 async function deviceAgentCard(slot, ip, hours) {
   if (!slot) return;
   let a;

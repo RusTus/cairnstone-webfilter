@@ -168,6 +168,17 @@ async def main():
           and r["shots"][0]["t"] > r["shots"][1]["t"] and r["shots"][1]["title"] == "Budget 2027.xlsx - Excel"
           and r["keep"] == {"Office": 14} and r["own_keep"] is None, r)
     sid = r["shots"][0]["id"]
+    dip = r["shots"][0]["ip"]
+    c = (await a.get("/api/shots/device/count", params={"ip": dip, "hours": 24})).json()
+    check("a device page: the number of screenshots, without a reason", c["count"] == 2 and c["people"], c)
+    check("...none for another device", (await a.get("/api/shots/device/count", params={"ip": "198.51.100.9"})).json()["count"] == 0)
+    st = await a.get("/api/shots/device", params={"ip": dip, "reason": "short"})
+    check("...looking at them needs a reason", st.status_code == 422)
+    dr = (await a.get("/api/shots/device", params={"ip": dip, "hours": 24, "reason": "Manager asked, ticket 13"})).json()
+    check("...then the device's screenshots, newest first", dr["count"] == 2 and dr["shots"][0]["t"] > dr["shots"][1]["t"], dr)
+    from wsaweb.adminlog import _tail
+    check("...and the look is in the Admin log with the reason",
+          any(x.get("action") == "device-shots" and x.get("reason") == "Manager asked, ticket 13" for x in _tail()))
     st = await a.get(f"/api/shots/{sid}.jpg")
     check("the picture", st.status_code == 200 and st.content.startswith(b"\xff\xd8\xff")
           and st.headers["content-type"] == "image/jpeg")

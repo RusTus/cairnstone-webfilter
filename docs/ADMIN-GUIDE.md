@@ -694,7 +694,9 @@ pick a kind for an Unknown one or change a built-in one. Each policy group marks
 work (Usage for a person, What counts as work), and programs then count in the work score next to the extension's
 sites; idle and locked time are shown apart. **Screenshots** (same page) are off unless turned on for a policy group: one at a random moment in each period
 (every 5 to 30 minutes) while the person is at the keyboard, kept 14 days (per group, and per person in Usage for a
-person), seen only by administrators with a reason in the Admin log. Password managers, excluded sites and categories
+person), seen only by administrators with a reason in the Admin log: in Usage for a person, or on the device's page
+(a **Screenshots** card above the timeline when the device has some in the period chosen, with their number;
+**Show screenshots** asks why). Password managers, excluded sites and categories
 (personal email, health portals, banking), private browser windows and browser pages the extension did not report are
 never kept. Tell staff first: several US states require written notice of electronic monitoring (for example New
 York, Connecticut and Delaware); the agent shows the notice text at each sign-in, and checking it is yours. To test
