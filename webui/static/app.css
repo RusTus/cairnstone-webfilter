@@ -1411,3 +1411,9 @@ body.term-page { margin: 0; height: 100vh; display: flex; flex-direction: column
 .rej-table th, .rej-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .rej-devs { margin: 8px 0 0; padding-left: 18px; }
 .rej-devs li { margin: 4px 0; }
+
+/* a new version is installed: this tab still runs the old page */
+.code-new { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 80; display: flex; align-items: center;
+  gap: 12px; padding: 10px 12px 10px 16px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--blue);
+  border-radius: 8px; box-shadow: var(--shadow); max-width: calc(100% - 32px); }
+.code-new > svg { color: var(--blue); flex: none; }

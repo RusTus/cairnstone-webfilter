@@ -138,17 +138,48 @@ async function start() {
     showLogin();
   });
   window.addEventListener('hashchange', function () {  // a side panel does not follow you to another page
-    const pv = document.getElementById('allowpv'), why = document.getElementById('why');
+    const pv = document.getElementById('allowpv'), why = document.getElementById('why'), np = document.getElementById('needspv');
     if (pv) pv.remove();
+    if (np) np.remove();
     if (why) why.hidden = true;
     route();
+    codeCheck();
   });
+  codeCheck();
+  setInterval(codeCheck, 120000);
   loadBrand();
   await loadFormat();
   try {
     await api('/api/auth/me', { noRedirect: true });
     enter();
   } catch (e) { showLogin(); }
+}
+// A tab left open across an update keeps running the old page: when the box serves newer code than this tab
+// loaded, say so with a Reload bar (checked every 2 minutes and on each page change, at most once a minute).
+let codeSeen = null, codeAsked = 0;
+async function codeCheck() {
+  if (Date.now() - codeAsked < 60000 && codeSeen !== null) return;
+  codeAsked = Date.now();
+  let tag = '';
+  try {
+    for (const f of ['/static/app.js', '/static/app.css', '/static/common.js']) {
+      const r = await fetch(f, { method: 'HEAD', cache: 'no-cache' });
+      if (!r.ok) return;
+      tag += (r.headers.get('etag') || r.headers.get('last-modified') || '') + '|';
+    }
+  } catch (e) { return; }  // the box is restarting: ask again later
+  if (codeSeen === null) { codeSeen = tag; return; }
+  if (tag === codeSeen || document.getElementById('code-new')) return;
+  const bar = document.createElement('div');
+  bar.id = 'code-new';
+  bar.className = 'code-new';
+  bar.setAttribute('role', 'status');
+  bar.innerHTML = icon('refresh') + '<span>A new version is installed on the box. Reload to use it.</span>' +
+    '<button type="button" class="btn small-btn" id="code-reload">Reload</button>' +
+    '<button type="button" class="icon-btn" id="code-later" title="Later" aria-label="Later">' + icon('x') + '</button>';
+  document.body.appendChild(bar);
+  bar.querySelector('#code-reload').addEventListener('click', function () { location.reload(); });
+  bar.querySelector('#code-later').addEventListener('click', function () { bar.remove(); codeSeen = tag; });
 }
 async function enter() {
   const me = await api('/api/auth/me');
