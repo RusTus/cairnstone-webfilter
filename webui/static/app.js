@@ -374,6 +374,45 @@ document.addEventListener('focusin', function (ev) {
 });
 ['scroll', 'hashchange', 'keydown'].forEach(function (k) { window.addEventListener(k, devPeekHide, true); });
 document.addEventListener('click', function (ev) { if (!(ev.target.closest && ev.target.closest('.dev-peek'))) devPeekHide(); });
+// Download links fetch the file over the page's own connection and save it from memory. Chrome's download
+// manager starts a connection of its own, and on a box whose certificate the browser does not trust (one
+// reached by address over a VPN, say) it fails with "Check internet connection" even though the page works.
+// A refusal from the box now shows its reason instead of a failed download.
+document.addEventListener('click', async function (ev) {
+  const a = ev.target.closest && ev.target.closest('a[download][href^="/api/"]');
+  if (!a || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+  ev.preventDefault();
+  if (a.dataset.getting) return;
+  a.dataset.getting = '1';
+  busyStart('Downloading\u2026');
+  let ok = false;
+  try {
+    let r;
+    try {
+      r = await fetch(a.getAttribute('href'), { credentials: 'same-origin', headers: { 'X-WSA': '1' } });
+    } catch (e) {
+      throw new Error('Lost the connection to the box while downloading. Try again.');
+    }
+    if (r.status === 401) { showLogin(); return; }
+    if (!r.ok) {
+      const d = (await r.json().catch(function () { return {}; })).detail;
+      throw new Error(typeof d === 'string' ? d : 'The box answered ' + r.status + '.');
+    }
+    const cd = r.headers.get('Content-Disposition') || '';
+    const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+    const name = m ? decodeURIComponent(m[1]) : (a.getAttribute('download') || a.getAttribute('href').split('?')[0].split('/').pop());
+    const url = URL.createObjectURL(await r.blob());
+    const tmp = document.createElement('a');
+    tmp.href = url; tmp.download = name; document.body.appendChild(tmp); tmp.click(); tmp.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    ok = true;
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    delete a.dataset.getting;
+    busyEnd(ok, 'Downloaded');
+  }
+});
 
 async function dashboard(main) {
   async function draw() {
