@@ -94,6 +94,12 @@ board's Super I/O hardware watchdog to reset a hung box (relays drop during the 
 label); photo of the relay board with cables moved aside (both sides); listen for relay clicks at power-on /
 BIOS / live-USB boot (no vendor software); power-off ping test; network details (below).
 
+### A third H110 unit: 82574L ports
+
+One MSI H110 (MS-7994) unit has two Intel 82574L ports (8086:10d3, e1000e, subsystem 8086:0000), the chips of the
+older H61 units, in place of the I210s, with the onboard I219-V for management. The relay board and its parallel-port
+control are the same, so the H110 platform accepts either chip for its two bridge ports and offers the relay board.
+
 ## Generations and revisions
 
 The appliances were rebuilt every few years as boards went out of production, so one model number (310, 410, 610)

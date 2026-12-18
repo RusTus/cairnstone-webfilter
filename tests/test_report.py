@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     box(tmp, H110, APPLIANCE_NICS[:2])
     out = report(tmp)
-    check("same board, one I210 missing: says it differs", "Expected 2 x Intel I210 ports" in out)
+    check("same board, one I210 missing: says it differs", "Expected 2 x Intel I210 or 82574L ports" in out)
 
 with tempfile.TemporaryDirectory() as tmp:
     # The 410 version 2 board, with a processor other than the one it came with: still named by its build.
@@ -80,6 +80,14 @@ with tempfile.TemporaryDirectory() as tmp:
           and hw["relay"]["kind"] == "parallel")
     box(tmp, h61, [("enp1s0", "8086", "10d3", "e1000e"), ("enp2s0", "8086", "10d3", "e1000e")])
     check("H61 with its own ports: as expected", json.loads(report(tmp, "--hardware"))["ports_as_expected"] is True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    # Some H110 units came with the older 82574L ports wired to the same relay board: still offered.
+    box(tmp, {"sys_vendor": "MSI", "product_name": "MS-7994", "board_vendor": "MSI", "board_name": "H110M ECO (MS-7994)"},
+        [("enp0s31f6", "8086", "15b8", "e1000e", "1462", "7994"), ("enp1s0", "8086", "10d3", "e1000e", "8086", "0000"),
+         ("enp2s0", "8086", "10d3", "e1000e", "8086", "0000")])
+    hw = json.loads(report(tmp, "--hardware"))
+    check("H110 with 82574L ports: relay board offered", hw["ports_as_expected"] is True and hw["relay"]["kind"] == "parallel")
 
 with tempfile.TemporaryDirectory() as tmp:
     box(tmp, {"sys_vendor": "Barracuda Networks", "product_name": "BYF-999", "board_vendor": "Other",

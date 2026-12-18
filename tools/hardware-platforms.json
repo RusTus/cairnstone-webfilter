@@ -15,9 +15,10 @@
     "board_name": "MS-7994|H110M ECO"
    },
    "ports": {
-    "chip": "Intel I210",
+    "chip": "Intel I210 or 82574L",
     "pci": [
-     "8086:1533"
+     "8086:1533",
+     "8086:10d3"
     ],
     "count": 2
    },
