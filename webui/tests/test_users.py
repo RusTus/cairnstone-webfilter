@@ -147,6 +147,9 @@ check("reporter: group cache pruned", "Clear-GroupCache" in text)
 check("reporter: -Install removes other copies for the box, process included",
       "Remove-OtherReporters -All" in text and "Stop-Process -Id $_.ProcessId" in text and "Get-Addrs" in text
       and "throw \"Could not remove the task" in text)
+check("reporter: two different names are never the same box (wildcard DNS, one public address)",
+      "function Test-SameBox" in text and "if ($ha -eq $hb) { return $true }" in text
+      and "Test-SameBox $Box $m.Matches[0].Groups[1].Value" in text and "$mine" not in text)
 st, _ = call("GET", "/api/users/script", headers={"Host": "evil.example'; Remove-Item"}, raw=True)
 check("strange Host header refused for the script", st == 400, st)
 

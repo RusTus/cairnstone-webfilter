@@ -48,6 +48,17 @@ function Get-Addrs([string]$url) {
     return $a
 }
 
+# The same box: the same name, or a name and the IP address it resolves to. Two different names are never the same
+# box, even when they resolve to one address (a wildcard DNS record, or two boxes behind one public address).
+function Test-SameBox([string]$a, [string]$b) {
+    $ha = ([Uri]$a).Host.ToLower().Trim('[', ']'); $hb = ([Uri]$b).Host.ToLower().Trim('[', ']')
+    if ($ha -eq $hb) { return $true }
+    $ip = $null
+    if ([Net.IPAddress]::TryParse($ha, [ref]$ip)) { return @(Get-Addrs $b) -contains $ip.IPAddressToString }
+    if ([Net.IPAddress]::TryParse($hb, [ref]$ip)) { return @(Get-Addrs $a) -contains $ip.IPAddressToString }
+    return $false
+}
+
 # Stop a reporter task and its process (Unregister alone leaves the running copy going), then remove it.
 function Remove-Reporter($t) {
     $script = $null
@@ -70,7 +81,6 @@ function Remove-Reporter($t) {
 # Other reporters for this same box: an older script (one task for all boxes), the box under another name or
 # address, or a task whose script is gone (it cannot be started again, but its process may still be running).
 function Remove-OtherReporters([switch]$All) {
-    $mine = Get-Addrs $Box
     foreach ($t in @(Get-ScheduledTask -TaskName 'Web filter logon reporter*' -ErrorAction SilentlyContinue)) {
         if ($t.TaskName -eq $Task -and -not $All) { continue }
         $script = $null
@@ -79,10 +89,7 @@ function Remove-OtherReporters([switch]$All) {
         if (-not $same -and (-not $script -or -not (Test-Path -LiteralPath $script))) { $same = $true }
         if (-not $same) {
             $m = Select-String -LiteralPath $script -Pattern "^\`$Box\s*=\s*'([^']+)'" | Select-Object -First 1
-            if ($m) {
-                $theirs = Get-Addrs $m.Matches[0].Groups[1].Value
-                $same = @($theirs | Where-Object { $mine -contains $_ }).Count -gt 0
-            }
+            if ($m) { $same = Test-SameBox $Box $m.Matches[0].Groups[1].Value }
         }
         if ($same) { Remove-Reporter $t }
     }
