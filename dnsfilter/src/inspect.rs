@@ -186,6 +186,54 @@ pub struct Inspector {
 
 /// How long a revocation list holds (signed again each day, so a few missed days do no harm).
 const CRL_DAYS: i64 = 7;
+
+/// Sites that hung up on the filter's own TLS greeting (only older or unusual encryption, which the filter does not
+/// speak): passed on unopened for a day, so the device talks to them directly. Kept across reloads, not restarts.
+static REFUSED: std::sync::LazyLock<Mutex<HashMap<String, std::time::Instant>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+const REFUSED_FOR: Duration = Duration::from_secs(24 * 3600);
+const REFUSED_MAX: usize = 5000;
+
+/// The site cut off or turned down the filter's TLS greeting (not a certificate problem, not a timeout): the
+/// connection was made, so the site is there; it will not speak TLS the way the filter does.
+fn refuses_filter(e: &io::Error) -> bool {
+    match e.kind() {
+        io::ErrorKind::ConnectionReset
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::UnexpectedEof => true,
+        io::ErrorKind::InvalidData => {
+            let m = e.to_string();
+            !m.to_ascii_lowercase().contains("certificate")
+                && [
+                    "HandshakeFailure",
+                    "ProtocolVersion",
+                    "InsufficientSecurity",
+                    "IllegalParameter",
+                    "incompatible",
+                ]
+                .iter()
+                .any(|k| m.contains(k))
+        }
+        _ => false,
+    }
+}
+
+fn note_refused(site: &str) {
+    if let Ok(mut m) = REFUSED.lock() {
+        let now = std::time::Instant::now();
+        m.retain(|_, t| now.duration_since(*t) < REFUSED_FOR);
+        if m.len() < REFUSED_MAX {
+            m.insert(site.to_ascii_lowercase(), now);
+        }
+    }
+}
+
+fn refused(site: &str) -> bool {
+    REFUSED.lock().is_ok_and(|m| {
+        m.get(&site.to_ascii_lowercase())
+            .is_some_and(|t| t.elapsed() < REFUSED_FOR)
+    })
+}
 /// The block page's path for it.
 pub const CRL_PATH: &str = "/__inspect.crl";
 
@@ -383,7 +431,9 @@ impl Inspector {
     /// Why a site is not inspected (None: it is). Microsoft's sign-in hosts are inspected while a tenant
     /// restriction is set, unless the admin listed them as their own exceptions.
     pub fn exempt(&self, site: &str) -> Option<&str> {
-        let why = self.exempt.lookup(site)?;
+        let Some(why) = self.exempt.lookup(site) else {
+            return refused(site).then_some("refused");
+        };
         if why == "built-in" && !self.tenant_headers(site).is_empty() {
             let site = site.to_ascii_lowercase();
             let own = self.conf.exempt.iter().any(|e| {
@@ -721,6 +771,40 @@ fn failed_text(site: &str, e: &io::Error, cert: bool) -> String {
     )
 }
 
+/// The page when the site hung up on the filter's TLS: it is passed on unopened from now on, so a reload works.
+fn refused_text(site: &str) -> String {
+    format!(
+        "Message from {}: {site} only accepts an older kind of encryption that this filter cannot check.\n\n\
+         It is now let through without being opened (still filtered by its name). Reload the page.\n\
+         If it still does not load, tell your IT team.",
+        filter_name()
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn a_site_that_refuses_the_filter_is_passed_on() {
+    let reset = io::Error::new(io::ErrorKind::ConnectionReset, "Connection reset by peer");
+    assert!(refuses_filter(&reset));
+    let alert = io::Error::new(
+        io::ErrorKind::InvalidData,
+        "received fatal alert: HandshakeFailure",
+    );
+    assert!(refuses_filter(&alert));
+    let cert = io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid peer certificate: Expired",
+    );
+    assert!(!refuses_filter(&cert));
+    let slow = io::Error::new(io::ErrorKind::TimedOut, "timed out");
+    assert!(!refuses_filter(&slow));
+    assert!(!refused("old-tls.example"));
+    note_refused("Old-TLS.example");
+    assert!(refused("old-tls.example"));
+    assert!(!refused("www.old-tls.example"));
+    assert!(refused_text("old-tls.example").contains("Reload the page"));
+}
+
 #[cfg(test)]
 #[test]
 fn parts_and_where_they_came_from() {
@@ -829,12 +913,24 @@ pub fn serve(
             // a certificate the site sent that does not check out (TLS errors come as InvalidData), or the
             // connection to the site failing (cut off, timed out): told apart, only the first is the site's
             // certificate
-            let cert = e.kind() == io::ErrorKind::InvalidData;
+            let refuses = refuses_filter(&e);
+            let cert = e.kind() == io::ErrorKind::InvalidData && !refuses;
+            if refuses {
+                note_refused(who.site);
+                eprintln!(
+                    "inspect: {} refused the filter's TLS ({e}); passed on unopened for a day",
+                    who.site
+                );
+            }
             if cert {
                 who.log_bad_certificate(&e.to_string(), server);
             }
             if let Ok(Some(_)) = proxy::parse_request(&mut cr) {
-                let text = failed_text(who.site, &e, cert);
+                let text = if refuses {
+                    refused_text(who.site)
+                } else {
+                    failed_text(who.site, &e, cert)
+                };
                 let _ = write!(
                     cr.get_mut(),
                     "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\n\

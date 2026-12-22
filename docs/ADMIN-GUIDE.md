@@ -414,7 +414,8 @@ services. Turn it on, add it to a group in Audit first, and look at Activity bef
   groups of devices that trust the CA; others see certificate warnings, logged as "untrusted"). **Never inspected**:
   built-in exceptions (system updates, sign-in, calls, Microsoft 365 and its apps, apps that pin their certificates), banks (the Banking
   category list) and your own list (health, HR, legal sites). Sites with an invalid certificate are refused with the
-  reason, never passed on.
+  reason, never passed on. A site that hangs up on the filter's own encryption (it only offers an older kind the
+  filter does not speak) is let through unopened for a day, still filtered by its name; the person is told to reload.
   **Block page for HTTPS**: blocked and warned names point to the box's own address, and the filter answers HTTPS
   there itself. Devices in inspected groups get the block page, or the warning page with a working Continue, inside a
   certificate for the site's own name from the inspection CA: no certificate error, even on sites browsers only open
