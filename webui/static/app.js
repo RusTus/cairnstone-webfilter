@@ -2889,6 +2889,10 @@ async function needsInto(el, site, client, group, lead) {
     (lead ? '<p class="hint">The other names ' + esc(site) + ' called while it loaded, allowed or blocked, and what decided each. ' +
       'A page that opens blank or half broken usually needs one of the blocked ones.' + helpTip('needs') + '</p>' : '') +
     (!d.filter ? '<p class="notice">The filter did not answer, so only what Activity saw is shown.</p>' : '') +
+    (admin && d.inspecting ? '<div class="needs-self"><span>If <span class="mono">' + esc(site) + '</span> itself shows an error ' +
+      '(connection reset, could not be reached), allowing the names below will not help: don\u2019t inspect the site itself.</span>' +
+      '<button type="button" class="btn small-btn" data-need-noinsp="' + esc(site) + '">' + icon('eyeoff') + 'Don\u2019t inspect ' + esc(site) +
+      '</button></div>' : '') +
     (none ? '<p class="muted">' + esc(site) + ' called no other site' + (client ? ' on this device' : '') + '.' +
       (d.visits ? '' : ' It was not opened' + (client ? ' on this device' : '') + ' lately, so there is nothing to go by.') + '</p>' : '') +
     ((d.timeline || []).length > 1 ? '<p class="needs-kind"><b>Last visit</b> <span class="muted small">(' +

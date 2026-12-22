@@ -207,8 +207,11 @@ def needs(site: str = Query(min_length=1, max_length=253), client: str | None = 
         hosts = list(dict.fromkeys([*(r["host"] for r in timeline), *(p["host"] for p in sure or [] if p["blocked"]),
                                     *(p["host"] for p in near if p["blocked"])]))
         why = why_each(client, hosts)
+    # the site itself: offered for Don't inspect too (when it is the one failing, no helper fixes it)
+    self_never = any(site == n or site.endswith("." + n) for n in never)
     return {"site": site, "client": client, "certain": sure or [], "filter": sure is not None, "likely": near,
-            "visits": visits, "timeline": timeline, "why": why, "secs": LIKELY_SECS, "t": int(time.time())}
+            "visits": visits, "timeline": timeline, "why": why, "secs": LIKELY_SECS, "t": int(time.time()),
+            "inspecting": bool(conf.get("enabled")) and not self_never, "never_inspect": self_never}
 
 
 def which(events, pairs: list[tuple[str, str]], secs: int = LIKELY_SECS) -> set[tuple[str, str]]:
