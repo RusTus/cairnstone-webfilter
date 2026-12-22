@@ -213,6 +213,26 @@ pub fn spawn(conf_path: PathBuf, shared: Arc<Shared>) {
                     i.keep_crl();
                 }
                 if inspect_seen.as_ref() != Some(&st) {
+                    // what changed, in the log: a reload that keeps coming back can then be traced to its file
+                    if let Some(old) = &inspect_seen {
+                        const PARTS: [&str; 5] = [
+                            "settings",
+                            "CA certificate",
+                            "CA key",
+                            "banking list",
+                            "trusted CAs",
+                        ];
+                        let mut what: Vec<String> = PARTS
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| old.0.get(*i) != st.0.get(*i))
+                            .map(|(i, n)| format!("{n} ({:?} -> {:?})", old.0.get(i), st.0.get(i)))
+                            .collect();
+                        if old.1 != st.1 {
+                            what.push(format!("block address ({:?} -> {:?})", old.1, st.1));
+                        }
+                        eprintln!("wsa-dns: HTTPS inspection reloaded: {}", what.join(", "));
+                    }
                     inspect_seen = Some(st);
                     let roots = shared
                         .test_roots
